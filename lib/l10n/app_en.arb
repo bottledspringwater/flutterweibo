@@ -1806,5 +1806,7 @@
   "videoFloatingExternal": "System Picture-in-Picture",
   "videoPipUnavailable": "Picture-in-Picture isn’t available on this device",
   "videoExpandFullscreen": "Expand fullscreen",
-  "videoCloseFloating": "Close floating player"
+  "videoCloseFloating": "Close floating player",
+  "profileViewAvatar": "View avatar",
+  "profileBackToTop": "Back to top"
 }

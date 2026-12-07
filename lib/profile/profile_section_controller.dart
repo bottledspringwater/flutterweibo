@@ -61,9 +61,7 @@ class ProfileSectionController extends ChangeNotifier {
       for (final image in result.images) {
         final previous = images[image.fullUrl];
         images[image.fullUrl] =
-            image.originPostId == null && previous?.originPostId != null
-                ? image.withFallback(previous!)
-                : image;
+            previous == null ? image : image.withFallback(previous);
       }
       for (final link in result.links) {
         links[link.url] = link;

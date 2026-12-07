@@ -297,24 +297,27 @@ class _SectionContent {
     final postId = _origin(row, mblog) ?? inheritedPostId;
     // Photo-wall card47 has an associated mblog but represents one photo.
     if (row['pic_middle'] != null || row['pic_big'] != null) {
-      final info =
-          asMap(asMap(asMap(row['mblog'])['pic_infos'])[row['pic_id']]);
+      final picId = _picId(row['pic_id'] ?? row['pid']);
+      final info = {
+        ..._mblogPicInfo(mblog, picId),
+        ...asMap(row['pic_info']),
+      };
       final full = imageUrl(row['pic_big']) ??
           imageUrl(asMap(info['large'])['url']) ??
           imageUrl(row['pic_middle']);
       final thumb = imageUrl(row['pic_middle']) ?? full;
       if (full != null && thumb != null) {
+        final liveVideo = _rowLiveVideo(row, info);
+        final isGif = thumb.toLowerCase().endsWith('.gif') ||
+            full.toLowerCase().endsWith('.gif');
         _addImage(PostImage(
             thumbnailUrl: thumb,
             fullUrl: full,
             originPostId: postId,
-            mediaType: (row['type'] ?? info['type']) is String
-                ? '${row['type'] ?? info['type']}'.toLowerCase()
-                : null,
-            liveVideoUrl: webUrl(row['video']) ??
-                webUrl(row['videoSrc']) ??
-                webUrl(info['video']) ??
-                webUrl(info['videoSrc'])));
+            picId: picId,
+            mediaType: _rowMediaType(row,
+                info: info, liveVideo: liveVideo, isGif: isGif),
+            liveVideoUrl: liveVideo));
       }
       return;
     }
@@ -350,14 +353,48 @@ class _SectionContent {
           cover);
     }
     if (row['pid'] != null) {
-      for (final image in parseCommentImages({
-        'pic_ids': [row['pid']]
-      })) {
-        _addImage(image, postId: postId);
+      final pid = _picId(row['pid']);
+      final info = {
+        ..._mblogPicInfo(mblog, pid),
+        if (pid != null) ...asMap(asMap(row['pic_infos'])[pid]),
+        ...asMap(row['pic_info']),
+      };
+      final parsed = parseCommentImages({
+        'pic_ids': [row['pid']],
+        if (pid != null && info.isNotEmpty) 'pic_infos': {pid: info},
+      });
+      final rowLiveVideo = _rowLiveVideo(row, info);
+      for (final image in parsed) {
+        final liveVideo = rowLiveVideo ?? mediaUrl(image.liveVideoUrl);
+        final mediaType = _rowMediaType(row,
+                info: info,
+                liveVideo: liveVideo,
+                isGif: image.isGif,
+                fallback: image.mediaType) ??
+            image.mediaType;
+        _addImage(
+            PostImage(
+              thumbnailUrl: image.thumbnailUrl,
+              fullUrl: image.fullUrl,
+              viewerUrl: image.viewerUrl,
+              liveVideoUrl: liveVideo,
+              mediaType: mediaType,
+              width: image.width,
+              height: image.height,
+              picId: image.picId ?? pid,
+              originPostId: image.originPostId ?? postId,
+            ),
+            postId: postId);
       }
     } else if (cover != null && (!hasLink || (album && postId != null))) {
-      _addImage(
-          PostImage(thumbnailUrl: cover, fullUrl: cover, originPostId: postId));
+      final liveVideo = _rowLiveVideo(row);
+      final isGif = cover.toLowerCase().endsWith('.gif');
+      _addImage(PostImage(
+          thumbnailUrl: cover,
+          fullUrl: cover,
+          originPostId: postId,
+          mediaType: _rowMediaType(row, liveVideo: liveVideo, isGif: isGif),
+          liveVideoUrl: liveVideo));
     }
     for (final key in [
       'card_group',
@@ -400,11 +437,68 @@ class _SectionContent {
     return null;
   }
 
+  static String? _picId(Object? value) {
+    if (value == null) return null;
+    final text = '$value'.trim();
+    return text.isEmpty || text == '0' ? null : text;
+  }
+
+  static Map<String, dynamic> _mblogPicInfo(
+      Map<String, dynamic> mblog, String? picId) {
+    if (mblog.isEmpty || picId == null) return const {};
+    final fromInfos = asMap(asMap(mblog['pic_infos'])[picId]);
+    Map<String, dynamic> fromPics = const {};
+    final pics = mblog['pics'];
+    if (pics is List) {
+      for (final raw in pics) {
+        final pic = asMap(raw);
+        if (_picId(pic['pid'] ?? pic['pic_id']) == picId) {
+          fromPics = pic;
+          break;
+        }
+      }
+    }
+    if (fromPics.isEmpty) return fromInfos;
+    if (fromInfos.isEmpty) return fromPics;
+    return {...fromInfos, ...fromPics};
+  }
+
+  static String? _rowLiveVideo(Map<String, dynamic> row,
+      [Map<String, dynamic>? info]) {
+    for (final map in [row, if (info != null) info]) {
+      for (final key in const [
+        'video',
+        'videoSrc',
+        'video_src',
+        'livephoto',
+        'live_photo',
+      ]) {
+        if (mediaUrl(map[key]) case final url?) return url;
+      }
+    }
+    return null;
+  }
+
+  static String? _rowMediaType(Map<String, dynamic> row,
+      {Map<String, dynamic>? info,
+      String? liveVideo,
+      bool isGif = false,
+      String? fallback}) {
+    final candidates = [
+      normalizePostMediaType(row['type']),
+      if (info != null) normalizePostMediaType(info['type']),
+      normalizePostMediaType(fallback),
+    ].whereType<String>().toList();
+    if (candidates.contains('livephoto')) return 'livephoto';
+    if (candidates.isNotEmpty) return candidates.first;
+    if (!isGif && isLikelyLivePhotoVideoUrl(liveVideo)) return 'livephoto';
+    return null;
+  }
+
   void _addImage(PostImage image, {String? postId}) {
     final old = images[image.fullUrl];
     final origin = old?.originPostId ?? image.originPostId ?? postId;
-    if (old != null && old.originPostId == origin) return;
-    images[image.fullUrl] = image.originPostId == origin
+    final incoming = image.originPostId == origin
         ? image
         : PostImage(
             thumbnailUrl: image.thumbnailUrl,
@@ -417,6 +511,13 @@ class _SectionContent {
             picId: image.picId,
             originPostId: origin,
           );
+    if (old == null) {
+      images[image.fullUrl] = incoming;
+      return;
+    }
+    images[image.fullUrl] = incoming.isLivePhoto && !old.isLivePhoto
+        ? incoming.withFallback(old)
+        : old.withFallback(incoming);
   }
 
   static String? _image(Object? raw) =>

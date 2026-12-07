@@ -3894,4 +3894,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get videoCloseFloating => '关闭悬浮窗';
+
+  @override
+  String get profileViewAvatar => '查看头像';
+
+  @override
+  String get profileBackToTop => '回到顶部';
 }

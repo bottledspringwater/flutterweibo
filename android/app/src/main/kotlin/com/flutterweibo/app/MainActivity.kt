@@ -3,6 +3,7 @@ package com.flutterweibo.app
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -38,8 +39,10 @@ class MainActivity : FlutterActivity() {
     private var imageVision: ImageVision? = null
     private var chatFiles: ChatFiles? = null
     private var mediaPlaybackController: MediaPlaybackController? = null
+    private var recentsPrivacyChannel: MethodChannel? = null
     private val displayManager by lazy { getSystemService(DisplayManager::class.java) }
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
+    private val keyguardManager by lazy { getSystemService(KeyguardManager::class.java) }
     private val mainHandler = Handler(Looper.getMainLooper())
 
     // Refresh-rate policy: never pin the display mode blindly. Battery Saver
@@ -65,6 +68,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onResume() {
+        recentsPrivacyChannel?.invokeMethod("screenLockState", false)
         super.onResume()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             displayManager?.registerDisplayListener(displayListener, mainHandler)
@@ -77,6 +81,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onPause() {
+        val lockedOrOff = (powerManager?.isInteractive == false) ||
+            (keyguardManager?.isKeyguardLocked == true)
+        recentsPrivacyChannel?.invokeMethod("screenLockState", lockedOrOff)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             displayManager?.unregisterDisplayListener(displayListener)
             if (powerSaveReceiverRegistered) {
@@ -175,8 +182,8 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         NativeDiagnostics.register(application, flutterEngine.dartExecutor.binaryMessenger)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/recents_privacy")
-            .setMethodCallHandler { call, result ->
+        recentsPrivacyChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/recents_privacy")
+        recentsPrivacyChannel?.setMethodCallHandler { call, result ->
                 val enabled = call.arguments as? Boolean
                 when {
                     call.method != "setRecentsPrivacy" -> result.notImplemented()

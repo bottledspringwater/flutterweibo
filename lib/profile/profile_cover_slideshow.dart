@@ -13,6 +13,8 @@ class ProfileCoverSlideshow extends StatefulWidget {
     required this.scroll,
     required this.onImageChanged,
   });
+  static const interval = Duration(seconds: 10);
+  static const transitionDuration = Duration(milliseconds: 1200);
   final List<String> images;
   final double height;
   final ScrollController scroll;
@@ -97,7 +99,7 @@ class _ProfileCoverSlideshowState extends State<ProfileCoverSlideshow>
       _timer?.cancel();
       _timer = null;
     } else if (_timer == null && !_switching) {
-      _timer = Timer(const Duration(seconds: 5), _advance);
+      _timer = Timer(ProfileCoverSlideshow.interval, _advance);
     }
   }
 
@@ -189,8 +191,9 @@ class _ProfileCoverSlideshowState extends State<ProfileCoverSlideshow>
       height: widget.height,
       child: ClipRect(
           child: AnimatedSwitcher(
-        duration:
-            _reducedMotion ? Duration.zero : const Duration(milliseconds: 500),
+        duration: _reducedMotion
+            ? Duration.zero
+            : ProfileCoverSlideshow.transitionDuration,
         layoutBuilder: (current, previous) => Stack(
             fit: StackFit.expand,
             children: [...previous, if (current != null) current]),

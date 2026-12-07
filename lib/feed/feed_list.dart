@@ -613,14 +613,23 @@ class _FeedListState extends State<FeedList>
 }
 
 class ReadingFeedButton extends StatelessWidget {
-  const ReadingFeedButton(
-      {super.key,
-      required this.label,
-      required this.icon,
-      required this.onPressed});
+  const ReadingFeedButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+    this.buttonKey,
+    this.onDismiss,
+    this.dismissKey,
+    this.dismissTooltip,
+  });
   final String label;
   final IconData icon;
   final VoidCallback? onPressed;
+  final Key? buttonKey;
+  final VoidCallback? onDismiss;
+  final Key? dismissKey;
+  final String? dismissTooltip;
 
   @override
   Widget build(BuildContext context) {
@@ -629,6 +638,39 @@ class ReadingFeedButton extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final amoled = dark && colors.surface == Colors.black;
     const radius = BorderRadius.all(Radius.circular(appCapsuleRadius));
+    final hasDismiss = onDismiss != null;
+    final actionButton = AppPressable(
+      key: buttonKey,
+      borderRadius: hasDismiss
+          ? const BorderRadius.horizontal(
+              left: Radius.circular(appCapsuleRadius),
+              right: Radius.circular(4),
+            )
+          : radius,
+      onPressed: onPressed,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 38),
+        child: Padding(
+          padding: hasDismiss
+              ? const EdgeInsetsDirectional.fromSTEB(14, 8, 6, 8)
+              : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: DefaultTextStyle.merge(
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: colors.onSurface,
+              fontWeight: FontWeight.w500,
+            ),
+            child: IconTheme.merge(
+              data: IconThemeData(color: colors.onSurface, size: 16),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 16),
+                const SizedBox(width: 6),
+                Flexible(child: Text(label)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
     return Material(
       elevation: dark ? 1.5 : 2.5,
       shadowColor: colors.shadow.withValues(alpha: dark ? .28 : .22),
@@ -642,30 +684,30 @@ class ReadingFeedButton extends StatelessWidget {
                   : colors.outlineVariant
                       .withValues(alpha: dark ? .45 : .60),
               width: appDividerThickness)),
-      child: AppPressable(
-        borderRadius: radius,
-        onPressed: onPressed,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 38),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: DefaultTextStyle.merge(
-              style: theme.textTheme.labelLarge?.copyWith(
-                color: colors.onSurface,
-                fontWeight: FontWeight.w500,
+      child: !hasDismiss
+          ? actionButton
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(child: actionButton),
+              AppPressable(
+                key: dismissKey,
+                borderRadius: const BorderRadius.horizontal(
+                  left: Radius.circular(4),
+                  right: Radius.circular(appCapsuleRadius),
+                ),
+                onPressed: onDismiss,
+                child: Tooltip(
+                  message: dismissTooltip ?? '',
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 38),
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(6, 8, 12, 8),
+                      child: Icon(Icons.close_rounded,
+                          size: 16, color: colors.onSurfaceVariant),
+                    ),
+                  ),
+                ),
               ),
-              child: IconTheme.merge(
-                data: IconThemeData(color: colors.onSurface, size: 16),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(icon, size: 16),
-                  const SizedBox(width: 6),
-                  Flexible(child: Text(label)),
-                ]),
-              ),
-            ),
-          ),
-        ),
-      ),
+            ]),
     );
   }
 }

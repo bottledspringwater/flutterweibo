@@ -64,7 +64,7 @@ void main() {
   }
 
   Future<void> advance(WidgetTester tester) async {
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(ProfileCoverSlideshow.interval);
     await tester.pumpAndSettle();
   }
 
@@ -157,7 +157,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(image(white), findsOneWidget);
       expect(tester.getSize(image(white)).height, 124);
-      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(ProfileCoverSlideshow.interval);
       await tester.pumpAndSettle();
       expect(image(black), findsOneWidget);
       expect(image(white), findsNothing);
@@ -280,12 +280,39 @@ void main() {
     final seen = <String?>[];
     await tester.pumpWidget(host(scroll, [white, black, third], seen.add));
     await warm(tester, [third]);
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(ProfileCoverSlideshow.interval);
     first.complete();
     await tester.pumpAndSettle();
     second.complete();
     await tester.pumpAndSettle();
     expect(image(third), findsOneWidget);
     expect(seen.last, third);
+  });
+
+  testWidgets('profile overflow menu offers view avatar and opens ImageViewer',
+      (tester) async {
+    imagesFor(tester);
+    await tester.pumpWidget(app(ProfilePage(
+        uid: '12',
+        getJson: (uri) async => {
+              'ok': 1,
+              'data': {
+                'userInfo': {
+                  'idstr': '12',
+                  'screen_name': 'author',
+                  'avatar_hd': white,
+                  'cover_image_phone': black,
+                }
+              }
+            })));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('profile-actions')));
+    await tester.pumpAndSettle();
+    expect(find.text('查看头像'), findsOneWidget);
+    expect(find.text('查看头图'), findsOneWidget);
+    await tester.tap(find.text('查看头像'));
+    await tester.pumpAndSettle();
+    final viewer = tester.widget<ImageViewer>(find.byType(ImageViewer));
+    expect(viewer.images.single.fullUrl, white);
   });
 }

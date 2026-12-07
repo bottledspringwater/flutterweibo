@@ -26,8 +26,7 @@ import '../detail/post_actions.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import 'dart:async';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
-import '../ui/app_glass.dart';
+import '../feed/feed_list.dart' show ReadingFeedButton;
 import '../navigation/glass_bottom_navigation.dart' show GlassBottomNavigation;
 import 'package:material_ui/material_ui.dart';
 import '../feed/feed_data.dart';
@@ -39,6 +38,7 @@ import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
 import 'profile_api.dart';
 import 'profile_people_page.dart';
+import '../ui/app_theme_data.dart' show appCapsuleRadius, appDividerThickness;
 import '../ui/app_ui.dart';
 import '../navigation/home_board_navigation.dart' show HomeStyleTabs;
 
@@ -366,7 +366,10 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 ? Duration.zero
                 : const Duration(milliseconds: 260),
           );
-      if (current() && !found) {
+      if (current() && found) {
+        _showBackToTop.value =
+            _scroll.positions.length == 1 && _scroll.offset > 120;
+      } else if (current() && !found) {
         showAppToast(
             context, AppLocalizations.of(context)!.profileLastSeenMissing);
       }
@@ -375,46 +378,123 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
+  double _readingBottomInset(BuildContext context) =>
+      12 +
+      (widget.embedded
+          ? MediaQuery.viewPaddingOf(context).bottom +
+              GlassBottomNavigation.overlayClearance
+          : MediaQuery.paddingOf(context).bottom);
+
+  Future<void> _scrollToTop() async {
+    if (!_scroll.hasClients) return;
+    unawaited(AppHaptics.light(context));
+    _showBackToTop.value = false;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scroll.jumpTo(0);
+    } else {
+      await _scroll.animateTo(
+        0,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
   Widget _lastSeenBanner(BuildContext context, LatestSeenPost saved) {
     final strings = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    return PositionedDirectional(
-      start: 12,
-      end: 12,
-      bottom: MediaQuery.paddingOf(context).bottom + 12,
-      child: Center(
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final amoled = dark && colors.surface == Colors.black;
+    const radius = BorderRadius.all(Radius.circular(appCapsuleRadius));
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: _readingBottomInset(context),
+      child: Align(
+        alignment: AlignmentDirectional.centerEnd,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 480),
+          constraints: const BoxConstraints(maxWidth: 420, minHeight: 38),
           child: Material(
-            color: theme.colorScheme.surfaceContainerHigh,
-            shape: StadiumBorder(
-                side: BorderSide(color: theme.colorScheme.outlineVariant)),
-            child: Padding(
-              padding: const EdgeInsetsDirectional.only(start: 16, end: 4),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Flexible(
-                  child: Text(
-                    saved.preview.isEmpty
-                        ? strings.profileLastSeenPost
-                        : strings.profileLastSeen(saved.preview),
-                    style: theme.textTheme.bodySmall,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+            elevation: dark ? 1.5 : 2.5,
+            shadowColor: colors.shadow.withValues(alpha: dark ? .28 : .22),
+            surfaceTintColor: Colors.transparent,
+            color: colors.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: radius,
+              side: BorderSide(
+                color: amoled
+                    ? colors.outlineVariant
+                    : colors.outlineVariant
+                        .withValues(alpha: dark ? .45 : .60),
+                width: appDividerThickness,
+              ),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(
+                child: AppPressable(
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(appCapsuleRadius),
+                    right: Radius.circular(4),
                   ),
-                ),
-                TextButton(
                   onPressed: _jumpingToLastSeen || _feed.loading
                       ? null
                       : _jumpToLastSeen,
-                  child: Text(strings.profileLastSeenJump),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 38),
+                    child: Padding(
+                      padding:
+                          const EdgeInsetsDirectional.fromSTEB(14, 8, 8, 8),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.arrow_downward,
+                            size: 16, color: colors.onSurface),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            saved.preview.isEmpty
+                                ? strings.profileLastSeenPost
+                                : strings.profileLastSeen(saved.preview),
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: colors.onSurface,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          strings.profileLastSeenJump,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: colors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
                 ),
-                IconButton(
-                  onPressed: () => setState(() => _lastSeenDismissed = true),
-                  tooltip: strings.profileLastSeenDismiss,
-                  icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+              AppPressable(
+                borderRadius: const BorderRadius.horizontal(
+                  left: Radius.circular(4),
+                  right: Radius.circular(appCapsuleRadius),
                 ),
-              ]),
-            ),
+                onPressed: () => setState(() => _lastSeenDismissed = true),
+                child: Tooltip(
+                  message: strings.profileLastSeenDismiss,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 38),
+                    child: Padding(
+                      padding:
+                          const EdgeInsetsDirectional.fromSTEB(6, 8, 12, 8),
+                      child: Icon(Icons.close_rounded,
+                          size: 16, color: colors.onSurfaceVariant),
+                    ),
+                  ),
+                ),
+              ),
+            ]),
           ),
         ),
       ),
@@ -539,6 +619,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     });
     if (restored && revision == _readingRevision) {
       _hasBrowsed = true;
+      _showBackToTop.value =
+          _scroll.positions.length == 1 && _scroll.offset > 120;
       _captureReading();
       _commitReading();
     }
@@ -638,9 +720,15 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   }
 
   final _selfChromeOpacity = ValueNotifier<double>(1);
+  final _showBackToTop = ValueNotifier<bool>(false);
   void _selfScrollChanged() {
-    if (!widget.embedded || _scroll.positions.length != 1) return;
-    _selfChromeOpacity.value = (1 - _scroll.offset / 72).clamp(0.0, 1.0);
+    if (_scroll.positions.length != 1) return;
+    if (widget.embedded) {
+      _selfChromeOpacity.value = (1 - _scroll.offset / 72).clamp(0.0, 1.0);
+    }
+    if (_showBackToTop.value && _scroll.offset <= 120) {
+      _showBackToTop.value = false;
+    }
   }
 
   late final _api = ProfileApi(getJson: _getJson);
@@ -1155,6 +1243,18 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
+  String? get _avatarUrl => _profile?.avatar ?? widget.initialAvatar;
+
+  void _openAvatar() {
+    final avatar = _avatarUrl;
+    if (avatar == null || avatar.isEmpty) return;
+    Navigator.of(context).push(MediaViewerRoute<void>(
+        builder: (_) => ImageViewer(images: [
+              PostImage(thumbnailUrl: avatar, fullUrl: avatar)
+                  .withLargeFallback(),
+            ], initialIndex: 0)));
+  }
+
   void _openCovers() {
     final covers = List<String>.of(_covers);
     if (covers.isEmpty) return;
@@ -1187,6 +1287,16 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                       value: 'share',
                       label: strings.share,
                       icon: Icons.ios_share_outlined),
+                  if (_avatarUrl != null && _avatarUrl!.isNotEmpty)
+                    AppSheetAction(
+                        value: 'avatar',
+                        label: strings.profileViewAvatar,
+                        icon: Icons.account_circle_outlined),
+                  if (_covers.isNotEmpty)
+                    AppSheetAction(
+                        value: 'cover',
+                        label: strings.profileViewCover,
+                        icon: Icons.image_outlined),
                   if (_reading?.loaded == true && _reading!.isCurrent) ...[
                     AppSheetAction(
                         value: 'recordReading',
@@ -1197,11 +1307,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                         label: strings.profileShowReading,
                         selected: _reading!.show),
                   ],
-                  if (_covers.isNotEmpty)
-                    AppSheetAction(
-                        value: 'cover',
-                        label: strings.profileViewCover,
-                        icon: Icons.image_outlined),
                   if (filters != null)
                     AppSheetAction(
                         value: 'mute',
@@ -1229,6 +1334,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                           _profile?.name ??
                               widget.initialName ??
                               ui(context, Copy.weiboUser)));
+                case 'avatar':
+                  _openAvatar();
                 case 'cover':
                   _openCovers();
                 case 'recordReading':
@@ -1399,6 +1506,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     _scroll.removeListener(_selfScrollChanged);
     if (widget.scrollController == null) _scroll.dispose();
     _selfChromeOpacity.dispose();
+    _showBackToTop.dispose();
     _activeCover.dispose();
     _feed.removeListener(_persistFeed);
     _feed.dispose();
@@ -1687,9 +1795,30 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 },
               ),
               if (widget.embedded) _selfTopActions(context),
+              _backToTopPill(context),
               _resumePill(context),
             ])),
       ));
+
+  Widget _backToTopPill(BuildContext context) => Positioned(
+        top: MediaQuery.paddingOf(context).top + 56,
+        left: 12,
+        right: 12,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: _showBackToTop,
+          builder: (context, show, _) => !show
+              ? const SizedBox.shrink()
+              : Align(
+                  alignment: Alignment.topCenter,
+                  child: ReadingFeedButton(
+                    buttonKey: const ValueKey('profile-back-to-top-pill'),
+                    label: _strings(context).profileBackToTop,
+                    icon: Icons.arrow_upward,
+                    onPressed: _scrollToTop,
+                  ),
+                ),
+        ),
+      );
 
   Widget _resumePill(BuildContext context) => AnimatedBuilder(
         animation: _feed,
@@ -1701,70 +1830,23 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             return const SizedBox.shrink();
           }
           final strings = _strings(context);
-          final theme = Theme.of(context);
-          final scheme = theme.colorScheme;
-          final quality = appGlassQuality(context);
-          final bottom = widget.embedded
-              ? MediaQuery.viewPaddingOf(context).bottom +
-                  GlassBottomNavigation.overlayClearance +
-                  12
-              : MediaQuery.paddingOf(context).bottom + 16;
-          final content = Row(mainAxisSize: MainAxisSize.min, children: [
-            InkWell(
-              key: const ValueKey('profile-resume-pill'),
-              borderRadius: const BorderRadius.horizontal(
-                  left: Radius.circular(24), right: Radius.circular(4)),
-              onTap: _loading ? null : _resumeReading,
-              child: Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(14, 10, 6, 10),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.history_rounded,
-                      size: 18, color: scheme.onSurface),
-                  const SizedBox(width: 6),
-                  Text(strings.profileContinueReading,
-                      style: theme.textTheme.labelLarge
-                          ?.copyWith(color: scheme.onSurface)),
-                ]),
+          return Positioned(
+            left: 16,
+            right: 16,
+            bottom: _readingBottomInset(context),
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: ReadingFeedButton(
+                buttonKey: const ValueKey('profile-resume-pill'),
+                label: strings.profileContinueReading,
+                icon: Icons.arrow_downward,
+                onPressed: _loading ? null : _resumeReading,
+                onDismiss: () => setState(() => _resumeDismissed = true),
+                dismissKey: const ValueKey('profile-resume-dismiss'),
+                dismissTooltip: strings.profileLastSeenDismiss,
               ),
             ),
-            InkWell(
-              key: const ValueKey('profile-resume-dismiss'),
-              borderRadius: const BorderRadius.horizontal(
-                  left: Radius.circular(4), right: Radius.circular(24)),
-              onTap: () => setState(() => _resumeDismissed = true),
-              child: Tooltip(
-                message: strings.profileLastSeenDismiss,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.fromSTEB(6, 10, 12, 10),
-                  child: Icon(Icons.close_rounded,
-                      size: 18, color: scheme.onSurfaceVariant),
-                ),
-              ),
-            ),
-          ]);
-          final Widget pill = quality == GlassQuality.minimal
-              ? Material(
-                  color: scheme.surfaceContainerHigh,
-                  elevation: 3,
-                  shape: StadiumBorder(
-                      side: BorderSide(color: scheme.outlineVariant)),
-                  clipBehavior: Clip.antiAlias,
-                  child: content)
-              : GlassContainer(
-                  shape: const LiquidRoundedSuperellipse(borderRadius: 24),
-                  quality: quality,
-                  settings: appLiquidGlassSettings(
-                    context,
-                    glassColor: scheme.surface.withValues(alpha: .76),
-                    blur: 10,
-                    thickness: 10,
-                  ),
-                  child: Material(
-                      type: MaterialType.transparency,
-                      clipBehavior: Clip.antiAlias,
-                      shape: const StadiumBorder(),
-                      child: content));
-          return PositionedDirectional(end: 16, bottom: bottom, child: pill);
+          );
         },
       );
 
@@ -1962,23 +2044,27 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           PositionedDirectional(
             start: 16,
             top: coverHeight - ringSize / 2,
-            child: Container(
-              key: const ValueKey('profile-avatar'),
-              width: ringSize,
-              height: ringSize,
-              padding: const EdgeInsets.all(_avatarRing),
-              decoration: BoxDecoration(
-                  shape: BoxShape.circle, color: theme.scaffoldBackgroundColor),
-              child: ClipOval(
-                child: ColoredBox(
-                  color: colors.surfaceContainerHighest,
-                  child: avatar == null
-                      ? placeholder
-                      : CachedImage(avatar,
-                          width: _avatarSize,
-                          height: _avatarSize,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => placeholder),
+            child: GestureDetector(
+              onTap: avatar == null ? null : _openAvatar,
+              child: Container(
+                key: const ValueKey('profile-avatar'),
+                width: ringSize,
+                height: ringSize,
+                padding: const EdgeInsets.all(_avatarRing),
+                decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: theme.scaffoldBackgroundColor),
+                child: ClipOval(
+                  child: ColoredBox(
+                    color: colors.surfaceContainerHighest,
+                    child: avatar == null
+                        ? placeholder
+                        : CachedImage(avatar,
+                            width: _avatarSize,
+                            height: _avatarSize,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => placeholder),
+                  ),
                 ),
               ),
             ),

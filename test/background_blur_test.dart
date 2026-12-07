@@ -21,10 +21,12 @@ void main() {
       return null;
     });
     FlutterSecureStorage.setMockInitialValues({});
+    BackgroundBlurSettings.setScreenLockedOrOffForTest(false);
     await BackgroundBlurSettings.load();
   });
 
   tearDown(() {
+    BackgroundBlurSettings.setScreenLockedOrOffForTest(false);
     binding.defaultBinaryMessenger
         .setMockMethodCallHandler(recentsChannel, null);
   });
@@ -113,5 +115,63 @@ void main() {
     await BackgroundBlurSettings.load();
     expect(BackgroundBlurSettings.enabled.value, isTrue);
     expect(recentsRequests, [false, true, true]);
+  });
+
+  testWidgets(
+      'background blur clears immediately when returning from paused and skips screen-lock pause',
+      (tester) async {
+    final binding = tester.binding;
+    addTearDown(() {
+      BackgroundBlurSettings.setScreenLockedOrOffForTest(false);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await BackgroundBlurSettings.setEnabled(true);
+    await tester.pumpWidget(MaterialApp(
+      builder: (_, child) => BackgroundBlurShield(child: child!),
+      home: const Scaffold(body: Text('Content')),
+    ));
+    final blur = find.byType(BackdropFilter);
+    expect(blur, findsNothing);
+
+    // Normal app-switcher departure blurs immediately.
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(blur, findsOneWidget);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(blur, findsOneWidget);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(blur, findsOneWidget);
+
+    // Upward return (e.g. waking/returning to app): Flutter disables frame
+    // pumping while paused/hidden and pumps the first visible frame on
+    // `inactive` — the blur shield must already be gone BEFORE `resumed`.
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(blur, findsNothing);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(blur, findsNothing);
+
+    // Screen-lock pause never draws a stale blur frame into the window buffer.
+    BackgroundBlurSettings.setScreenLockedOrOffForTest(true);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(blur, findsNothing);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(blur, findsNothing);
+    BackgroundBlurSettings.setScreenLockedOrOffForTest(false);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(blur, findsNothing);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(blur, findsNothing);
   });
 }
