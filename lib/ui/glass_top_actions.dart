@@ -239,11 +239,11 @@ class _GlassTopSurface extends StatelessWidget {
       shape: shape,
       quality: quality,
       useOwnLayer: true,
-      settings: LiquidGlassSettings(
-        glassColor: fill.withValues(alpha: .78),
+      settings: appLiquidGlassSettings(
+        context,
+        glassColor: fill.withValues(alpha: .80),
         blur: 8,
         thickness: 8,
-        chromaticAberration: 0,
       ),
       child: content,
     );

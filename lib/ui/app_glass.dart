@@ -20,6 +20,28 @@ GlassQuality? appGlassQuality(BuildContext context) {
       : null;
 }
 
+/// Restrained LiquidGlass surface settings with softened specular and Fresnel
+/// rim highlights so floating pills stay understated on dark and AMOLED themes.
+LiquidGlassSettings appLiquidGlassSettings(
+  BuildContext context, {
+  required Color glassColor,
+  double blur = 8,
+  double thickness = 8,
+}) {
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  return LiquidGlassSettings(
+    glassColor: glassColor,
+    blur: blur,
+    thickness: thickness,
+    chromaticAberration: 0,
+    lightIntensity: dark ? 0.08 : 0.14,
+    fresnelStrength: dark ? 0.14 : 0.20,
+    rimLight: dark ? 0.16 : 0.22,
+    glowIntensity: dark ? 0.12 : 0.18,
+    specularSharpness: GlassSpecularSharpness.soft,
+  );
+}
+
 class AppGlassBar extends StatelessWidget {
   const AppGlassBar({super.key, required this.child});
 
@@ -44,7 +66,7 @@ class AppGlassBar extends StatelessWidget {
             color: surface.withValues(alpha: .80),
             border: Border(
               bottom: BorderSide(
-                color: colors.outlineVariant.withValues(alpha: .35),
+                color: colors.outlineVariant.withValues(alpha: .26),
                 width: 0.5,
               ),
             ),

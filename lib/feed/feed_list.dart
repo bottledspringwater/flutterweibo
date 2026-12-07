@@ -611,30 +611,46 @@ class ReadingFeedButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final amoled = dark && colors.surface == Colors.black;
     const radius = BorderRadius.all(Radius.circular(appCapsuleRadius));
     return Material(
-      elevation: 3,
-      shadowColor: colors.shadow.withValues(alpha: .35),
+      elevation: dark ? 1.5 : 2.5,
+      shadowColor: colors.shadow.withValues(alpha: dark ? .28 : .22),
       surfaceTintColor: Colors.transparent,
-      color: colors.surface,
+      color: colors.surfaceContainerLow,
       shape: RoundedRectangleBorder(
           borderRadius: radius,
           side: BorderSide(
-              color: colors.outlineVariant, width: appDividerThickness)),
-      child: TextButton(
-        style: TextButton.styleFrom(
-          foregroundColor: colors.onSurface,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          minimumSize: const Size(0, 44),
-          enableFeedback: false,
-        ),
+              color: amoled
+                  ? colors.outlineVariant
+                  : colors.outlineVariant
+                      .withValues(alpha: dark ? .45 : .60),
+              width: appDividerThickness)),
+      child: AppPressable(
+        borderRadius: radius,
         onPressed: onPressed,
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          Icon(icon, size: 16),
-          const SizedBox(width: 6),
-          Flexible(child: Text(label)),
-        ]),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 42),
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          alignment: Alignment.center,
+          child: DefaultTextStyle.merge(
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: colors.onSurface,
+              fontWeight: FontWeight.w500,
+            ),
+            child: IconTheme.merge(
+              data: IconThemeData(color: colors.onSurface, size: 16),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, size: 16),
+                const SizedBox(width: 6),
+                Flexible(child: Text(label)),
+              ]),
+            ),
+          ),
+        ),
       ),
     );
   }
