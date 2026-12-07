@@ -2042,7 +2042,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                             FutureBuilder<String>(
                               future: version,
                               builder: (context, snapshot) {
-                                final current = snapshot.data ?? '1.2';
+                                final current = snapshot.data ?? '1.3';
                                 return AppRow(
                                   icon: Icons.info_outline,
                                   title: strings.settingsAboutLicenses,
@@ -2171,7 +2171,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     } catch (_) {
       // The app can be used without platform package metadata.
     }
-    return '1.2';
+    return '1.3';
   }
 
   static String _formatShortVersion(String raw) {

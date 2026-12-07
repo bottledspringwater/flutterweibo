@@ -1,11 +1,16 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../feed/feed_data.dart';
 import '../feed/image_viewer.dart';
 import '../feed/keyword_filters.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
 import '../reading/reading_text_settings.dart';
 import '../ui/app_ui.dart';
@@ -18,6 +23,7 @@ class ArticleReaderPage extends StatefulWidget {
     required this.article,
     this.loadArticle,
     this.onOpenWeb,
+    this.openExternalLink,
     this.sessionGeneration,
     this.openedGeneration,
     this.sessionChanges,
@@ -26,6 +32,10 @@ class ArticleReaderPage extends StatefulWidget {
   final PostArticle article;
   final ArticleHtmlLoader? loadArticle;
   final ValueChanged<Uri>? onOpenWeb;
+
+  /// Optional override for opening inline article links in the system browser
+  /// (defaults to `launchUrl(uri, mode: LaunchMode.externalApplication)`).
+  final Future<bool> Function(Uri)? openExternalLink;
   final int Function()? sessionGeneration;
   final int? openedGeneration;
   final Listenable? sessionChanges;
@@ -40,7 +50,7 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
   bool get _current =>
       mounted && _generation == widget.sessionGeneration?.call();
   bool _loading = true;
-  List<_Block> _body = const [];
+  List<_ArticleBlock> _body = const [];
   Route<void>? _imageRoute;
 
   @override
@@ -80,7 +90,7 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
         : article.id == null
             ? null
             : Uri.https('weibo.com', '/ttarticle/p/show', {'id': article.id!});
-    var blocks = const <_Block>[];
+    var blocks = const <_ArticleBlock>[];
     if (_current &&
         !article.webOnly &&
         uri != null &&
@@ -102,6 +112,24 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
     }
   }
 
+  Future<void> _openInDefaultBrowser(Uri uri) async {
+    if (!_current) return;
+    final launcher = widget.openExternalLink ??
+        (Uri target) => launchUrl(target, mode: LaunchMode.externalApplication);
+    try {
+      if (await launcher(uri)) return;
+    } catch (_) {
+      // Fall through to user-visible error toast.
+    }
+    if (mounted) {
+      showAppToast(
+        context,
+        ui(context, Copy.unableToOpenTheWeiboWebsite),
+        tone: AppToastTone.error,
+      );
+    }
+  }
+
   void _openImages(int index, List<PostImage> images) {
     if (!_current) return;
     final route = MaterialPageRoute<void>(
@@ -111,6 +139,27 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
     Navigator.of(context).push(route).whenComplete(() {
       if (identical(_imageRoute, route)) _imageRoute = null;
     });
+  }
+
+  Widget _buildRichText(
+    List<_InlineSpan> spans, {
+    required TextScaler scaler,
+    TextStyle? style,
+  }) {
+    final hasLinks = spans.any((s) => s.url != null);
+    if (!hasLinks) {
+      return Text(
+        spans.map((s) => s.text).join(),
+        textScaler: scaler,
+        style: style,
+      );
+    }
+    return _ArticleLinkText(
+      spans: spans,
+      scaler: scaler,
+      style: style,
+      onOpenLink: (uri) => unawaited(_openInDefaultBrowser(uri)),
+    );
   }
 
   @override
@@ -130,8 +179,8 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
 
     final images = [
       for (final block in _body)
-        if (block.$1 == _Kind.image)
-          PostImage(thumbnailUrl: block.$2, fullUrl: block.$2),
+        if (block.kind == _Kind.image && block.imageUrl != null)
+          PostImage(thumbnailUrl: block.imageUrl!, fullUrl: block.imageUrl!),
     ];
     var imageIndex = 0;
     final prose = theme.textTheme.bodyLarge?.copyWith(height: 1.65);
@@ -140,10 +189,15 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
         title: Text(strings.articleCardLabel),
         actions: [
           if (canOpen)
-            IconButton(
-              tooltip: strings.articleOpenWeb,
-              icon: const Icon(Icons.open_in_new_rounded),
-              onPressed: openWeb,
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 10),
+              child: Center(
+                child: GlassCircleButton(
+                  tooltip: strings.articleOpenWeb,
+                  icon: const Icon(Icons.open_in_new_rounded, size: 20),
+                  onPressed: openWeb,
+                ),
+              ),
             ),
         ],
         bottom: _loading
@@ -194,20 +248,24 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
                     if (article.summary case final summary?)
                       Padding(
                         padding: const EdgeInsets.only(top: 16),
-                        child: Text(summary,
-                            textScaler: scaler,
-                            style: prose?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant)),
+                        child: _buildRichText(
+                          _splitBareUrls(summary),
+                          scaler: scaler,
+                          style: prose?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant),
+                        ),
                       ),
-                    for (final (kind, value) in _body)
+                    for (final block in _body)
                       Padding(
                         padding: const EdgeInsets.only(top: 16),
-                        child: switch (kind) {
+                        child: switch (block.kind) {
                           _Kind.image => _illustration(images, imageIndex++),
-                          _Kind.heading => Text(value,
-                              textScaler: scaler,
+                          _Kind.heading => _buildRichText(
+                              block.spans,
+                              scaler: scaler,
                               style: theme.textTheme.titleLarge
-                                  ?.copyWith(fontWeight: FontWeight.w700)),
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
                           _Kind.quote => DecoratedBox(
                               decoration: BoxDecoration(
                                 color: theme.colorScheme.surfaceContainerLow,
@@ -219,12 +277,18 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
                               ),
                               child: Padding(
                                 padding: const EdgeInsets.all(12),
-                                child: Text(value,
-                                    textScaler: scaler, style: prose),
+                                child: _buildRichText(
+                                  block.spans,
+                                  scaler: scaler,
+                                  style: prose,
+                                ),
                               ),
                             ),
-                          _Kind.paragraph =>
-                            Text(value, textScaler: scaler, style: prose),
+                          _Kind.paragraph => _buildRichText(
+                              block.spans,
+                              scaler: scaler,
+                              style: prose,
+                            ),
                         },
                       ),
                     if (!_loading && _body.isEmpty && canOpen)
@@ -262,11 +326,212 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
       );
 }
 
+class _ArticleLinkText extends StatefulWidget {
+  const _ArticleLinkText({
+    required this.spans,
+    required this.scaler,
+    required this.onOpenLink,
+    this.style,
+  });
+
+  final List<_InlineSpan> spans;
+  final TextScaler scaler;
+  final TextStyle? style;
+  final ValueChanged<Uri> onOpenLink;
+
+  @override
+  State<_ArticleLinkText> createState() => _ArticleLinkTextState();
+}
+
+class _ArticleLinkTextState extends State<_ArticleLinkText> {
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildRecognizers();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ArticleLinkText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.spans != widget.spans) {
+      _disposeRecognizers();
+      _rebuildRecognizers();
+    }
+  }
+
+  void _rebuildRecognizers() {
+    for (final span in widget.spans) {
+      final uri = span.url;
+      if (uri != null) {
+        _recognizers.add(
+          TapGestureRecognizer()..onTap = () => widget.onOpenLink(uri),
+        );
+      }
+    }
+  }
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final linkColor = Theme.of(context).colorScheme.primary;
+    final linkStyle = (widget.style ?? const TextStyle()).copyWith(
+      color: linkColor,
+      decoration: TextDecoration.underline,
+      decorationColor: linkColor.withValues(alpha: .55),
+    );
+    var recognizerIndex = 0;
+    return Text.rich(
+      TextSpan(
+        style: widget.style,
+        children: [
+          for (final span in widget.spans)
+            span.url == null
+                ? TextSpan(text: span.text)
+                : TextSpan(
+                    text: span.text,
+                    style: linkStyle,
+                    recognizer: _recognizers[recognizerIndex++],
+                  ),
+        ],
+      ),
+      textScaler: widget.scaler,
+    );
+  }
+}
+
 enum _Kind { paragraph, heading, quote, image }
 
-typedef _Block = (_Kind, String);
+class _InlineSpan {
+  const _InlineSpan(this.text, {this.url});
 
-List<_Block> _parseBody(String source) {
+  final String text;
+  final Uri? url;
+}
+
+class _ArticleBlock {
+  const _ArticleBlock.image(String url)
+      : kind = _Kind.image,
+        imageUrl = url,
+        spans = const [];
+
+  const _ArticleBlock.text(this.kind, this.spans) : imageUrl = null;
+
+  final _Kind kind;
+  final String? imageUrl;
+  final List<_InlineSpan> spans;
+}
+
+final _bareUrlPattern = RegExp(
+  r'https?://[^\s<>"\u3000\u3002\uff0c\uff1b\uff1a\uff01\uff1f\u3001\u3010\u3011\uff08\uff09\u201c\u201d\u2018\u2019]+',
+  caseSensitive: false,
+);
+
+Uri? _resolveExternalLink(String? raw) {
+  final cleaned = webUrl(raw);
+  if (cleaned == null) return null;
+  final uri = Uri.tryParse(cleaned);
+  if (uri == null || !uri.hasAuthority) return null;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+  return uri;
+}
+
+String _trimTrailingPunctuation(String candidate) {
+  var value = candidate;
+  while (value.isNotEmpty) {
+    final last = value[value.length - 1];
+    if (last == '.' ||
+        last == ',' ||
+        last == ';' ||
+        last == ':' ||
+        last == '!' ||
+        last == '?' ||
+        last == "'" ||
+        last == '"') {
+      value = value.substring(0, value.length - 1);
+    } else if (last == ')' &&
+        '('.allMatches(value).length < ')'.allMatches(value).length) {
+      value = value.substring(0, value.length - 1);
+    } else if (last == ']' &&
+        '['.allMatches(value).length < ']'.allMatches(value).length) {
+      value = value.substring(0, value.length - 1);
+    } else {
+      break;
+    }
+  }
+  return value;
+}
+
+List<_InlineSpan> _splitBareUrls(String text) {
+  if (text.isEmpty) return const [];
+  final result = <_InlineSpan>[];
+  var cursor = 0;
+  for (final match in _bareUrlPattern.allMatches(text)) {
+    final raw = match.group(0)!;
+    final trimmed = _trimTrailingPunctuation(raw);
+    final uri = _resolveExternalLink(trimmed);
+    if (uri == null) continue;
+    if (match.start > cursor) {
+      result.add(_InlineSpan(text.substring(cursor, match.start)));
+    }
+    result.add(_InlineSpan(trimmed, url: uri));
+    cursor = match.start + trimmed.length;
+  }
+  if (cursor < text.length) {
+    result.add(_InlineSpan(text.substring(cursor)));
+  }
+  return result;
+}
+
+List<_InlineSpan> _trimBlockSpans(List<_InlineSpan> raw) {
+  if (raw.isEmpty) return const [];
+  final merged = <_InlineSpan>[];
+  for (final span in raw) {
+    if (span.text.isEmpty) continue;
+    if (merged.isNotEmpty && merged.last.url == span.url) {
+      merged[merged.length - 1] =
+          _InlineSpan(merged.last.text + span.text, url: span.url);
+    } else {
+      merged.add(span);
+    }
+  }
+  while (merged.isNotEmpty) {
+    final first = merged.first;
+    final trimmed = first.text.trimLeft();
+    if (trimmed.isEmpty) {
+      merged.removeAt(0);
+    } else {
+      merged[0] = _InlineSpan(trimmed, url: first.url);
+      break;
+    }
+  }
+  while (merged.isNotEmpty) {
+    final last = merged.last;
+    final trimmed = last.text.trimRight();
+    if (trimmed.isEmpty) {
+      merged.removeLast();
+    } else {
+      merged[merged.length - 1] = _InlineSpan(trimmed, url: last.url);
+      break;
+    }
+  }
+  return List<_InlineSpan>.unmodifiable(merged);
+}
+
+List<_ArticleBlock> _parseBody(String source) {
   final document = html.parse(source);
   if (document.querySelector(
           '.paywall, .article-paywall, .artical_pay, .article_pay, .vip_article_pay, [data-paywall="true"]') !=
@@ -281,7 +546,7 @@ List<_Block> _parseBody(String source) {
     element.remove();
   }
 
-  final blocks = <_Block>[];
+  final blocks = <_ArticleBlock>[];
   const headings = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'};
   const containers = {
     'p',
@@ -294,48 +559,65 @@ List<_Block> _parseBody(String source) {
     'figcaption',
     'article'
   };
-  void visit(dom.Node parent, _Kind kind) {
-    final buffer = StringBuffer();
+  void visit(dom.Node parent, _Kind kind, {Uri? inheritedLink}) {
+    final spans = <_InlineSpan>[];
     void flush() {
-      final value = buffer.toString().trim();
-      if (value.isNotEmpty) blocks.add((kind, value));
-      buffer.clear();
+      final trimmed = _trimBlockSpans(spans);
+      if (trimmed.isNotEmpty) blocks.add(_ArticleBlock.text(kind, trimmed));
+      spans.clear();
     }
 
-    void inline(dom.Node node) {
+    void inline(dom.Node node, {Uri? activeLink}) {
       if (node is dom.Text) {
-        buffer.write(node.data.replaceAll(RegExp(r'\s+'), ' '));
+        final normalized = node.data.replaceAll(RegExp(r'\s+'), ' ');
+        if (normalized.isEmpty) return;
+        if (activeLink != null) {
+          spans.add(_InlineSpan(normalized, url: activeLink));
+        } else {
+          spans.addAll(_splitBareUrls(normalized));
+        }
         return;
       }
       if (node is! dom.Element) return;
       final tag = node.localName;
       if (tag == 'br') {
-        buffer.writeln();
+        spans.add(const _InlineSpan('\n'));
       } else if (tag == 'img') {
         final url = imageUrl(node.attributes['data-src']) ??
             imageUrl(node.attributes['data-original']) ??
             imageUrl(node.attributes['src']);
         if (url != null) {
           flush();
-          blocks.add((_Kind.image, url));
+          blocks.add(_ArticleBlock.image(url));
+        }
+      } else if (tag == 'a') {
+        final link = _resolveExternalLink(node.attributes['href']) ?? activeLink;
+        for (final child in node.nodes) {
+          inline(child, activeLink: link);
         }
       } else if (tag == 'blockquote' ||
           headings.contains(tag) ||
           containers.contains(tag)) {
         flush();
         visit(
-            node,
-            tag == 'blockquote'
-                ? _Kind.quote
-                : headings.contains(tag)
-                    ? _Kind.heading
-                    : kind);
+          node,
+          tag == 'blockquote'
+              ? _Kind.quote
+              : headings.contains(tag)
+                  ? _Kind.heading
+                  : kind,
+          inheritedLink: activeLink,
+        );
       } else {
-        node.nodes.forEach(inline);
+        for (final child in node.nodes) {
+          inline(child, activeLink: activeLink);
+        }
       }
     }
 
-    parent.nodes.forEach(inline);
+    for (final child in parent.nodes) {
+      inline(child, activeLink: inheritedLink);
+    }
     flush();
   }
 
