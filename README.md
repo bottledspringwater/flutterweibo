@@ -1,9 +1,26 @@
 # FlutterWeibo
 
-一个使用 Flutter 构建的跨平台第三方微博客户端，支持 **Android** 与 **iOS**。注重纯净阅读体验、本地隐私保护、细腻的跨端交互与完整原生媒体能力。
+一个使用 Flutter 构建的跨平台第三方微博客户端，支持 **Android 10+** 与 **iOS 15+**。注重纯净阅读体验、本地隐私保护、细腻的跨端交互与完整原生媒体能力。
 
 > **免责声明**
 > 本项目为开源第三方客户端，仅用于技术学习与个人日常浏览，与新浪微博官方无任何关联。应用无任何自建中转服务器，所有账号会话、Cookie、草稿、浏览历史及本地缓存均仅保存在用户本机设备中。请遵守相关平台服务条款与当地法律法规。
+
+---
+
+## 下载安装
+
+前往 **[GitHub Releases 最新版本](https://github.com/bottledspringwater/flutterweibo/releases/latest)** 下载对应设备的安装包：
+
+| 文件名 | 适用设备 | 说明 |
+| --- | --- | --- |
+| `flutterweibo-*-release-arm64-v8a.apk` | **绝大多数安卓手机（推荐）** | 现代 64 位 Android 手机首选，安装包体积最小 |
+| `flutterweibo-*-release-universal.apk` | **安卓全架构通用** | 不确定设备架构或 `arm64-v8a` 无法安装时下载此包 |
+| `flutterweibo-*-release-armeabi-v7a.apk` | 老旧 32 位安卓设备 | 仅旧款 32 位 Android 设备需要 |
+| `flutterweibo-*-release-x86_64.apk` | 安卓模拟器 / x86 平板 | 用于 x86_64 模拟器或平板设备 |
+| `flutterweibo-*-release-unsigned.ipa` | **iOS（iPhone / iPad）** | 未签名包，需使用 AltStore / SideStore / Sideloadly / TrollStore 自签安装 |
+
+- **Android 官方发布签名指纹（SHA-256）**：`6F:FC:43:72:CE:67:C7:37:27:26:BF:89:75:AB:C3:F1:B6:12:D5:FB:45:84:9A:E3:D0:4D:9B:9F:30:7C:73:E9`
+- 后续官方版本均使用同一正式密钥签名，可直接覆盖升级。
 
 ---
 
