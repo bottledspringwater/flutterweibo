@@ -269,6 +269,29 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     setState(() => _muted = !_muted);
     unawaited(AppHaptics.selection(context));
     await _applyVideoChange(() => player.setVolume(_muted ? 0.0 : 1.0));
+    unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
+    if (_muted) {
+      unawaited(MediaSystemControl.clearNowPlaying());
+    } else {
+      _syncNowPlaying(force: true);
+    }
+  }
+
+  Future<void> _toggleLoop() async {
+    final next = !VideoPlaybackSettings.loopVideo.value;
+    unawaited(AppHaptics.selection(context));
+    await VideoPlaybackSettings.setLoopVideo(next);
+    if (_controller case final player?) {
+      await _applyVideoChange(() => player.setLooping(next));
+    }
+    if (mounted) {
+      showAppToast(
+        context,
+        next
+            ? _strings.videoLoopEnabledToast
+            : _strings.videoLoopDisabledToast,
+      );
+    }
   }
 
   Future<void> _toggleGestures() async {
@@ -492,7 +515,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   void _syncNowPlaying({bool force = false}) {
     final player = _controller;
-    if (player == null || !player.value.isInitialized || _handedOffToFloating) {
+    if (player == null ||
+        !player.value.isInitialized ||
+        _handedOffToFloating ||
+        _muted) {
       return;
     }
     final value = player.value;
@@ -551,6 +577,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   void _onSettingsChanged() {
     if (!mounted) return;
+    if (_controller case final player? when player.value.isInitialized) {
+      unawaited(_applyVideoChange(
+          () => player.setLooping(VideoPlaybackSettings.loopVideo.value)));
+    }
     _syncAutoPip();
     _syncNowPlaying(force: true);
     setState(() {});
@@ -568,6 +598,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     _chrome.addListener(_chromeChanged);
     _remoteSub = MediaSystemControl.remoteCommands.listen(_onRemoteCommand);
     MediaSystemControl.isInPictureInPicture.addListener(_onPipChanged);
+    VideoPlaybackSettings.loopVideo.addListener(_onSettingsChanged);
     VideoPlaybackSettings.gesturesEnabled.addListener(_onSettingsChanged);
     VideoPlaybackSettings.backgroundPlayback.addListener(_onSettingsChanged);
     VideoPlaybackSettings.autoPipOnBackground.addListener(_onSettingsChanged);
@@ -671,7 +702,11 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         return;
       }
       _localVideo = local;
-      final options = VideoPlayerOptions(allowBackgroundPlayback: true);
+      unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
+      final options = VideoPlayerOptions(
+        mixWithOthers: _muted,
+        allowBackgroundPlayback: true,
+      );
       final controller = local != null
           ? VideoPlayerController.file(local.file, videoPlayerOptions: options)
           : VideoPlayerController.networkUrl(
@@ -683,6 +718,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       await controller.initialize().timeout(const Duration(seconds: 25));
       if (!_isCurrent(attempt)) return;
       controller.addListener(_onControllerTick);
+      await controller.setLooping(VideoPlaybackSettings.loopVideo.value);
       await controller.setVolume(_muted ? 0.0 : 1.0);
       await controller.setPlaybackSpeed(_baseSpeed);
       if (_isCurrent(attempt) && _foreground) await controller.play();
@@ -776,6 +812,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   void dispose() {
     _remoteSub?.cancel();
     MediaSystemControl.isInPictureInPicture.removeListener(_onPipChanged);
+    VideoPlaybackSettings.loopVideo.removeListener(_onSettingsChanged);
     VideoPlaybackSettings.gesturesEnabled.removeListener(_onSettingsChanged);
     VideoPlaybackSettings.backgroundPlayback.removeListener(_onSettingsChanged);
     VideoPlaybackSettings.autoPipOnBackground
@@ -1098,6 +1135,16 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                       : Icons.volume_up_rounded,
                   active: !_muted,
                   onPressed: () => unawaited(_toggleMute()),
+                ),
+                _controlIcon(
+                  tooltip: VideoPlaybackSettings.loopVideo.value
+                      ? _strings.videoLoopOn
+                      : _strings.videoLoopOff,
+                  icon: VideoPlaybackSettings.loopVideo.value
+                      ? Icons.repeat_one_rounded
+                      : Icons.repeat_rounded,
+                  active: VideoPlaybackSettings.loopVideo.value,
+                  onPressed: () => unawaited(_toggleLoop()),
                 ),
                 _controlIcon(
                   tooltip: _gesturesEnabled

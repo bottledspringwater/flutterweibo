@@ -976,8 +976,10 @@ void main() {
     await tester.tapAt(tester.getCenter(home));
     await tester.pumpAndSettle();
     expect(refreshes, [3]);
-    expect(position.pixels, 500);
+    expect(position.pixels, 0);
 
+    position.jumpTo(500);
+    await tester.pumpAndSettle();
     await tester.tapAt(tester.getCenter(home));
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();

@@ -95,7 +95,6 @@ class _FeedListState extends State<FeedList>
       if (saved != null) setState(() => _returnPosition = saved);
     }
     final revision = ++_positionRevision;
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     _jumpingToNewest = true;
     try {
       for (var pass = 0; pass < 16; pass++) {
@@ -104,15 +103,7 @@ class _FeedListState extends State<FeedList>
         }
         final top = _scroll.position.minScrollExtent;
         if (_scroll.position.pixels - top < 1) break;
-        if (disableAnimations) {
-          _scroll.jumpTo(top);
-        } else {
-          await _scroll.animateTo(
-            top,
-            duration: Duration(milliseconds: pass == 0 ? 260 : 140),
-            curve: Curves.easeOut,
-          );
-        }
+        _scroll.jumpTo(top);
         if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
           return;
         }

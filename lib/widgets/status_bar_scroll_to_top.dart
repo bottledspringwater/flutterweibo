@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 /// Connects iOS's native status-bar event to a page's active custom controller.
@@ -60,6 +58,21 @@ void scrollControllerToTop(ScrollController? scroll) {
       position.pixels == position.minScrollExtent) {
     return;
   }
-  unawaited(scroll.animateTo(position.minScrollExtent,
-      duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic));
+  scroll.jumpTo(position.minScrollExtent);
+  // Centered timelines (reading anchors) can refine minScrollExtent once the
+  // top slivers lay out; settle cleanly without any pull-down animation.
+  void settle(int remaining) {
+    if (remaining <= 0) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!scroll.hasClients || scroll.positions.length != 1) return;
+      final current = scroll.position;
+      if (!current.hasContentDimensions) return;
+      if ((current.pixels - current.minScrollExtent).abs() >= 1) {
+        scroll.jumpTo(current.minScrollExtent);
+        settle(remaining - 1);
+      }
+    });
+  }
+
+  settle(4);
 }

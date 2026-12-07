@@ -14,6 +14,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
     required this.onChanged,
     this.labelBuilder,
     this.segmentHorizontalPadding = 12,
+    this.compact = false,
   });
 
   final T value;
@@ -21,6 +22,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
   final ValueChanged<T>? onChanged;
   final double segmentHorizontalPadding;
   final Widget Function(T, Widget)? labelBuilder;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +39,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
         color: colors.surfaceContainerHigh,
       ),
       child: Padding(
-        padding: const EdgeInsets.all(3),
+        padding: EdgeInsets.all(compact ? 2 : 3),
         child: IntrinsicWidth(
           child: Stack(
             children: [
@@ -84,10 +86,13 @@ class AppSegmentedControl<T> extends StatelessWidget {
                                   },
                             child: Container(
                               alignment: Alignment.center,
-                              constraints: const BoxConstraints(minHeight: 38),
+                              constraints:
+                                  BoxConstraints(minHeight: compact ? 30 : 38),
                               padding: EdgeInsets.symmetric(
-                                  horizontal: segmentHorizontalPadding,
-                                  vertical: 8),
+                                  horizontal: compact
+                                      ? 9
+                                      : segmentHorizontalPadding,
+                                  vertical: compact ? 4 : 8),
                               child: _label(theme, entry.key, entry.value),
                             ),
                           ),
@@ -106,10 +111,14 @@ class AppSegmentedControl<T> extends StatelessWidget {
   Widget _label(ThemeData theme, T key, String text) {
     final selected = key == value;
     final colors = theme.colorScheme;
+    final base =
+        compact ? theme.textTheme.labelMedium : theme.textTheme.labelLarge;
     final label = Text(
       text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       textAlign: TextAlign.center,
-      style: theme.textTheme.labelLarge?.copyWith(
+      style: base?.copyWith(
         color: selected ? colors.onSurface : colors.onSurfaceVariant,
         fontWeight: selected ? FontWeight.w600 : null,
       ),

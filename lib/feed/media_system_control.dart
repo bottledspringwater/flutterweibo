@@ -146,6 +146,13 @@ abstract final class MediaSystemControl {
     } catch (_) {}
   }
 
+  static Future<void> setAudioMixWithOthers(bool mix) async {
+    ensureInitialized();
+    try {
+      await channel.invokeMethod<void>('setAudioMixWithOthers', mix);
+    } catch (_) {}
+  }
+
   static Future<void> updateNowPlaying({
     required String title,
     String subtitle = '',

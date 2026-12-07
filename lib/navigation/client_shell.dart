@@ -1730,6 +1730,15 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                           ]
                         ),
                         (
+                          '${strings.settingsLoopVideo} video loop repeat 视频 循环 重复 播放',
+                          [
+                            _deviceSwitch(
+                                strings.settingsLoopVideo,
+                                VideoPlaybackSettings.loopVideo,
+                                VideoPlaybackSettings.setLoopVideo)
+                          ]
+                        ),
+                        (
                           '${strings.settingsMuteLivePhoto} live photo mute silent 实况 照片 动态图 静音',
                           [
                             _deviceSwitch(
@@ -2042,7 +2051,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                             FutureBuilder<String>(
                               future: version,
                               builder: (context, snapshot) {
-                                final current = snapshot.data ?? '1.5';
+                                final current = snapshot.data ?? '1.6';
                                 return AppRow(
                                   icon: Icons.info_outline,
                                   title: strings.settingsAboutLicenses,
@@ -2171,7 +2180,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     } catch (_) {
       // The app can be used without platform package metadata.
     }
-    return '1.5';
+    return '1.6';
   }
 
   static String _formatShortVersion(String raw) {

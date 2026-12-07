@@ -46,8 +46,16 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     MediaSystemControl.ensureInitialized();
     _remoteSub = MediaSystemControl.remoteCommands.listen(_onRemoteCommand);
     MediaSystemControl.isInPictureInPicture.addListener(_onPipStateChanged);
+    VideoPlaybackSettings.loopVideo.addListener(_syncLooping);
     VideoPlaybackSettings.backgroundPlayback.addListener(_syncNowPlaying);
     VideoPlaybackSettings.autoPipOnBackground.addListener(_syncAutoPip);
+  }
+
+  void _syncLooping() {
+    final s = _session;
+    if (s == null || !s.controller.value.isInitialized) return;
+    unawaited(
+        s.controller.setLooping(VideoPlaybackSettings.loopVideo.value));
   }
 
   static final FloatingVideoManager instance = FloatingVideoManager._();
@@ -137,6 +145,12 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     try {
       await s.controller.setVolume(s.muted ? 0.0 : 1.0);
     } catch (_) {}
+    unawaited(MediaSystemControl.setAudioMixWithOthers(s.muted));
+    if (s.muted) {
+      unawaited(MediaSystemControl.clearNowPlaying());
+    } else {
+      _syncNowPlaying(force: true);
+    }
     notifyListeners();
   }
 
@@ -206,7 +220,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
 
   void _syncNowPlaying({bool force = false}) {
     final s = _session;
-    if (s == null) return;
+    if (s == null || s.muted) return;
     final value = s.controller.value;
     if (!value.isInitialized) return;
     _lastNowPlayingSync = DateTime.now();
@@ -273,6 +287,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   void dispose() {
     _remoteSub?.cancel();
     MediaSystemControl.isInPictureInPicture.removeListener(_onPipStateChanged);
+    VideoPlaybackSettings.loopVideo.removeListener(_syncLooping);
     VideoPlaybackSettings.backgroundPlayback.removeListener(_syncNowPlaying);
     VideoPlaybackSettings.autoPipOnBackground.removeListener(_syncAutoPip);
     WidgetsBinding.instance.removeObserver(this);

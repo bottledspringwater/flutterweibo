@@ -3900,4 +3900,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get profileBackToTop => '回到顶部';
+
+  @override
+  String get settingsLoopVideo => '视频循环播放';
+
+  @override
+  String get videoLoopOn => '关闭循环播放';
+
+  @override
+  String get videoLoopOff => '开启循环播放';
+
+  @override
+  String get videoLoopEnabledToast => '已开启循环播放';
+
+  @override
+  String get videoLoopDisabledToast => '已关闭循环播放';
 }

@@ -1808,5 +1808,10 @@
   "videoExpandFullscreen": "Expand fullscreen",
   "videoCloseFloating": "Close floating player",
   "profileViewAvatar": "View avatar",
-  "profileBackToTop": "Back to top"
+  "profileBackToTop": "Back to top",
+  "settingsLoopVideo": "Loop video playback",
+  "videoLoopOn": "Disable loop",
+  "videoLoopOff": "Enable loop",
+  "videoLoopEnabledToast": "Loop playback enabled",
+  "videoLoopDisabledToast": "Loop playback disabled"
 }

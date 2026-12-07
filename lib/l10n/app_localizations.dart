@@ -7514,6 +7514,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Back to top'**
   String get profileBackToTop;
+
+  /// No description provided for @settingsLoopVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Loop video playback'**
+  String get settingsLoopVideo;
+
+  /// No description provided for @videoLoopOn.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable loop'**
+  String get videoLoopOn;
+
+  /// No description provided for @videoLoopOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable loop'**
+  String get videoLoopOff;
+
+  /// No description provided for @videoLoopEnabledToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Loop playback enabled'**
+  String get videoLoopEnabledToast;
+
+  /// No description provided for @videoLoopDisabledToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Loop playback disabled'**
+  String get videoLoopDisabledToast;
 }
 
 class _AppLocalizationsDelegate

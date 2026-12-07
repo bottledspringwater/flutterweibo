@@ -9,6 +9,7 @@ import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/feed/feed_controller.dart';
+import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 
@@ -605,5 +606,107 @@ void main() {
     response.complete({'ok': 0});
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'detail tabs omit top divider, pin sort control on right on demand, and offer direct comment like button',
+      (tester) async {
+    final likedCalls = <(String, bool)>[];
+    final api = PostDetailApi(getJson: (uri) async {
+      if (uri.path == '/statuses/show') {
+        return {
+          'ok': 1,
+          'data': {
+            'idstr': '123',
+            'text': '正文内容',
+            'user': {'idstr': '42', 'screen_name': '作者'},
+            'reposts_count': 0,
+            'comments_count': 1,
+            'attitudes_count': 0,
+          },
+        };
+      }
+      if (uri.path == '/comments/hotflow') {
+        return {
+          'ok': 1,
+          'data': {
+            'data': [
+              {
+                'idstr': '999001',
+                'text': '测试评论',
+                'created_at': '今天 16:33',
+                'like_count': 2,
+                'liked': false,
+                'user': {'idstr': '88', 'screen_name': '评论者'},
+              }
+            ],
+            'max': 1,
+          },
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {'data': [], 'max': 1},
+      };
+    });
+
+    final actions = PostActionsApi(
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {'login': true, 'st': 'tok'},
+      },
+      postForm: (uri, fields, {photo}) async {
+        likedCalls.add((fields['id'] ?? '', uri.path.endsWith('/update')));
+        return {'ok': 1};
+      },
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: PostActions(
+        api: actions,
+        child: PostDetailPage(
+          initial: const WeiboPost(id: '123', author: '作者', text: '正文内容'),
+          api: api,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // Detail PostCard must not draw a bottom divider above the 3 tabs.
+    final cardBox = tester.widget<DecoratedBox>(find
+        .descendant(
+            of: find.byType(PostCard).first, matching: find.byType(DecoratedBox))
+        .first);
+    expect((cardBox.decoration as BoxDecoration).border, isNull);
+
+    // Sort segmented control sits inside detail-tabs when comments tab is active.
+    final tabs = find.byKey(const ValueKey('detail-tabs'));
+    final sort = find.descendant(
+        of: tabs, matching: find.byType(AppSegmentedControl<DetailOrder>));
+    expect(sort, findsOneWidget);
+
+    // Switching to reposts hides the on-demand trailing sort control.
+    await tester.tap(find.text('转发 0'));
+    await tester.pumpAndSettle();
+    expect(sort, findsNothing);
+
+    // Switching back to comments restores sort control and shows direct comment like button.
+    await tester.tap(find.text('评论 1'));
+    await tester.pumpAndSettle();
+    expect(sort, findsOneWidget);
+
+    final likeBtn = find.byKey(const ValueKey('comment-like-999001'));
+    expect(likeBtn, findsOneWidget);
+    expect(find.descendant(of: likeBtn, matching: find.text('2')),
+        findsOneWidget);
+
+    await tester.tap(likeBtn);
+    await tester.pumpAndSettle();
+    expect(likedCalls, [('999001', true)]);
+    expect(find.descendant(of: likeBtn, matching: find.text('3')),
+        findsOneWidget);
   });
 }

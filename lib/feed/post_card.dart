@@ -673,10 +673,12 @@ class _PostCardState extends State<PostCard> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: theme.colorScheme.surface,
-            border: Border(
-                bottom: BorderSide(
-                    color: appCardDividerColor(theme),
-                    width: appCardDividerThickness)),
+            border: widget.detailLayout
+                ? null
+                : Border(
+                    bottom: BorderSide(
+                        color: appCardDividerColor(theme),
+                        width: appCardDividerThickness)),
           ),
           child: GestureDetector(
               behavior: HitTestBehavior.opaque,
