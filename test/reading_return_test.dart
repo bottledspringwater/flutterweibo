@@ -7,6 +7,7 @@ import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
+import 'package:flutterweibo/widgets/status_bar_scroll_to_top.dart';
 
 FeedPage batch(int head) => FeedPage(posts: [
       for (var id = head; id > 0; id--)
@@ -104,5 +105,142 @@ void main() {
       await directory.delete(recursive: true);
     });
     scroll.dispose();
+  });
+
+  testWidgets(
+      'Scrolling upward manually shows return pill and restores exact position',
+      (tester) async {
+    final directory = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('upward-return-')))!;
+    final store = ReadingStore(directory: () async => directory)
+      ..owner.value = '1';
+    final controller =
+        FeedController(readingStore: store, load: (_) async => batch(40));
+    final scroll = ScrollController();
+    await tester.runAsync(() async {
+      await controller.restoreTimeline('1');
+      await controller.refresh();
+      controller.rememberPost('20');
+    });
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates
+      ],
+      home: Scaffold(
+          body: FeedList(
+              controller: controller,
+              storageKey: 'upward-latest',
+              hasSession: true,
+              onOpenSession: () {},
+              scrollController: scroll)),
+    ));
+    await tester.pumpAndSettle();
+
+    // Scroll downward slightly to Post 19; return pill must stay hidden.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -140));
+    await tester.pumpAndSettle();
+    final row =
+        find.byWidgetPredicate((w) => w is PostCard && w.post.id == '19');
+    expect(row, findsOneWidget);
+    final before = tester.getTopLeft(row).dy;
+    expect(find.text('回到刚才'), findsNothing);
+
+    // Manually drag upward (finger moves down) without tapping 查看新微博.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 260));
+    await tester.pumpAndSettle();
+    expect(find.text('回到刚才'), findsOneWidget);
+
+    // Tapping 回到刚才 returns to Post 19 at the same offset and hides the pill.
+    await tester.tap(find.text('回到刚才'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(row).dy, closeTo(before, 2));
+    expect(find.text('回到刚才'), findsNothing);
+
+    // Drag upward again, then dismiss with close icon -> stays hidden while
+    // continuing upward.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 260));
+    await tester.pumpAndSettle();
+    expect(find.text('回到刚才'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('feed-return-dismiss')));
+    await tester.pumpAndSettle();
+    expect(find.text('回到刚才'), findsNothing);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 260));
+    await tester.pumpAndSettle();
+    expect(find.text('回到刚才'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() async {
+      controller.dispose();
+      store.dispose();
+      await directory.delete(recursive: true);
+    });
+    scroll.dispose();
+  });
+
+  testWidgets(
+      'Standard feed supports upward scroll, jump-to-top return, manual clear, and ignores top pull-to-refresh bounce',
+      (tester) async {
+    final controller = FeedController(load: (_) async => batch(40));
+    await controller.refresh();
+    final scroll = ScrollController();
+    addTearDown(() {
+      controller.dispose();
+      scroll.dispose();
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(platform: TargetPlatform.iOS),
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates
+      ],
+      home: Scaffold(
+          body: FeedList(
+              controller: controller,
+              storageKey: 'standard-feed',
+              hasSession: true,
+              onOpenSession: () {},
+              scrollController: scroll)),
+    ));
+    await tester.pumpAndSettle();
+
+    // Pulling down at the very top (iOS overscroll bounce) must NOT show 回到刚才.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 220));
+    await tester.pumpAndSettle();
+    expect(find.text('回到刚才'), findsNothing);
+
+    // Scroll down into the feed.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.text('回到刚才'), findsNothing);
+    final deepPixels = scroll.offset;
+    expect(deepPixels, greaterThan(300));
+
+    // Scroll upward manually -> 回到刚才 appears.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 220));
+    await tester.pumpAndSettle();
+    expect(find.text('回到刚才'), findsOneWidget);
+
+    // Manually scrolling back down past the saved position auto-hides the pill.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -320));
+    await tester.pumpAndSettle();
+    expect(find.text('回到刚才'), findsNothing);
+
+    // Jumping to top via status-bar / banner scroll-to-top also offers 回到刚才.
+    final beforeJump = scroll.offset;
+    scrollControllerToTop(scroll);
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
+    expect(find.text('回到刚才'), findsOneWidget);
+
+    await tester.tap(find.text('回到刚才'));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, closeTo(beforeJump, 8));
+    expect(find.text('回到刚才'), findsNothing);
   });
 }
