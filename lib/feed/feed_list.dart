@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import '../reading/reading_position.dart';
 import '../reading/reading_position_settings.dart';
@@ -266,8 +267,10 @@ class _FeedListState extends State<FeedList>
           left: 16,
           right: 16,
           bottom: 12 +
-              (widget.bottomOverlayClearance ??
-                  MediaQuery.paddingOf(context).bottom),
+              math.max(
+                widget.bottomOverlayClearance ?? 0,
+                MediaQuery.paddingOf(context).bottom,
+              ),
           child: Align(
             alignment: AlignmentDirectional.centerEnd,
             child: ReadingFeedButton(
