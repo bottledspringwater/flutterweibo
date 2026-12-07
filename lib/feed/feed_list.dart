@@ -78,22 +78,64 @@ class _FeedListState extends State<FeedList>
   (List<WeiboPost>, int, bool, Set<String>)? _groupedInput;
   late _FeedRows _olderRows, _newerRows;
   late final _readingViewport = ReadingViewport(keys: _postKeys);
+  static const _upwardReturnThreshold = 120.0;
+  static const _returnClearTolerance = 40.0;
+
   ReadingPosition? _returnPosition;
+  ReadingPosition? _upwardAnchor;
+  double? _lastScrollPixels;
+  bool _returnDismissed = false;
+  double? _dismissedAtPixels;
   int _positionRevision = 0;
   bool _returning = false;
   bool _jumpingToNewest = false;
+
+  ReadingPosition? _captureCurrentReadingPosition() {
+    if (!_scroll.hasClients || widget.controller.posts.isEmpty) return null;
+    return _readingViewport.capture(
+      _scroll,
+      widget.controller.posts.map((p) => p.id).toList(),
+    );
+  }
+
+  void _resetReturnTracking() {
+    _returnPosition = null;
+    _upwardAnchor = null;
+    _lastScrollPixels = null;
+    _returnDismissed = false;
+    _dismissedAtPixels = null;
+  }
+
+  void _dismissReturnToReading() {
+    unawaited(AppHaptics.selection(context));
+    setState(() {
+      _returnPosition = null;
+      _upwardAnchor = null;
+      _returnDismissed = true;
+      _dismissedAtPixels = _scroll.hasClients &&
+              _scroll.position.hasContentDimensions
+          ? math.max(_scroll.position.pixels, _scroll.position.minScrollExtent)
+          : null;
+    });
+  }
 
   Future<void> _showNewest() async {
     if (!_scroll.hasClients ||
         _scroll.position.pixels - _scroll.position.minScrollExtent < 1) return;
     unawaited(AppHaptics.light(context));
+    _returnDismissed = false;
+    _dismissedAtPixels = null;
     // Preserve the initial reading anchor across repeated taps or multi-chunk
     // jumps; never overwrite an existing return position with an intermediate
     // scroll/refresh node.
     if (_returnPosition == null) {
-      final saved = _readingViewport.capture(
-          _scroll, widget.controller.posts.map((p) => p.id).toList());
-      if (saved != null) setState(() => _returnPosition = saved);
+      final saved = _upwardAnchor ?? _captureCurrentReadingPosition();
+      if (saved != null) {
+        setState(() {
+          _returnPosition = saved;
+          _upwardAnchor = null;
+        });
+      }
     }
     final revision = ++_positionRevision;
     _jumpingToNewest = true;
@@ -111,7 +153,12 @@ class _FeedListState extends State<FeedList>
         await WidgetsBinding.instance.endOfFrame;
       }
     } finally {
-      if (revision == _positionRevision) _jumpingToNewest = false;
+      if (revision == _positionRevision) {
+        _jumpingToNewest = false;
+        if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+          _lastScrollPixels = _scroll.position.pixels;
+        }
+      }
     }
   }
 
@@ -133,9 +180,83 @@ class _FeedListState extends State<FeedList>
     if (!mounted) return;
     setState(() {
       _returning = false;
-      if (restored && revision == _positionRevision) _returnPosition = null;
+      if (restored && revision == _positionRevision) {
+        _returnPosition = null;
+        _upwardAnchor = null;
+        _returnDismissed = false;
+        _dismissedAtPixels = null;
+      }
     });
-    if (restored) _saveReadingPosition();
+    if (restored) {
+      if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+        _lastScrollPixels = _scroll.position.pixels;
+        _upwardAnchor = _captureCurrentReadingPosition();
+      }
+      _saveReadingPosition();
+    }
+  }
+
+  bool _handleScrollNotification(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollStartNotification &&
+            notification.dragDetails != null ||
+        notification is UserScrollNotification &&
+            notification.direction != ScrollDirection.idle) {
+      _positionRevision++;
+    }
+    if (notification is ScrollStartNotification &&
+        !_returning &&
+        !_jumpingToNewest &&
+        _returnPosition == null &&
+        !_returnDismissed &&
+        _scroll.hasClients &&
+        _scroll.position.hasContentDimensions) {
+      final pixels =
+          math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
+      if (_upwardAnchor == null || pixels >= _upwardAnchor!.pixels - 20) {
+        _upwardAnchor = _captureCurrentReadingPosition();
+      }
+    }
+    if (notification is ScrollEndNotification &&
+        !_jumpingToNewest &&
+        !_returning) {
+      _saveReadingPosition();
+      if (_returnPosition == null &&
+          !_returnDismissed &&
+          _scroll.hasClients &&
+          _scroll.position.hasContentDimensions) {
+        final pixels =
+            math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
+        if (_upwardAnchor == null || pixels >= _upwardAnchor!.pixels - 20) {
+          _upwardAnchor = _captureCurrentReadingPosition();
+        }
+      }
+    }
+    return false;
+  }
+
+  Widget _returnOverlay(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: 12 +
+          math.max(
+            widget.bottomOverlayClearance ?? 0,
+            MediaQuery.paddingOf(context).bottom,
+          ),
+      child: Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: ReadingFeedButton(
+          label: strings.returnToReading,
+          icon: Icons.arrow_downward,
+          onPressed: _returning ? null : _returnToReading,
+          onDismiss: _returning ? null : _dismissReturnToReading,
+          dismissKey: const ValueKey('feed-return-dismiss'),
+          dismissTooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+        ),
+      ),
+    );
   }
 
   void _saveReadingPosition() {
@@ -167,7 +288,7 @@ class _FeedListState extends State<FeedList>
       _renderedReadingRevision = controller.readingRevision;
       _renderedOwner = controller.readingOwner;
       _positionRevision++;
-      _returnPosition = null;
+      _resetReturnTracking();
       _returning = false;
       _jumpingToNewest = false;
       _centerPost =
@@ -178,7 +299,12 @@ class _FeedListState extends State<FeedList>
       // This build also rebuilds the overlay. Publish the reset afterwards
       // so its previous builder is never marked dirty during the list build.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _showNewer.value = true;
+        if (!mounted) return;
+        _showNewer.value = true;
+        if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+          _lastScrollPixels = _scroll.position.pixels;
+          _upwardAnchor ??= _captureCurrentReadingPosition();
+        }
       });
     }
     if (!identical(_indexedPosts, posts)) {
@@ -195,21 +321,7 @@ class _FeedListState extends State<FeedList>
 
     return Stack(children: [
       NotificationListener<ScrollNotification>(
-        onNotification: (notification) {
-          if (notification.depth == 0 &&
-              (notification is ScrollStartNotification &&
-                      notification.dragDetails != null ||
-                  notification is UserScrollNotification &&
-                      notification.direction != ScrollDirection.idle))
-            _positionRevision++;
-          if (notification.depth == 0 &&
-              notification is ScrollEndNotification &&
-              !_jumpingToNewest &&
-              !_returning) {
-            _saveReadingPosition();
-          }
-          return false;
-        },
+        onNotification: _handleScrollNotification,
         child: LayoutBuilder(builder: (context, constraints) {
           final inset = widget.topContentInset;
           return CustomScrollView(
@@ -262,24 +374,7 @@ class _FeedListState extends State<FeedList>
                   ),
           ),
         ),
-      if (_returnPosition != null)
-        Positioned(
-          left: 16,
-          right: 16,
-          bottom: 12 +
-              math.max(
-                widget.bottomOverlayClearance ?? 0,
-                MediaQuery.paddingOf(context).bottom,
-              ),
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: ReadingFeedButton(
-              label: strings.returnToReading,
-              icon: Icons.arrow_downward,
-              onPressed: _returning ? null : _returnToReading,
-            ),
-          ),
-        ),
+      if (_returnPosition != null) _returnOverlay(context),
     ]);
   }
 
@@ -418,7 +513,7 @@ class _FeedListState extends State<FeedList>
         oldWidget.storageKey != widget.storageKey) {
       _positionRevision++;
       _renderedOwner = null;
-      _returnPosition = null;
+      _resetReturnTracking();
       _returning = false;
       _jumpingToNewest = false;
       _postKeys.clear();
@@ -431,11 +526,68 @@ class _FeedListState extends State<FeedList>
   }
 
   void _updateScrollState() {
-    if (_scroll.hasClients && widget.controller.readingOwner != null) {
-      final position = _scroll.position;
-      final show = position.hasContentDimensions &&
-          position.pixels - position.minScrollExtent > 120;
+    if (!_scroll.hasClients) return;
+    final position = _scroll.position;
+    if (!position.hasContentDimensions) return;
+    final pixels = position.pixels;
+
+    if (widget.controller.readingOwner != null) {
+      final show = pixels - position.minScrollExtent > 120;
       _showNewer.value = show;
+    }
+
+    final prev = _lastScrollPixels;
+    _lastScrollPixels = pixels;
+    if (_returning || _jumpingToNewest || widget.controller.posts.isEmpty) {
+      return;
+    }
+
+    final clampedPixels = math.max(pixels, position.minScrollExtent);
+
+    final saved = _returnPosition;
+    if (saved != null) {
+      if (prev != null &&
+          pixels > prev &&
+          clampedPixels >= saved.pixels - _returnClearTolerance) {
+        setState(() {
+          _returnPosition = null;
+          _upwardAnchor = null;
+        });
+      }
+      return;
+    }
+
+    if (_returnDismissed) {
+      final baseline = _dismissedAtPixels;
+      if (baseline == null || clampedPixels < baseline) {
+        _dismissedAtPixels = clampedPixels;
+      } else if (clampedPixels > baseline + 60) {
+        _returnDismissed = false;
+        _dismissedAtPixels = null;
+      }
+      return;
+    }
+
+    // Scrolling downward (deeper into older posts): discard stale upward
+    // anchor so the next upward scroll captures the new reading position.
+    if (prev != null && pixels > prev + 1) {
+      if (_upwardAnchor != null && clampedPixels > _upwardAnchor!.pixels + 20) {
+        _upwardAnchor = null;
+      }
+      return;
+    }
+
+    // Scrolling upward (toward newer posts / top): allow returning to the
+    // prior reading position once the user has scrolled up meaningfully.
+    if (prev != null && pixels < prev) {
+      final anchor = _upwardAnchor ??= _captureCurrentReadingPosition();
+      if (anchor != null &&
+          anchor.pixels - clampedPixels >= _upwardReturnThreshold) {
+        setState(() {
+          _returnPosition = anchor;
+          _upwardAnchor = null;
+        });
+      }
     }
   }
 
@@ -489,6 +641,13 @@ class _FeedListState extends State<FeedList>
                   child: _timeline(context, posts),
                 ));
           }
+          if (!identical(_indexedPosts, posts)) {
+            _indexedPosts = posts;
+            _postIndexes = {
+              for (final (index, post) in posts.indexed) post.id: index
+            };
+            _postKeys.removeWhere((id, _) => !_postIndexes.containsKey(id));
+          }
           _updateRows(posts, 0);
           return AutoPagination(
               enabled: !controller.loading &&
@@ -506,26 +665,32 @@ class _FeedListState extends State<FeedList>
                   edgeOffset: widget.topContentInset,
                   haptics: widget.refreshHaptics && !widget.sessionPending,
                   onRefresh: _refresh,
-                  child: CustomScrollView(
-                    key: PageStorageKey(widget.storageKey),
-                    controller: _scroll,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    slivers: [
-                      if (widget.topContentInset > 0)
-                        SliverToBoxAdapter(
-                            child: SizedBox(height: widget.topContentInset)),
-                      if (widget.header case final header?)
-                        SliverToBoxAdapter(child: header)
-                      else
-                        const SliverToBoxAdapter(child: SizedBox(height: 12)),
-                      _segment(_olderRows),
-                      SliverToBoxAdapter(child: _footer(context, controller)),
-                      SliverToBoxAdapter(
-                          child: SizedBox(
-                        height: 24 + MediaQuery.paddingOf(context).bottom,
-                      )),
-                    ],
-                  )));
+                  child: Stack(children: [
+                    NotificationListener<ScrollNotification>(
+                      onNotification: _handleScrollNotification,
+                      child: CustomScrollView(
+                        key: PageStorageKey(widget.storageKey),
+                        controller: _scroll,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        slivers: [
+                          if (widget.topContentInset > 0)
+                            SliverToBoxAdapter(
+                                child: SizedBox(height: widget.topContentInset)),
+                          if (widget.header case final header?)
+                            SliverToBoxAdapter(child: header)
+                          else
+                            const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                          _segment(_olderRows),
+                          SliverToBoxAdapter(child: _footer(context, controller)),
+                          SliverToBoxAdapter(
+                              child: SizedBox(
+                            height: 24 + MediaQuery.paddingOf(context).bottom,
+                          )),
+                        ],
+                      ),
+                    ),
+                    if (_returnPosition != null) _returnOverlay(context),
+                  ])));
         });
   }
 
