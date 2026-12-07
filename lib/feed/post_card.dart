@@ -1,0 +1,1080 @@
+import 'dart:async';
+import 'dart:io';
+
+import '../sharing/share_content.dart';
+import '../sharing/share_menu.dart';
+import '../identity/user_name.dart';
+import 'media_viewer_surface.dart';
+import '../reading/cached_image.dart';
+import '../supertopics/supertopic_link.dart';
+import 'keyword_filters.dart';
+import 'filtered_content.dart';
+import '../reading/reading_history.dart';
+import '../reading/reading_store.dart';
+import '../l10n/ui_text.dart';
+import '../l10n/app_localizations.dart';
+import '../detail/action_composer.dart';
+import '../detail/edit_history.dart';
+import '../detail/edit_history_page.dart';
+import '../detail/post_action_button.dart';
+import '../detail/post_actions.dart';
+import '../detail/post_detail_api.dart';
+import '../emoji/emoji_text.dart';
+import '../profile/profile_navigation.dart';
+import '../ui/app_theme_data.dart'
+    show appCardDividerColor, appCardDividerThickness;
+import 'package:material_ui/material_ui.dart';
+import 'feed_data.dart';
+import 'feed_actions_settings.dart';
+import 'ip_location_settings.dart';
+import 'post_snapshot.dart';
+import 'timeline_image_settings.dart';
+import 'image_viewer.dart';
+import 'live_photo_indicator.dart';
+import 'post_videos.dart';
+import 'post_embed_cards.dart';
+import '../ui/app_ui.dart';
+
+enum _FeedCardAction { notInterested, bookmark, share, block }
+
+class PostCard extends StatefulWidget {
+  const PostCard(
+      {super.key,
+      required this.post,
+      this.metadataFallback,
+      this.onOpen,
+      this.onOpenRetweet,
+      this.showMetrics = true,
+      this.detailLayout = false,
+      this.timelineImages = false,
+      this.showFullTextLink = false,
+      this.canBookmark = true,
+      this.showEditBadge = true,
+      this.onNotInterested,
+      this.footer,
+      this.getJson});
+  final Future<Map<String, dynamic>> Function(Uri)? getJson;
+  final WeiboPost post;
+  final WeiboPost? metadataFallback;
+  final Widget? footer;
+  final VoidCallback? onOpen;
+  final ValueChanged<WeiboPost>? onOpenRetweet;
+  final bool showMetrics;
+  final bool detailLayout;
+  final bool timelineImages;
+  final bool showFullTextLink;
+  final bool canBookmark;
+  final bool showEditBadge;
+
+  /// The owning feed supplies this only for a supported post. It submits the
+  /// official feedback and hides the post after the server accepts it.
+  final Future<void> Function()? onNotInterested;
+  @override
+  State<PostCard> createState() => _PostCardState();
+}
+
+final _fullTextSuffix = RegExp(r'(?:查看|展开)?全文$');
+final _fullTextBoundary = RegExp(r'[.。…\s]$');
+
+RegExpMatch? _fullTextMarker(WeiboPost post) {
+  final match = _fullTextSuffix.firstMatch(post.text.trimRight());
+  if (match == null ||
+      post.isLongText ||
+      match.start == 0 ||
+      match[0] != '全文' ||
+      _fullTextBoundary.hasMatch(post.text.substring(0, match.start))) {
+    return match;
+  }
+  return null;
+}
+
+class PostBodyText extends StatefulWidget {
+  const PostBodyText({super.key, required this.post, this.style, this.onOpen});
+
+  final WeiboPost post;
+  final TextStyle? style;
+  final VoidCallback? onOpen;
+
+  @override
+  State<PostBodyText> createState() => _PostBodyTextState();
+}
+
+class _PostBodyTextState extends State<PostBodyText> {
+  bool _resolvingImage = false;
+
+  Future<void> _openImage(Uri uri) async {
+    if (_resolvingImage) return;
+    final postId = widget.post.id;
+    final route = ModalRoute.of(context);
+    final Uri? target;
+    if (uri.host == 't.cn') {
+      _resolvingImage = true;
+      try {
+        target = await _resolveImageLink(uri);
+      } finally {
+        _resolvingImage = false;
+      }
+    } else {
+      target = uri;
+    }
+    if (!mounted || widget.post.id != postId || route?.isCurrent == false)
+      return;
+    if (target == null) {
+      final embed = PostEmbedScope.of(context);
+      if (embed != null) {
+        embed.onOpenWeb(context, uri);
+      } else {
+        final strings = AppLocalizations.of(context) ??
+            lookupAppLocalizations(Localizations.localeOf(context));
+        showAppToast(context, strings.imageFailedToLoadTapToRetry,
+            tone: AppToastTone.error);
+      }
+      return;
+    }
+    final url = target.toString();
+    unawaited(Navigator.of(context).push(MediaViewerRoute<void>(
+      builder: (_) => ImageViewer(
+        images: [PostImage(thumbnailUrl: url, fullUrl: url)],
+        initialIndex: 0,
+      ),
+    )));
+  }
+
+  Future<Uri?> _resolveImageLink(Uri uri) async {
+    const timeout = Duration(seconds: 8);
+    final client = HttpClient()..connectionTimeout = timeout;
+    try {
+      var current = uri.replace(scheme: 'https');
+      final seen = <Uri>{};
+      for (var hop = 0; hop < 5; hop++) {
+        if (!seen.add(current)) return null;
+        final request = await client.getUrl(current).timeout(timeout);
+        request.followRedirects = false;
+        final response = await request.close().timeout(timeout);
+        if (response.statusCode == HttpStatus.ok &&
+            response.headers.contentType?.primaryType == 'image') {
+          return current;
+        }
+        const redirects = {301, 302, 303, 307, 308};
+        if (!redirects.contains(response.statusCode)) return null;
+        final location = response.headers.value(HttpHeaders.locationHeader);
+        if (location == null) return null;
+        final next = current.resolve(location);
+        if (webUrl(next.toString()) == null) return null;
+        if (isPostImageUrl(next) && next.host != 't.cn') {
+          return next;
+        }
+        if (next.host != 't.cn' || next.hasPort) return null;
+        await response.listen((_) {}).cancel();
+        current = next.replace(scheme: 'https');
+      }
+    } on Exception {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final post = widget.post;
+    final embed = post.shortLinks.isEmpty ? null : PostEmbedScope.of(context);
+    final marker = _fullTextMarker(post);
+    return EmojiText(
+      post.text,
+      observed: post.emojiImages,
+      mentions: post.mentionLinks,
+      webLinks: post.shortLinks,
+      onOpenWeb: embed == null ? null : (uri) => embed.onOpenWeb(context, uri),
+      imageLinkAction: (label, uri) =>
+          label == postImageLinkLabel && isPostImageLink(uri)
+              ? () => unawaited(_openImage(uri))
+              : null,
+      trailingAction: marker == null
+          ? null
+          : (start: marker.start, end: marker.end, onTap: widget.onOpen),
+      style: widget.style,
+    );
+  }
+}
+
+class _PostCardState extends State<PostCard> {
+  ReadingStore? _audienceStore;
+  WeiboPost get post {
+    final audience = _audienceStore?.audiences.value[widget.post.id];
+    var value = audience != null &&
+            audience.observedAt > (widget.post.visibilityObservedAt ?? 0)
+        ? applyPostAudience(widget.post, audience)
+        : widget.post;
+    final pin = _audienceStore?.pins.value[value.id];
+    if (pin != null && pin.observedAt > (value.pinnedObservedAt ?? 0)) {
+      value = applyPostPin(value, pin);
+    }
+    return value;
+  }
+
+  void _audienceChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = ReadingScope.of(context);
+    if (identical(store, _audienceStore)) return;
+    _audienceStore?.audiences.removeListener(_audienceChanged);
+    _audienceStore?.pins.removeListener(_audienceChanged);
+    _audienceStore = store;
+    store?.audiences.addListener(_audienceChanged);
+    store?.pins.addListener(_audienceChanged);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    IpLocationSettings.enabled.addListener(_audienceChanged);
+  }
+
+  @override
+  void dispose() {
+    IpLocationSettings.enabled.removeListener(_audienceChanged);
+    _audienceStore?.audiences.removeListener(_audienceChanged);
+    _audienceStore?.pins.removeListener(_audienceChanged);
+    super.dispose();
+  }
+
+  VoidCallback? get onOpen => widget.onOpen;
+  ValueChanged<WeiboPost>? get onOpenRetweet => widget.onOpenRetweet;
+  Future<Map<String, dynamic>> Function(Uri)? get getJson => widget.getJson;
+  bool _busy = false;
+  bool _menuOpen = false;
+  (PostActionsApi?, int?)? _bookmarkSession;
+  final _bookmarkOverrides = <String, bool>{};
+  bool? _liked;
+  int? _likes;
+  int _commentsAdded = 0;
+  int _repostsAdded = 0;
+
+  @override
+  void didUpdateWidget(covariant PostCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.post, widget.post)) {
+      _liked = null;
+      _bookmarkOverrides.clear();
+      _likes = null;
+      _commentsAdded = 0;
+      _repostsAdded = 0;
+    }
+  }
+
+  Widget _superTopicLinks(WeiboPost value) {
+    final open = SuperTopicLinkScope.maybeOf(context);
+    if (open == null || value.superTopicLinks.isEmpty)
+      return const SizedBox.shrink();
+    return Wrap(spacing: 4, children: [
+      for (final link in value.superTopicLinks.entries)
+        TextButton.icon(
+          key: ValueKey('supertopic-link-${link.value}'),
+          onPressed: () => open(link.value),
+          icon: const Icon(Icons.forum_outlined, size: 16),
+          label: Text(link.key),
+        ),
+    ]);
+  }
+
+  Future<void> _act(PostActionsApi api, PostAction action) async {
+    if (_busy) return;
+    final id = post.id;
+    final generation = api.generation?.call();
+    bool current() =>
+        mounted && post.id == id && api.generation?.call() == generation;
+    setState(() => _busy = true);
+    try {
+      if (action == PostAction.like) {
+        var liked = _liked ?? post.liked;
+        var count = _likes ?? post.likes;
+        if (liked == null && getJson != null) {
+          final status =
+              await PostDetailApi(getJson: getJson!).fetchLikeStatus(id);
+          liked = status.liked;
+          if (status.likes != null) count = status.likes!;
+        }
+        if (!current()) return;
+        // If neither desktop nor mobile returned an explicit like flag,
+        // treat the displayed unliked button as false: `/api/attitudes/create`
+        // is idempotent on Weibo, so it will never accidentally unlike a post.
+        final target = !(liked ?? false);
+        await api.setLiked(id, target);
+        if (current()) {
+          setState(() {
+            _liked = target;
+            _likes = (count + (target ? 1 : -1)).clamp(0, count + 1);
+          });
+        }
+        return;
+      }
+
+      final repost = action == PostAction.repost;
+      if (repost && post.canRepost == null && getJson != null) {
+        final detail = await PostDetailApi(getJson: getJson!).fetchPost(id);
+        if (!current()) return;
+        if (detail.canRepost == false) {
+          throw const FeedException(Copy.repostingIsUnavailableForThisPost2);
+        }
+      }
+      if (!current()) return;
+      final sent = await openInteractionComposer(
+        context,
+        actions: api,
+        title: action.label,
+        target: DraftTarget(postId: id, quote: ComposerQuote.post(post)),
+        quoteBelow: repost,
+        allowEmpty: repost,
+        send: (text, photo) {
+          if (!current()) {
+            throw const FeedException(
+                Copy.yourLoginHasChangedReopenTheComposer2);
+          }
+          return repost
+              ? api.repost(id, text, photo: photo)
+              : api.comment(id, text, photo: photo);
+        },
+      );
+      if (sent == true && current()) {
+        setState(() {
+          if (repost) {
+            _repostsAdded++;
+          } else {
+            _commentsAdded++;
+          }
+        });
+        showAppToast(
+            context, ui(context, repost ? Copy.reposted : Copy.commentSent),
+            tone: AppToastTone.success);
+      }
+    } catch (error) {
+      if (current()) {
+        showAppToast(
+            context,
+            ui(
+                context,
+                error is FeedException
+                    ? error.displayMessage
+                    : Copy.actionFailedCheckTheResultBeforeTrying),
+            tone: AppToastTone.error);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _actions(BuildContext context) {
+    final api = PostActions.maybeOf(context);
+    Widget row(bool longPress) {
+      VoidCallback? press(PostAction action) =>
+          api == null || _busy || !RegExp(r'^[1-9]\d*$').hasMatch(post.id)
+              ? null
+              : () => _act(api, action);
+      return Row(
+        children: [
+          Expanded(
+            child: PostActionButton(
+              action: PostAction.repost,
+              count: post.reposts + _repostsAdded,
+              onPressed:
+                  post.canRepost == false ? null : press(PostAction.repost),
+            ),
+          ),
+          Expanded(
+            child: PostActionButton(
+              action: PostAction.comment,
+              count: post.comments + _commentsAdded,
+              onPressed: press(PostAction.comment),
+            ),
+          ),
+          Expanded(
+            child: PostActionButton(
+              action: PostAction.like,
+              count: _likes ?? post.likes,
+              liked: _liked ?? post.liked ?? false,
+              label: (_liked ?? post.liked) == true ? null : Copy.likes,
+              longPress: longPress,
+              onPressed: press(PostAction.like),
+            ),
+          ),
+          if (widget.detailLayout)
+            ShareButton(
+              getJson: getJson,
+              content: ShareContent.validId(post.id)
+                  ? ShareContent.post(post)
+                  : null,
+            ),
+        ],
+      );
+    }
+
+    return api == null
+        ? row(false)
+        : ValueListenableBuilder<bool>(
+            valueListenable: api.longPressFeedLike,
+            builder: (_, longPress, __) => row(longPress),
+          );
+  }
+
+  VoidCallback? _authorTap(BuildContext context, WeiboPost post) => profileTap(
+        context,
+        uid: post.authorUid,
+        name: post.author,
+        avatar: post.avatarUrl,
+        getJson: getJson,
+      );
+
+  VoidCallback? _longPressOptions(WeiboPost post) {
+    if (widget.detailLayout || !ShareContent.validId(post.id)) return null;
+    return () => unawaited(_showCardMenu(post));
+  }
+
+  Future<void> _showCardMenu(WeiboPost target) async {
+    if (_menuOpen) return;
+    _menuOpen = true;
+    try {
+      final cardId = post.id;
+      final strings = AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('zh'));
+      final api = PostActions.maybeOf(context);
+      final generation = api?.generation?.call();
+      final bookmarkSession = (api, generation);
+      if (_bookmarkSession != bookmarkSession) {
+        _bookmarkSession = bookmarkSession;
+        _bookmarkOverrides.clear();
+      }
+      final filters = KeywordFilterScope.of(context);
+      final favorited =
+          _bookmarkOverrides[target.id] ?? target.favorited ?? false;
+      final onNotInterested =
+          target.id == cardId ? widget.onNotInterested : null;
+
+      unawaited(AppHaptics.medium(context));
+      final choice = await showAppActionSheet<_FeedCardAction>(
+        context,
+        actions: [
+          if (onNotInterested != null)
+            AppSheetAction(
+              value: _FeedCardAction.notInterested,
+              label: strings.feedNotInterested,
+              icon: Icons.thumb_down_outlined,
+            ),
+          AppSheetAction(
+            value: _FeedCardAction.bookmark,
+            label: favorited ? strings.removeBookmark : strings.bookmark,
+            icon: favorited ? Icons.bookmark : Icons.bookmark_border,
+            enabled: api != null && widget.canBookmark,
+          ),
+          AppSheetAction(
+            value: _FeedCardAction.share,
+            label: strings.share,
+            icon: Icons.ios_share_outlined,
+          ),
+          AppSheetAction(
+            value: _FeedCardAction.block,
+            label: strings.feedBlock,
+            icon: Icons.block_outlined,
+            enabled: filters != null,
+          ),
+        ],
+      );
+      bool current() =>
+          mounted && post.id == cardId && api?.generation?.call() == generation;
+      if (choice == null || !current()) return;
+      switch (choice) {
+        case _FeedCardAction.notInterested:
+          if (onNotInterested != widget.onNotInterested) return;
+          final toastContext = Navigator.of(context).context;
+          try {
+            await onNotInterested!();
+            if (toastContext.mounted && api?.generation?.call() == generation) {
+              showAppToast(toastContext, strings.feedNotInterestedSaved,
+                  tone: AppToastTone.success);
+            }
+          } catch (_) {
+            if (current()) {
+              showAppToast(context,
+                  ui(context, Copy.actionFailedCheckTheResultBeforeTrying),
+                  tone: AppToastTone.error);
+            }
+          }
+        case _FeedCardAction.bookmark:
+          if (!widget.canBookmark) return;
+          try {
+            await api!.setFavorited(target.id, !favorited);
+            if (current()) {
+              _bookmarkOverrides[target.id] = !favorited;
+              showAppToast(
+                context,
+                favorited ? strings.bookmarkRemoved : strings.bookmarked,
+                tone: AppToastTone.success,
+              );
+            }
+          } catch (error) {
+            if (current()) {
+              showAppToast(
+                context,
+                error is FeedException
+                    ? ui(context, error.displayMessage)
+                    : strings.unableToUpdateBookmarkTryAgain,
+                tone: AppToastTone.error,
+              );
+            }
+          }
+        case _FeedCardAction.share:
+          await showShareMenu(context, ShareContent.post(target),
+              getJson: getJson);
+        case _FeedCardAction.block:
+          await showPostBlockMenu(context, filters!, target);
+      }
+    } finally {
+      _menuOpen = false;
+    }
+  }
+
+  Widget _postText(WeiboPost post, TextStyle style, VoidCallback? onTap) {
+    final showLink = !widget.detailLayout &&
+        widget.showFullTextLink &&
+        post.isLongText &&
+        _fullTextMarker(post) == null;
+    final body = GestureDetector(
+      onTap: onTap,
+      onLongPress: _longPressOptions(post),
+      child: PostBodyText(post: post, style: style, onOpen: onTap),
+    );
+    if (widget.detailLayout) {
+      return FilterableSelection(enableTranslation: true, child: body);
+    }
+    if (!showLink) return body;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (post.text.isNotEmpty) body,
+        TextButton(
+          onPressed: onTap,
+          style: TextButton.styleFrom(padding: EdgeInsets.zero),
+          child: const UiText(Copy.viewFullText),
+        ),
+      ],
+    );
+  }
+
+  Widget _postLabel(IconData icon, String label) {
+    final theme = Theme.of(context);
+    final color = theme.colorScheme.onSurfaceVariant;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, size: 14, color: color),
+      const SizedBox(width: 4),
+      Text(label, style: theme.textTheme.labelSmall?.copyWith(color: color)),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final openAuthor = _authorTap(context, post);
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final quotedMedia = [...?post.retweet?.mediaItems];
+    final ownMedia = <PostMedia>[];
+    for (final item in post.mediaItems) {
+      if (!post.hasStructuredMedia && item is PostMediaVideo) {
+        final match = quotedMedia.indexWhere((quoted) =>
+            quoted is PostMediaVideo && item.video.matches(quoted.video));
+        if (match >= 0) {
+          final quoted = quotedMedia[match] as PostMediaVideo;
+          quotedMedia[match] =
+              PostMediaVideo(quoted.video.withFallback(item.video));
+          continue;
+        }
+      }
+      ownMedia.add(item);
+    }
+    final fallback = widget.metadataFallback;
+    final pinned = post.pinned ?? fallback?.pinned ?? false;
+    final visibility = post.visibilityType ?? fallback?.visibilityType;
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('zh'));
+    final scope = switch (visibility) {
+      0 => null,
+      1 => strings.postVisibilityOnlyMe,
+      6 => strings.postVisibilityFriendsOnly,
+      9 => strings.postVisibilityPaidMembersOnly,
+      10 => strings.postVisibilityFollowersOnly,
+      _ => post.visibilityLabel ??
+          (post.visibilityType == null ? fallback?.visibilityLabel : null),
+    };
+    final metadata = [
+      if (post.rawTime.isNotEmpty)
+        ui(context, formatWeiboTime(post.rawTime, parsed: post.createdAt)),
+      if (post.source.isNotEmpty) post.source,
+      if (post.region.isNotEmpty && IpLocationSettings.enabled.value)
+        post.region,
+    ].join(' · ');
+    final edited = widget.showEditBadge &&
+        (post.editCount > 0 ||
+            EditHistoryStore.instance.hasLocalHistory(post.id));
+    Future<List<EditHistoryEntry>> fetchEditHistory(String id) async {
+      final fetch = getJson;
+      if (fetch == null) return const [];
+      final json = await fetch(
+        Uri.https('weibo.com', '/ajax/statuses/editHistory', {'id': id}),
+      );
+      return parseEditHistoryResponse(json);
+    }
+
+    if (getJson != null && widget.showEditBadge) {
+      EditHistoryStore.instance.observePost(post, fetcher: fetchEditHistory);
+    }
+    void openEditHistory() {
+      Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => EditHistoryPage(
+          post: post,
+          loadHistory: () => fetchEditHistory(post.id),
+          getJson: getJson,
+        ),
+      ));
+    }
+
+    Widget metadataLine(TextStyle? style) => Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 6,
+          runSpacing: 2,
+          children: [
+            if (metadata.isNotEmpty)
+              Text(
+                metadata,
+                style: style,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            if (edited)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: openEditHistory,
+                child: Text(
+                  strings.postEdited,
+                  style: (style ?? const TextStyle(fontSize: 11)).copyWith(
+                    color: theme.colorScheme.primary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+          ],
+        );
+    return FilteredContent(
+        identity: post.id,
+        match: (filters) => filters.match(post),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surface,
+            border: Border(
+                bottom: BorderSide(
+                    color: appCardDividerColor(theme),
+                    width: appCardDividerThickness)),
+          ),
+          child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onOpen,
+              onLongPress: _longPressOptions(post),
+              child: ValueListenableBuilder<bool>(
+                  valueListenable: FeedActionsSettings.enabled,
+                  builder: (context, actionsEnabled, _) {
+                    final showActions = widget.showMetrics && actionsEnabled;
+                    return Padding(
+                        padding: EdgeInsets.fromLTRB(
+                            16, 14, 16, showActions ? 2 : 14),
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (pinned || scope != null)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Wrap(
+                                    spacing: 12,
+                                    runSpacing: 4,
+                                    children: [
+                                      if (pinned)
+                                        _postLabel(Icons.push_pin_outlined,
+                                            strings.postPinned),
+                                      if (scope != null)
+                                        _postLabel(Icons.lock_outline, scope),
+                                    ],
+                                  ),
+                                ),
+                              Row(children: [
+                                GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: openAuthor,
+                                    child: ClipOval(
+                                        child: SizedBox.square(
+                                            dimension: 42,
+                                            child: post.avatarUrl == null
+                                                ? _avatarFallback(context)
+                                                : CachedImage(post.avatarUrl!,
+                                                    fit: BoxFit.cover,
+                                                    cacheWidth: 160,
+                                                    thumbnail: true,
+                                                    errorBuilder: (context,
+                                                            error, stack) =>
+                                                        _avatarFallback(
+                                                            context))))),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                    child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                      GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: openAuthor,
+                                          child: UserName(
+                                              name: post.author,
+                                              identity: post.identity,
+                                              style: const TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: 15))),
+                                      if (!widget.detailLayout &&
+                                          (metadata.isNotEmpty || edited))
+                                        Padding(
+                                            padding:
+                                                const EdgeInsets.only(top: 3),
+                                            child: metadataLine(TextStyle(
+                                                fontSize: 11, color: muted))),
+                                    ])),
+                              ]),
+                              if (post.text.isNotEmpty ||
+                                  (widget.showFullTextLink && post.isLongText))
+                                Padding(
+                                    padding: const EdgeInsets.only(top: 14),
+                                    child: _postText(
+                                      post,
+                                      const TextStyle(
+                                          fontSize: 16, height: 1.5),
+                                      onOpen,
+                                    )),
+                              _superTopicLinks(post),
+                              if (post.article case final article?)
+                                PostArticleCard(article: article),
+                              if (post.poll case final poll?)
+                                PostPollCard(poll: poll),
+                              if (ownMedia.isNotEmpty)
+                                _postMedia(post, ownMedia, top: 12),
+                              if (post.retweet case final retweet?)
+                                GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onLongPress: _longPressOptions(retweet),
+                                    onTap: onOpenRetweet == null
+                                        ? null
+                                        : () => onOpenRetweet!(retweet),
+                                    child: Container(
+                                      width: double.infinity,
+                                      margin: const EdgeInsets.only(top: 12),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                          color: theme
+                                              .colorScheme.surfaceContainerLow,
+                                          borderRadius:
+                                              BorderRadius.circular(12)),
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            GestureDetector(
+                                                behavior:
+                                                    HitTestBehavior.opaque,
+                                                onTap: _authorTap(
+                                                    context, retweet),
+                                                child: UserName(
+                                                    name: '@${retweet.author}',
+                                                    identity: retweet.identity,
+                                                    style: TextStyle(
+                                                        color: theme.colorScheme
+                                                            .primary,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        fontSize: 13))),
+                                            const SizedBox(height: 6),
+                                            _postText(
+                                              retweet,
+                                              const TextStyle(
+                                                  fontSize: 14, height: 1.5),
+                                              onOpenRetweet == null
+                                                  ? null
+                                                  : () =>
+                                                      onOpenRetweet!(retweet),
+                                            ),
+                                            _superTopicLinks(retweet),
+                                            if (retweet.article
+                                                case final article?)
+                                              PostArticleCard(article: article),
+                                            if (retweet.poll case final poll?)
+                                              PostPollCard(poll: poll),
+                                            if (quotedMedia.isNotEmpty)
+                                              _postMedia(retweet, quotedMedia,
+                                                  top: 10),
+                                          ]),
+                                    )),
+                              if (widget.detailLayout &&
+                                  (metadata.isNotEmpty || edited))
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 12),
+                                  child: metadataLine(theme.textTheme.bodySmall
+                                      ?.copyWith(color: muted)),
+                                ),
+                              if (showActions)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: _actions(context),
+                                ),
+                              if (widget.footer case final footer?) footer,
+                            ]));
+                  })),
+        ));
+  }
+
+  Widget _postMedia(WeiboPost value, List<PostMedia> media,
+      {required double top}) {
+    if (media case [PostMediaVideo(:final video)]) {
+      return PostVideos(videos: [video], postId: value.id, getJson: getJson);
+    }
+    return Padding(
+      padding: EdgeInsets.only(top: top),
+      child: media.any((item) => item is PostMediaVideo)
+          ? _PostMediaGrid(
+              media: media,
+              detailLayout: widget.detailLayout,
+              timelineImages: widget.timelineImages,
+              refresh: getJson == null
+                  ? null
+                  : (video) => refreshPostVideo(getJson!, value.id, video),
+            )
+          : PostImages(
+              images: [
+                for (final PostMediaImage(:image)
+                    in media.whereType<PostMediaImage>())
+                  image
+              ],
+              detailLayout: widget.detailLayout,
+              timelineImages: widget.timelineImages,
+            ),
+    );
+  }
+
+  Widget _avatarFallback(BuildContext context) => ColoredBox(
+      color: Theme.of(context).colorScheme.primaryContainer,
+      child: Center(
+          child: Text(post.author.isEmpty ? '微' : post.author.characters.first,
+              style: TextStyle(
+                  color: Theme.of(context).colorScheme.onPrimaryContainer))));
+}
+
+class PostImages extends StatelessWidget {
+  const PostImages(
+      {super.key,
+      required this.images,
+      this.detailLayout = false,
+      this.squarePreview = false,
+      this.timelineImages = false});
+  final List<PostImage> images;
+  final bool detailLayout;
+  final bool squarePreview;
+  final bool timelineImages;
+
+  @override
+  Widget build(BuildContext context) => _PostMediaGrid(
+        media: [for (final image in images) PostMediaImage(image)],
+        images: images,
+        detailLayout: detailLayout,
+        squarePreview: squarePreview,
+        timelineImages: timelineImages,
+      );
+}
+
+class _PostMediaGrid extends StatelessWidget {
+  const _PostMediaGrid({
+    required this.media,
+    this.images,
+    this.detailLayout = false,
+    this.squarePreview = false,
+    this.timelineImages = false,
+    this.refresh,
+  });
+
+  final List<PostMedia> media;
+  final List<PostImage>? images;
+  final bool detailLayout, squarePreview, timelineImages;
+  final Future<PostVideo?> Function(PostVideo)? refresh;
+
+  bool _isLongImage(PostImage image) =>
+      (image.width ?? 0) > 0 && (image.height ?? 0) >= 2 * image.width!;
+
+  Widget _image(BuildContext context, PostImage image, String url, BoxFit fit,
+      Alignment alignment, int cacheWidth) {
+    final candidates = <String>[
+      url,
+      if (url != image.thumbnailUrl) image.thumbnailUrl,
+      if (url != image.viewerUrl && image.viewerUrl != image.thumbnailUrl)
+        image.viewerUrl,
+      if (image.fullUrl != url &&
+          image.fullUrl != image.thumbnailUrl &&
+          image.fullUrl != image.viewerUrl)
+        image.fullUrl,
+    ];
+    final unique = <String>[];
+    for (final candidate in candidates) {
+      if (!unique.contains(candidate)) unique.add(candidate);
+    }
+    return _imageChain(context, unique, 0, fit, alignment, cacheWidth);
+  }
+
+  Widget _imageChain(BuildContext context, List<String> urls, int index,
+      BoxFit fit, Alignment alignment, int cacheWidth) {
+    final url = urls[index];
+    if (index + 1 >= urls.length) {
+      return _thumbnail(context, url, fit, alignment, cacheWidth);
+    }
+    final surface = Theme.of(context).colorScheme.surfaceContainerLow;
+    final placeholder = ColoredBox(color: surface);
+    return CachedImage(url,
+        key: ValueKey(url),
+        thumbnail: true,
+        fit: fit,
+        alignment: alignment,
+        cacheWidth: cacheWidth,
+        placeholder: placeholder,
+        loadingBuilder: (_, child, progress) =>
+            progress == null ? child : placeholder,
+        errorBuilder: (context, _, __) => _imageChain(
+            context, urls, index + 1, fit, alignment, cacheWidth));
+  }
+
+  Widget _thumbnail(BuildContext context, String url, BoxFit fit,
+      Alignment alignment, int cacheWidth) {
+    final surface = Theme.of(context).colorScheme.surfaceContainerLow;
+    final placeholder = ColoredBox(color: surface);
+    return CachedImage(url,
+        key: ValueKey(url),
+        thumbnail: true,
+        fit: fit,
+        alignment: alignment,
+        cacheWidth: cacheWidth,
+        placeholder: placeholder,
+        loadingBuilder: (_, child, progress) =>
+            progress == null ? child : placeholder,
+        errorBuilder: (_, __, ___) => ColoredBox(
+            color: surface,
+            child: const Center(
+                child: Icon(Icons.broken_image_outlined, size: 28))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (media.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(builder: (context, constraints) {
+      final settings = timelineImages ? TimelineImageScope.of(context) : null;
+      final count = media.length;
+      const spacing = 4.0;
+      final squareSingle =
+          count == 1 && !detailLayout && settings?.squareSingleImage == true;
+      final columns = switch (count) {
+        1 => squareSingle ? 2 : 1,
+        2 || 4 => 2,
+        _ => 3,
+      };
+      final cellWidth =
+          ((constraints.maxWidth - (columns - 1) * spacing) / columns)
+              .floorToDouble()
+              .clamp(1.0, double.infinity);
+      final first = switch (media.first) {
+        PostMediaImage(:final image) => image,
+        PostMediaVideo() => null,
+      };
+      final hasDimensions = (first?.width ?? 0) > 0 && (first?.height ?? 0) > 0;
+      final ratio = hasDimensions ? first!.width! / first.height! : 1.3;
+      final detailSingle = detailLayout && count == 1;
+      final longImage = count == 1 && first != null && _isLongImage(first);
+      final width = detailSingle
+          ? (longImage ? 180.0 : 320 * ratio).clamp(0.0, cellWidth).toDouble()
+          : cellWidth;
+      final height = count != 1 || squareSingle || squarePreview || longImage
+          ? width
+          : detailSingle
+              ? width / ratio
+              : (width / ratio).clamp(160.0, 360.0);
+      final cacheWidth = (width * MediaQuery.devicePixelRatioOf(context))
+          .round()
+          .clamp(1, 1200);
+      final imageOccurrences = <String, int>{};
+      return Wrap(
+        spacing: spacing,
+        runSpacing: spacing,
+        children: [
+          for (final (index, item) in media.indexed)
+            SizedBox(
+              key: switch (item) {
+                PostMediaImage(:final image) => ValueKey((
+                    image.thumbnailUrl,
+                    imageOccurrences.update(
+                        image.thumbnailUrl, (count) => count + 1,
+                        ifAbsent: () => 0),
+                  )),
+                PostMediaVideo() => ValueKey('post-media-$index'),
+              },
+              width: width,
+              height: height,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  onTap: () {
+                    Navigator.of(context).push(MediaViewerRoute<void>(
+                      builder: (_) => images == null
+                          ? ImageViewer.mixed(
+                              media: media,
+                              initialIndex: index,
+                              refresh: refresh)
+                          : ImageViewer(images: images!, initialIndex: index),
+                    ));
+                  },
+                  child: switch (item) {
+                    PostMediaImage(:final image) => LivePhotoIndicator(
+                        image: image,
+                        showGif: true,
+                        child: _image(
+                          context,
+                          image,
+                          settings?.imageUrl(image) ?? image.thumbnailUrl,
+                          detailSingle && !longImage && !squarePreview
+                              ? BoxFit.contain
+                              : BoxFit.cover,
+                          _isLongImage(image)
+                              ? Alignment.topCenter
+                              : Alignment.center,
+                          cacheWidth,
+                        ),
+                      ),
+                    PostMediaVideo(:final video) => Tooltip(
+                        message: ui(context, Copy.playVideo),
+                        child: PostVideoCover(
+                          video: video,
+                          compact: true,
+                          cover: video.coverUrl == null
+                              ? null
+                              : _thumbnail(context, video.coverUrl!,
+                                  BoxFit.cover, Alignment.center, cacheWidth),
+                        ),
+                      ),
+                  },
+                ),
+              ),
+            ),
+        ],
+      );
+    });
+  }
+}

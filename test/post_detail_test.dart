@@ -1,0 +1,167 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/detail/post_detail_api.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/session/weibo_transport.dart';
+
+void main() {
+  test('time comments preserve the server-selected filter and cursor',
+      () async {
+    final requests = <Uri>[];
+    final api = PostDetailApi(getJson: (uri) async {
+      requests.add(uri);
+      final flow = uri.queryParameters['flow'];
+      return {
+        'ok': 1,
+        'data': [],
+        'filter_group': [
+          {'title': '按热度', 'param': 'flow=0'},
+          {'title': '按时间', 'param': 'flow=1'},
+        ],
+        'max_id': flow != null && requests.length == 2 ? '987' : 0,
+      };
+    });
+    final first = await api.fetchEntries('123', DetailTab.comments,
+        authorUid: '42', order: DetailOrder.time);
+    expect(first.hasMore, isTrue);
+    final next = await api.fetchEntries('123', DetailTab.comments,
+        authorUid: '42', order: DetailOrder.time, cursor: first.cursor);
+    expect(next.hasMore, isFalse);
+    expect(
+        requests.map((uri) => uri.queryParameters['flow']), [null, '1', '1']);
+    expect(requests.last.queryParameters['max_id'], '987');
+  });
+
+  test('reply cursors and repost page numbers stay independent', () async {
+    final requests = <Uri>[];
+    Map<String, dynamic> row(String id) => {
+          'idstr': id,
+          'text': '正文',
+          'user': {'id': 12, 'screen_name': '作者'},
+        };
+    final api = PostDetailApi(getJson: (uri) async {
+      requests.add(uri);
+      if (uri.path == '/comments/hotFlowChild') {
+        return {
+          'ok': 1,
+          'data': [row('2')],
+          'max_id': requests.length == 1 ? '345' : 0,
+          'max_id_type': 1,
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'data': [row('3')],
+          'hot_data': [row('4')],
+          'max': 8
+        },
+      };
+    });
+    final replies = await api.fetchReplies('1');
+    expect(replies.entries.single.id, '2');
+    await api.fetchReplies('1', cursor: replies.cursor);
+    expect(requests.last.queryParameters, {
+      'cid': '1',
+      'max_id': '345',
+      'max_id_type': '1',
+    });
+    final reposts = await api.fetchEntries('123', DetailTab.reposts, page: 2);
+    expect(requests.last.queryParameters['page'], '2');
+    expect(reposts.entries.single.id, '3');
+    expect(reposts.hasMore, isTrue);
+  });
+
+  test(
+      'detail extends truncated body and keeps media and explicit restrictions',
+      () async {
+    final paths = <String>[];
+    final api = PostDetailApi(getJson: (uri) async {
+      paths.add(uri.path);
+      if (uri.path.endsWith('extend'))
+        return {
+          'ok': 1,
+          'data': {'longTextContent': '完整<br>正文'}
+        };
+      return {
+        'ok': 1,
+        'data': {
+          'idstr': '123',
+          'text': '截断',
+          'isLongText': true,
+          'can_repost': false,
+          'visible': {'text': '仅粉丝可见'},
+          'pics': [
+            {'url': 'https://example.com/p.jpg'}
+          ]
+        }
+      };
+    });
+    final detail = await api.fetchPost('123');
+    expect(detail.post.text, '完整\n正文');
+    expect(detail.post.images, hasLength(1));
+    expect(detail.canRepost, false);
+    expect(detail.visibility, '仅粉丝可见');
+    expect(paths, ['/statuses/show', '/statuses/extend']);
+  });
+  test('mobile liked state and restricted visibility control actions',
+      () async {
+    final api = PostDetailApi(
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'idstr': '123',
+                'text': '正文',
+                'liked': true,
+                'visible': {'type': 1},
+              },
+            });
+    final detail = await api.fetchPost('123');
+    expect(detail.liked, isTrue);
+    expect(detail.canRepost, isFalse);
+  });
+
+  test('lists preserve page protocol, normalize users, and stop at max page',
+      () async {
+    Uri? request;
+    final api = PostDetailApi(getJson: (uri) async {
+      request = uri;
+      return {
+        'ok': 1,
+        'data': {
+          'data': [
+            {
+              'id': '7',
+              'user': {'screen_name': '用户'},
+              'text': '<b>评论</b>'
+            }
+          ],
+          'max': 2
+        }
+      };
+    });
+    final page = await api.fetchEntries('123', DetailTab.comments, page: 2);
+    expect(request!.path, '/api/comments/show');
+    expect(request!.queryParameters['page'], '2');
+    expect(page.entries.single.text, '评论');
+    expect(page.hasMore, false);
+  });
+  test('denial and malformed success are not empty lists', () async {
+    for (final response in [
+      {'ok': 0, 'msg': '仅粉丝可见'},
+      {'ok': 1, 'data': {}}
+    ]) {
+      final api = PostDetailApi(getJson: (_) async => response);
+      await expectLater(api.fetchEntries('123', DetailTab.reposts),
+          throwsA(isA<FeedException>()));
+    }
+  });
+  test('new paths are narrowly allowed', () {
+    expect(isWeiboApiUri(Uri.parse('https://m.weibo.cn/statuses/show?id=123')),
+        true);
+    expect(
+        isWeiboApiUri(Uri.parse('https://m.weibo.cn/statuses/extend?id=123')),
+        true);
+    expect(
+        isWeiboApiUri(Uri.parse('https://m.weibo.cn/statuses/destroy')), false);
+  });
+}

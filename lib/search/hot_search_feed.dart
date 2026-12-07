@@ -1,0 +1,194 @@
+import '../navigation/tab_page_controller.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../feed/feed_data.dart';
+import '../l10n/app_localizations.dart';
+import '../l10n/copy.dart';
+import '../ui/app_ui.dart';
+import '../widgets/auto_pagination.dart';
+import 'hot_search_api.dart';
+
+class HotSearchFeed extends StatefulWidget {
+  const HotSearchFeed(
+      {super.key,
+      required this.api,
+      required this.onSearch,
+      this.leading,
+      this.scrollController,
+      this.tabController});
+  final Widget? leading;
+  final ScrollController? scrollController;
+  final TabPageController? tabController;
+
+  final HotSearchApi api;
+  final ValueChanged<String> onSearch;
+
+  @override
+  State<HotSearchFeed> createState() => _HotSearchFeedState();
+}
+
+class _HotSearchFeedState extends State<HotSearchFeed> {
+  final _rows = <HotSearchBoard, List<HotSearchEntry>>{};
+  final _loading = <HotSearchBoard>{};
+  final _errors = <HotSearchBoard, Object>{};
+  HotSearchBoard _selected = HotSearchBoard.realtime;
+
+  @override
+  void initState() {
+    super.initState();
+    _bindTab();
+    _load(_selected);
+  }
+
+  final _ownedScroll = ScrollController();
+  void _bindTab() => widget.tabController?.attach(this,
+      refresh: () => _load(_selected),
+      scroll: () => widget.scrollController ?? _ownedScroll);
+
+  @override
+  void didUpdateWidget(covariant HotSearchFeed oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tabController != widget.tabController) {
+      oldWidget.tabController?.detach(this);
+      _bindTab();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.tabController?.detach(this);
+    _ownedScroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load(HotSearchBoard board) async {
+    if (_loading.contains(board)) return;
+    setState(() {
+      _loading.add(board);
+      _errors.remove(board);
+    });
+    try {
+      final rows = await widget.api.fetch(board);
+      if (mounted) setState(() => _rows[board] = rows);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _errors[board] = error is FeedException
+            ? error.displayMessage
+            : Copy.searchFailedCheckYourConnectionAndTry);
+      }
+    } finally {
+      if (mounted) setState(() => _loading.remove(board));
+    }
+  }
+
+  void _select(HotSearchBoard board) {
+    if (board == _selected) return;
+    setState(() => _selected = board);
+    if (!_rows.containsKey(board) && !_errors.containsKey(board)) _load(board);
+  }
+
+  String _label(AppLocalizations strings, HotSearchBoard board) =>
+      switch (board) {
+        HotSearchBoard.realtime => strings.searchHotRealtime,
+        HotSearchBoard.entertainment => strings.searchHotEntertainment,
+        HotSearchBoard.social => strings.searchHotSocial,
+        HotSearchBoard.technology => strings.searchHotTechnology,
+        HotSearchBoard.life => strings.searchHotLife,
+        HotSearchBoard.sports => strings.searchHotSports,
+        HotSearchBoard.acg => strings.searchHotAcg,
+      };
+
+  Widget _boardMenu(BuildContext context, AppLocalizations strings) {
+    final theme = Theme.of(context);
+    return Tooltip(
+      message: strings.searchHotSwitch,
+      child: AppPressable(
+        onPressed: () async {
+          final board = await showAppActionSheet(
+            context,
+            title: strings.searchHotSwitch,
+            selectionFeedback: true,
+            actions: [
+              for (final board in HotSearchBoard.values)
+                AppSheetAction(
+                    value: board,
+                    label: _label(strings, board),
+                    selected: board == _selected),
+            ],
+          );
+          if (mounted && board != null) _select(board);
+        },
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(_label(strings, _selected), style: theme.textTheme.titleSmall),
+            const SizedBox(width: 4),
+            const Icon(Icons.arrow_drop_down, size: 20),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final theme = Theme.of(context);
+    final board = _selected;
+    final rows = _rows[board] ?? const [];
+    final error = _errors[board];
+    final loading = _loading.contains(board);
+    final showFooter = loading || error != null || rows.isEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: _boardMenu(context, strings),
+        ),
+        Expanded(
+          child: AppRefreshIndicator(
+            onRefresh: () => _load(board),
+            child: ListView.builder(
+              controller: widget.scrollController ?? _ownedScroll,
+              key: PageStorageKey(board),
+              physics: const AlwaysScrollableScrollPhysics(),
+              itemCount: rows.length +
+                  (showFooter ? 1 : 0) +
+                  (widget.leading == null ? 0 : 1),
+              itemBuilder: (context, index) {
+                if (widget.leading case final leading?) {
+                  if (index == 0) return leading;
+                  index--;
+                }
+                if (index == rows.length) {
+                  return PaginationFooter(
+                    loading: loading,
+                    hasMore: false,
+                    error: error,
+                    onRetry: () => _load(board),
+                    onLoadMore: () => _load(board),
+                    endLabel: Copy.noResultsFound,
+                  );
+                }
+                final item = rows[index];
+                return ListTile(
+                  dense: true,
+                  leading: Text('${item.rank}',
+                      style: theme.textTheme.labelLarge?.copyWith(
+                          color: item.rank <= 3
+                              ? theme.colorScheme.primary
+                              : null)),
+                  title: Text(item.title),
+                  trailing: item.badge == null ? null : Text(item.badge!),
+                  onTap: () => widget.onSearch(item.query),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

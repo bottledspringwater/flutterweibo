@@ -1,0 +1,79 @@
+import 'dart:convert';
+import 'dart:io';
+
+/// Consecutive background network failures and the earliest time the next
+/// background check may touch the network again.
+class BackgroundBackoffState {
+  const BackgroundBackoffState({this.failures = 0, this.retryAtMs = 0});
+  final int failures, retryAtMs;
+  static const none = BackgroundBackoffState();
+  bool get isIdle => failures == 0 && retryAtMs == 0;
+
+  /// The periodic job fires every 15 minutes. The first failure keeps that
+  /// cadence (one minute of slack), then waits 30, 60 and finally 120 minutes.
+  static const period = Duration(minutes: 15);
+  static const slack = Duration(minutes: 1);
+  static const maxDelay = Duration(hours: 2);
+
+  BackgroundBackoffState failed(int nowMs) {
+    final next = failures + 1;
+    final factor = 1 << (next - 1).clamp(0, 6);
+    var delay = period * factor - slack;
+    if (delay > maxDelay) delay = maxDelay;
+    return BackgroundBackoffState(
+        failures: next, retryAtMs: nowMs + delay.inMilliseconds);
+  }
+
+  bool waiting(int nowMs) => retryAtMs > nowMs;
+}
+
+abstract class BackgroundBackoffStore {
+  Future<BackgroundBackoffState> read();
+  Future<void> write(BackgroundBackoffState state);
+}
+
+class MemoryBackgroundBackoffStore implements BackgroundBackoffStore {
+  MemoryBackgroundBackoffStore([this.state = BackgroundBackoffState.none]);
+  BackgroundBackoffState state;
+  @override
+  Future<BackgroundBackoffState> read() async => state;
+  @override
+  Future<void> write(BackgroundBackoffState value) async => state = value;
+}
+
+/// A tiny JSON file next to the background diagnostics. It needs no schema
+/// change in the notification database.
+class FileBackgroundBackoffStore implements BackgroundBackoffStore {
+  FileBackgroundBackoffStore(this._file);
+  final File Function() _file;
+
+  @override
+  Future<BackgroundBackoffState> read() async {
+    try {
+      final file = _file();
+      if (!await file.exists()) return BackgroundBackoffState.none;
+      final json = jsonDecode(await file.readAsString());
+      if (json is Map &&
+          json['failures'] is int &&
+          json['retryAtMs'] is int &&
+          (json['failures'] as int) >= 0) {
+        return BackgroundBackoffState(
+            failures: json['failures'] as int,
+            retryAtMs: json['retryAtMs'] as int);
+      }
+    } catch (_) {}
+    return BackgroundBackoffState.none;
+  }
+
+  @override
+  Future<void> write(BackgroundBackoffState state) async {
+    final file = _file();
+    if (state.isIdle) {
+      if (await file.exists()) await file.delete();
+      return;
+    }
+    await file.writeAsString(
+        jsonEncode({'failures': state.failures, 'retryAtMs': state.retryAtMs}),
+        flush: true);
+  }
+}

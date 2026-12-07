@@ -1,0 +1,573 @@
+import 'package:flutter/widgets.dart' show Locale;
+
+import '../feed/feed_data.dart';
+import '../l10n/ui_text.dart';
+import 'chat_api.dart';
+
+enum ChatGroupRole { none, member, admin, owner }
+
+class ChatGroupMember {
+  const ChatGroupMember({
+    required this.id,
+    required this.name,
+    this.avatar,
+    required this.isAdmin,
+  });
+  final String id;
+  final String name;
+  final String? avatar;
+  final bool isAdmin;
+}
+
+class ChatGroupInfo {
+  const ChatGroupInfo({
+    required this.id,
+    required this.name,
+    required this.owner,
+    this.avatar,
+    this.description,
+    required this.members,
+    required this.role,
+    required this.isMember,
+    this.membersComplete = false,
+    this.canInvite = false,
+    this.adminCount,
+  });
+  final String id;
+  final String name;
+  final String owner;
+  final String? avatar;
+  final String? description;
+  final List<ChatGroupMember> members;
+  final ChatGroupRole role;
+  final bool isMember;
+
+  /// Only a complete member list can confirm a member's absence after removal.
+  final bool membersComplete;
+  final bool canInvite;
+
+  /// Null when canonical administrator IDs are missing or malformed.
+  final int? adminCount;
+  bool get canManage =>
+      role == ChatGroupRole.owner || role == ChatGroupRole.admin;
+}
+
+class ChatGroupInvitation {
+  const ChatGroupInvitation({required this.info, required this.pendingIds});
+  final ChatGroupInfo info;
+  final List<String> pendingIds;
+}
+
+class ChatRemoteException implements Exception {
+  const ChatRemoteException(this.messageKey, {this.unconfirmed = false});
+  final Copy messageKey;
+
+  String get message => translateUi(messageKey, const Locale('zh'));
+  final bool unconfirmed;
+  @override
+  String toString() => message;
+}
+
+/// Protocol verified in the official app.15b59f04.js (2026-11-28).
+///
+/// The supplied transport must verify query_primary_info.profile.id against [uid]
+/// for each operation. This layer never derives identity from a group member row.
+class ChatRemoteApi {
+  ChatRemoteApi({
+    required this.uid,
+    required this.get,
+    required this.post,
+    this.isCurrent,
+  }) {
+    _requireId(uid);
+  }
+  final String uid;
+  final Future<Map<String, dynamic>> Function(String, Map<String, String>) get;
+  final Future<Map<String, dynamic>> Function(String, Map<String, String>) post;
+  final bool Function()? isCurrent;
+
+  static const _search = '/webim/2/direct_messages/messageboxsearch.json';
+  static const _query = '/webim/query_group.json';
+  static const _membership = '/webim/groupchat/is_members.json';
+
+  Future<List<ChatGroupMember>> bilateralFriends() async {
+    final result = await _get('/webim/query_bilateral_friends.json', {});
+    final raw = result['friends'];
+    if (raw is! List)
+      throw const ChatRemoteException(Copy.chatContactsLoadFailed);
+    final members = <ChatGroupMember>[];
+    final seen = <String>{};
+    void add(Object? value) {
+      final row = _map(value);
+      if (row == null) return;
+      final id = _id(row['id'] ?? row['uid']);
+      if (id == null || id == uid || !seen.add(id)) return;
+      members.add(ChatGroupMember(
+          id: id,
+          name: _text(row['name'] ?? row['screen_name'], '微博用户'),
+          avatar: imageUrl(row['profile_image_url']) ??
+              imageUrl(row['avatar_large']) ??
+              imageUrl(row['avatar']),
+          isAdmin: false));
+    }
+
+    for (final value in raw) {
+      final row = _map(value);
+      final items = row?['items'];
+      if (items is List) {
+        for (final item in items) {
+          add(item);
+        }
+      } else {
+        add(value);
+      }
+    }
+    return List.unmodifiable(members);
+  }
+
+  Future<ChatGroupInfo> createGroup(String name, List<String> memberIds,
+      {String description = ''}) async {
+    final value = _groupName(name);
+    if (_textWeight(description) > 280 || description.contains('\x00')) {
+      throw ArgumentError.value(
+          description, 'description', 'Invalid group description');
+    }
+    final ids = _recipientIds(memberIds);
+    if (ids.length < 2) throw ArgumentError('Select at least two friends');
+    await _requireFriends(ids);
+    final result = await _post('/webim/groupchat/create.json',
+        {'name': value, 'summary': description, 'members': ids.join(',')});
+    final gid = _id(result['id']);
+    if (gid == null) throw _unconfirmed();
+    return _readback(
+        gid,
+        (after) =>
+            after.isMember &&
+            after.owner == uid &&
+            after.name == value &&
+            after.description == plainText(description) &&
+            ids.every((id) => _member(after, id) != null));
+  }
+
+  Future<ChatGroupInvitation> inviteMembers(
+      String gid, List<String> memberIds) async {
+    _requireId(gid);
+    final ids = _recipientIds(memberIds);
+    await _requireFriends(ids);
+    // Read permissions after selecting/checking friends, immediately before POST.
+    final before = await groupInfo(gid);
+    if (!before.canInvite || ids.any((id) => _member(before, id) != null)) {
+      throw const ChatRemoteException(Copy.chatInviteFailed);
+    }
+    final result = await _post(
+        '/webim/groupchat/join.json', {'id': gid, 'uids': ids.join(',')});
+    final rawPending = result['need_validate_invite_uids'];
+    final pending = _pendingIds(rawPending);
+    if (pending == null ||
+        !pending.every(ids.contains) ||
+        (_flag(result['result']) != true && pending.isEmpty)) {
+      throw _unconfirmed();
+    }
+    final after = await _readback(
+        gid,
+        (after) =>
+            after.isMember &&
+            ids.every(
+                (id) => pending.contains(id) || _member(after, id) != null));
+    return ChatGroupInvitation(
+        info: after,
+        pendingIds: List.unmodifiable(
+            pending.where((id) => _member(after, id) == null)));
+  }
+
+  Future<void> _requireFriends(List<String> ids) async {
+    final friends =
+        (await bilateralFriends()).map((member) => member.id).toSet();
+    if (!ids.every(friends.contains))
+      throw const ChatRemoteException(Copy.chatChooseMutualFriends);
+  }
+
+  List<String> _recipientIds(List<String> ids) {
+    for (final id in ids) {
+      _requireId(id);
+      if (id == uid) throw ArgumentError('Cannot select the current account');
+    }
+    final unique = ids.toSet().toList();
+    if (unique.isEmpty) throw ArgumentError('Select at least one friend');
+    return unique;
+  }
+
+  static List<String>? _pendingIds(Object? value) {
+    if (value == null) return [];
+    final List<Object?> rows;
+    if (value is List) {
+      rows = value;
+    } else if (value is String) {
+      rows = value.isEmpty ? [] : value.split(',');
+    } else {
+      return null;
+    }
+    final ids = <String>{};
+    for (final row in rows) {
+      final id = _id(row);
+      if (id == null) return null;
+      ids.add(id);
+    }
+    return ids.toList();
+  }
+
+  Future<List<ChatConversation>> search(String query) async {
+    _checkCurrent();
+    final key = query.trim();
+    if (key.isEmpty) return [];
+    final json = await _get(_search, {
+      'key': key,
+      'pagecount': '20',
+      'types': 'contact,group',
+    });
+    final contacts = _map(json['contacts']);
+    final groups = _map(json['groups']);
+    if (contacts == null || groups == null) {
+      throw const ChatRemoteException(Copy.chatRemoteSearchFailed);
+    }
+    final items = <ChatConversation>[];
+    final seen = <String>{};
+    final contactRows = _rows(contacts, 'contact_result_list');
+    for (final value in contactRows) {
+      final row = _map(value);
+      if (row == null) continue;
+      final id = _id(row['uid'] ?? row['id']);
+      if (id == null || !seen.add('user:$id')) continue;
+      items.add(_conversation(id, false, row));
+    }
+    final candidates = <String, Map<String, dynamic>>{};
+    // Public search matches are also returned here; the list alone is not proof
+    // the account belongs to a group and can open its private native history.
+    for (final value in [
+      ..._rows(groups, 'group_member_result_list'),
+      ..._rows(groups, 'group_result_list'),
+    ]) {
+      final row = _map(value);
+      if (row == null) continue;
+      final id = _id(row['gid'] ?? row['id']);
+      if (id != null) candidates.putIfAbsent(id, () => row);
+    }
+    if (candidates.isNotEmpty) {
+      final memberships = await _memberships(candidates.keys);
+      for (final entry in candidates.entries) {
+        if (memberships[entry.key] == true) {
+          items.add(_conversation(entry.key, true, entry.value));
+        }
+      }
+    }
+    _checkCurrent();
+    return List.unmodifiable(items);
+  }
+
+  Future<ChatGroupInfo> groupInfo(String gid) async {
+    _requireId(gid);
+    final json = await _get(_query, {
+      'id': gid,
+      'is_pc': '1',
+      'query_member': '1',
+      'query_all_member': '1',
+      'sort_by_jp': '1',
+      'query_member_count': '5000',
+    });
+    if (_id(json['id']) != gid || json['name'] is! String) {
+      throw const ChatRemoteException(Copy.chatGroupLoadFailed);
+    }
+    final isMember = (await _memberships([gid]))[gid] == true;
+    final owner = _id(json['owner']) ?? '';
+    final adminIds = <String>{};
+    final rawAdmins = json['admins'];
+    final adminsKnown =
+        rawAdmins is List && rawAdmins.every((value) => _id(value) != null);
+    if (adminsKnown) {
+      for (final raw in rawAdmins) {
+        final id = _id(raw);
+        if (id != null) adminIds.add(id);
+      }
+    }
+    final members = <ChatGroupMember>[];
+    final seen = <String>{};
+    final rawMembers = json['member_infos'];
+    if (rawMembers is List) {
+      for (final value in rawMembers) {
+        final row = _map(value);
+        if (row == null) continue;
+        final id = _id(row['uid']);
+        if (id == null || !seen.add(id)) continue;
+        members.add(ChatGroupMember(
+          id: id,
+          name: _text(row['screen_name'], '微博用户'),
+          avatar: imageUrl(row['profile_image_url']),
+          isAdmin: adminIds.contains(id),
+        ));
+      }
+    }
+    final count = _nonNegativeInt(json['member_count']);
+    final role = !isMember
+        ? ChatGroupRole.none
+        : owner == uid
+            ? ChatGroupRole.owner
+            : adminIds.contains(uid)
+                ? ChatGroupRole.admin
+                : ChatGroupRole.member;
+    return ChatGroupInfo(
+      id: gid,
+      name: _text(json['name'], '群聊'),
+      owner: owner,
+      avatar: imageUrl(json['round_avatar_large']) ??
+          imageUrl(json['round_avatar']) ??
+          imageUrl(json['avatar_large']),
+      description:
+          json['summary'] is String ? plainText(json['summary']) : null,
+      members: List.unmodifiable(members),
+      role: role,
+      isMember: isMember,
+      adminCount: adminsKnown ? adminIds.length : null,
+      canInvite: isMember &&
+          (role == ChatGroupRole.owner ||
+              role == ChatGroupRole.admin ||
+              _flag(json['disable_invite']) == false),
+      membersComplete:
+          rawMembers is List && count != null && count == members.length,
+    );
+  }
+
+  Future<ChatGroupInfo> renameGroup(String gid, String name) async {
+    _requireId(gid);
+    final value = _groupName(name);
+    final before = await groupInfo(gid);
+    _requireManager(before);
+    await _write('/webim/groupchat/update.json', {'id': gid, 'name': value});
+    return _readback(gid, (after) => after.isMember && after.name == value);
+  }
+
+  Future<void> leaveGroup(String gid) async {
+    final before = await groupInfo(gid);
+    if (!before.isMember)
+      throw const ChatRemoteException(Copy.chatGroupNotMember);
+    // The web UI also deletes its local conversation/history entrance. Exiting
+    // does not require this separate destructive delete_message request.
+    await _write(
+        '/webim/groupchat/exit.json', {'id': gid, 'keep_entrance': '0'});
+    try {
+      final membership = (await _memberships([gid]))[gid];
+      if (membership != false)
+        throw const ChatRemoteException(Copy.chatGroupLeaveUnconfirmed,
+            unconfirmed: true);
+    } catch (_) {
+      throw const ChatRemoteException(Copy.chatGroupLeaveUnconfirmed,
+          unconfirmed: true);
+    }
+  }
+
+  Future<ChatGroupInfo> removeMember(String gid, String memberUid) async {
+    _requireId(memberUid);
+    final before = await groupInfo(gid);
+    _requireManager(before);
+    final target = _member(before, memberUid);
+    if (target == null ||
+        memberUid == uid ||
+        memberUid == before.owner ||
+        (before.role == ChatGroupRole.admin && target.isAdmin)) {
+      throw const ChatRemoteException(Copy.chatGroupRemoveFailed);
+    }
+    await _write('/webim/groupchat/kick.json', {'id': gid, 'uids': memberUid});
+    return _readback(
+        gid,
+        (after) =>
+            after.isMember &&
+            after.membersComplete &&
+            _member(after, memberUid) == null);
+  }
+
+  Future<ChatGroupInfo> setAdmin(
+      String gid, String memberUid, bool enabled) async {
+    _requireId(memberUid);
+    final before = await groupInfo(gid);
+    final target = _member(before, memberUid);
+    if (before.role != ChatGroupRole.owner ||
+        target == null ||
+        memberUid == uid ||
+        memberUid == before.owner ||
+        target.isAdmin == enabled ||
+        before.adminCount == null ||
+        (enabled && before.adminCount! >= 10)) {
+      throw const ChatRemoteException(Copy.chatGroupAdminChangeFailed);
+    }
+    await _write(
+        enabled
+            ? '/webim/groupchat/add_admin.json'
+            : '/webim/groupchat/delete_admin.json',
+        {'id': gid, 'admin_uid': memberUid});
+    return _readback(gid, (after) {
+      final member = _member(after, memberUid);
+      return after.isMember &&
+          after.adminCount != null &&
+          member != null &&
+          member.isAdmin == enabled;
+    });
+  }
+
+  Future<Map<String, dynamic>> _get(
+      String path, Map<String, String> args) async {
+    _checkCurrent();
+    final result = await get(path, args);
+    _checkCurrent();
+    _checkFailure(result);
+    return result;
+  }
+
+  Future<Map<String, bool?>> _memberships(Iterable<String> gids) async {
+    final json = await _get(_membership, {'gids': gids.join(',')});
+    return {for (final gid in gids) gid: _flag(json[gid])};
+  }
+
+  Future<Map<String, dynamic>> _post(
+      String path, Map<String, String> args) async {
+    _checkCurrent();
+    Map<String, dynamic> result;
+    try {
+      result = await post(path, args);
+      _checkCurrent();
+    } catch (_) {
+      throw _unconfirmed();
+    }
+    _checkFailure(result);
+    return result;
+  }
+
+  Future<void> _write(String path, Map<String, String> args) async {
+    final result = await _post(path, args);
+    if (_flag(result['result']) != true) throw _unconfirmed();
+  }
+
+  static ChatRemoteException _unconfirmed() =>
+      const ChatRemoteException(Copy.chatGroupActionUnconfirmed,
+          unconfirmed: true);
+
+  static int _textWeight(String value) =>
+      value.codeUnits.fold<int>(0, (sum, unit) => sum + (unit > 255 ? 2 : 1));
+
+  static String _groupName(String name) {
+    final value = name.trim();
+    // Official _stringBitLength: at most 15 CJK or 30 Latin-1 characters.
+    if (value.isEmpty ||
+        _textWeight(value) > 30 ||
+        value.contains(RegExp(r'[\r\n\x00]'))) {
+      throw ArgumentError.value(name, 'name', 'Invalid group name');
+    }
+    return value;
+  }
+
+  Future<ChatGroupInfo> _readback(
+      String gid, bool Function(ChatGroupInfo) confirm) async {
+    try {
+      final after = await groupInfo(gid);
+      if (confirm(after)) return after;
+    } catch (_) {
+      // A write may already have succeeded. Never repeat it automatically.
+    }
+    throw const ChatRemoteException(Copy.chatGroupActionUnconfirmed,
+        unconfirmed: true);
+  }
+
+  void _checkCurrent() {
+    if (isCurrent?.call() == false)
+      throw const ChatRemoteException(Copy.chatRemoteAccountChanged);
+  }
+
+  static void _requireManager(ChatGroupInfo group) {
+    if (!group.canManage)
+      throw const ChatRemoteException(Copy.chatGroupManageDenied);
+  }
+
+  static ChatGroupMember? _member(ChatGroupInfo group, String id) {
+    for (final member in group.members) {
+      if (member.id == id) return member;
+    }
+    return null;
+  }
+
+  static ChatConversation _conversation(
+          String id, bool group, Map<String, dynamic> row) =>
+      (
+        id: id,
+        group: group,
+        request: false,
+        title: _firstText([
+          row['remark'],
+          row['name'],
+          row['screen_name'],
+          row['nickname'],
+          row['groupname'],
+          row['system_name'],
+        ], group ? '群聊' : '微博用户'),
+        preview: '',
+        unread: 0,
+        avatar: imageUrl(row['profile_image_url']) ??
+            imageUrl(row['avatar_large']) ??
+            imageUrl(row['avatar']) ??
+            imageUrl(row['round_avatar_large']),
+        ext: null,
+      );
+
+  static List<dynamic> _rows(Map<String, dynamic> json, String key) {
+    final value = json[key];
+    if (value == null) return const [];
+    if (value is List) return value;
+    throw const ChatRemoteException(Copy.chatRemoteSearchFailed);
+  }
+
+  static Map<String, dynamic>? _map(Object? value) =>
+      value is Map<String, dynamic> ? value : null;
+
+  static String _firstText(List<Object?> values, String fallback) {
+    for (final value in values) {
+      final text = _text(value, '');
+      if (text.isNotEmpty) return text;
+    }
+    return fallback;
+  }
+
+  static String _text(Object? value, String fallback) {
+    final result = value is String ? plainText(value).trim() : '';
+    return result.isEmpty ? fallback : result;
+  }
+
+  static String? _id(Object? value) {
+    if (value is! String && value is! int) return null;
+    final string = value.toString();
+    return RegExp(r'^[1-9]\d*$').hasMatch(string) ? string : null;
+  }
+
+  static void _requireId(String value) {
+    if (_id(value) == null)
+      throw ArgumentError.value(value, 'id', 'Invalid ID');
+  }
+
+  static int? _nonNegativeInt(Object? value) {
+    if (value is int) return value >= 0 ? value : null;
+    if (value is String && RegExp(r'^\d+$').hasMatch(value))
+      return int.tryParse(value);
+    return null;
+  }
+
+  static bool? _flag(Object? value) {
+    if (value is bool) return value;
+    if (value is int && (value == 0 || value == 1)) return value == 1;
+    if (value is String && (value == '0' || value == '1')) return value == '1';
+    return null;
+  }
+
+  static void _checkFailure(Map<String, dynamic> result) {
+    if ((result['error'] != null && result['error'] != '') ||
+        result['error_code'] != null ||
+        _flag(result['result']) == false) {
+      throw const ChatRemoteException(Copy.chatGroupActionFailed);
+    }
+  }
+}

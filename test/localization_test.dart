@@ -1,0 +1,206 @@
+import 'package:flutterweibo/navigation/glass_bottom_navigation.dart';
+import 'package:flutterweibo/messages/messages_api.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutterweibo/navigation/client_shell.dart';
+import 'dart:async';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/l10n/app_language.dart';
+import 'package:flutterweibo/l10n/ui_text.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+
+void main() {
+  test('original image label and user text arguments', () {
+    expect(translateUi(Copy.viewOriginal, const Locale('zh')), '查看原图');
+    expect(translateUi(Copy.viewOriginal, const Locale('en')), 'View original');
+    final english = lookupAppLocalizations(const Locale('en'));
+    expect(english.viewRepliesCount(1), 'View 1 reply');
+    expect(english.viewRepliesCount(2), 'View 2 replies');
+    expect(
+        translateUi(
+            const FeedException(Copy.unableToRestoreLogin).displayMessage,
+            const Locale('en')),
+        'Couldn’t restore your login.');
+
+    expect(
+        translateUi(Copy.replyTo, const Locale('en'), ['设置']), 'Reply to 设置');
+  });
+  test('saved preference restores and manual choice wins a late restore',
+      () async {
+    String? stored = 'en';
+    final language =
+        AppLanguage(read: () async => stored, write: (v) async => stored = v);
+    await language.restore();
+    expect(language.locale, const Locale('en'));
+    await language.select('zh');
+    expect(stored, 'zh');
+    final reloaded = AppLanguage(read: () async => stored, write: (_) async {});
+    await reloaded.restore();
+    expect(reloaded.locale, const Locale('zh'));
+    await reloaded.select('system');
+    expect(reloaded.locale, isNull);
+    final read = Completer<String?>();
+    final racing = AppLanguage(read: () => read.future, write: (_) async {});
+    final restore = racing.restore();
+    await racing.select('zh');
+    read.complete('en');
+    await restore;
+    expect(racing.selection, 'zh');
+  });
+  test('failed save restores previous language', () async {
+    final language = AppLanguage(
+        read: () async => null, write: (_) async => throw StateError('disk'));
+    await expectLater(language.select('en'), throwsStateError);
+    expect(language.selection, 'system');
+  });
+  testWidgets('const labels update in place when locale changes',
+      (tester) async {
+    Widget app(Locale locale) => MaterialApp(
+        locale: locale,
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates
+        ],
+        home: const Scaffold(
+            body: Column(children: [
+          UiText(Copy.settings),
+          Text('设置', key: ValueKey('user-content'))
+        ])));
+    await tester.pumpWidget(app(const Locale('zh')));
+    expect(find.text('设置'), findsNWidgets(2));
+    await tester.pumpWidget(app(const Locale('en')));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('设置'), findsOneWidget);
+  });
+  testWidgets('settings switches language on an open route at phone width',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await AppLanguage.instance.select('zh');
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final shellKey = GlobalKey();
+    await tester.pumpWidget(ListenableBuilder(
+        listenable: AppLanguage.instance,
+        builder: (context, _) => MaterialApp(
+              locale: AppLanguage.instance.locale,
+              supportedLocales: const [Locale('zh'), Locale('en')],
+              localizationsDelegates: [
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates
+              ],
+              home: ClientShell(
+                  key: shellKey,
+                  feedBuilder: (id, scroll) => ListView(
+                      controller: scroll, children: const [Text('设置')]),
+                  onFeedSelected: (_) {},
+                  accountStatus: '已登录',
+                  authenticated: true,
+                  accountName: '设置',
+                  onLogin: () {},
+                  onSearch: (_, __) {},
+                  onProfile: () {},
+                  onClearSession: () async {}),
+            )));
+    await tester.pumpAndSettle();
+    final state = shellKey.currentState;
+    await tester.tapAt(tester.getCenter(_bottomTab('我的')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    final language = find.text('界面语言');
+    await tester.scrollUntilVisible(language, 120,
+        scrollable: find.byType(Scrollable).first);
+    await Scrollable.ensureVisible(tester.element(language), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(language);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('English').last);
+    await tester.pumpAndSettle();
+    expect(find.text('App language'), findsOneWidget);
+    expect(find.text('Settings'), findsOneWidget);
+    expect(shellKey.currentState, same(state));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('设置'), findsWidgets); // Username is not translated.
+    expect(_bottomTab('Me'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await AppLanguage.instance.select('system');
+  });
+  testWidgets(
+      'system language changes live and a manual selection overrides it',
+      (tester) async {
+    addTearDown(tester.binding.platformDispatcher.clearLocalesTestValue);
+    Widget app({Locale? locale}) => MaterialApp(
+          locale: locale,
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localeResolutionCallback: (system, _) => resolveAppLocale(system),
+          localizationsDelegates: [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates
+          ],
+          home: const Scaffold(body: UiText(Copy.settings)),
+        );
+    tester.binding.platformDispatcher.localesTestValue = [
+      const Locale('zh', 'TW')
+    ];
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(find.text('设置'), findsOneWidget);
+    tester.binding.platformDispatcher.localesTestValue = [
+      const Locale('en', 'US')
+    ];
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
+    await tester.pumpWidget(app(locale: const Locale('zh')));
+    await tester.pumpAndSettle();
+    expect(find.text('设置'), findsOneWidget);
+    tester.binding.platformDispatcher.localesTestValue = [const Locale('fr')];
+    await tester.pumpAndSettle();
+    expect(find.text('设置'), findsOneWidget);
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
+  });
+
+  testWidgets('English counts use compact western units', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: const [Locale('en')],
+        home: Builder(builder: (context) => Text(uiCount(context, '16.1万')))));
+    expect(find.text('161K'), findsOneWidget);
+  });
+
+  test('parameterized messages preserve embedded user names', () {
+    expect(translateUi(CopyMessage(Copy.replyTo, ['设置']), const Locale('en')),
+        'Reply to 设置');
+    expect(
+        translateUi(CopyMessage(Copy.todayAt, ['08:30']), const Locale('en')),
+        'Today 08:30');
+    expect(translateUi(formatWeiboTime('12分钟前'), const Locale('en')),
+        '12 min ago');
+    expect(translateUi('未提供的新错误', const Locale('en')), '未提供的新错误');
+  });
+  test('notification fallback text keeps its origin through cache and merges',
+      () {
+    const system =
+        MessageEntry(id: '1', author: '设置', text: '赞了你的微博', systemText: true);
+    final restored = MessageEntry.fromCache(system.toCache());
+    expect(restored.systemText, isTrue);
+    expect(restored.retainingDeletedContent(system).systemText, isTrue);
+    const user = MessageEntry(id: '2', author: '设置', text: '赞了你的微博');
+    expect(MessageEntry.fromCache(user.toCache()).systemText, isFalse);
+    final oldCache = system.toCache()..remove('systemText');
+    expect(MessageEntry.fromCache(oldCache).systemText, isFalse);
+  });
+}
+
+// The glass renderer paints two label layers but exposes one semantic tab.
+Finder _bottomTab(String label) => find.descendant(
+    of: find.byType(GlassBottomNavigation),
+    matching: find.bySemanticsLabel(label));

@@ -1,0 +1,616 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart';
+
+import '../l10n/app_localizations.dart';
+import '../l10n/ui_text.dart';
+import '../reading/media_cache.dart';
+import '../ui/app_ui.dart';
+import 'feed_data.dart';
+import 'media_system_control.dart';
+import 'media_viewer_surface.dart';
+import 'video_playback_settings.dart';
+import 'video_viewer.dart';
+
+/// Holds a live [VideoPlayerController] handed off between fullscreen
+/// [MediaVideoPlayback] and the in-app floating mini-player without rebuffering.
+class FloatingVideoSession {
+  FloatingVideoSession({
+    required this.video,
+    required this.controller,
+    this.localLease,
+    this.refresh,
+    this.speed = 1.0,
+    this.muted = false,
+    this.mediaOwner,
+    this.mediaGeneration,
+  });
+
+  final PostVideo video;
+  final VideoPlayerController controller;
+  final MediaFileLease? localLease;
+  final Future<PostVideo?> Function()? refresh;
+  double speed;
+  bool muted;
+  final String? mediaOwner;
+  final int? mediaGeneration;
+}
+
+/// Coordinates the in-app floating video player, system PiP transitions, and
+/// lock-screen / notification background playback controls.
+class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
+  FloatingVideoManager._() {
+    WidgetsBinding.instance.addObserver(this);
+    MediaSystemControl.ensureInitialized();
+    _remoteSub = MediaSystemControl.remoteCommands.listen(_onRemoteCommand);
+    MediaSystemControl.isInPictureInPicture.addListener(_onPipStateChanged);
+    VideoPlaybackSettings.backgroundPlayback.addListener(_syncNowPlaying);
+    VideoPlaybackSettings.autoPipOnBackground.addListener(_syncAutoPip);
+  }
+
+  static final FloatingVideoManager instance = FloatingVideoManager._();
+
+  FloatingVideoSession? _session;
+  StreamSubscription<MediaRemoteCommand>? _remoteSub;
+  DateTime _lastNowPlayingSync = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _lastSyncedPlaying = false;
+  bool _pausedForNativePip = false;
+
+  FloatingVideoSession? get session => _session;
+  bool get isActive => _session != null;
+
+  void minimize(FloatingVideoSession next) {
+    final prev = _session;
+    if (prev != null && !identical(prev, next)) {
+      _detachSession(prev, disposeController: true);
+    }
+    _session = next;
+    _pausedForNativePip = false;
+    next.controller.addListener(_onControllerTick);
+    _syncAutoPip();
+    _syncNowPlaying(force: true);
+    notifyListeners();
+  }
+
+  /// Transfers ownership back to a fullscreen [VideoViewer] without disposing
+  /// the underlying controller or file lease.
+  FloatingVideoSession? takeSession() {
+    final current = _session;
+    if (current == null) return null;
+    _session = null;
+    current.controller.removeListener(_onControllerTick);
+    notifyListeners();
+    return current;
+  }
+
+  void close() {
+    final current = _session;
+    if (current == null) return;
+    _session = null;
+    _detachSession(current, disposeController: true);
+    unawaited(MediaSystemControl.setAutoPip(enabled: false));
+    unawaited(MediaSystemControl.clearNowPlaying());
+    notifyListeners();
+  }
+
+  void _detachSession(FloatingVideoSession s, {required bool disposeController}) {
+    s.controller.removeListener(_onControllerTick);
+    if (disposeController) {
+      unawaited(_disposeSession(s));
+    }
+  }
+
+  Future<void> _disposeSession(FloatingVideoSession s) async {
+    try {
+      await s.controller.dispose();
+    } catch (_) {
+      // Ignore teardown races if the controller was already disposed.
+    } finally {
+      s.localLease?.release();
+    }
+  }
+
+  Future<void> togglePlayPause() async {
+    final s = _session;
+    if (s == null) return;
+    try {
+      if (s.controller.value.isPlaying) {
+        await s.controller.pause();
+      } else {
+        if (s.controller.value.position >= s.controller.value.duration &&
+            s.controller.value.duration > Duration.zero) {
+          await s.controller.seekTo(Duration.zero);
+        }
+        await s.controller.play();
+      }
+    } catch (_) {}
+    _syncNowPlaying(force: true);
+    notifyListeners();
+  }
+
+  Future<void> toggleMute() async {
+    final s = _session;
+    if (s == null) return;
+    s.muted = !s.muted;
+    try {
+      await s.controller.setVolume(s.muted ? 0.0 : 1.0);
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> seekRelative(Duration delta) async {
+    final s = _session;
+    if (s == null) return;
+    final value = s.controller.value;
+    if (!value.isInitialized) return;
+    final micros = (value.position + delta)
+        .inMicroseconds
+        .clamp(0, value.duration.inMicroseconds);
+    try {
+      await s.controller.seekTo(Duration(microseconds: micros));
+    } catch (_) {}
+    _syncNowPlaying(force: true);
+  }
+
+  Future<bool> enterSystemPip() async {
+    final s = _session;
+    if (s == null) return false;
+    final value = s.controller.value;
+    final size = value.size;
+    final aspectW = size.width > 0 ? size.width.round() : 16;
+    final aspectH = size.height > 0 ? size.height.round() : 9;
+    final streamUrl = webUrl(s.video.streamUrl);
+    final filePath = s.localLease?.file.path;
+    final wasPlaying = value.isPlaying;
+    final ok = await MediaSystemControl.enterPictureInPicture(
+      streamUrl: streamUrl,
+      filePath: filePath,
+      headers: const {'Referer': 'https://m.weibo.cn/'},
+      positionMs: value.position.inMilliseconds,
+      speed: s.speed,
+      muted: s.muted,
+      isPlaying: wasPlaying,
+      aspectWidth: aspectW,
+      aspectHeight: aspectH,
+    );
+    if (ok && Platform.isIOS && wasPlaying) {
+      _pausedForNativePip = true;
+      unawaited(s.controller.pause());
+    }
+    return ok;
+  }
+
+  void _onControllerTick() {
+    final s = _session;
+    if (s == null) return;
+    final playing = s.controller.value.isPlaying;
+    final now = DateTime.now();
+    if (playing != _lastSyncedPlaying ||
+        now.difference(_lastNowPlayingSync).inMilliseconds >= 1000) {
+      _syncNowPlaying(force: true);
+    }
+  }
+
+  void _syncAutoPip() {
+    final s = _session;
+    if (s == null) return;
+    final size = s.controller.value.size;
+    unawaited(MediaSystemControl.setAutoPip(
+      enabled: VideoPlaybackSettings.autoPipOnBackground.value,
+      aspectWidth: size.width > 0 ? size.width.round() : 16,
+      aspectHeight: size.height > 0 ? size.height.round() : 9,
+    ));
+  }
+
+  void _syncNowPlaying({bool force = false}) {
+    final s = _session;
+    if (s == null) return;
+    final value = s.controller.value;
+    if (!value.isInitialized) return;
+    _lastNowPlayingSync = DateTime.now();
+    _lastSyncedPlaying = value.isPlaying;
+    unawaited(MediaSystemControl.updateNowPlaying(
+      title: s.video.title.isNotEmpty ? s.video.title : 'FlutterWeibo',
+      isPlaying: value.isPlaying,
+      position: value.position,
+      duration: value.duration,
+      speed: s.speed,
+      backgroundAllowed: VideoPlaybackSettings.backgroundPlayback.value,
+    ));
+  }
+
+  void _onPipStateChanged() {
+    notifyListeners();
+  }
+
+  void _onRemoteCommand(MediaRemoteCommand command) {
+    final s = _session;
+    if (s == null) return;
+    switch (command.action) {
+      case MediaRemoteAction.play:
+        unawaited(s.controller.play());
+      case MediaRemoteAction.pause:
+        unawaited(s.controller.pause());
+      case MediaRemoteAction.togglePlayPause:
+        unawaited(togglePlayPause());
+      case MediaRemoteAction.seekForward:
+        unawaited(seekRelative(const Duration(seconds: 10)));
+      case MediaRemoteAction.seekBackward:
+        unawaited(seekRelative(const Duration(seconds: -10)));
+      case MediaRemoteAction.stop:
+        close();
+      case MediaRemoteAction.pipRestored:
+        if (_pausedForNativePip) {
+          _pausedForNativePip = false;
+          if (command.positionMs case final ms? when ms >= 0) {
+            unawaited(s.controller.seekTo(Duration(milliseconds: ms)));
+          }
+          if (command.isPlaying == true) {
+            unawaited(s.controller.play());
+          }
+        }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final s = _session;
+    if (s == null) return;
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      final keepPlaying = VideoPlaybackSettings.backgroundPlayback.value ||
+          MediaSystemControl.isInPictureInPicture.value ||
+          VideoPlaybackSettings.autoPipOnBackground.value;
+      if (!keepPlaying && s.controller.value.isPlaying) {
+        unawaited(s.controller.pause());
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _remoteSub?.cancel();
+    MediaSystemControl.isInPictureInPicture.removeListener(_onPipStateChanged);
+    VideoPlaybackSettings.backgroundPlayback.removeListener(_syncNowPlaying);
+    VideoPlaybackSettings.autoPipOnBackground.removeListener(_syncAutoPip);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+}
+
+/// Root overlay host that renders the draggable in-app floating video window
+/// (or full-surface system PiP canvas when Android enters PiP from the mini-player).
+class FloatingVideoHost extends StatefulWidget {
+  const FloatingVideoHost({
+    super.key,
+    required this.navigatorKey,
+    required this.child,
+  });
+
+  final GlobalKey<NavigatorState> navigatorKey;
+  final Widget child;
+
+  @override
+  State<FloatingVideoHost> createState() => _FloatingVideoHostState();
+}
+
+class _FloatingVideoHostState extends State<FloatingVideoHost> {
+  static const double _cardWidth = 204;
+  static const double _edgeMargin = 12;
+
+  Offset? _position;
+  bool _showControls = true;
+  Timer? _hideTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    FloatingVideoManager.instance.addListener(_changed);
+    MediaSystemControl.isInPictureInPicture.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    _hideTimer?.cancel();
+    FloatingVideoManager.instance.removeListener(_changed);
+    MediaSystemControl.isInPictureInPicture.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  void _scheduleHide() {
+    _hideTimer?.cancel();
+    _hideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _showControls) setState(() => _showControls = false);
+    });
+  }
+
+  void _toggleControls() {
+    setState(() => _showControls = !_showControls);
+    if (_showControls) _scheduleHide();
+  }
+
+  void _expandFullscreen() {
+    final nav = widget.navigatorKey.currentState;
+    final session = FloatingVideoManager.instance.takeSession();
+    if (session == null || nav == null) return;
+    nav.push<void>(
+      MediaViewerRoute<void>(
+        builder: (_) => VideoViewer(
+          video: session.video,
+          refresh: session.refresh,
+          initialSession: session,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _enterPip() async {
+    final ok = await FloatingVideoManager.instance.enterSystemPip();
+    if (!ok && mounted) {
+      final ctx = widget.navigatorKey.currentContext ?? context;
+      final strings = AppLocalizations.of(ctx) ??
+          lookupAppLocalizations(Localizations.localeOf(ctx));
+      showAppToast(ctx, strings.videoPipUnavailable);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = FloatingVideoManager.instance.session;
+    if (session == null) return widget.child;
+
+    // When Android is in system PiP while the mini-player owns playback,
+    // display the video edge-to-edge without any overlay controls.
+    if (MediaSystemControl.isInPictureInPicture.value && Platform.isAndroid) {
+      return Material(
+        color: Colors.black,
+        child: Center(
+          child: ValueListenableBuilder<VideoPlayerValue>(
+            valueListenable: session.controller,
+            builder: (_, value, __) => AspectRatio(
+              aspectRatio: value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
+              child: VideoPlayer(session.controller),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final media = MediaQuery.of(context);
+    final size = media.size;
+    final pad = media.padding;
+    final aspect = session.controller.value.aspectRatio > 0
+        ? session.controller.value.aspectRatio
+        : 16 / 9;
+    final cardHeight = (_cardWidth / aspect).clamp(116.0, 220.0);
+
+    final minX = _edgeMargin;
+    final maxX = (size.width - _cardWidth - _edgeMargin).clamp(minX, double.infinity);
+    final minY = pad.top + 56;
+    final maxY = (size.height - pad.bottom - cardHeight - 76)
+        .clamp(minY, double.infinity);
+
+    final pos = Offset(
+      (_position?.dx ?? maxX).clamp(minX, maxX),
+      (_position?.dy ?? maxY).clamp(minY, maxY),
+    );
+
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+
+    return Stack(
+      children: [
+        widget.child,
+        Positioned(
+          left: pos.dx,
+          top: pos.dy,
+          width: _cardWidth,
+          height: cardHeight,
+          child: GestureDetector(
+            key: const ValueKey('floating-video-window'),
+            onTap: _toggleControls,
+            onPanUpdate: (details) {
+              setState(() {
+                _position = Offset(
+                  (pos.dx + details.delta.dx).clamp(minX, maxX),
+                  (pos.dy + details.delta.dy).clamp(minY, maxY),
+                );
+              });
+            },
+            onPanEnd: (_) {
+              final snapLeft = pos.dx + _cardWidth / 2 < size.width / 2;
+              setState(() {
+                _position = Offset(snapLeft ? minX : maxX, pos.dy);
+              });
+            },
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: .22),
+                  width: .8,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: .42),
+                    blurRadius: 18,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(13.2),
+                child: ValueListenableBuilder<VideoPlayerValue>(
+                  valueListenable: session.controller,
+                  builder: (context, value, _) => Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Center(
+                        child: AspectRatio(
+                          aspectRatio:
+                              value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
+                          child: VideoPlayer(session.controller),
+                        ),
+                      ),
+                      if (_showControls)
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.black.withValues(alpha: .65),
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: .72),
+                              ],
+                              stops: const [0, .48, 1],
+                            ),
+                          ),
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                top: 6,
+                                left: 6,
+                                right: 6,
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    _MiniIconButton(
+                                      tooltip: strings.videoCloseFloating,
+                                      icon: Icons.close_rounded,
+                                      onPressed: FloatingVideoManager
+                                          .instance.close,
+                                    ),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _MiniIconButton(
+                                          tooltip:
+                                              strings.videoFloatingExternal,
+                                          icon:
+                                              Icons.picture_in_picture_rounded,
+                                          onPressed: _enterPip,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        _MiniIconButton(
+                                          tooltip:
+                                              strings.videoExpandFullscreen,
+                                          icon: Icons.open_in_full_rounded,
+                                          onPressed: _expandFullscreen,
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Positioned(
+                                bottom: 8,
+                                left: 6,
+                                right: 6,
+                                child: Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    _MiniIconButton(
+                                      tooltip: ui(
+                                        context,
+                                        value.isPlaying
+                                            ? Copy.pause
+                                            : Copy.play,
+                                      ),
+                                      icon: value.isPlaying
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                      onPressed: () {
+                                        _scheduleHide();
+                                        unawaited(FloatingVideoManager.instance
+                                            .togglePlayPause());
+                                      },
+                                    ),
+                                    _MiniIconButton(
+                                      tooltip: session.muted
+                                          ? strings.videoUnmute
+                                          : strings.videoMute,
+                                      icon: session.muted
+                                          ? Icons.volume_off_rounded
+                                          : Icons.volume_up_rounded,
+                                      onPressed: () {
+                                        _scheduleHide();
+                                        unawaited(FloatingVideoManager.instance
+                                            .toggleMute());
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: LinearProgressIndicator(
+                          minHeight: 2.5,
+                          value: value.duration.inMilliseconds > 0
+                              ? (value.position.inMilliseconds /
+                                      value.duration.inMilliseconds)
+                                  .clamp(0.0, 1.0)
+                              : null,
+                          backgroundColor: Colors.white24,
+                          valueColor:
+                              const AlwaysStoppedAnimation<Color>(Colors.white),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MiniIconButton extends StatelessWidget {
+  const _MiniIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: tooltip,
+        button: true,
+        child: AppPressable(
+          borderRadius: BorderRadius.circular(999),
+          haptic: true,
+          onPressed: onPressed,
+          child: Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: .52),
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Icon(icon, color: Colors.white, size: 16),
+          ),
+        ),
+      );
+}

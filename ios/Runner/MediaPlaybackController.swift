@@ -1,0 +1,413 @@
+import AVFoundation
+import AVKit
+import Flutter
+import MediaPlayer
+import UIKit
+
+/// Native iOS controller for:
+/// - True OS media volume via AVAudioSession + offscreen MPVolumeView slider
+/// - True hardware screen brightness via UIScreen.main.brightness (with restore)
+/// - System Picture-in-Picture (out-of-app floating window) via AVPictureInPictureController
+/// - Background audio session + Lock Screen / Control Center Now Playing & Remote Commands
+final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDelegate {
+  private static let channelName = "weibo/media_control"
+
+  private var channel: FlutterMethodChannel?
+  private var volumeView: MPVolumeView?
+  private var savedBrightness: CGFloat?
+  private var remoteCommandsRegistered = false
+  private var backgroundPlaybackAllowed = false
+
+  // Native iOS PiP host state
+  private var pipHostView: UIView?
+  private var pipPlayer: AVPlayer?
+  private var pipPlayerLayer: AVPlayerLayer?
+  private var pipController: AVPictureInPictureController?
+  private var pipPossibleObservation: NSKeyValueObservation?
+  private var pipAutoStartPending = false
+  private var pipStartTimeoutWork: DispatchWorkItem?
+
+  func register(messenger: FlutterBinaryMessenger) {
+    let ch = FlutterMethodChannel(name: Self.channelName, binaryMessenger: messenger)
+    channel = ch
+    ch.setMethodCallHandler { [weak self] call, result in
+      self?.handle(call, result: result)
+    }
+  }
+
+  private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "getSystemVolume":
+      let session = AVAudioSession.sharedInstance()
+      try? session.setActive(true)
+      result(Double(session.outputVolume))
+
+    case "setSystemVolume":
+      guard let target = (call.arguments as? NSNumber)?.floatValue else {
+        result(false)
+        return
+      }
+      let clamped = max(0.0, min(1.0, target))
+      DispatchQueue.main.async { [weak self] in
+        result(self?.applySystemVolume(clamped) ?? false)
+      }
+
+    case "getScreenBrightness":
+      DispatchQueue.main.async {
+        let current = Double(UIScreen.main.brightness)
+        result(max(0.01, min(1.0, current)))
+      }
+
+    case "setScreenBrightness":
+      guard let target = (call.arguments as? NSNumber)?.doubleValue else {
+        result(false)
+        return
+      }
+      let clamped = CGFloat(max(0.01, min(1.0, target)))
+      DispatchQueue.main.async { [weak self] in
+        guard let self = self else {
+          result(false)
+          return
+        }
+        if self.savedBrightness == nil {
+          self.savedBrightness = UIScreen.main.brightness
+        }
+        UIScreen.main.brightness = clamped
+        result(true)
+      }
+
+    case "restoreScreenBrightness":
+      DispatchQueue.main.async { [weak self] in
+        if let original = self?.savedBrightness {
+          UIScreen.main.brightness = original
+          self?.savedBrightness = nil
+        }
+        result(nil)
+      }
+
+    case "setBackgroundPlaybackEnabled":
+      let enabled = (call.arguments as? Bool) ?? false
+      backgroundPlaybackAllowed = enabled
+      configureAudioSession(active: enabled)
+      result(nil)
+
+    case "updateNowPlaying":
+      if let args = call.arguments as? [String: Any] {
+        let title = (args["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "FlutterWeibo"
+        let subtitle = (args["subtitle"] as? String) ?? ""
+        let isPlaying = (args["isPlaying"] as? Bool) ?? false
+        let positionMs = (args["positionMs"] as? NSNumber)?.doubleValue ?? 0
+        let durationMs = (args["durationMs"] as? NSNumber)?.doubleValue ?? 0
+        let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
+        let bgAllowed = (args["backgroundAllowed"] as? Bool) ?? false
+        backgroundPlaybackAllowed = bgAllowed
+        if bgAllowed {
+          configureAudioSession(active: true)
+          registerRemoteCommandsIfNeeded()
+        }
+        updateNowPlayingInfo(
+          title: title,
+          subtitle: subtitle,
+          isPlaying: isPlaying,
+          positionSec: positionMs / 1000.0,
+          durationSec: durationMs / 1000.0,
+          speed: speed
+        )
+      }
+      result(nil)
+
+    case "clearNowPlaying":
+      MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+      unregisterRemoteCommands()
+      result(nil)
+
+    case "setAutoPip":
+      // On iOS, native PiP starts when entering PiP explicitly or while native AVPlayerLayer is active.
+      result(nil)
+
+    case "enterPictureInPicture":
+      guard let args = call.arguments as? [String: Any] else {
+        result(false)
+        return
+      }
+      DispatchQueue.main.async { [weak self] in
+        self?.startSystemPip(args: args, result: result)
+      }
+
+    case "exitPictureInPicture":
+      DispatchQueue.main.async { [weak self] in
+        self?.pipController?.stopPictureInPicture()
+        result(nil)
+      }
+
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func activeKeyWindow() -> UIWindow? {
+    UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+      .first { $0.isKeyWindow }
+      ?? UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .flatMap { $0.windows }
+        .first
+  }
+
+  private func ensureVolumeSlider() -> UISlider? {
+    if volumeView == nil {
+      let view = MPVolumeView(frame: CGRect(x: -1000, y: -1000, width: 1, height: 1))
+      view.alpha = 0.01
+      view.isUserInteractionEnabled = false
+      volumeView = view
+    }
+    if let view = volumeView, view.superview == nil, let window = activeKeyWindow() {
+      window.addSubview(view)
+    }
+    return volumeView?.subviews.compactMap { $0 as? UISlider }.first
+  }
+
+  private func applySystemVolume(_ value: Float) -> Bool {
+    guard let slider = ensureVolumeSlider() else { return false }
+    slider.value = value
+    slider.sendActions(for: .touchUpInside)
+    return true
+  }
+
+  private func configureAudioSession(active: Bool) {
+    let session = AVAudioSession.sharedInstance()
+    do {
+      try session.setCategory(.playback, mode: .moviePlayback, options: [])
+      if active {
+        try session.setActive(true)
+      }
+    } catch {
+      // Best-effort audio session configuration.
+    }
+  }
+
+  private func sendRemoteCommand(_ action: String, extra: [String: Any] = [:]) {
+    var payload: [String: Any] = ["action": action]
+    for (k, v) in extra {
+      payload[k] = v
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.channel?.invokeMethod("onRemoteCommand", arguments: payload)
+    }
+  }
+
+  private func registerRemoteCommandsIfNeeded() {
+    guard !remoteCommandsRegistered else { return }
+    remoteCommandsRegistered = true
+    let center = MPRemoteCommandCenter.shared()
+    center.playCommand.isEnabled = true
+    center.playCommand.addTarget { [weak self] _ in
+      self?.sendRemoteCommand("play")
+      return .success
+    }
+    center.pauseCommand.isEnabled = true
+    center.pauseCommand.addTarget { [weak self] _ in
+      self?.sendRemoteCommand("pause")
+      return .success
+    }
+    center.togglePlayPauseCommand.isEnabled = true
+    center.togglePlayPauseCommand.addTarget { [weak self] _ in
+      self?.sendRemoteCommand("togglePlayPause")
+      return .success
+    }
+    center.skipForwardCommand.isEnabled = true
+    center.skipForwardCommand.preferredIntervals = [10]
+    center.skipForwardCommand.addTarget { [weak self] _ in
+      self?.sendRemoteCommand("seekForward")
+      return .success
+    }
+    center.skipBackwardCommand.isEnabled = true
+    center.skipBackwardCommand.preferredIntervals = [10]
+    center.skipBackwardCommand.addTarget { [weak self] _ in
+      self?.sendRemoteCommand("seekBackward")
+      return .success
+    }
+  }
+
+  private func unregisterRemoteCommands() {
+    guard remoteCommandsRegistered else { return }
+    remoteCommandsRegistered = false
+    let center = MPRemoteCommandCenter.shared()
+    center.playCommand.removeTarget(nil)
+    center.pauseCommand.removeTarget(nil)
+    center.togglePlayPauseCommand.removeTarget(nil)
+    center.skipForwardCommand.removeTarget(nil)
+    center.skipBackwardCommand.removeTarget(nil)
+  }
+
+  private func updateNowPlayingInfo(
+    title: String,
+    subtitle: String,
+    isPlaying: Bool,
+    positionSec: Double,
+    durationSec: Double,
+    speed: Double
+  ) {
+    var info: [String: Any] = [
+      MPMediaItemPropertyTitle: title,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0, positionSec),
+      MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speed : 0.0,
+    ]
+    if !subtitle.isEmpty {
+      info[MPMediaItemPropertyArtist] = subtitle
+    }
+    if durationSec > 0 {
+      info[MPMediaItemPropertyPlaybackDuration] = durationSec
+    }
+    MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+  }
+
+  private func startSystemPip(args: [String: Any], result: @escaping FlutterResult) {
+    guard AVPictureInPictureController.isPictureInPictureSupported(),
+          let window = activeKeyWindow() else {
+      result(false)
+      return
+    }
+
+    cleanupPip(notifyFlutter: false)
+    configureAudioSession(active: true)
+
+    let asset: AVURLAsset
+    if let filePath = args["filePath"] as? String, !filePath.isEmpty {
+      asset = AVURLAsset(url: URL(fileURLWithPath: filePath))
+    } else if let streamUrl = args["streamUrl"] as? String, let url = URL(string: streamUrl) {
+      let headers = (args["headers"] as? [String: String]) ?? ["Referer": "https://m.weibo.cn/"]
+      asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    } else {
+      result(false)
+      return
+    }
+
+    let positionMs = (args["positionMs"] as? NSNumber)?.doubleValue ?? 0
+    let speed = (args["speed"] as? NSNumber)?.floatValue ?? 1.0
+    let muted = (args["muted"] as? Bool) ?? false
+    let isPlaying = (args["isPlaying"] as? Bool) ?? true
+
+    let item = AVPlayerItem(asset: asset)
+    let player = AVPlayer(playerItem: item)
+    player.isMuted = muted
+    if positionMs > 0 {
+      let time = CMTime(seconds: positionMs / 1000.0, preferredTimescale: 600)
+      player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
+    }
+
+    let host = UIView(frame: CGRect(x: 0, y: 0, width: 160, height: 90))
+    host.alpha = 0.01
+    host.isUserInteractionEnabled = false
+    let layer = AVPlayerLayer(player: player)
+    layer.frame = host.bounds
+    layer.videoGravity = .resizeAspect
+    host.layer.addSublayer(layer)
+    window.addSubview(host)
+
+    guard let controller = AVPictureInPictureController(playerLayer: layer) else {
+      host.removeFromSuperview()
+      result(false)
+      return
+    }
+    controller.delegate = self
+
+    pipHostView = host
+    pipPlayer = player
+    pipPlayerLayer = layer
+    pipController = controller
+    pipAutoStartPending = true
+
+    if isPlaying {
+      player.playImmediately(atRate: max(0.5, speed))
+    }
+
+    var completed = false
+    let finish: (Bool) -> Void = { ok in
+      guard !completed else { return }
+      completed = true
+      result(ok)
+    }
+
+    let timeout = DispatchWorkItem { [weak self] in
+      guard let self = self, self.pipAutoStartPending else { return }
+      self.pipAutoStartPending = false
+      self.cleanupPip(notifyFlutter: false)
+      finish(false)
+    }
+    pipStartTimeoutWork = timeout
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: timeout)
+
+    if controller.isPictureInPicturePossible {
+      pipAutoStartPending = false
+      timeout.cancel()
+      controller.startPictureInPicture()
+      finish(true)
+    } else {
+      pipPossibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) {
+        [weak self] ctrl, change in
+        guard let self = self, self.pipAutoStartPending, change.newValue == true else { return }
+        DispatchQueue.main.async {
+          guard self.pipAutoStartPending else { return }
+          self.pipAutoStartPending = false
+          self.pipStartTimeoutWork?.cancel()
+          ctrl.startPictureInPicture()
+          finish(true)
+        }
+      }
+    }
+  }
+
+  private func cleanupPip(notifyFlutter: Bool) {
+    pipStartTimeoutWork?.cancel()
+    pipStartTimeoutWork = nil
+    pipAutoStartPending = false
+    pipPossibleObservation?.invalidate()
+    pipPossibleObservation = nil
+
+    let posMs = Int(((pipPlayer?.currentTime().seconds).flatMap { $0.isFinite ? $0 : nil } ?? 0) * 1000)
+    let playing = (pipPlayer?.rate ?? 0) > 0.01
+
+    pipPlayer?.pause()
+    pipPlayer = nil
+    pipPlayerLayer?.removeFromSuperlayer()
+    pipPlayerLayer = nil
+    pipHostView?.removeFromSuperview()
+    pipHostView = nil
+    pipController?.delegate = nil
+    pipController = nil
+
+    if notifyFlutter {
+      channel?.invokeMethod("onPipChanged", arguments: false)
+      sendRemoteCommand("pipRestored", extra: [
+        "positionMs": posMs,
+        "isPlaying": playing,
+      ])
+    }
+  }
+
+  func pictureInPictureControllerDidStartPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    DispatchQueue.main.async { [weak self] in
+      self?.channel?.invokeMethod("onPipChanged", arguments: true)
+    }
+  }
+
+  func pictureInPictureControllerDidStopPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    DispatchQueue.main.async { [weak self] in
+      self?.cleanupPip(notifyFlutter: true)
+    }
+  }
+
+  func pictureInPictureController(
+    _ pictureInPictureController: AVPictureInPictureController,
+    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
+  ) {
+    completionHandler(true)
+  }
+}

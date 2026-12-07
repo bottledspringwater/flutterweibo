@@ -1,0 +1,263 @@
+import '../reading/cached_image.dart';
+import '../reading/reading_text_settings.dart';
+import '../text/mention_links.dart';
+import 'package:flutter/gestures.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'emoji_catalog.dart';
+import 'emoji_catalog_store.dart';
+
+class EmojiScope extends InheritedNotifier<EmojiCatalogStore> {
+  const EmojiScope(
+      {super.key, required EmojiCatalogStore store, required super.child})
+      : super(notifier: store);
+
+  static EmojiCatalogStore? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<EmojiScope>()?.notifier;
+}
+
+/// The stored text still contains the exact Weibo shortcodes.
+class EmojiText extends StatefulWidget {
+  const EmojiText(this.text,
+      {super.key,
+      this.observed = const {},
+      this.mentions = const {},
+      this.webLinks = const {},
+      this.onOpenWeb,
+      this.imageLinkAction,
+      this.trailingAction,
+      this.mentionOffset = 0,
+      this.style,
+      this.maxLines,
+      this.overflow,
+      this.reading = true,
+      this.strutStyle,
+      this.highlightReferences = false,
+      this.emojiBuilder});
+
+  final String text;
+  final Map<String, String> observed, mentions;
+  final Map<String, String> webLinks;
+  final ValueChanged<Uri>? onOpenWeb;
+  final VoidCallback? Function(String label, Uri uri)? imageLinkAction;
+  final ({int start, int end, VoidCallback? onTap})? trailingAction;
+  final int mentionOffset;
+  final TextStyle? style;
+  final int? maxLines;
+  final TextOverflow? overflow;
+  final bool reading, highlightReferences;
+  final StrutStyle? strutStyle;
+  final Widget Function(String token, EmojiEntry emoji, double size)?
+      emojiBuilder;
+
+  @override
+  State<EmojiText> createState() => _EmojiTextState();
+}
+
+class _EmojiTextState extends State<EmojiText> {
+  static final _topics = RegExp(r'#[^#\n]+#');
+  final _recognizers = <TapGestureRecognizer>[];
+  String get text => widget.text;
+  Map<String, String> get observed => widget.observed;
+  TextStyle? get style => widget.style;
+  bool get reading => widget.reading;
+  int? get maxLines => widget.maxLines;
+  TextOverflow? get overflow => widget.overflow;
+  void _clearRecognizers() {
+    for (final recognizer in _recognizers) {
+      recognizer.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _clearRecognizers();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = reading ? ReadingTextScope.of(context) : null;
+    final scaler = settings?.value.scaler;
+    final textStyle = settings == null
+        ? style
+        : (style ?? const TextStyle()).copyWith(height: 1.5);
+    final store = EmojiScope.of(context);
+    final catalog = store?.catalog ?? EmojiCatalog.empty;
+    if (store != null &&
+        observed.keys.any((token) => !catalog.entries.containsKey(token))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) store.observe(observed);
+      });
+    }
+    _clearRecognizers();
+    final onOpen =
+        widget.highlightReferences ? null : MentionLinkScope.of(context);
+    final trailing = widget.trailingAction;
+    final bodyEnd = trailing?.start ?? text.length;
+    final links = <({int start, int end, VoidCallback onTap, bool image})>[];
+    if (widget.onOpenWeb != null || widget.imageLinkAction != null) {
+      for (final entry in widget.webLinks.entries) {
+        final bounds = entry.key.split(':');
+        if (bounds.length != 2) continue;
+        final start = int.tryParse(bounds.first);
+        final end = int.tryParse(bounds.last);
+        final uri = Uri.tryParse(entry.value);
+        if (start != null &&
+            end != null &&
+            start >= 0 &&
+            start < end &&
+            end <= bodyEnd &&
+            uri != null &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty &&
+            (uri.scheme == 'https' || uri.scheme == 'http')) {
+          final image =
+              widget.imageLinkAction?.call(text.substring(start, end), uri);
+          final openWeb = widget.onOpenWeb;
+          final onTap = image ?? (openWeb == null ? null : () => openWeb(uri));
+          if (onTap != null) {
+            links.add(
+                (start: start, end: end, onTap: onTap, image: image != null));
+          }
+        }
+      }
+      links.sort((a, b) => a.start.compareTo(b.start));
+    }
+    List<MentionSegment> mentions(String value, int start) =>
+        onOpen != null || widget.highlightReferences
+            ? segmentMentions(value,
+                links: widget.mentions, offset: widget.mentionOffset - start)
+            : [(text: value, target: null)];
+    final segments = catalog.segment(text, observed: observed);
+    if (!widget.highlightReferences &&
+        trailing == null &&
+        links.isEmpty &&
+        !mentions(text, 0).any((s) => s.target != null) &&
+        !segments.any((part) => part.emoji != null)) {
+      return Text(text,
+          style: textStyle,
+          strutStyle: widget.strutStyle,
+          textScaler: scaler,
+          maxLines: maxLines,
+          overflow: overflow);
+    }
+    final size =
+        (style?.fontSize ?? DefaultTextStyle.of(context).style.fontSize ?? 14) *
+            1.25;
+    final spans = <InlineSpan>[];
+    final accent = Theme.of(context).colorScheme.primary;
+    final actionStyle = TextStyle(color: accent, fontWeight: FontWeight.w500);
+    TapGestureRecognizer? recognize(VoidCallback? onTap) {
+      if (onTap == null) return null;
+      final recognizer = TapGestureRecognizer()..onTap = onTap;
+      _recognizers.add(recognizer);
+      return recognizer;
+    }
+
+    void appendText(int start, int end) {
+      if (start == end) return;
+      for (final mention in mentions(text.substring(start, end), start)) {
+        if (mention.target case final target?) {
+          TapGestureRecognizer? recognizer;
+          if (onOpen != null) {
+            recognizer = TapGestureRecognizer()..onTap = () => onOpen(target);
+            _recognizers.add(recognizer);
+          }
+          spans.add(TextSpan(
+              text: mention.text,
+              style: TextStyle(color: Theme.of(context).colorScheme.primary),
+              recognizer: recognizer));
+        } else {
+          for (final part
+              in catalog.segment(mention.text, observed: observed)) {
+            if (part.emoji case final emoji?) {
+              spans.add(WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: widget.emojiBuilder?.call(part.text, emoji, size) ??
+                      _icon(part.text, emoji, size)));
+            } else if (widget.highlightReferences) {
+              var end = 0;
+              for (final topic in _topics.allMatches(part.text)) {
+                spans
+                    .add(TextSpan(text: part.text.substring(end, topic.start)));
+                spans.add(TextSpan(
+                  text: topic[0],
+                  style:
+                      TextStyle(color: Theme.of(context).colorScheme.primary),
+                ));
+                end = topic.end;
+              }
+              spans.add(TextSpan(text: part.text.substring(end)));
+            } else {
+              spans.add(TextSpan(text: part.text));
+            }
+          }
+        }
+      }
+    }
+
+    var cursor = 0;
+    for (final link in links) {
+      if (link.start < cursor) continue;
+      appendText(cursor, link.start);
+      if (link.image) {
+        spans.add(WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: GestureDetector(
+            onTap: link.onTap,
+            excludeFromSemantics: true,
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(end: 2),
+              child:
+                  Icon(Icons.image_outlined, size: size * .75, color: accent),
+            ),
+          ),
+        ));
+      }
+      spans.add(TextSpan(
+          text: text.substring(link.start, link.end),
+          style: link.image ? actionStyle : TextStyle(color: accent),
+          recognizer: recognize(link.onTap)));
+      cursor = link.end;
+    }
+    appendText(cursor, bodyEnd);
+    if (trailing != null) {
+      spans.add(TextSpan(
+        text: text.substring(bodyEnd, trailing.end),
+        style: actionStyle,
+        recognizer: recognize(trailing.onTap),
+      ));
+      appendText(trailing.end, text.length);
+    }
+    return Text.rich(
+      TextSpan(children: spans),
+      style: textStyle,
+      strutStyle: widget.strutStyle,
+      textScaler: scaler,
+      maxLines: maxLines,
+      overflow: overflow,
+    );
+  }
+
+  Widget _icon(String token, EmojiEntry emoji, double size) {
+    Widget fallback(BuildContext context, Object error, StackTrace? stack) =>
+        Text(token, style: style, textScaler: TextScaler.noScaling);
+    final asset = emoji.asset;
+    if (asset != null) {
+      return Image.asset(asset,
+          width: size,
+          height: size,
+          fit: BoxFit.contain,
+          semanticLabel: token,
+          errorBuilder: fallback);
+    }
+    return CachedImage(emoji.url,
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        semanticLabel: token,
+        errorBuilder: fallback);
+  }
+}

@@ -1,0 +1,464 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' as web;
+
+import '../feed/feed_data.dart';
+import '../l10n/copy.dart';
+import '../diagnostics/diagnostic_log.dart';
+import '../session/web_session.dart';
+import '../session/weibo_site.dart';
+
+/// The WebIM API has its own cookie scope and identity. Desktop login alone
+/// does not authorize it. No credential, URL, body, or local path is logged.
+class WebImTransport {
+  WebImTransport({
+    required this.session,
+    required String? Function() owner,
+    Future<List<web.Cookie>> Function(Uri)? cookiesFor,
+    HttpClient Function()? client,
+    DiagnosticLog? diagnostics,
+  })  : _owner = owner,
+        _cookiesFor = cookiesFor ?? _nativeCookies,
+        _client = (client ?? HttpClient.new)(),
+        _diagnostics = diagnostics ?? DiagnosticLog.app {
+    _client.connectionTimeout = _timeout;
+  }
+
+  final WebSession session;
+  final String? Function() _owner;
+  final Future<List<web.Cookie>> Function(Uri) _cookiesFor;
+  final HttpClient _client;
+  final DiagnosticLog _diagnostics;
+  Future<T> _operation<T>(
+      DiagnosticEvent event, Future<T> Function() action) async {
+    final span = _diagnostics.begin(event, source: DiagnosticSource.desktop);
+    try {
+      final result = await action();
+      span.finish(DiagnosticOutcome.succeeded);
+      return result;
+    } on FeedException catch (error) {
+      span.finish(error.needsSession
+          ? DiagnosticOutcome.needsSession
+          : DiagnosticOutcome.failed);
+      rethrow;
+    } catch (_) {
+      span.finish(DiagnosticOutcome.failed);
+      rethrow;
+    }
+  }
+
+  bool _disposed = false;
+  static const _timeout = Duration(seconds: 20);
+  static const _identityPath = '/webim/query_primary_info.json';
+  static const _source = '209678993';
+  static const _maxFileBytes = 100 * 1024 * 1024;
+  static const _readPaths = {
+    '/webim/2/direct_messages/messageboxsearch.json',
+    '/webim/query_group.json',
+    '/webim/query_bilateral_friends.json',
+    '/webim/groupchat/query.json',
+    '/webim/groupchat/query_nick.json',
+    '/webim/groupchat/is_members.json',
+  };
+  static const _writePaths = {
+    '/webim/groupchat/update.json',
+    '/webim/groupchat/create.json',
+    '/webim/groupchat/join.json',
+    '/webim/groupchat/exit.json',
+    '/webim/groupchat/kick.json',
+    '/webim/groupchat/add_admin.json',
+    '/webim/groupchat/delete_admin.json',
+    '/webim/2/direct_messages/new.json',
+    '/webim/groupchat/send_message.json',
+  };
+
+  static Future<List<web.Cookie>> _nativeCookies(Uri uri) =>
+      web.CookieManager.instance().getCookies(url: web.WebUri(uri.toString()));
+
+  /// Revalidates the WebIM identity before a separately guarded private read.
+  Future<void> verifyAccount(String uid) async {
+    await _identify(uid);
+  }
+
+  Future<Map<String, dynamic>> get(
+    String path,
+    Map<String, String> params,
+    String uid,
+  ) =>
+      _operation(DiagnosticEvent.chatDirectory, () async {
+        _allow(path, _readPaths);
+        final uri = _getUri(path, params);
+        final context = await _identify(uid);
+        return _request(context, uri);
+      });
+
+  Future<Map<String, dynamic>> post(
+    String path,
+    Map<String, String> fields,
+    String uid,
+  ) =>
+      _operation(
+          path.startsWith('/webim/groupchat/')
+              ? DiagnosticEvent.chatGroupWrite
+              : DiagnosticEvent.chatFileSend, () async {
+        _allow(path, _writePaths);
+        final context = await _identify(uid);
+        final json = await _request(context, Uri.https('api.weibo.com', path),
+            fields: {...fields, 'source': _source});
+        if (!_acknowledged(path, json)) _unconfirmed();
+        return json;
+      });
+
+  void _allow(String path, Set<String> paths) {
+    // Accept a literal source-confirmed path, never a caller-controlled URL,
+    // query, escaped separator, fragment, or path-normalization alias.
+    if (!paths.contains(path)) {
+      throw const FeedException(Copy.actionsCannotBeSubmittedToThisAddress);
+    }
+  }
+
+  Uri _getUri(String path, Map<String, String> params) =>
+      Uri.https('api.weibo.com', path, {
+        ...params,
+        'source': _source,
+        't': DateTime.now().millisecondsSinceEpoch.toString(),
+      });
+
+  void _current(String uid, int generation) {
+    if (_disposed ||
+        session.site != WeiboSite.desktop ||
+        _owner() != uid ||
+        session.generation != generation) {
+      throw const FeedException(Copy.yourLoginHasChangedTryAgain2);
+    }
+  }
+
+  Future<_Context> _identify(String uid) async {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) ||
+        _owner() != uid ||
+        _disposed ||
+        session.site != WeiboSite.desktop) {
+      throw const FeedException(Copy.yourLoginHasChangedTryAgain2);
+    }
+    final generation = session.generation;
+    await session.restore();
+    _current(uid, generation);
+    if (session.restoreFailed) {
+      throw const FeedException(Copy.unableToReadYourSavedLoginTry);
+    }
+    final snapshot = session.snapshot;
+    final identityUri = _getUri(_identityPath, const {});
+    final jar = await _jar(identityUri);
+    _current(uid, generation);
+    final context = _Context(uid, generation, jar, snapshot.userAgent);
+    final result = await _request(context, identityUri);
+    final profile = result['profile'];
+    if (profile is! Map || '${profile['id']}' != uid) {
+      throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
+          needsSession: true);
+    }
+    await _guard(context, identityUri);
+    return context;
+  }
+
+  Future<_Jar> _jar(Uri uri) async {
+    final List<web.Cookie> cookies;
+    try {
+      cookies = await _cookiesFor(uri).timeout(_timeout);
+    } catch (_) {
+      throw const FeedException(Copy.unableToReadYourSavedLoginTry);
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final scoped = cookies.where((cookie) {
+      final domain =
+          cookie.domain?.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+      final path = cookie.path ?? '/';
+      return (domain == null ||
+              domain == 'weibo.com' ||
+              domain == 'api.weibo.com') &&
+          (uri.path == path ||
+              (uri.path.startsWith(path) &&
+                  (path.endsWith('/') ||
+                      uri.path.substring(path.length).startsWith('/')))) &&
+          (cookie.expiresDate == null || cookie.expiresDate! > now);
+    }).toList();
+    if (!scoped.any((c) => c.name == 'SUB' && '${c.value}'.isNotEmpty)) {
+      throw const FeedException(Copy.logInToContinue, needsSession: true);
+    }
+    for (final cookie in scoped) {
+      if (!RegExp(r'^[!#$%&\x27*+\-.^_`|~0-9a-zA-Z]+$').hasMatch(cookie.name) ||
+          RegExp(r'[\x00-\x20\x7f;]').hasMatch('${cookie.value}')) {
+        throw const FeedException(Copy.unableToReadYourSavedLoginTry);
+      }
+    }
+    final entries = scoped
+        .map((c) => jsonEncode([
+              c.name,
+              '${c.value}',
+              c.domain,
+              c.path,
+              c.expiresDate,
+              c.isSecure,
+            ]))
+        .toList()
+      ..sort();
+    scoped.sort((a, b) => a.name.compareTo(b.name));
+    return _Jar(scoped.map((c) => '${c.name}=${c.value}').join('; '),
+        sha256.convert(utf8.encode(entries.join('\n'))).toString());
+  }
+
+  Future<void> _guard(_Context context, Uri uri) async {
+    _current(context.uid, context.generation);
+    final jar = await _jar(uri);
+    _current(context.uid, context.generation);
+    if (jar.fingerprint != context.jar.fingerprint) {
+      throw const FeedException(Copy.yourLoginHasChangedTryAgain2);
+    }
+  }
+
+  Future<Map<String, dynamic>> _request(
+    _Context context,
+    Uri uri, {
+    Map<String, String>? fields,
+    List<int>? multipart,
+    String? boundary,
+    bool intermediate = false,
+  }) async {
+    final write = fields != null || multipart != null;
+    HttpClientRequest? request;
+    var submitted = false;
+    try {
+      await _guard(context, uri);
+      request = await (write ? _client.postUrl(uri) : _client.getUrl(uri))
+          .timeout(_timeout);
+      // In particular, opening a socket must not allow a switched account's
+      // pending POST to send either its old credentials or its private body.
+      await _guard(context, uri);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.cookieHeader, context.jar.header);
+      request.headers.set(HttpHeaders.userAgentHeader, context.userAgent);
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers
+          .set(HttpHeaders.refererHeader, 'https://api.weibo.com/chat/');
+      request.headers.set('X-Requested-With', 'XMLHttpRequest');
+      await _guard(context, uri);
+      // HttpClient can transmit buffered bytes before close() is called.
+      submitted = write;
+      if (multipart != null) {
+        request.headers.set(HttpHeaders.contentTypeHeader,
+            'multipart/form-data; boundary=$boundary');
+        request.contentLength = multipart.length;
+        request.add(multipart);
+      } else if (fields != null) {
+        request.headers.set(HttpHeaders.contentTypeHeader,
+            'application/x-www-form-urlencoded; charset=UTF-8');
+        request.write(Uri(queryParameters: fields).query);
+      }
+      // There is intentionally no automatic retry at any stage.
+      final response = await request.close().timeout(_timeout);
+      await _guard(context, uri);
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(_timeout)) {
+        if (bytes.length + chunk.length > 8 * 1024 * 1024) {
+          throw const FormatException();
+        }
+        bytes.add(chunk);
+      }
+      await _guard(context, uri);
+      if (response.statusCode != 200) {
+        if (write) _unconfirmed();
+        throw const FeedException(Copy.aWebpageWasReturnedOpenTheLogin,
+            needsSession: true);
+      }
+      final decoded = jsonDecode(utf8.decode(bytes.takeBytes()));
+      if (decoded is! Map<String, dynamic> ||
+          (decoded.isEmpty && !intermediate)) {
+        throw const FormatException();
+      }
+      if (decoded['error'] != null || decoded['error_code'] != null) {
+        if (write) _unconfirmed();
+        throw const FeedException(Copy.unableToLoadConversations);
+      }
+      return decoded;
+    } on FeedException {
+      request?.abort();
+      if (submitted) _unconfirmed();
+      rethrow;
+    } catch (_) {
+      request?.abort();
+      if (submitted) _unconfirmed();
+      throw const FeedException(Copy.unableToConnectToWeiboCheckYour);
+    }
+  }
+
+  bool _acknowledged(String path, Map<String, dynamic> json) {
+    if (json['ok'] == 0 ||
+        json['ok'] == '0' ||
+        json['ok'] == false ||
+        json['result'] == false ||
+        json['result'] == 0 ||
+        json['result'] == '0') {
+      return false;
+    }
+    if (path == '/webim/groupchat/create.json') {
+      return RegExp(r'^[1-9]\d*$').hasMatch('${json['id']}');
+    }
+    if (path == '/webim/groupchat/join.json') {
+      final pending = json['need_validate_invite_uids'];
+      final values = pending is List
+          ? pending
+          : pending is String
+              ? pending.split(',')
+              : const [];
+      if (values.isNotEmpty &&
+          values.every((id) =>
+              (id is String || id is int) &&
+              RegExp(r'^[1-9]\d*$').hasMatch('$id'))) return true;
+    }
+    if (path == '/webim/2/direct_messages/new.json' ||
+        path == '/webim/groupchat/send_message.json') {
+      return [json['id'], json['idstr'], json['mid']]
+          .any((id) => id != null && RegExp(r'^[1-9]\d*$').hasMatch('$id'));
+    }
+    final result = json['result'];
+    return result == true || result == 1 || result == '1';
+  }
+
+  /// Source: official app.15b59f04.js initfile/BeforeUpload/ChunkUploaded,
+  /// plus the official page's embedded plupload defaults (file/name/chunk).
+  /// This uploads a private generic file; sending its fid is a separate write.
+  Future<String> uploadFile(
+    File file,
+    String uid, {
+    required String target,
+    required bool group,
+    String? displayName,
+  }) =>
+      _operation(
+          DiagnosticEvent.chatFileUpload,
+          () => _uploadFile(file, uid,
+              target: target, group: group, displayName: displayName));
+
+  Future<String> _uploadFile(File file, String uid,
+      {required String target,
+      required bool group,
+      String? displayName}) async {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(target)) {
+      throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
+    }
+    final stat = await file.stat();
+    if (stat.type != FileSystemEntityType.file ||
+        stat.size <= 0 ||
+        stat.size > _maxFileBytes) {
+      throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
+    }
+    var name = (displayName ?? file.path)
+        .split(RegExp(r'[/\\]'))
+        .last
+        .replaceAll(RegExp(r'[\x00-\x1f\x7f"\\]'), '_');
+    if (name.isEmpty || name == '.' || name == '..') name = 'attachment';
+    final context = await _identify(uid);
+    final init = await _request(
+        context, Uri.https('api.weibo.com', '/webim/fileplatform/init.json'),
+        fields: {
+          'extprops':
+              jsonEncode({'uploadType': group ? 3 : 1, 'recipientId': target}),
+          'length': '${stat.size}',
+          'name': name,
+          'type': 'dm_attachment_default',
+          'source': _source,
+        });
+    final token = init['fileToken'];
+    final length = int.tryParse('${init['length']}');
+    if (token is! String ||
+        token.isEmpty ||
+        token.length > 4096 ||
+        RegExp(r'[\r\n]').hasMatch(token) ||
+        length == null ||
+        length <= 0 ||
+        length > _maxFileBytes ~/ 1024) _unconfirmed();
+    final chunkSize = length * 1024;
+    final chunks = (stat.size / chunkSize).ceil();
+    final uploadUri = Uri.https('api.weibo.com', '/webim/uploadx.json',
+        {'source': _source, 'is_chunk': '1'});
+    final handle = await file.open();
+    try {
+      for (var index = 0, offset = 0; offset < stat.size; index++) {
+        await _guard(context, uploadUri);
+        final latest = await file.stat();
+        if (latest.size != stat.size || latest.modified != stat.modified) {
+          throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
+        }
+        final count = min(chunkSize, stat.size - offset);
+        final data = await handle.read(count);
+        if (data.length != count) _unconfirmed();
+        await _guard(context, uploadUri);
+        final boundary = '----WebIm${Random.secure().nextInt(1 << 32)}';
+        final body = BytesBuilder(copy: false);
+        final fields = {
+          'name': name,
+          'chunk': '$index',
+          'chunks': '$chunks',
+          'source': _source,
+          'filelength': '',
+          'filecheck': '',
+          'filetoken': token,
+          'startloc': '$offset',
+          'selectId': target,
+          'percent': '',
+        };
+        for (final field in fields.entries) {
+          body.add(utf8.encode('--$boundary\r\nContent-Disposition: form-data; '
+              'name="${field.key}"\r\n\r\n${field.value}\r\n'));
+        }
+        body.add(utf8.encode('--$boundary\r\nContent-Disposition: form-data; '
+            'name="file"; filename="$name"\r\n'
+            'Content-Type: application/octet-stream\r\n\r\n'));
+        body.add(data);
+        body.add(utf8.encode('\r\n--$boundary--\r\n'));
+        final result = await _request(context, uploadUri,
+            multipart: body.takeBytes(),
+            boundary: boundary,
+            intermediate: true);
+        offset += count;
+        if (offset == stat.size) {
+          final fid = result['fid'];
+          if (fid != null &&
+              (fid is String || fid is int) &&
+              '$fid'.isNotEmpty &&
+              '$fid' != '0' &&
+              !RegExp(r'[\s\x00-\x1f\x7f]').hasMatch('$fid')) return '$fid';
+          _unconfirmed();
+        }
+      }
+      _unconfirmed();
+    } finally {
+      await handle.close();
+    }
+  }
+
+  Never _unconfirmed() =>
+      throw const FeedException(Copy.deliveryCouldNotBeConfirmedRefreshThe);
+
+  void dispose() {
+    _disposed = true;
+    _client.close(force: true);
+  }
+}
+
+class _Jar {
+  const _Jar(this.header, this.fingerprint);
+  final String header, fingerprint;
+}
+
+class _Context {
+  const _Context(this.uid, this.generation, this.jar, this.userAgent);
+  final String uid, userAgent;
+  final int generation;
+  final _Jar jar;
+}

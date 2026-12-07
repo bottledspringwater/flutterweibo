@@ -1,0 +1,864 @@
+import 'dart:io';
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
+import 'package:flutterweibo/emoji/emoji_text.dart';
+import 'package:flutterweibo/messages/chat_api.dart';
+import 'package:flutterweibo/messages/chat_pages.dart';
+import 'package:flutterweibo/messages/chat_remote_api.dart';
+import 'package:flutterweibo/feed/image_viewer.dart';
+import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+
+void main() {
+  testWidgets('first top pull refreshes alongside an already visible search',
+      (tester) async {
+    var reads = 0;
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async {
+          reads++;
+          return {
+            'ok': 1,
+            'data': {
+              'maxPage': 1,
+              'data': [
+                {'scheme': '/message/chat?uid=2', 'title': 'Alice'},
+                {'scheme': '/message/chat?gid=9', 'title': 'Flutter group'},
+              ]
+            }
+          };
+        });
+    final remote = ChatRemoteApi(
+        uid: '1',
+        get: (_, __) async => throw StateError('No online search'),
+        post: (_, __) async => throw StateError('No group creation'));
+    await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: ChatInbox(api: api, remote: remote))));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byIcon(Icons.group_add_outlined), findsNothing);
+    expect(reads, 1);
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isFalse);
+    expect(reads, 2, reason: 'The first pull refreshes immediately');
+    expect(find.byIcon(Icons.group_add_outlined), findsNothing);
+    await tester.enterText(find.byType(TextField), 'flutter');
+    await tester.pump();
+    expect(find.text('Alice'), findsNothing);
+    expect(find.text('Flutter group'), findsOneWidget);
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(reads, 3, reason: 'Later pulls refresh normally');
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'flutter');
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.text('Alice'), findsOneWidget);
+    expect(find.text('Flutter group'), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(reads, 4);
+  },
+      variant:
+          TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets('inbox search scrolls with the list and retains its query',
+      (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'maxPage': 1,
+                'data': [
+                  for (var i = 2; i < 42; i++)
+                    {'scheme': '/message/chat?uid=$i', 'title': 'Friend $i'}
+                ]
+              }
+            });
+    await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: ChatInbox(api: api, scroll: scroll))));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Friend');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    scroll.jumpTo(900);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing,
+        reason: 'Search scrolls away with the list');
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Friend');
+  });
+
+  testWidgets('send target picker keeps search immediately usable',
+      (tester) async {
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async => {'ok': 1, 'data': []});
+    await tester.pumpWidget(MaterialApp(
+        home:
+            Scaffold(body: ChatInbox(api: api, onSelected: (_, __) async {}))));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
+  testWidgets(
+      'received file captions remain visible while placeholders stay hidden',
+      (tester) async {
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'msgs': [
+                  {
+                    'id': '3',
+                    'text': '这是文件的配文',
+                    'attachment': {
+                      'url':
+                          'https://attachment.api.weibo.com/2/mss/msget?fid=1',
+                      'filename': 'notes.pdf',
+                      'extension': 'pdf'
+                    }
+                  },
+                  {
+                    'id': '4',
+                    'text': '附件信息',
+                    'attachment': {
+                      'url':
+                          'https://attachment.api.weibo.com/2/mss/msget?fid=2',
+                      'filename': 'report.pdf',
+                      'extension': 'pdf'
+                    }
+                  },
+                ]
+              }
+            });
+    await tester.pumpWidget(MaterialApp(
+        home: ChatThread(api: api, chat: (
+      id: '2',
+      group: false,
+      request: false,
+      title: 'Chat',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null
+    ))));
+    await tester.pumpAndSettle();
+    expect(find.text('这是文件的配文'), findsOneWidget);
+    expect(find.text('附件信息'), findsNothing);
+    expect(find.text('notes.pdf'), findsOneWidget);
+  });
+  testWidgets('group system notices are centered without sender or bubble',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'msgs': [
+                  {
+                    'id': '3',
+                    'sender_id': '9',
+                    'sender_screen_name': '粉丝群',
+                    'type': 322,
+                    'text': '恭喜藕儿2今日获得“百灵”标识'
+                  },
+                  {
+                    'id': '4',
+                    'sender_id': '8',
+                    'sender_screen_name': '粉丝群',
+                    'type': 321,
+                    'sub_type': 0,
+                    'text': '普通用户消息'
+                  },
+                  {'id': '5', 'type': 322, 'text': '快来第一个发言，\n争夺今日的“早鸟”标识'}
+                ]
+              }
+            });
+    await tester.pumpWidget(MaterialApp(
+        home: MediaQuery(
+            data: const MediaQueryData(
+                size: Size(320, 640), textScaler: TextScaler.linear(2)),
+            child: SizedBox(
+                width: 320,
+                child: ChatThread(api: api, chat: (
+                  id: '2',
+                  group: true,
+                  request: false,
+                  title: '群聊',
+                  preview: '',
+                  unread: 0,
+                  avatar: null,
+                  ext: null
+                ))))));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(ChatThread)).width, 320);
+    final notice = find.text('恭喜藕儿2今日获得“百灵”标识');
+    expect(
+        find.ancestor(of: notice, matching: find.byType(Card)), findsNothing);
+    final text = tester.widget<Text>(notice);
+    expect(text.textAlign, TextAlign.center);
+    expect(text.maxLines, 1);
+    expect(text.overflow, TextOverflow.ellipsis);
+    expect(find.text('快来第一个发言， 争夺今日的“早鸟”标识'), findsOneWidget);
+    expect(find.text('粉丝群'), findsOneWidget);
+    expect(find.ancestor(of: find.text('普通用户消息'), matching: find.byType(Card)),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final previewState in ['rejected', 'error', 'loading']) {
+    testWidgets('shared post opens natively while preview is $previewState',
+        (tester) async {
+      final pendingPreview = Completer<Map<String, dynamic>>();
+      const chat = (
+        id: '2',
+        group: true,
+        request: false,
+        title: '群聊',
+        preview: '',
+        unread: 0,
+        avatar: null,
+        ext: null
+      );
+      var reads = 0;
+      final api = ChatApi(
+          uid: '1',
+          sendText: (_, __) async {},
+          getJson: (uri) async {
+            if (uri.path == '/statuses/show') {
+              reads++;
+              if (reads == 1) {
+                if (previewState == 'loading') return pendingPreview.future;
+                if (previewState == 'error')
+                  throw const FeedException('Preview unavailable');
+                return {'ok': 0, 'msg': 'Preview unavailable'};
+              }
+              return {
+                'ok': 1,
+                'data': {
+                  'idstr': '5369543569444693',
+                  'user': {'idstr': '7', 'screen_name': 'YUZU_lite'},
+                  'text_raw': '应用内微博正文'
+                }
+              };
+            }
+            if (uri.path == '/api/groupchat/list')
+              return {
+                'ok': 1,
+                'data': {
+                  'msgs': [
+                    {
+                      'id': '3',
+                      'text':
+                          '<a href="https://m.weibo.cn/detail/5369543569444693">分享@YUZU_lite的一条微博</a>'
+                    }
+                  ]
+                }
+              };
+            return {
+              'ok': 1,
+              'data': {'data': [], 'max_id': 0}
+            };
+          });
+      await tester.pumpWidget(MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: ChatThread(api: api, chat: chat)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('分享@YUZU_lite的一条微博'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PostDetailPage), findsOneWidget);
+      expect(find.text('应用内微博正文'), findsOneWidget);
+      if (!pendingPreview.isCompleted) pendingPreview.complete({'ok': 0});
+      await tester.pumpAndSettle();
+    });
+  }
+  testWidgets(
+      'chat image bubbles open the shared viewer and deleted images stay hidden',
+      (tester) async {
+    const chat = (
+      id: '2',
+      group: true,
+      request: false,
+      title: '群聊',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null
+    );
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'msgs': [
+                  {
+                    'id': '3',
+                    'sender_id': '2',
+                    'text': '附件信息',
+                    'attachment': {
+                      'original_image': {
+                        'url': 'https://example.com/visible.png'
+                      }
+                    }
+                  },
+                  {
+                    'id': '4',
+                    'sender_id': '2',
+                    'deleted': true,
+                    'attachment': {
+                      'original_image': {
+                        'url': 'https://example.com/deleted.png'
+                      }
+                    }
+                  }
+                ]
+              }
+            });
+    await tester
+        .pumpWidget(MaterialApp(home: ChatThread(api: api, chat: chat)));
+    await tester.pumpAndSettle();
+    expect(find.text('附件信息'), findsNothing);
+    expect(
+        find.byKey(
+            const ValueKey('chat-image-https://example.com/visible.png')),
+        findsOneWidget);
+    expect(
+        find.byKey(
+            const ValueKey('chat-image-https://example.com/deleted.png')),
+        findsNothing);
+    await tester.tap(find
+        .byKey(const ValueKey('chat-image-https://example.com/visible.png')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewer), findsOneWidget);
+  });
+
+  testWidgets('shared Weibo links load one preview for duplicate posts',
+      (tester) async {
+    const chat = (
+      id: '2',
+      group: false,
+      request: false,
+      title: '私信',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null
+    );
+    var reads = 0;
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (uri) async {
+          if (uri.path == '/statuses/show') {
+            reads++;
+            expect(uri.queryParameters['id'], '720000001');
+            return {
+              'ok': 1,
+              'data': {
+                'idstr': '720000001',
+                'text': 'Shared post preview',
+                'user': {'screen_name': 'Post author'}
+              }
+            };
+          }
+          return {
+            'ok': 1,
+            'data': {
+              'msgs': [
+                {'id': '3', 'text': 'http://weibo.com/12/1a0001'},
+                {'id': '4', 'text': 'https://m.weibo.cn/detail/720000001'},
+              ]
+            }
+          };
+        });
+    await tester
+        .pumpWidget(MaterialApp(home: ChatThread(api: api, chat: chat)));
+    await tester.pumpAndSettle();
+    expect(find.text('Shared post preview'), findsNWidgets(2));
+    expect(find.text('Post author'), findsNWidgets(2));
+    expect(reads, 1);
+    expect(
+        tester
+            .widget<TextButton>(
+                find.widgetWithText(TextButton, 'Shared post preview').first)
+            .onPressed,
+        isNotNull);
+  });
+
+  testWidgets('private chat displays a tappable web link with its address',
+      (tester) async {
+    const ChatConversation chat = (
+      id: '2',
+      group: false,
+      request: false,
+      title: '私信',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    );
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {
+          'msgs': [
+            {'id': '3', 'text': '<a href="https://t.cn/example">分享文章</a>'},
+          ],
+        },
+      },
+    );
+    await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: ChatThread(api: api, chat: chat)));
+    await tester.pumpAndSettle();
+    final link = find.widgetWithText(TextButton, '分享文章');
+    expect(tester.widget<TextButton>(link).onPressed, isNotNull);
+    expect(
+        find.descendant(of: link, matching: find.text('https://t.cn/example')),
+        findsOneWidget);
+  });
+
+  testWidgets('chat inserts and sends a recently used Weibo emoji',
+      (tester) async {
+    final store = EmojiCatalogStore(
+        supportDirectory: () async => throw const FileSystemException());
+    addTearDown(store.dispose);
+    await tester.runAsync(() => store.recordUse('[微笑]'));
+    final sent = <String>[];
+    final api = ChatApi(
+      uid: '1',
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {'msgs': []}
+      },
+      sendText: (_, text) async => sent.add(text),
+    );
+    const ChatConversation chat = (
+      id: '2',
+      group: false,
+      request: false,
+      title: '私信',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    );
+    await tester.pumpWidget(EmojiScope(
+      store: store,
+      child: MaterialApp(
+          locale: const Locale('zh'),
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          home: ChatThread(api: api, chat: chat)),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('微博表情'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('[微笑]'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('发送消息'));
+    await tester.pumpAndSettle();
+    expect(sent, ['[微笑]']);
+  });
+
+  testWidgets('group thread puts member avatars beside received bubbles only',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {
+          'msgs': [
+            {
+              'id': '3',
+              'sender_id': '2',
+              'sender_screen_name': '小林',
+              'text': List.filled(35, '这是一条群聊消息').join()
+            },
+            {'id': '4', 'sender_id': '1', 'text': '我的消息'},
+            {'id': '5', 'sender_id': '5', 'type': 322, 'text': '群通知'},
+          ],
+        },
+      },
+    );
+    const chat = (
+      id: '9',
+      group: true,
+      request: false,
+      title: '群聊',
+      preview: '',
+      unread: 0,
+      avatar: null as String?,
+      ext: null as String?,
+    );
+    await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: ChatThread(api: api, chat: chat)));
+    await tester.pumpAndSettle();
+    final avatar = find.byType(CircleAvatar);
+    expect(avatar, findsOneWidget);
+    expect(
+        find.descendant(
+            of: avatar, matching: find.byIcon(Icons.person_outline)),
+        findsOneWidget);
+    expect(tester.getRect(avatar).right,
+        lessThan(tester.getRect(find.text('小林')).left));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('thread searches message text and can load earlier matches',
+      (tester) async {
+    final requests = <String?>[];
+    const chat = (
+      id: '9',
+      group: true,
+      request: false,
+      title: '项目群',
+      preview: '',
+      unread: 0,
+      avatar: null as String?,
+      ext: null as String?,
+    );
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (uri) async {
+        final boundary = uri.queryParameters['max_mid'];
+        requests.add(boundary);
+        return {
+          'ok': 1,
+          'data': {
+            'msgs': [
+              if (boundary == null) ...[
+                {'id': '20', 'text': 'Flutter 讨论'},
+                {'id': '21', 'text': '另一条消息'},
+              ] else
+                {'id': '19', 'text': '早一点的 Flutter 记录'},
+            ]
+          },
+        };
+      },
+    );
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: ChatThread(api: api, chat: chat),
+    ));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '未发送草稿');
+    await tester.tap(find.byTooltip('搜索聊天记录'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'flutter');
+    await tester.pumpAndSettle();
+    expect(find.text('Flutter 讨论'), findsOneWidget);
+    expect(find.text('另一条消息'), findsNothing);
+    expect(find.text('早一点的 Flutter 记录'), findsOneWidget);
+    expect(requests, [null, '20', '19']);
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await tester.pumpAndSettle();
+    expect(find.text('另一条消息'), findsOneWidget);
+    expect(find.text('未发送草稿'), findsOneWidget);
+  });
+
+  testWidgets('search stays finite and clearing it restores inbox pagination',
+      (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final pages = <String?>[];
+    var searches = 0;
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (uri) async {
+          final page = uri.queryParameters['page'];
+          pages.add(page);
+          return {
+            'ok': 1,
+            'data': {
+              'maxPage': 2,
+              'data': [
+                if (page == '1')
+                  for (var i = 0; i < 30; i++)
+                    {
+                      'scheme': '/message/chat?uid=${i + 2}',
+                      'title': 'Alpha $i'
+                    }
+                else
+                  {'scheme': '/message/chat?uid=99', 'title': 'Later chat'},
+              ],
+            },
+          };
+        });
+    final remote = ChatRemoteApi(
+        uid: '1',
+        get: (path, params) async {
+          expect(path, '/webim/2/direct_messages/messageboxsearch.json');
+          expect(params['key'], 'alpha');
+          searches++;
+          return {
+            'contacts': {
+              'contact_result_list': [
+                for (var i = 0; i < 20; i++)
+                  {'uid': '${100 + i}', 'nickname': 'Alpha online $i'},
+              ]
+            },
+            'groups': {'group_result_list': [], 'group_member_result_list': []}
+          };
+        },
+        post: (_, __) async => throw StateError('No writes'));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: ChatInbox(
+                api: api,
+                remote: remote,
+                scroll: scroll,
+                onSelected: (_, __) async {}))));
+    await tester.pumpAndSettle();
+    expect(pages, ['1']);
+    await tester.enterText(find.byType(TextField), 'alpha');
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.drag(find.byType(ListView), const Offset(0, -6000));
+    await tester.pumpAndSettle();
+    expect(find.text('Alpha online 19'), findsOneWidget);
+    expect(searches, 1);
+    expect(pages, ['1'],
+        reason: 'Scrolling search results must not fetch more chats');
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -6000));
+    await tester.pumpAndSettle();
+    expect(pages, ['1', '2']);
+    expect(find.text('Later chat'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('failed inbox search waits for retry without loading chat pages',
+      (tester) async {
+    var pages = 0;
+    var searches = 0;
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async {
+          pages++;
+          return {
+            'ok': 1,
+            'data': {
+              'maxPage': 1,
+              'data': [],
+            },
+          };
+        });
+    final remote = ChatRemoteApi(
+        uid: '1',
+        get: (_, params) async {
+          expect(params['key'], 'alpha');
+          searches++;
+          if (searches == 1) throw StateError('Search unavailable');
+          return {
+            'contacts': {
+              'contact_result_list': [
+                {'uid': '2', 'nickname': 'Alpha recovered'},
+              ]
+            },
+            'groups': {'group_result_list': [], 'group_member_result_list': []}
+          };
+        },
+        post: (_, __) async => throw StateError('No writes'));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: ChatInbox(
+                api: api, remote: remote, onSelected: (_, __) async {}))));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'alpha');
+    await tester.pump(const Duration(milliseconds: 450));
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    expect(find.byIcon(Icons.refresh), findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -600));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(searches, 1);
+    expect(pages, 1);
+    await tester.tap(find.byIcon(Icons.refresh));
+    await tester.pumpAndSettle();
+    expect(searches, 2);
+    expect(pages, 1);
+    expect(find.text('Alpha recovered'), findsOneWidget);
+    expect(find.byIcon(Icons.refresh), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('inbox search finds older groups and opens the matching chat',
+      (tester) async {
+    final history = <Uri>[];
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (uri) async {
+        if (uri.path == '/api/groupchat/list') {
+          history.add(uri);
+          return {
+            'ok': 1,
+            'data': {'msgs': []}
+          };
+        }
+        final page = uri.queryParameters['page'];
+        return {
+          'ok': 1,
+          'data': {
+            'maxPage': 2,
+            'data': [
+              if (page == '1')
+                {'scheme': '/message/chat?uid=2', 'title': '小林'}
+              else
+                {'scheme': '/message/chat?gid=9', 'title': 'Flutter 项目群'},
+            ],
+          },
+        };
+      },
+    );
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: Scaffold(body: ChatInbox(api: api)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    final search = find.byType(TextField);
+    await tester.enterText(search, 'flutter');
+    await tester.pumpAndSettle();
+    expect(find.text('小林'), findsNothing);
+    expect(find.text('Flutter 项目群'), findsOneWidget);
+    await tester.tap(find.text('Flutter 项目群'));
+    await tester.pumpAndSettle();
+    expect(history.single.queryParameters['gid'], '9');
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('清空搜索'));
+    await tester.pumpAndSettle();
+    expect(find.text('小林'), findsOneWidget);
+  });
+
+  testWidgets('inbox mixes chats and opens stranger messages separately',
+      (tester) async {
+    final paths = <String>[];
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (uri) async {
+        paths.add(uri.path);
+        return {
+          'ok': 1,
+          'data': uri.path == '/message/msglist'
+              ? [
+                  {'scheme': '/message/chat?gid=2', 'title': '项目群'},
+                  {'scheme': '/message/chat?uid=2', 'title': '小林'},
+                  {
+                    'scheme': '/message/chat?uid=3&unfollowing=1',
+                    'title': '陌生账号'
+                  },
+                ]
+              : [
+                  {'scheme': '/message/chat?uid=3', 'title': '陌生账号'},
+                ],
+        };
+      },
+    );
+    await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(body: ChatInbox(api: api))));
+    await tester.pumpAndSettle();
+
+    final entry = find.text('陌生人私信');
+    expect(find.byType(SegmentedButton<ChatFolder>), findsNothing);
+    expect(tester.getTopLeft(find.text('项目群')).dy,
+        lessThan(tester.getTopLeft(entry).dy));
+    expect(find.text('小林'), findsOneWidget);
+    expect(find.text('陌生账号'), findsNothing);
+    expect(paths, ['/message/msglist', '/message/msglist']);
+
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(find.text('陌生账号'), findsOneWidget);
+    expect(paths, [
+      '/message/msglist',
+      '/message/msglist',
+      '/message/notelist',
+      '/message/notelist'
+    ]);
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '不存在');
+    await tester.pumpAndSettle();
+    expect(find.text('陌生账号'), findsNothing);
+    await tester.enterText(find.byType(TextField), '陌生');
+    await tester.pumpAndSettle();
+    expect(find.text('陌生账号'), findsOneWidget);
+    expect(paths, [
+      '/message/msglist',
+      '/message/msglist',
+      '/message/notelist',
+      '/message/notelist'
+    ]);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('项目群'), findsOneWidget);
+  });
+}

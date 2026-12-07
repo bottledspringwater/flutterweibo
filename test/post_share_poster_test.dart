@@ -1,0 +1,657 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutterweibo/detail/post_detail_api.dart';
+import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
+import 'package:flutterweibo/emoji/emoji_text.dart';
+import 'package:flutterweibo/feed/live_photo_indicator.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/identity/identity_display_settings.dart';
+import 'package:flutterweibo/identity/user_identity.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/reading/reading_store.dart';
+import 'package:flutterweibo/sharing/post_share_page.dart';
+import 'package:flutterweibo/sharing/post_share_poster.dart';
+import 'package:flutterweibo/ui/app_ui.dart';
+
+const post = WeiboPost(
+  id: '123',
+  author: 'Author',
+  text: 'Initial @friend #topic#',
+  isLongText: true,
+  identity: UserIdentity(
+      membership: Membership.vip, rank: 3, verification: Verification.personal),
+);
+const media = PostImage(
+  thumbnailUrl: '',
+  fullUrl: '',
+  width: 400,
+  height: 600,
+);
+const quote = WeiboPost(
+  id: '124',
+  author: 'Quoted author',
+  text: 'Quoted text',
+  images: [media, media],
+);
+
+Widget app(Widget child, {Brightness brightness = Brightness.light}) =>
+    MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      theme: ThemeData(brightness: brightness),
+      home: child,
+    );
+
+Map<String, dynamic> detail({bool long = false}) => {
+      'ok': 1,
+      'data': {
+        'id': '123',
+        'text': 'Network excerpt',
+        'isLongText': long,
+        'user': {'screen_name': 'Author'},
+      },
+    };
+
+Map<String, dynamic> hotResponse() => {
+      'ok': 1,
+      'data': {
+        'data': [
+          for (var i = 0; i < 4; i++)
+            {
+              'id': '${i + 1}',
+              'text': 'Top comment $i',
+              'like_count': 10 - i,
+              'user': {'screen_name': 'Reader $i', 'mbtype': 3, 'mbrank': 3},
+            },
+        ],
+      },
+    };
+
+Finder toggle(String label) => find.ancestor(
+      of: find.text(label),
+      matching: find.byType(AppSwitchRow),
+    );
+
+class _CachedReadingStore extends ReadingStore {
+  _CachedReadingStore({this.cachedImage, this.cachedHistory});
+  final File? cachedImage;
+  final Future<List<WeiboPost>>? cachedHistory;
+
+  @override
+  Future<File?> cachedMedia(String uid, String url,
+      {void Function(File)? onFound}) async {
+    final file = cachedImage;
+    if (file != null) onFound?.call(file);
+    return file;
+  }
+
+  @override
+  Future<List<WeiboPost>> history(String uid) async =>
+      cachedHistory ?? const [];
+}
+
+Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
+  for (var frame = 0; frame < 80 && !done(); frame++) {
+    await tester.pump(const Duration(milliseconds: 25));
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 12)));
+  }
+  await tester.pump();
+  expect(done(), isTrue);
+}
+
+void main() {
+  test('export ratio scales down from 3 and respects both bounds', () {
+    expect(posterPixelRatioFor(0), 3);
+    expect(posterPixelRatioFor(3000), 3);
+    expect(posterPixelRatioFor(5000), 2);
+    expect((posterPixelRatioFor(4102.33) * 4102.33).ceil(), 10000);
+    expect(posterPixelRatioFor(10000), 1.2);
+  });
+
+  testWidgets('poster uses fixed width, text scale, DPI and no membership',
+      (tester) async {
+    final settings = IdentityDisplaySettings();
+    addTearDown(settings.dispose);
+    for (final dpi in [1.0, 4.0]) {
+      await tester.pumpWidget(app(IdentityDisplayScope(
+        settings: settings,
+        child: MediaQuery(
+          data: MediaQueryData(
+              devicePixelRatio: dpi, textScaler: TextScaler.linear(dpi + 1)),
+          child: const Align(
+            alignment: Alignment.topLeft,
+            child: PostSharePoster(
+                post: post,
+                options: defaultPosterOptions,
+                exportPixelRatio: 2.5),
+          ),
+        ),
+      )));
+      final body = find.text('Initial @friend #topic#', findRichText: true);
+      expect(
+          MediaQuery.textScalerOf(tester.element(body)), TextScaler.noScaling);
+      expect(MediaQuery.devicePixelRatioOf(tester.element(body)), 2.5);
+      expect(tester.getSize(find.byType(PostSharePoster)).width, 390);
+      final text = tester.widget<RichText>(body);
+      expect(text.text.style?.height, 1.6);
+      expect(text.strutStyle?.forceStrutHeight, isTrue);
+      expect(find.text('V'), findsOneWidget);
+      expect(find.byType(Image), findsNothing);
+    }
+  });
+
+  testWidgets('options control colors, quoted pictures, counts and opt-in QR',
+      (tester) async {
+    await tester.pumpWidget(app(const PostSharePage(
+        initial: WeiboPost(
+      id: '123',
+      author: 'Author',
+      text: 'Main',
+      retweet: quote,
+    ))));
+    final qr = find.byKey(const ValueKey('poster-qr'));
+    final grid = find.byKey(const ValueKey('poster-grid-124'));
+    final stack = find.byKey(const ValueKey('poster-stack-124'));
+    final canvas = find.byKey(const ValueKey('poster-canvas'));
+    expect(find.text('m.weibo.cn/detail/123'), findsOneWidget);
+    expect(qr, findsNothing);
+    expect(grid, findsOneWidget);
+    expect(find.byKey(const ValueKey('poster-counts')), findsOneWidget);
+
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppSwitchRow>(toggle('Original post QR code')).value,
+        isFalse);
+    await tester.tap(find.byTooltip('Warm paper'));
+    await tester.tap(find.text('Stack multiple images'));
+    await tester.tap(find.text('Repost, comment and like counts'));
+    await tester.tap(find.text('Original post QR code'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ColoredBox>(canvas).color, const Color(0xfffbf7ee));
+    expect(grid, findsNothing);
+    expect(stack, findsOneWidget);
+    expect(qr, findsOneWidget);
+    expect(find.text('Scan to view post'), findsOneWidget);
+    expect(find.byKey(const ValueKey('poster-counts')), findsNothing);
+
+    await tester.tap(find.text('Show images'));
+    await tester.pumpAndSettle();
+    expect(stack, findsNothing);
+    expect(
+        tester.widget<AppSwitchRow>(toggle('Stack multiple images')).onChanged,
+        isNull);
+  });
+
+  testWidgets('hot comments load on demand and follow the poster options',
+      (tester) async {
+    final calls = <String>[];
+    await tester.pumpWidget(app(PostSharePage(
+      initial: post,
+      getJson: (uri) async {
+        calls.add(uri.path);
+        return uri.path == '/comments/hotflow' ? hotResponse() : detail();
+      },
+    )));
+    await tester.pumpAndSettle();
+    expect(calls, ['/statuses/show']);
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppSwitchRow>(toggle('Include top comments')).value,
+        isFalse);
+    await tester.tap(find.text('Include top comments'));
+    await tester.pumpAndSettle();
+    expect(calls, ['/statuses/show', '/comments/hotflow']);
+    final canvas = find.byKey(const ValueKey('poster-canvas'));
+    for (final (background, label) in [
+      (PosterBackground.white, 'White'),
+      (PosterBackground.paper, 'Warm paper'),
+      (PosterBackground.gray, 'Soft gray'),
+      (PosterBackground.dark, 'Dark'),
+    ]) {
+      await tester.tap(find.byTooltip(label));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ColoredBox>(canvas).color, background.color);
+      final comment = find.text('Top comment 0', findRichText: true);
+      expect(comment, findsOneWidget);
+      expect(MediaQuery.textScalerOf(tester.element(comment)),
+          TextScaler.noScaling);
+      expect(tester.widget<RichText>(comment).strutStyle?.forceStrutHeight,
+          isTrue);
+      expect(find.text('Top comment 2', findRichText: true), findsOneWidget);
+      expect(find.text('Top comment 3', findRichText: true), findsNothing);
+      final section = find.byKey(const ValueKey('poster-hot-comments'));
+      expect(find.descendant(of: section, matching: find.byType(Image)),
+          findsNothing);
+      final likes = find.descendant(of: section, matching: find.text('10'));
+      expect(tester.widget<Text>(likes).style?.fontFeatures,
+          const [FontFeature.tabularFigures()]);
+    }
+    await tester.tap(find.text('Include top comments'));
+    await tester.pumpAndSettle();
+    expect(find.text('Top comment 0', findRichText: true), findsNothing);
+    await tester.tap(find.text('Include top comments'));
+    await tester.pumpAndSettle();
+    expect(calls.where((path) => path == '/comments/hotflow'), hasLength(1));
+  });
+
+  testWidgets('account generation changes discard pending hot comments',
+      (tester) async {
+    var generation = 1;
+    final response = Completer<Map<String, dynamic>>();
+    await tester.pumpWidget(app(PostSharePage(
+      initial: post,
+      session: PosterSession(null, () => generation),
+      getJson: (uri) => uri.path == '/comments/hotflow'
+          ? response.future
+          : Future.value(detail()),
+    )));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Include top comments'));
+    await tester.pumpAndSettle();
+    generation++;
+    response.complete(hotResponse());
+    await tester.pumpAndSettle();
+    expect(find.text('Top comment 0', findRichText: true), findsNothing);
+  });
+
+  for (final failed in [false, true]) {
+    testWidgets('unavailable hot comments keep the poster usable ($failed)',
+        (tester) async {
+      await tester.pumpWidget(app(PostSharePage(
+        initial: post,
+        getJson: (uri) async {
+          if (uri.path != '/comments/hotflow') return detail();
+          return failed
+              ? {'ok': 0}
+              : {
+                  'ok': 1,
+                  'data': {'data': []}
+                };
+        },
+      )));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Include top comments'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(20, 80));
+      await tester.pumpAndSettle();
+      expect(
+          find.text(failed ? 'Couldn’t load top comments' : 'No top comments'),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('poster-hot-comments')), findsNothing);
+      expect(
+          tester
+              .widget<FilledButton>(find.widgetWithText(FilledButton, 'Share'))
+              .onPressed,
+          isNotNull);
+    });
+  }
+
+  testWidgets('initial comments reuse the preview emoji in the exported PNG',
+      (tester) async {
+    final temp = Directory.systemTemp.createTempSync('poster-comment-png-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final emoji = EmojiCatalogStore();
+    addTearDown(emoji.dispose);
+    await tester.runAsync(emoji.initialize);
+    final calls = <String>[];
+    final section = find.byKey(const ValueKey('poster-hot-comments'));
+    final commentEmoji =
+        find.descendant(of: section, matching: find.byType(Image));
+    int? height;
+    await tester.pumpWidget(app(EmojiScope(
+      store: emoji,
+      child: MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(2.5)),
+        child: PostSharePage(
+          initial: post,
+          initialHotComments: const [
+            DetailEntry(
+              id: '91',
+              author: 'Comment author',
+              identity: UserIdentity(membership: Membership.vip, rank: 3),
+              text: '[2021]',
+              likeCount: 42,
+            ),
+          ],
+          getJson: (uri) async {
+            calls.add(uri.path);
+            return detail();
+          },
+          directory: () async => temp,
+          systemShare: (params) async {
+            final bytes = File(params.files!.single.path).readAsBytesSync();
+            expect(bytes.take(8), [137, 80, 78, 71, 13, 10, 26, 10]);
+            height = ByteData.sublistView(bytes).getUint32(20);
+            expect(ByteData.sublistView(bytes).getUint32(16), 1170);
+            expect(commentEmoji, findsOneWidget);
+            return const ShareResult('', ShareResultStatus.dismissed);
+          },
+        ),
+      ),
+    )));
+    await tester.pumpAndSettle();
+    expect(section, findsNothing);
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Include top comments'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(20, 80));
+    await tester.pumpAndSettle();
+    expect(calls, ['/statuses/show']);
+    expect(MediaQuery.textScalerOf(tester.element(find.text('Comment author'))),
+        TextScaler.noScaling);
+    await tester.tap(find.text('Share'));
+    await pumpUntil(tester, () => height != null && temp.listSync().isEmpty);
+    expect(height,
+        (tester.getSize(find.byType(PostSharePoster)).height * 3).ceil());
+  });
+
+  testWidgets('dark preview starts with the dark background', (tester) async {
+    await tester.pumpWidget(app(
+      const PostSharePage(initial: post),
+      brightness: Brightness.dark,
+    ));
+    expect(
+        tester
+            .widget<ColoredBox>(find.byKey(const ValueKey('poster-canvas')))
+            .color,
+        const Color(0xff16181d));
+  });
+
+  testWidgets('preloads cached avatar, full picture, video cover and emoji',
+      (tester) async {
+    final temp = Directory.systemTemp.createTempSync('poster-media-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    // A 2 × 8 PNG supplied without width or height metadata by the post.
+    final imageFile = File('${temp.path}/image.png')
+      ..writeAsBytesSync(
+        base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAAICAIAAABcT7kVAAAAEElEQVR4nGM42qAJRAykUgCKlhbhae30egAAAABJRU5ErkJggg==',
+        ),
+      );
+    final store = _CachedReadingStore(cachedImage: imageFile)
+      ..owner.value = 'one';
+    final emoji = EmojiCatalogStore();
+    addTearDown(store.dispose);
+    addTearDown(emoji.dispose);
+    await tester.runAsync(emoji.initialize);
+    const url = 'https://wx1.sinaimg.cn/large/post.png';
+    const image = PostImage(
+      thumbnailUrl: url,
+      fullUrl: url,
+      mediaType: 'livephoto',
+      liveVideoUrl: 'https://wx1.sinaimg.cn/post.mov',
+    );
+    await tester.pumpWidget(app(EmojiScope(
+      store: emoji,
+      child: PostSharePage(
+          store: store,
+          initial: const WeiboPost(
+            id: '123',
+            author: 'Author',
+            text: '[2021]',
+            avatarUrl: url,
+            images: [image],
+            videos: [PostVideo(title: '', coverUrl: url)],
+          )),
+    )));
+    await pumpUntil(tester, () => find.byType(Image).evaluate().length == 4);
+    final widths = tester
+        .widgetList<Image>(find.byType(Image))
+        .map((widget) => (widget.image as ResizeImage).width);
+    expect(widths, unorderedEquals([120, 57, 531, 531]));
+    final live = find.ancestor(
+      of: find.byType(LivePhotoIndicator),
+      matching: find.byType(ClipRRect),
+    );
+    expect(tester.getSize(live), const Size.square(177));
+    final liveImage = find.descendant(of: live, matching: find.byType(Image));
+    expect(tester.widget<Image>(liveImage).alignment, Alignment.topCenter);
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+  });
+
+  for (final changeAccount in [true, false]) {
+    testWidgets(
+        'pending export is cancelled when ${changeAccount ? 'account changes' : 'the page closes'}',
+        (tester) async {
+      final temp = Directory.systemTemp.createTempSync('poster-cancel-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      final store = ReadingStore()..owner.value = 'one';
+      addTearDown(store.dispose);
+      final directory = Completer<Directory>();
+      var preparing = false;
+      var shares = 0;
+      await tester.pumpWidget(app(Builder(builder: (context) {
+        return Scaffold(
+            body: TextButton(
+          child: const Text('Open preview'),
+          onPressed: () => Navigator.of(context).push<void>(MaterialPageRoute(
+            builder: (_) => PostSharePage(
+                initial: post,
+                store: store,
+                directory: () {
+                  preparing = true;
+                  return directory.future;
+                },
+                systemShare: (_) async {
+                  shares++;
+                  return const ShareResult('', ShareResultStatus.dismissed);
+                }),
+          )),
+        ));
+      })));
+      await tester.tap(find.text('Open preview'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Share'));
+      await pumpUntil(tester, () => preparing);
+      if (changeAccount) {
+        store.owner.value = 'two';
+      } else {
+        await tester.tap(find.byTooltip('Close'));
+      }
+      directory.complete(temp);
+      await tester.pumpAndSettle();
+      expect(shares, 0);
+      expect(temp.listSync(), isEmpty);
+      expect(find.text(post.text, findRichText: true), findsNothing);
+    });
+  }
+
+  testWidgets('initial post is replaced by the expanded detail',
+      (tester) async {
+    final response = Completer<Map<String, dynamic>>();
+    final seen = <String>[];
+    await tester.pumpWidget(app(PostSharePage(
+        initial: post,
+        getJson: (uri) {
+          seen.add(uri.path);
+          return uri.path == '/statuses/show'
+              ? response.future
+              : Future.value({
+                  'ok': 1,
+                  'data': {'longTextContent': 'Full body'}
+                });
+        })));
+    expect(find.text(post.text, findRichText: true), findsOneWidget);
+    response.complete(detail(long: true));
+    await tester.pumpAndSettle();
+    expect(seen, ['/statuses/show', '/statuses/extend']);
+    expect(find.text('Full body'), findsOneWidget);
+    expect(find.text('V'), findsOneWidget);
+  });
+
+  testWidgets('a delayed cache hit fills in text after expansion fails',
+      (tester) async {
+    final history = Completer<List<WeiboPost>>();
+    final store = _CachedReadingStore(cachedHistory: history.future)
+      ..owner.value = 'one';
+    addTearDown(store.dispose);
+    await tester.pumpWidget(app(PostSharePage(
+      initial: post,
+      store: store,
+      getJson: (uri) async =>
+          uri.path == '/statuses/show' ? detail(long: true) : {'ok': 0},
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Network excerpt'), findsOneWidget);
+    history.complete(const [
+      WeiboPost(
+        id: '123',
+        author: 'Author',
+        text: 'Full cached body',
+      )
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Full cached body'), findsOneWidget);
+    expect(find.text('V'), findsOneWidget);
+  });
+
+  testWidgets('changing account cancels an in-flight detail and its extension',
+      (tester) async {
+    final store = ReadingStore()..owner.value = 'one';
+    addTearDown(store.dispose);
+    final response = Completer<Map<String, dynamic>>();
+    final seen = <String>[];
+    await tester.pumpWidget(app(PostSharePage(
+        initial: post,
+        store: store,
+        getJson: (uri) {
+          seen.add(uri.path);
+          return response.future;
+        })));
+    expect(find.text(post.text, findRichText: true), findsOneWidget);
+    store.owner.value = 'two';
+    store.owner.value = 'one';
+    response.complete(detail(long: true));
+    await tester.pumpAndSettle();
+    expect(seen, ['/statuses/show']);
+    expect(find.text('Network excerpt'), findsNothing);
+    expect(find.text(post.text, findRichText: true), findsNothing);
+  });
+
+  testWidgets('a scrolled long poster exports the whole canvas within 10000px',
+      (tester) async {
+    final temp = Directory.systemTemp.createTempSync('poster-long-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final longPost = WeiboPost(
+      id: '123',
+      author: 'Author',
+      text: List.filled(155, 'Line of text').join('\n'),
+    );
+    ({int width, int height})? png;
+    await tester.pumpWidget(app(PostSharePage(
+        initial: longPost,
+        directory: () async => temp,
+        systemShare: (params) async {
+          final bytes = File(params.files!.single.path).readAsBytesSync();
+          final header = ByteData.sublistView(bytes);
+          png = (width: header.getUint32(16), height: header.getUint32(20));
+          return const ShareResult('', ShareResultStatus.dismissed);
+        })));
+    await tester.drag(
+        find.byType(SingleChildScrollView), const Offset(0, -400));
+    await tester.pumpAndSettle();
+    final size = tester.getSize(find.byType(PostSharePoster));
+    expect(size.height, greaterThan(10000 / 3));
+    await tester.tap(find.text('Share'));
+    await pumpUntil(tester, () => png != null && temp.listSync().isEmpty);
+    expect(png, (
+      width: (390 * posterPixelRatioFor(size.height)).ceil(),
+      height: 10000
+    ));
+  });
+
+  testWidgets('save publishes a PNG and share sends a PNG with an anchor',
+      (tester) async {
+    final temp = Directory.systemTemp.createTempSync('poster-test-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    const gallery = MethodChannel('weibo/media_save');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final paths = <String>[];
+    void verifyPng(String path) {
+      paths.add(path);
+      final bytes = File(path).readAsBytesSync();
+      expect(bytes.take(8), [137, 80, 78, 71, 13, 10, 26, 10]);
+      expect(ByteData.sublistView(bytes).getUint32(16), 1170);
+    }
+
+    messenger.setMockMethodCallHandler(gallery, (call) async {
+      expect(call.method, 'save');
+      expect(call.arguments['mime'], 'image/png');
+      verifyPng(call.arguments['path'] as String);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(gallery, null));
+    await tester.pumpWidget(app(PostSharePage(
+        initial: post,
+        directory: () async => temp,
+        systemShare: (params) async {
+          expect(params.sharePositionOrigin?.isEmpty, isFalse);
+          final file = params.files!.single;
+          expect(file.mimeType, 'image/png');
+          verifyPng(file.path);
+          return const ShareResult('', ShareResultStatus.dismissed);
+        })));
+    for (final label in ['Save to photos', 'Share']) {
+      await tester.tap(find.text(label));
+      await pumpUntil(
+          tester,
+          () =>
+              paths.length == (label == 'Share' ? 2 : 1) &&
+              paths.every((path) => !File(path).existsSync()));
+    }
+    expect(paths, hasLength(2));
+    expect(paths.every((path) => !File(path).existsSync()), isTrue);
+  });
+
+  test('formatExactPosterTime renders exact timestamps instead of relative text',
+      () {
+    final now = DateTime(2026, 12, 7, 15, 30);
+    expect(formatExactPosterTime('刚刚', now: now), '2026-12-07 15:30');
+    expect(formatExactPosterTime('5分钟前', now: now), '2026-12-07 15:25');
+    expect(formatExactPosterTime('2小时前', now: now), '2026-12-07 13:30');
+    expect(formatExactPosterTime('3天前', now: now), '2026-12-04 15:30');
+    expect(
+      formatExactPosterTime(
+        '5分钟前',
+        parsed: DateTime(2026, 11, 23, 20, 41),
+        now: now,
+      ),
+      '2026-11-23 20:41',
+    );
+  });
+
+  testWidgets('poster header shows exact date/time rather than relative minutes',
+      (tester) async {
+    final timedPost = WeiboPost(
+      id: '999',
+      author: 'Author',
+      text: 'Exact time check',
+      rawTime: '5分钟前',
+      createdAt: DateTime(2026, 11, 23, 20, 41),
+    );
+    await tester.pumpWidget(app(Scaffold(
+      body: SingleChildScrollView(
+        child: PostSharePoster(
+          post: timedPost,
+          options: defaultPosterOptions,
+        ),
+      ),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2026-11-23 20:41'), findsOneWidget);
+    expect(find.textContaining('5分钟前'), findsNothing);
+  });
+}

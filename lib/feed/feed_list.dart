@@ -1,0 +1,641 @@
+import 'dart:async';
+
+import '../reading/reading_position.dart';
+import '../reading/reading_position_settings.dart';
+import '../ui/app_theme_data.dart' show appCapsuleRadius, appDividerThickness;
+import '../widgets/auto_pagination.dart';
+import '../ui/app_ui.dart';
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, ScrollDirection;
+import '../l10n/app_localizations.dart';
+import '../l10n/ui_text.dart';
+import 'package:material_ui/material_ui.dart';
+import 'feed_controller.dart';
+import 'post_card.dart';
+import 'grouped_repost_card.dart';
+import 'repost_grouping_settings.dart';
+import '../detail/post_detail_api.dart';
+import '../detail/post_detail_page.dart';
+import 'feed_data.dart';
+
+class FeedList extends StatefulWidget {
+  const FeedList(
+      {super.key,
+      required this.controller,
+      required this.storageKey,
+      required this.hasSession,
+      required this.onOpenSession,
+      this.scrollController,
+      this.canStartGuestSession = false,
+      this.sessionPending = false,
+      this.refreshHaptics = true,
+      this.header,
+      this.postFooter,
+      this.topContentInset = 0,
+      this.onRefresh,
+      this.bottomOverlayClearance,
+      this.detailApi,
+      this.showFullTextLink = false,
+      this.emptyTitle = Copy.noPostsYet});
+  final Object emptyTitle;
+  final PostDetailApi? detailApi;
+  final bool showFullTextLink;
+  final FeedController controller;
+  final ScrollController? scrollController;
+  final String storageKey;
+  final bool hasSession;
+  final bool canStartGuestSession;
+  final bool sessionPending;
+  final bool refreshHaptics;
+  final Widget? header;
+  final Widget Function(BuildContext, WeiboPost)? postFooter;
+  final double topContentInset;
+  final FutureOr<bool> Function()? onRefresh;
+  final double? bottomOverlayClearance;
+  final VoidCallback onOpenSession;
+  @override
+  State<FeedList> createState() => _FeedListState();
+}
+
+typedef _FeedRows = ({
+  List<List<WeiboPost>> items,
+  Map<String, int> indexes,
+});
+
+class _FeedListState extends State<FeedList>
+    with AutomaticKeepAliveClientMixin {
+  ScrollController? _ownedScroll;
+  final _centerSliver = GlobalKey();
+  final _postKeys = <String, GlobalKey>{};
+  String? _centerPost;
+  String? _renderedOwner;
+  int? _renderedReadingRevision;
+  final _showNewer = ValueNotifier(false);
+  List<WeiboPost>? _indexedPosts;
+  Map<String, int> _postIndexes = const {};
+  (List<WeiboPost>, int, bool, Set<String>)? _groupedInput;
+  late _FeedRows _olderRows, _newerRows;
+  late final _readingViewport = ReadingViewport(keys: _postKeys);
+  ReadingPosition? _returnPosition;
+  int _positionRevision = 0;
+  bool _returning = false;
+  bool _jumpingToNewest = false;
+
+  Future<void> _showNewest() async {
+    if (!_scroll.hasClients ||
+        _scroll.position.pixels - _scroll.position.minScrollExtent < 1) return;
+    unawaited(AppHaptics.light(context));
+    // Preserve the initial reading anchor across repeated taps or multi-chunk
+    // jumps; never overwrite an existing return position with an intermediate
+    // scroll/refresh node.
+    if (_returnPosition == null) {
+      final saved = _readingViewport.capture(
+          _scroll, widget.controller.posts.map((p) => p.id).toList());
+      if (saved != null) setState(() => _returnPosition = saved);
+    }
+    final revision = ++_positionRevision;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+    _jumpingToNewest = true;
+    try {
+      for (var pass = 0; pass < 16; pass++) {
+        if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
+          return;
+        }
+        final top = _scroll.position.minScrollExtent;
+        if (_scroll.position.pixels - top < 1) break;
+        if (disableAnimations) {
+          _scroll.jumpTo(top);
+        } else {
+          await _scroll.animateTo(
+            top,
+            duration: Duration(milliseconds: pass == 0 ? 260 : 140),
+            curve: Curves.easeOut,
+          );
+        }
+        if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
+          return;
+        }
+        await WidgetsBinding.instance.endOfFrame;
+      }
+    } finally {
+      if (revision == _positionRevision) _jumpingToNewest = false;
+    }
+  }
+
+  Future<void> _returnToReading() async {
+    final saved = _returnPosition, controller = widget.controller;
+    if (saved == null || _returning) return;
+    unawaited(AppHaptics.light(context));
+    final owner = controller.readingOwner, revision = ++_positionRevision;
+    final readingRevision = controller.readingRevision;
+    setState(() => _returning = true);
+    final restored = await _readingViewport.restore(
+        saved, _scroll, controller.posts.map((p) => p.id).toList(),
+        isCurrent: () =>
+            mounted &&
+            revision == _positionRevision &&
+            identical(controller, widget.controller) &&
+            owner == controller.readingOwner &&
+            readingRevision == controller.readingRevision);
+    if (!mounted) return;
+    setState(() {
+      _returning = false;
+      if (restored && revision == _positionRevision) _returnPosition = null;
+    });
+    if (restored) _saveReadingPosition();
+  }
+
+  void _saveReadingPosition() {
+    if (!_scroll.hasClients || widget.controller.readingOwner == null) return;
+    final position = _scroll.position;
+    String? visibleId;
+    var best = double.infinity;
+    for (final entry in _postKeys.entries) {
+      final box = entry.value.currentContext?.findRenderObject();
+      if (box == null || !box.attached) continue;
+      final viewport = RenderAbstractViewport.maybeOf(box);
+      if (viewport == null) continue;
+      final start = viewport.getOffsetToReveal(box, 0).offset - position.pixels;
+      final end = viewport.getOffsetToReveal(box, 1).offset -
+          position.pixels +
+          position.viewportDimension;
+      if (start >= position.viewportDimension || end <= 1 || start >= best)
+        continue;
+      visibleId = entry.key;
+      best = start;
+    }
+    if (visibleId != null) widget.controller.rememberPost(visibleId);
+  }
+
+  Widget _timeline(BuildContext context, List<WeiboPost> posts) {
+    final controller = widget.controller;
+    if (_renderedOwner != controller.readingOwner ||
+        _renderedReadingRevision != controller.readingRevision) {
+      _renderedReadingRevision = controller.readingRevision;
+      _renderedOwner = controller.readingOwner;
+      _positionRevision++;
+      _returnPosition = null;
+      _returning = false;
+      _jumpingToNewest = false;
+      _centerPost =
+          ReadingPositionSettings.enabled(ReadingPositionOption.home).value
+              ? controller.readingAnchor
+              : null;
+      _postKeys.clear();
+      // This build also rebuilds the overlay. Publish the reset afterwards
+      // so its previous builder is never marked dirty during the list build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showNewer.value = true;
+      });
+    }
+    if (!identical(_indexedPosts, posts)) {
+      _indexedPosts = posts;
+      _postIndexes = {
+        for (final (index, post) in posts.indexed) post.id: index
+      };
+      _postKeys.removeWhere((id, _) => !_postIndexes.containsKey(id));
+    }
+    if (!_postIndexes.containsKey(_centerPost)) _centerPost = posts.first.id;
+    final center = _postIndexes[_centerPost]!;
+    _updateRows(posts, center);
+    final strings = AppLocalizations.of(context)!;
+
+    return Stack(children: [
+      NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (notification.depth == 0 &&
+              (notification is ScrollStartNotification &&
+                      notification.dragDetails != null ||
+                  notification is UserScrollNotification &&
+                      notification.direction != ScrollDirection.idle))
+            _positionRevision++;
+          if (notification.depth == 0 &&
+              notification is ScrollEndNotification &&
+              !_jumpingToNewest &&
+              !_returning) {
+            _saveReadingPosition();
+          }
+          return false;
+        },
+        child: LayoutBuilder(builder: (context, constraints) {
+          final inset = widget.topContentInset;
+          return CustomScrollView(
+            key: ValueKey(_renderedOwner),
+            controller: _scroll,
+            center: _centerSliver,
+            anchor: center > 0 && constraints.maxHeight > 0
+                ? (inset / constraints.maxHeight).clamp(0.0, 1.0)
+                : 0,
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              if (center > 0 && inset > 0)
+                SliverToBoxAdapter(child: SizedBox(height: inset)),
+              _segment(_newerRows),
+              SliverMainAxisGroup(
+                key: _centerSliver,
+                slivers: [
+                  if (center == 0 && inset > 0)
+                    SliverToBoxAdapter(child: SizedBox(height: inset)),
+                  if (widget.header case final header?)
+                    SliverToBoxAdapter(child: header),
+                  _segment(_olderRows),
+                ],
+              ),
+              SliverToBoxAdapter(child: _footer(context, controller)),
+              SliverToBoxAdapter(
+                child:
+                    SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
+              ),
+            ],
+          );
+        }),
+      ),
+      if (center > 0)
+        Positioned(
+          top: widget.topContentInset + 12,
+          left: 12,
+          right: 12,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _showNewer,
+            builder: (context, show, _) => !show
+                ? const SizedBox.shrink()
+                : Align(
+                    alignment: Alignment.topCenter,
+                    child: ReadingFeedButton(
+                      label: strings.showNewerPosts,
+                      icon: Icons.arrow_upward,
+                      onPressed: _returning ? null : _showNewest,
+                    ),
+                  ),
+          ),
+        ),
+      if (_returnPosition != null)
+        Positioned(
+          left: 16,
+          right: 16,
+          bottom: 12 +
+              (widget.bottomOverlayClearance ??
+                  MediaQuery.paddingOf(context).bottom),
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: ReadingFeedButton(
+              label: strings.returnToReading,
+              icon: Icons.arrow_downward,
+              onPressed: _returning ? null : _returnToReading,
+            ),
+          ),
+        ),
+    ]);
+  }
+
+  void _updateRows(List<WeiboPost> posts, int center) {
+    final group = RepostGroupingSettings.enabled.value;
+    final gaps = widget.controller.timelineGapIds;
+    final input = (posts, center, group, gaps);
+    if (_groupedInput == input) return;
+    _groupedInput = input;
+    _newerRows = _groupRows(posts.take(center), group, gaps, reverse: true);
+    _olderRows = _groupRows(posts.skip(center), group, gaps);
+  }
+
+  _FeedRows _groupRows(
+    Iterable<WeiboPost> posts,
+    bool group,
+    Set<String> gaps, {
+    bool reverse = false,
+  }) {
+    final rows = <List<WeiboPost>>[];
+    for (final post in posts) {
+      final original = post.retweet?.id;
+      if (group &&
+          original != null &&
+          original.isNotEmpty &&
+          rows.isNotEmpty &&
+          rows.last.first.retweet?.id == original &&
+          !gaps.contains(post.id)) {
+        rows.last.add(post);
+      } else {
+        rows.add([post]);
+      }
+    }
+    final items = reverse ? rows.reversed.toList() : rows;
+    final indexes = {
+      for (final (index, row) in items.indexed) row.first.id: index
+    };
+    return (items: items, indexes: indexes);
+  }
+
+  SliverList _segment(_FeedRows rows) {
+    final (:items, :indexes) = rows;
+    return SliverList(
+      delegate: SliverChildBuilderDelegate(
+        (context, index) {
+          final row = items[index];
+          final first = row.first;
+          Widget buildPost(WeiboPost post) =>
+              _card(post, key: _postKeys.putIfAbsent(post.id, GlobalKey.new));
+          final content = row.length == 1
+              ? buildPost(first)
+              : GroupedRepostCard(
+                  key: ValueKey('grouped-repost-${first.id}'),
+                  posts: row,
+                  buildPost: (post) => RepaintBoundary(
+                    key: ValueKey(post.id),
+                    child: buildPost(post),
+                  ),
+                  postFooter: widget.postFooter,
+                  readingKey: (id) => _postKeys.putIfAbsent(id, GlobalKey.new),
+                  onOpen: widget.detailApi == null ? null : _openPost,
+                  getJson: widget.detailApi?.getJson,
+                );
+          return KeyedSubtree(
+            key: ValueKey(first.id),
+            child: RepaintBoundary(
+              child: !widget.controller.hasGapBefore(first.id)
+                  ? content
+                  : Column(children: [_gap(context, first.id), content]),
+            ),
+          );
+        },
+        childCount: items.length,
+        addRepaintBoundaries: false,
+        findChildIndexCallback: (key) =>
+            key is ValueKey<String> ? indexes[key.value] : null,
+      ),
+    );
+  }
+
+  Widget _gap(BuildContext context, String id) {
+    final controller = widget.controller;
+    final strings = AppLocalizations.of(context)!;
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: controller.canFillGap(id)
+          ? OutlinedButton.icon(
+              onPressed: controller.loading || !widget.hasSession
+                  ? null
+                  : () => controller.fillGap(id),
+              icon: const Icon(Icons.expand_more),
+              label: Text(strings.continueTimelineGap))
+          : Text(strings.timelineGapUnavailable),
+    );
+  }
+
+  Widget _card(WeiboPost post, {Key? key}) => Builder(builder: (context) {
+        return PostCard(
+          key: key ?? ValueKey(post.id),
+          post: post,
+          footer: widget.postFooter?.call(context, post),
+          timelineImages: true,
+          canBookmark: widget.hasSession && !widget.sessionPending,
+          showFullTextLink: widget.showFullTextLink,
+          getJson: widget.detailApi?.getJson,
+          onOpen: widget.detailApi == null ? null : () => _openPost(post),
+          onOpenRetweet: widget.detailApi == null ? null : _openPost,
+        );
+      });
+  ScrollController get _scroll =>
+      widget.scrollController ?? (_ownedScroll ??= ScrollController());
+  @override
+  bool get wantKeepAlive => true;
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_updateScrollState);
+  }
+
+  @override
+  void didUpdateWidget(covariant FeedList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller ||
+        oldWidget.storageKey != widget.storageKey) {
+      _positionRevision++;
+      _renderedOwner = null;
+      _returnPosition = null;
+      _returning = false;
+      _jumpingToNewest = false;
+      _postKeys.clear();
+    }
+    if (oldWidget.scrollController != widget.scrollController) {
+      (oldWidget.scrollController ?? _ownedScroll)
+          ?.removeListener(_updateScrollState);
+      _scroll.addListener(_updateScrollState);
+    }
+  }
+
+  void _updateScrollState() {
+    if (_scroll.hasClients && widget.controller.readingOwner != null) {
+      final position = _scroll.position;
+      final show = position.hasContentDimensions &&
+          position.pixels - position.minScrollExtent > 120;
+      _showNewer.value = show;
+    }
+  }
+
+  @override
+  void dispose() {
+    _positionRevision++;
+    _scroll.removeListener(_updateScrollState);
+    _ownedScroll?.dispose();
+    _showNewer.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    final controller = widget.controller;
+    if (widget.sessionPending || controller.refreshing) return;
+    final allowed = await widget.onRefresh?.call();
+    if (allowed == false ||
+        !mounted ||
+        !identical(controller, widget.controller) ||
+        widget.sessionPending ||
+        controller.refreshing) return;
+    await controller.refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return AnimatedBuilder(
+        animation: Listenable.merge(
+            [widget.controller, RepostGroupingSettings.enabled]),
+        builder: (context, _) {
+          final controller = widget.controller;
+          final posts = controller.posts;
+          if (controller.readingOwner != null && posts.isNotEmpty) {
+            return AutoPagination(
+                enabled: !controller.loading &&
+                    controller.error == null &&
+                    controller.hasMore &&
+                    widget.hasSession &&
+                    !widget.sessionPending,
+                progress: (
+                  controller.readingOwner,
+                  posts.length,
+                  controller.nextCursor?.parameters.toString()
+                ),
+                onLoadMore: controller.loadMore,
+                child: AppRefreshIndicator(
+                  edgeOffset: widget.topContentInset,
+                  haptics: widget.refreshHaptics && !widget.sessionPending,
+                  onRefresh: _refresh,
+                  child: _timeline(context, posts),
+                ));
+          }
+          _updateRows(posts, 0);
+          return AutoPagination(
+              enabled: !controller.loading &&
+                  controller.error == null &&
+                  controller.hasMore &&
+                  widget.hasSession &&
+                  !widget.sessionPending,
+              progress: (
+                widget.storageKey,
+                posts.length,
+                controller.nextCursor?.parameters.toString()
+              ),
+              onLoadMore: controller.loadMore,
+              child: AppRefreshIndicator(
+                  edgeOffset: widget.topContentInset,
+                  haptics: widget.refreshHaptics && !widget.sessionPending,
+                  onRefresh: _refresh,
+                  child: CustomScrollView(
+                    key: PageStorageKey(widget.storageKey),
+                    controller: _scroll,
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      if (widget.topContentInset > 0)
+                        SliverToBoxAdapter(
+                            child: SizedBox(height: widget.topContentInset)),
+                      if (widget.header case final header?)
+                        SliverToBoxAdapter(child: header)
+                      else
+                        const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                      _segment(_olderRows),
+                      SliverToBoxAdapter(child: _footer(context, controller)),
+                      SliverToBoxAdapter(
+                          child: SizedBox(
+                        height: 24 + MediaQuery.paddingOf(context).bottom,
+                      )),
+                    ],
+                  )));
+        });
+  }
+
+  void _openPost(WeiboPost post) {
+    _saveReadingPosition();
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => PostDetailPage(initial: post, api: widget.detailApi!)));
+  }
+
+  Widget _footer(BuildContext context, FeedController controller) {
+    final empty = controller.posts.isEmpty;
+    if (controller.loading || (widget.sessionPending && empty))
+      return PaginationFooter(
+          loading: true, hasMore: false, onLoadMore: controller.loadMore);
+    if (!widget.hasSession && !widget.canStartGuestSession && empty)
+      return _empty(
+          context,
+          Icons.language_rounded,
+          Copy.logInToViewPosts,
+          Copy.logInToSeeYourFollowingFeed,
+          Wrap(alignment: WrapAlignment.center, children: [
+            FilledButton.icon(
+                onPressed: widget.onOpenSession,
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const UiText(Copy.logInToWeibo)),
+          ]));
+    if (controller.error case final error?) {
+      return PaginationFooter(
+        loading: false,
+        hasMore: controller.hasMore,
+        error: error.displayMessage,
+        onLoadMore: controller.loadMore,
+        onRetry: controller.retry,
+        actions: [
+          if (error.needsSession)
+            TextButton(
+                onPressed: widget.onOpenSession,
+                child: const UiText(Copy.logInToWeibo)),
+        ],
+      );
+    }
+    if (empty && !controller.hasMore)
+      return _empty(
+          context,
+          Icons.view_timeline_outlined,
+          controller.attempted ? widget.emptyTitle : Copy.readyToBrowse,
+          controller.attempted
+              ? Copy.noContentReturnedPullDownToRefresh
+              : Copy.pullDownToLoadNewPosts,
+          TextButton.icon(
+              onPressed: controller.refresh,
+              icon: const Icon(Icons.refresh_rounded),
+              label: const UiText(Copy.refresh)));
+    return PaginationFooter(
+        loading: controller.loading,
+        hasMore: controller.hasMore,
+        onLoadMore: controller.loadMore,
+        endLabel: Copy.youReAllCaughtUp);
+  }
+
+  Widget _empty(BuildContext context, IconData icon, Object title,
+          Object detail, Widget action) =>
+      Padding(
+          padding: const EdgeInsets.fromLTRB(32, 64, 32, 32),
+          child: Column(children: [
+            Icon(icon, size: 44, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(height: 20),
+            UiText(title, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 10),
+            UiText(detail,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    height: 1.6,
+                    fontSize: 13,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
+            const SizedBox(height: 20),
+            action,
+          ]));
+}
+
+class ReadingFeedButton extends StatelessWidget {
+  const ReadingFeedButton(
+      {super.key,
+      required this.label,
+      required this.icon,
+      required this.onPressed});
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    const radius = BorderRadius.all(Radius.circular(appCapsuleRadius));
+    return Material(
+      elevation: 3,
+      shadowColor: colors.shadow.withValues(alpha: .35),
+      surfaceTintColor: Colors.transparent,
+      color: colors.surface,
+      shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(
+              color: colors.outlineVariant, width: appDividerThickness)),
+      child: TextButton(
+        style: TextButton.styleFrom(
+          foregroundColor: colors.onSurface,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          minimumSize: const Size(0, 44),
+          enableFeedback: false,
+        ),
+        onPressed: onPressed,
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 16),
+          const SizedBox(width: 6),
+          Flexible(child: Text(label)),
+        ]),
+      ),
+    );
+  }
+}

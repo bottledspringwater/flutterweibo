@@ -1,0 +1,373 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show FontFeature, PictureRecorder;
+
+import 'package:flutterweibo/ui/app_ui.dart';
+import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/image_viewer.dart';
+import 'package:flutterweibo/feed/live_photo_hint.dart';
+import 'package:flutterweibo/feed/media_save_button.dart';
+import 'package:flutterweibo/feed/media_viewer_surface.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/reading/cached_image.dart';
+import 'package:flutterweibo/reading/reading_history.dart';
+import 'package:flutterweibo/reading/reading_store.dart';
+
+import 'support/cover_image_client.dart';
+import 'video_viewer_test.dart' show TestVideoPlatform;
+
+class _LivePlayer extends TestVideoPlatform {
+  final plays = <int>[], pauses = <int>[], seeks = <Duration>[];
+  @override
+  Future<void> play(int playerId) async => plays.add(playerId);
+  @override
+  Future<void> pause(int playerId) async => pauses.add(playerId);
+  @override
+  Future<void> seekTo(int playerId, Duration position) async =>
+      seeks.add(position);
+}
+
+const _gif = 'https://wx1.sinaimg.cn/large/polish.gif';
+const _live = 'https://example.invalid/polish-live.png';
+const _images = [
+  PostImage(thumbnailUrl: _gif, fullUrl: _gif, width: 30, height: 50),
+  PostImage(
+      thumbnailUrl: _live,
+      fullUrl: _live,
+      mediaType: 'livephoto',
+      liveVideoUrl: 'https://example.invalid/polish.mov'),
+];
+
+final _canvas = find.byType(InteractiveViewer).hitTestable().first;
+
+TransformationController _transform(WidgetTester tester) =>
+    tester.widget<InteractiveViewer>(_canvas).transformationController!;
+
+Future<void> _open(WidgetTester tester,
+    {bool reduceMotion = false,
+    ReadingStore? store,
+    CoverImageClient? client,
+    LivePhotoHintStore? hints,
+    bool settle = true}) async {
+  debugNetworkImageHttpClientProvider = () => client ?? CoverImageClient();
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    debugNetworkImageHttpClientProvider = null;
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+  });
+  await tester.pumpWidget(MaterialApp(
+    locale: const Locale('en'),
+    localizationsDelegates: AppLocalizations.localizationsDelegates,
+    supportedLocales: AppLocalizations.supportedLocales,
+    builder: (context, child) => MediaQuery(
+      data: MediaQuery.of(context).copyWith(disableAnimations: reduceMotion),
+      child: store == null ? child! : ReadingScope(store: store, child: child!),
+    ),
+    home: Scaffold(body: Builder(builder: (context) {
+      return TextButton(
+        onPressed: () => Navigator.of(context).push(MediaViewerRoute<void>(
+            builder: (_) => ImageViewer(
+                images: _images,
+                initialIndex: 0,
+                hintStore: hints ??
+                    LivePhotoHintStore(
+                        read: () async => '3', write: (_) async {})))),
+        child: const Text('Open'),
+      );
+    })),
+  ));
+  await tester.tap(find.text('Open'));
+  await tester.pump();
+  if (settle) {
+    await _waitForDecodedImage(tester);
+  }
+}
+
+Future<void> _decode(WidgetTester tester) async {
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester
+      .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+  await tester.pump();
+}
+
+Future<void> _waitForDecodedImage(WidgetTester tester,
+    {String url = _gif, Finder? page}) async {
+  final decoded = find.descendant(
+      of: find.byWidgetPredicate(
+          (widget) => widget is CachedImage && widget.url == url),
+      matching: find.byWidgetPredicate(
+          (widget) => widget is RawImage && widget.image != null));
+  // The engine decodes images on a real worker outside the test clock.
+  for (var attempt = 0; attempt < 25; attempt++) {
+    await _decode(tester);
+    if ((page == null || page.evaluate().isNotEmpty) &&
+        decoded.evaluate().isNotEmpty) {
+      break;
+    }
+  }
+  expect(decoded, findsWidgets);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _doubleTap(WidgetTester tester, Offset position) async {
+  await tester.tapAt(position);
+  await tester.pump(const Duration(milliseconds: 60));
+  await tester.tapAt(position);
+  await tester.pump();
+}
+
+void main() {
+  testWidgets('double tap anchors zoom and preserves tap, paging and dismissal',
+      (tester) async {
+    await _open(tester);
+    final origin = tester.getTopLeft(_canvas);
+    final point = const Offset(330, 360);
+    final controller = _transform(tester);
+    await _doubleTap(tester, origin + point);
+    await tester.pump(const Duration(milliseconds: 75));
+    expect(controller.value.getMaxScaleOnAxis(), inExclusiveRange(1, 2.5));
+    await tester.pumpAndSettle();
+    expect(controller.value.getMaxScaleOnAxis(), closeTo(2.5, .001));
+    expect(controller.toScene(point).dx, closeTo(point.dx, .001));
+    expect(controller.toScene(point).dy, closeTo(point.dy, .001));
+    expect(find.byType(GlassCircleButton).hitTestable(), findsOneWidget);
+    await tester.dragFrom(origin + point, const Offset(0, 160));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewer), findsOneWidget);
+    expect(controller.toScene(point).dy, isNot(closeTo(point.dy, 1)));
+    await _doubleTap(tester, origin + point);
+    await tester.pumpAndSettle();
+    expect(controller.value.isIdentity(), isTrue);
+
+    await tester.tapAt(origin + point);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.byType(GlassCircleButton).hitTestable(), findsNothing);
+    expect(find.text('1 / 2').hitTestable(), findsNothing);
+    await tester.tapAt(origin + point);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.byType(GlassCircleButton).hitTestable(), findsOneWidget);
+    await tester.dragFrom(origin + point, const Offset(-650, 0));
+    final secondPage = find.text('2 / 2');
+    await _waitForDecodedImage(tester, url: _live, page: secondPage);
+    expect(secondPage, findsOneWidget);
+    await tester.dragFrom(tester.getCenter(_canvas), const Offset(650, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+    await tester.dragFrom(tester.getCenter(_canvas), const Offset(0, 230));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewer), findsNothing);
+  });
+
+  testWidgets('reduced motion jumps and clamps zoom to fitted image bounds',
+      (tester) async {
+    await _open(tester, reduceMotion: true);
+    final point = tester.getTopLeft(_canvas) + const Offset(130, 140);
+    final controller = _transform(tester);
+    await _doubleTap(tester, point);
+    expect(controller.value.getMaxScaleOnAxis(), 2.5);
+    // The square is centered in the 800×600 viewport, starting at x=100.
+    expect(controller.value.getTranslation().x, closeTo(-250, .001));
+    await _doubleTap(tester, point);
+    expect(controller.value.isIdentity(), isTrue);
+    await tester.pump(const Duration(milliseconds: 60));
+  });
+
+  testWidgets('two-finger zoom still works alongside double tap',
+      (tester) async {
+    await _open(tester);
+    final center = tester.getCenter(_canvas);
+    final controller = _transform(tester);
+    final first =
+        await tester.startGesture(center - const Offset(60, 0), pointer: 1);
+    final second =
+        await tester.startGesture(center + const Offset(60, 0), pointer: 2);
+    await tester.pump();
+    for (var step = 0; step < 3; step++) {
+      await first.moveBy(const Offset(-26, 0));
+      await second.moveBy(const Offset(26, 0));
+      await tester.pump();
+    }
+    expect(controller.value.getMaxScaleOnAxis(), greaterThan(1.05));
+    await second.up();
+    await first.up();
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 2'), findsOneWidget);
+  });
+
+  testWidgets('hidden controls do not spend a Live Photo hint', (tester) async {
+    String? count;
+    final hints = LivePhotoHintStore(
+        read: () async => count, write: (value) async => count = value);
+    await _open(tester, hints: hints);
+    await tester.tapAt(tester.getCenter(_canvas));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(tester.getCenter(_canvas), const Offset(-650, 0));
+    await tester.pump();
+    final pager = tester.widget<PageView>(find.byType(PageView)).controller!;
+    for (var frame = 0;
+        frame < 12 && pager.position.isScrollingNotifier.value;
+        frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(pager.position.isScrollingNotifier.value, isFalse);
+    expect(pager.page, 1);
+    expect(count, isNull);
+    expect(find.text('Live Photo · Touch and hold to play'), findsNothing);
+    await tester.tapAt(tester.getCenter(find.byType(PageView)));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(count, '1');
+    expect(find.text('Live Photo · Touch and hold to play'), findsOneWidget);
+  });
+
+  testWidgets('the gallery hides technical text and uses a compact save action',
+      (tester) async {
+    final store = ReadingStore()..owner.value = '1';
+    addTearDown(store.dispose);
+    final file = File('/cached/polish.gif');
+    store.rememberImageFile('1', _gif, store.generation, file);
+    final provider = ReadingFileImage(file, store.imageCacheKey);
+    final recorder = PictureRecorder();
+    Canvas(recorder).drawPaint(Paint()..color = Colors.white);
+    final picture = recorder.endRecording();
+    final decoded = picture.toImageSync(2, 2);
+    picture.dispose();
+    PaintingBinding.instance.imageCache.putIfAbsent(
+        provider,
+        () => OneFrameImageStreamCompleter(
+            SynchronousFuture(ImageInfo(image: decoded))));
+    final gate = Completer<void>();
+    final client = CoverImageClient()..gates[_live] = gate;
+
+    await _open(tester, store: store, client: client, settle: false);
+    expect(find.text('2×2'), findsNothing);
+    expect(find.text('30×50'), findsNothing);
+    await _decode(tester);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Image>(find.byType(Image)).image, provider);
+    expect(find.text('Cached'), findsNothing);
+    expect(find.text('2×2'), findsNothing);
+    expect(tester.widget<Text>(find.text('1 / 2')).style?.fontFeatures,
+        contains(const FontFeature.tabularFigures()));
+    final save = find.byType(MediaSaveButton);
+    expect(save.hitTestable(), findsOneWidget);
+    expect(find.byType(FloatingActionButton), findsNothing);
+    expect(tester.getCenter(save).dy,
+        tester.getCenter(find.byTooltip('More options')).dy);
+    await tester.tapAt(tester.getCenter(_canvas));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(save.hitTestable(), findsNothing);
+    expect(find.byTooltip('More options').hitTestable(), findsNothing);
+    await tester.tapAt(tester.getCenter(_canvas));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(tester.getCenter(_canvas), const Offset(-650, 0));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(find.text('Live Photo'), findsOneWidget);
+    expect(find.text('Cached'), findsNothing);
+    expect(find.text('2×2'), findsNothing);
+    gate.complete();
+    await _waitForDecodedImage(tester, url: _live, page: find.text('2 / 2'));
+  });
+
+  testWidgets(
+      'long pressing a still image opens save and share with hidden HUD',
+      (tester) async {
+    await _open(tester);
+    await tester.tapAt(tester.getCenter(_canvas));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    await tester.longPressAt(tester.getCenter(_canvas));
+    await tester.pumpAndSettle();
+    expect(find.text('Save to photos'), findsOneWidget);
+    expect(find.text('Share image'), findsOneWidget);
+  });
+
+  testWidgets(
+      'Live Photo pre-warms on active page, plays on 250ms hold, and releases on swipe',
+      (tester) async {
+    final previous = VideoPlayerPlatform.instance;
+    final player = _LivePlayer();
+    VideoPlayerPlatform.instance = player;
+    addTearDown(() async {
+      VideoPlayerPlatform.instance = previous;
+      for (final stream in player.streams.values) {
+        await stream.close();
+      }
+    });
+
+    await _open(tester);
+    // Page 0 is a regular image: no decoder created yet.
+    expect(player.sources, isEmpty);
+
+    // Swipe to page 1 (Live Photo): background pre-warming creates 1 decoder.
+    await tester.dragFrom(tester.getCenter(_canvas), const Offset(-650, 0));
+    await _waitForDecodedImage(tester, url: _live, page: find.text('2 / 2'));
+    expect(player.sources, hasLength(1));
+    expect(player.plays, isEmpty);
+    expect(find.byKey(const ValueKey('live-clip-label')), findsOneWidget);
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-clip-progress')), findsNothing);
+
+    // 250ms long press starts playback immediately on the pre-warmed controller.
+    final finger = await tester.startGesture(tester.getCenter(_canvas));
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(player.plays, hasLength(1));
+    await tester.pump(const Duration(milliseconds: 100));
+    final videoOpacity = tester
+        .widget<Opacity>(find
+            .ancestor(
+                of: find.byType(VideoPlayer), matching: find.byType(Opacity))
+            .first)
+        .opacity;
+    expect(videoOpacity, 1);
+
+    // Releasing pauses + seeks to 0 without disposing the controller.
+    await finger.up();
+    await tester.pump(const Duration(milliseconds: 20));
+    expect(player.pauses, isNotEmpty);
+    expect(player.seeks, contains(Duration.zero));
+    expect(player.disposed, isEmpty);
+
+    // Swiping back to page 0 disposes the decoder cleanly.
+    await tester.dragFrom(tester.getCenter(_canvas), const Offset(650, 0));
+    await tester.pumpAndSettle();
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    expect(player.disposed, contains(1));
+  });
+
+  testWidgets(
+      'corner LiveClipPill shows a loading spinner and quiet ready state',
+      (tester) async {
+    Future<void> show(bool loading, bool visible) =>
+        tester.pumpWidget(Directionality(
+            textDirection: TextDirection.ltr,
+            child: LiveClipPill(loading: loading, visible: visible)));
+
+    final spinner = find.byKey(const ValueKey('live-clip-progress'));
+    await show(true, true);
+    expect(spinner, findsOneWidget);
+    expect(tester.getSize(spinner), const Size(12, 12));
+    expect(tester.widget<CircularProgressIndicator>(spinner).value, isNull);
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.ancestor(of: spinner, matching: find.byType(IgnorePointer)),
+        findsWidgets);
+
+    await show(false, true);
+    await tester.pumpAndSettle();
+    expect(spinner, findsNothing);
+    expect(find.text('LIVE'), findsOneWidget);
+  });
+}

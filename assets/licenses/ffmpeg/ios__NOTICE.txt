@@ -1,0 +1,20 @@
+FFmpegKit 8.1.3 for iOS, "min" variant
+Slices: arm64 (devices) and x86_64 (simulator).
+
+FFmpeg n8.1.3 (https://github.com/arthenica/FFmpeg/tree/n8.1.3), built as
+shared libraries and licensed LGPL-3.0-or-later. See FFmpeg/.
+scripts/apple/ffmpeg.sh changes only FFmpeg's build files (configure and
+ffbuild/common.mak).
+ffmpegkit.framework is FFmpegKit, licensed LGPL-3.0-or-later. See
+ffmpeg-kit/LICENSE. Its fftools_* files are modified copies of FFmpeg's
+fftools (LGPL-2.1-or-later); ffmpeg-kit/FFTOOLS-CHANGES.txt lists the changes
+made since the lists in their headers.
+Build scripts and wrapper source: https://github.com/sk3llo/ffmpeg-kit/tree/android-apple-8.1.3
+(built at commit 80c902bd0ed2).
+SDK: iOS 27.2, iOS simulator 27.2. Minimum OS: iOS 15.0, iOS simulator 15.0.
+
+No third-party libraries are compiled into these binaries.
+
+Used from the operating system, not included: AVFoundation, CoreFoundation,
+CoreMedia, CoreVideo, Foundation, VideoToolbox, libSystem.B, libc++.1,
+libobjc.A, libz.1.

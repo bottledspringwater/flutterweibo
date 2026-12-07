@@ -1,0 +1,331 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/detail/post_actions.dart';
+import 'package:flutterweibo/messages/chat_api.dart';
+
+void main() {
+  test('system classification survives caching without guessing from sender',
+      () async {
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'msgs': [
+                  {'id': '3', 'type': 322, 'text': '群通知'},
+                  {'id': '4', 'type': 321, 'sub_type': 0, 'text': '普通消息'},
+                  {'id': '5', 'type': 321, 'sub_type': 1, 'text': '系统提示'},
+                  {
+                    'id': '6',
+                    'type': 321,
+                    'sub_type': 0,
+                    'dm_type': 9,
+                    'text': '系统事件'
+                  },
+                  {'id': '7', 'sender_screen_name': '粉丝群', 'text': '普通消息'}
+                ]
+              }
+            });
+    final messages = await api.history((
+      id: '2',
+      group: true,
+      request: false,
+      title: '群聊',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null
+    ));
+    expect(messages.map((m) => chatMessageToCache(m)['isNotice']),
+        [true, false, true, true, false]);
+    final cached = chatMessageToCache(messages.first);
+    expect(
+        chatMessageToCache(chatMessageFromCache(cached))['isNotice'], isTrue);
+    cached.remove('isNotice');
+    expect(
+        chatMessageToCache(chatMessageFromCache(cached))['isNotice'], isFalse);
+  });
+
+  test('deleted image metadata is removed from cache reads and writes',
+      () async {
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'msgs': [
+                  {
+                    'id': '4',
+                    'deleted': true,
+                    'attachment': {
+                      'original_image': {
+                        'url': 'https://example.com/deleted.jpg'
+                      }
+                    }
+                  }
+                ]
+              }
+            });
+    final items = await api.history((
+      id: '2',
+      group: false,
+      request: false,
+      title: 'DM',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null
+    ));
+    expect(items.single.image, isNull);
+    final row = chatMessageToCache(items.single)
+      ..['image'] = {
+        'original_image': {'url': 'https://example.com/old.jpg'}
+      };
+    expect(chatMessageFromCache(row).image, isNull);
+    expect(chatMessageToCache(chatMessageFromCache(row))['image'], isNull);
+  });
+
+  test(
+      'image attachments survive chat history/cache and old caches remain readable',
+      () async {
+    final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'msgs': [
+                  {
+                    'id': '4',
+                    'sender_id': '1',
+                    'attachment': {
+                      'original_image': {
+                        'url': '//example.com/private.png',
+                        'width': 640,
+                        'height': 480
+                      },
+                      'thumbnail': {'url': '//example.com/thumb.png'}
+                    }
+                  },
+                  {'id': '3', 'text': 'older text'}
+                ]
+              }
+            });
+    final messages = await api.history((
+      id: '2',
+      group: false,
+      request: false,
+      title: 'DM',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null
+    ));
+    final image = messages.last.image!;
+    expect(image.fullUrl, 'https://example.com/private.png');
+    expect(image.thumbnailUrl, 'https://example.com/thumb.png');
+    expect(messages.last.text, '');
+    expect(
+        chatMessageFromCache(chatMessageToCache(messages.last)).image!.fullUrl,
+        image.fullUrl);
+    final old = chatMessageToCache(messages.first)..remove('image');
+    expect(chatMessageFromCache(old).image, isNull);
+  });
+
+  test('keeps web links and labels from private chat and offline storage',
+      () async {
+    const ChatConversation chat = (
+      id: '2',
+      group: false,
+      request: false,
+      title: '私信',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    );
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {
+          'msgs': [
+            {'id': '4', 'text': '看 https://example.org/article。'},
+            {'id': '3', 'text': '<a href="javascript:alert(1)">网页链接</a>'},
+            {
+              'id': '2',
+              'text': '网页链接',
+              'url_objects': [
+                {'url_short': 'https://t.cn/test', 'url_title': '分享文章'},
+              ]
+            },
+            {'id': '1', 'text': '<a href="//t.cn/a?x=1&amp;y=2">网页链接</a>'},
+          ],
+        },
+      },
+    );
+    final messages = await api.history(chat);
+    expect(messages.map((message) => message.links.map((link) => link.url)), [
+      ['https://t.cn/a?x=1&y=2'],
+      ['https://t.cn/test'],
+      [],
+      ['https://example.org/article'],
+    ]);
+    expect(messages[1].links.single.title, '分享文章');
+    final cached = chatMessageToCache(messages.first);
+    expect(chatMessageFromCache(cached).links, messages.first.links);
+    cached.remove('links');
+    expect(chatMessageFromCache(cached).links, isEmpty);
+  });
+
+  test('reads the conversation avatar field used by the mobile inbox',
+      () async {
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': [
+          {
+            'scheme': '/message/chat?uid=2',
+            'user': {'avatar_large': '//example.com/contact.jpg'},
+          },
+          {
+            'scheme': '/message/chat?gid=3',
+            'user': {'avatar_large': 'https://example.com/group.jpg'},
+          },
+          {
+            'scheme': '/message/chat?uid=4',
+            'user': {
+              'avatar_large': 'invalid',
+              'profile_image_url': 'https://example.com/fallback.jpg',
+            },
+          },
+          {'scheme': '/message/chat?gid=5'},
+        ],
+      },
+    );
+    final result = await api.conversations(1);
+    expect(result.items.map((item) => item.avatar), [
+      'https://example.com/contact.jpg',
+      'https://example.com/group.jpg',
+      'https://example.com/fallback.jpg',
+      null,
+    ]);
+  });
+
+  test('reads group member avatars from the user map and inline sender',
+      () async {
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {
+          'users': {
+            '2': {
+              'screen_name': '小林',
+              'profile_image_url': '//example.com/2.jpg'
+            },
+          },
+          'msgs': [
+            {'id': '3', 'sender_id': 2, 'text': '你好'},
+            {
+              'mid': '4',
+              'from_user': {
+                'idstr': '4',
+                'screen_name': '小陈',
+                'profile_image_url': 'https://example.com/4.jpg'
+              },
+              'text': '早上好',
+            },
+            {'id': '5', 'sender_id': 5, 'type': 322, 'text': '群通知'},
+          ],
+        },
+      },
+    );
+    final messages = await api.history((
+      id: '9',
+      group: true,
+      request: false,
+      title: '群聊',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    ));
+    expect(messages.map((item) => item.senderAvatar), [
+      'https://example.com/2.jpg',
+      'https://example.com/4.jpg',
+      null,
+    ]);
+    expect(messages.take(2).map((item) => item.sender), ['小林', '小陈']);
+    expect(messages.map((item) => item.showMemberAvatar), [true, true, false]);
+  });
+
+  test('routes private and group history with distinct cursors', () async {
+    final calls = <Uri>[];
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (uri) async {
+        calls.add(uri);
+        if (uri.path == '/message/msglist') {
+          return {
+            'ok': 1,
+            'data': [
+              {
+                'scheme': '/message/chat?uid=2',
+                'user': {'screen_name': '联系人'}
+              },
+              {'scheme': '/message/chat?gid=3', 'title': '群组'},
+              {'scheme': 'https://example.com/message/chat?uid=4'},
+            ],
+          };
+        }
+        return {
+          'ok': 1,
+          'data': {
+            'msgs': [
+              {'id': '5', 'sender_id': '1', 'text': '测试'},
+            ],
+          },
+        };
+      },
+    );
+    final result = await api.conversations(1);
+    expect(result.items.map((chat) => chat.title), ['联系人', '群组']);
+    expect((await api.history(result.items.first, olderThan: '6')).single.mine,
+        isTrue);
+    expect(calls.last.path, '/api/chat/list');
+    expect(calls.last.queryParameters['max_id'], '6');
+    await api.history(result.items.last, olderThan: '6');
+    expect(calls.last.path, '/api/groupchat/list');
+    expect(calls.last.queryParameters['max_mid'], '6');
+  });
+
+  test('explicit chat sends use the matching target field', () async {
+    final paths = <String>[];
+    final bodies = <Map<String, String>>[];
+    final api = PostActionsApi(
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {'login': true, 'st': 'fixture'}
+      },
+      postForm: (uri, fields) async {
+        paths.add(uri.path);
+        bodies.add(fields);
+        return {'ok': 1};
+      },
+    );
+    await api.sendChat('2', '私信', group: false);
+    await api.sendChat('3', '群聊', group: true);
+    expect(paths, ['/api/chat/send', '/api/groupchat/send']);
+    expect(bodies, [
+      {'uid': '2', 'content': '私信', 'st': 'fixture'},
+      {'gid': '3', 'content': '群聊', 'st': 'fixture'},
+    ]);
+  });
+}

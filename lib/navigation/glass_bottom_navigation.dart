@@ -1,0 +1,150 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:material_ui/material_ui.dart';
+
+/// Conservative cold-start adaptive quality policy for LiquidGlass surfaces.
+///
+/// Starts directly in runtime hysteresis at [GlassQuality.standard]
+/// (lightweight 2D shader, zero active [GlassQuality.premium] surfaces on
+/// cold start) to eliminate multi-pass frost/SDF raster stalls on simulators
+/// and mid/low-end GPUs, while stepping up through frost-free premium on
+/// capable 60 fps hardware and stepping down to [GlassQuality.minimal] under
+/// sustained over-budget raster load.
+const appGlassAdaptiveConfig = GlassAdaptiveScopeConfig(
+  initialQuality: GlassQuality.standard,
+  frostStep: true,
+  allowStepUp: true,
+);
+
+// The adapter's 60 Hz tuning would let a 120 Hz Android device promote
+// 9 ms frames to premium. Retain recovery from minimal to standard.
+const _androidGlassAdaptiveConfig = GlassAdaptiveScopeConfig(
+  initialQuality: GlassQuality.standard,
+  maxQuality: GlassQuality.standard,
+);
+
+/// Wraps [child] in the app's adaptive LiquidGlass scope, iOS 27 theme,
+/// Material [Theme.maybeBrightnessOf] bridge, and system accessibility flags.
+Widget wrapWithAppLiquidGlass(Widget child) => LiquidGlassWidgets.wrap(
+      adaptiveQuality: true,
+      adaptiveConfig: defaultTargetPlatform == TargetPlatform.android
+          ? _androidGlassAdaptiveConfig
+          : appGlassAdaptiveConfig,
+      respectSystemAccessibility: true,
+      brightnessResolver: Theme.maybeBrightnessOf,
+      theme: const GlassThemeData.ios27(),
+      child: child,
+    );
+
+/// Clean, solid icon-only bottom navigation bar.
+class GlassBottomNavigation extends StatelessWidget {
+  const GlassBottomNavigation({
+    super.key,
+    required this.destinations,
+    required this.selectedIndex,
+    required this.onDestinationSelected,
+    this.onLongPress = const {},
+    this.onLongPressShortTap = const {},
+  });
+
+  static const _height = 50.0;
+  // Bar height and a little room for feed controls.
+  static const overlayClearance = _height;
+
+  final List<NavigationDestination> destinations;
+  final int selectedIndex;
+  final ValueChanged<int> onDestinationSelected;
+
+  /// Destinations whose pointer activation requires a hold.
+  final Map<int, VoidCallback> onLongPress;
+
+  /// Optional hint callback when a long-press-only destination is short-tapped.
+  final Map<int, VoidCallback> onLongPressShortTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final muted = colors.onSurface.withValues(alpha: .56);
+    final borderColor = colors.outlineVariant.withValues(alpha: .45);
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: theme.scaffoldBackgroundColor,
+        border: Border(top: BorderSide(color: borderColor, width: .5)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: _height,
+          child: Row(
+            children: [
+              for (var i = 0; i < destinations.length; i++)
+                Expanded(
+                  child: _PlainNavButton(
+                    destination: destinations[i],
+                    selected: i == selectedIndex,
+                    activeColor: colors.primary,
+                    inactiveColor: muted,
+                    onTap: onLongPress.containsKey(i)
+                        ? onLongPressShortTap[i]
+                        : () => onDestinationSelected(i),
+                    onLongPress: onLongPress[i],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlainNavButton extends StatelessWidget {
+  const _PlainNavButton({
+    required this.destination,
+    required this.selected,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final NavigationDestination destination;
+  final bool selected;
+  final Color activeColor;
+  final Color inactiveColor;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = selected
+        ? (destination.selectedIcon ?? destination.icon)
+        : destination.icon;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: destination.label,
+      onTap: onTap ?? onLongPress,
+      child: Tooltip(
+        message: destination.label,
+        child: InkResponse(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          containedInkWell: true,
+          highlightShape: BoxShape.rectangle,
+          child: Center(
+            child: IconTheme(
+              data: IconThemeData(
+                size: 26,
+                color: selected ? activeColor : inactiveColor,
+              ),
+              child: icon,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,78 @@
+import 'package:flutter/foundation.dart';
+import 'notification_types.dart';
+import 'notification_store.dart';
+import 'notification_cleanup.dart';
+
+class NotificationPermissionDenied implements Exception {
+  const NotificationPermissionDenied();
+}
+
+class NotificationSettings extends ChangeNotifier {
+  NotificationSettings(
+      {required this.store,
+      required this.delivery,
+      this.onChanged,
+      this.onBaselineNeeded});
+  final NotificationStore store;
+  final NotificationDelivery delivery;
+  final Future<void> Function()? onChanged;
+  final Future<void> Function()? onBaselineNeeded;
+  NotificationPreferences? preferences;
+  bool permission = false, _disposed = false;
+  Future<void> refresh() async {
+    preferences = await store.read();
+    try {
+      permission = await delivery.granted();
+    } finally {
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> _changed(List<int> cancelled,
+      {bool seedBaseline = false}) async {
+    final baseline =
+        seedBaseline && cancelled.isNotEmpty ? onBaselineNeeded?.call() : null;
+    await cancelRetiredNotifications(store, delivery);
+    await baseline;
+    await refresh();
+    await onChanged?.call();
+  }
+
+  Future<void> setEnabled(bool enabled) async {
+    if (enabled && !await delivery.requestPermission()) {
+      permission = false;
+      if (!_disposed) notifyListeners();
+      throw const NotificationPermissionDenied();
+    }
+    await _changed(await store.setEnabled(enabled), seedBaseline: enabled);
+  }
+
+  Future<void> setKind(NotificationKind kind, bool enabled) async {
+    final prefs = await store.read();
+    final kinds = {...prefs.kinds};
+    if (enabled) {
+      kinds.add(kind);
+    } else {
+      kinds.remove(kind);
+    }
+    if (prefs.kinds.contains(kind) == enabled) return;
+    await _changed(await store.setCategories(kinds), seedBaseline: true);
+  }
+
+  Future<void> sendTestNotification() async {
+    permission = await delivery.sendTestNotification();
+    if (!_disposed) notifyListeners();
+    if (!permission) throw const NotificationPermissionDenied();
+  }
+
+  Future<void> setWifiOnly(bool value) async {
+    await store.setWifiOnly(value);
+    await _changed([]);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}

@@ -1,0 +1,1634 @@
+import 'chat_composer.dart';
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:image_picker/image_picker.dart';
+import '../detail/original_post_draft.dart';
+import '../feed/image_viewer.dart';
+import '../feed/media_viewer_surface.dart';
+import '../feed/video_viewer.dart';
+import '../reading/media_cache.dart';
+import '../reading/reading_history.dart';
+import '../reading/reading_store.dart';
+import '../reading/cached_image.dart';
+import '../detail/post_detail_api.dart';
+import '../detail/post_detail_page.dart';
+import '../widgets/auto_pagination.dart';
+import '../l10n/ui_text.dart';
+import '../l10n/app_localizations.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../emoji/emoji_text.dart';
+import '../feed/feed_data.dart';
+import 'chat_api.dart';
+import 'chat_links.dart';
+import 'chat_draft_store.dart';
+import 'chat_remote_api.dart';
+import 'chat_group_page.dart';
+import 'message_list_row.dart';
+import 'chat_file_attachment.dart';
+import 'chat_attachment_viewer.dart';
+import 'chat_files.dart';
+import 'chat_media_bubbles.dart';
+import 'chat_voice_recorder.dart';
+import 'message_cache.dart';
+import 'message_sync.dart';
+import '../ui/app_ui.dart';
+
+Object _errorText(Object error) => error is FeedException
+    ? error.displayMessage
+    : Copy.unableToLoadPleaseTryAgainLater;
+
+class ChatInbox extends StatefulWidget {
+  const ChatInbox({
+    super.key,
+    required this.api,
+    this.scroll,
+    this.leadingItems = const [],
+    this.cache,
+    this.draftStorage,
+    this.remote,
+    this.onSelected,
+    this.sessionListenable,
+    this.isSessionVerified,
+  }) : _requests = false;
+  const ChatInbox._requests({
+    required this.api,
+    this.cache,
+    this.draftStorage,
+    this.remote,
+    this.sessionListenable,
+    this.isSessionVerified,
+  })  : _requests = true,
+        scroll = null,
+        onSelected = null,
+        leadingItems = const [];
+  final ChatApi api;
+  final Future<void> Function(ChatConversation, ChatApi)? onSelected;
+  final MessageCache? cache;
+  final FlutterSecureStorage? draftStorage;
+  final ChatRemoteApi? remote;
+  final ScrollController? scroll;
+  final List<Widget> leadingItems;
+  final bool _requests;
+  final Listenable? sessionListenable;
+  final bool Function()? isSessionVerified;
+
+  @override
+  State<ChatInbox> createState() => _ChatInboxState();
+}
+
+class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
+  late final _snapshot =
+      widget.cache?.conversations(widget.api.uid, widget._requests);
+  final _items = <(bool, String), ChatConversation>{};
+  final _search = TextEditingController();
+  String _query = '';
+  int _page = 1;
+  bool _loading = false, _more = true;
+  bool _ready = false, _loadedOnline = false, _recoverAfterLoad = false;
+  Object? _error;
+  int _request = 0;
+  bool _retryReset = false;
+  Timer? _onlineTimer;
+  int _onlineRequest = 0;
+  List<ChatConversation> _online = [];
+  bool _onlineLoading = false;
+  bool _onlineFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_open());
+    startMessageSync(
+      () {
+        if (_loading) {
+          _recoverAfterLoad = true;
+        } else {
+          unawaited(_load(reset: true, silent: _items.isNotEmpty));
+        }
+      },
+      hasFailed: () => _error != null,
+    );
+    _watchSession();
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatInbox oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sessionListenable != widget.sessionListenable)
+      _watchSession();
+  }
+
+  void _watchSession() => watchMessageSession(widget.sessionListenable,
+      () => widget.isSessionVerified?.call() == true, _recover);
+
+  // The account builder may recreate the API while a request is in flight.
+  // Both guarded APIs belong to the same keyed inbox and must still be current.
+  bool _isCurrentApi(ChatApi api) =>
+      mounted &&
+      (identical(api, widget.api) ||
+          (api.uid == widget.api.uid &&
+              api.isCurrent != null &&
+              widget.api.isCurrent?.call() == true)) &&
+      api.isCurrent?.call() != false;
+
+  void _recover() {
+    if (_loadedOnline && _error == null) return;
+    if (_loading) {
+      _recoverAfterLoad = true;
+    } else {
+      unawaited(_load(reset: true, silent: _items.isNotEmpty));
+    }
+  }
+
+  @override
+  void dispose() {
+    _onlineTimer?.cancel();
+    _onlineRequest++;
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _filter(String value) {
+    final query = value.trim().toLowerCase();
+    if (query == _query) return;
+    _onlineTimer?.cancel();
+    _onlineRequest++;
+    setState(() {
+      _query = query;
+      _online = [];
+      _onlineLoading = false;
+      _onlineFailed = false;
+    });
+    if (query.isNotEmpty && widget.remote != null) {
+      _onlineTimer = Timer(const Duration(milliseconds: 400), _searchOnline);
+    }
+  }
+
+  Future<void> _searchOnline() async {
+    final remote = widget.remote, query = _query, api = widget.api;
+    if (remote == null || query.isEmpty || api.isCurrent?.call() == false)
+      return;
+    final request = ++_onlineRequest;
+    bool current() => request == _onlineRequest && _isCurrentApi(api);
+    setState(() {
+      _onlineLoading = true;
+      _onlineFailed = false;
+    });
+    try {
+      final results = await remote.search(query);
+      if (!current()) return;
+      setState(() => _online =
+          results.where((c) => !widget._requests || !c.group).toList());
+    } catch (_) {
+      if (current()) setState(() => _onlineFailed = true);
+    } finally {
+      if (mounted && request == _onlineRequest)
+        setState(() => _onlineLoading = false);
+    }
+  }
+
+  Widget _searchField(AppLocalizations strings) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        child: TextField(
+          controller: _search,
+          textInputAction: TextInputAction.search,
+          onChanged: _filter,
+          onSubmitted: (_) => FocusScope.of(context).unfocus(),
+          decoration: InputDecoration(
+            hintText: widget._requests
+                ? strings.chatSearchContacts
+                : strings.chatSearchContactsAndGroups,
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: strings.chatClearSearch,
+                    onPressed: () {
+                      _search.clear();
+                      _filter('');
+                    },
+                    icon: const Icon(Icons.close),
+                  ),
+          ),
+        ),
+      );
+
+  Future<void> _openConversation(ChatConversation chat) async {
+    final api = widget.api;
+    if (api.isCurrent?.call() == false) return;
+    if (widget.onSelected case final select?) {
+      await select(chat, api);
+      return;
+    }
+    final cache = widget.cache,
+        storage = widget.draftStorage,
+        remote = widget.remote;
+    final left = await Navigator.of(context).push<bool>(MaterialPageRoute(
+        builder: (_) => ChatThread(
+            api: api,
+            chat: chat,
+            cache: cache,
+            drafts:
+                storage == null ? null : ChatDraftStore(storage, api.uid, chat),
+            remote: remote)));
+    if (left == true && _isCurrentApi(api)) {
+      setState(() => _items.remove((chat.group, chat.id)));
+      await _snapshot?.write(_items.values);
+    }
+  }
+
+  Future<void> _open() async {
+    final snapshot = _snapshot;
+    if (snapshot != null) {
+      final items = await snapshot.read();
+      if (!_isCurrentApi(widget.api)) return;
+      setState(() {
+        for (final item in items) {
+          _items[(item.group, item.id)] = item;
+        }
+      });
+    }
+    _ready = true;
+    await _load(reset: true, silent: _items.isNotEmpty);
+  }
+
+  Future<void> _load({bool reset = false, bool silent = false}) async {
+    final api = widget.api;
+    if (!_ready || !_isCurrentApi(api) || _loading || (!reset && !_more))
+      return;
+    final request = ++_request;
+    bool current() => request == _request && _isCurrentApi(api);
+    final page = reset ? 1 : _page;
+    setState(() {
+      _loading = true;
+      if (!silent) {
+        _retryReset = reset;
+        _error = null;
+      }
+    });
+    try {
+      final result = await api.conversations(page, requests: widget._requests);
+      if (!current()) return;
+      setState(() {
+        _loadedOnline = true;
+        _error = null;
+        _retryReset = reset;
+        final incoming = <(bool, String), ChatConversation>{};
+        for (final item in result.items) {
+          if (widget._requests ? !item.group : item.group || !item.request) {
+            incoming[(item.group, item.id)] = item;
+          }
+        }
+        final added = incoming.keys.any((id) => !_items.containsKey(id));
+        final merged = reset ? {...incoming, ..._items} : {..._items};
+        merged.addAll(incoming);
+        _items
+          ..clear()
+          ..addAll(merged);
+        _page = page + 1;
+        _more = result.more && (reset || added);
+      });
+      await _snapshot?.write(_items.values);
+    } catch (error) {
+      if (current()) {
+        setState(() {
+          _retryReset = reset;
+          _error = _errorText(error);
+        });
+      }
+    } finally {
+      if (mounted && request == _request) {
+        final recover = _recoverAfterLoad;
+        _recoverAfterLoad = false;
+        setState(() => _loading = false);
+        if (recover && messageViewVisible) _recover();
+      }
+    }
+  }
+
+  Future<void> _openRequests() async {
+    final api = widget.api;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => Scaffold(
+        appBar: AppBar(title: const UiText(Copy.messageRequests)),
+        body: SafeArea(
+            child: ChatInbox._requests(
+                api: api,
+                cache: widget.cache,
+                draftStorage: widget.draftStorage,
+                remote: widget.remote,
+                sessionListenable: widget.sessionListenable,
+                isSessionVerified: widget.isSessionVerified)),
+      ),
+    ));
+    if (_isCurrentApi(api)) _recover();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final searching = _query.isNotEmpty;
+    final conversations = _items.values
+        .where((chat) =>
+            !searching ||
+            chat.title.toLowerCase().contains(_query) ||
+            chat.id == _query)
+        .toList();
+    final visible = {for (final c in conversations) (c.group, c.id)};
+    final online =
+        _online.where((c) => !visible.contains((c.group, c.id))).toList();
+    return AppRefreshIndicator(
+      onRefresh: () => _load(reset: true),
+      child: AutoPagination(
+          enabled: !searching && _ready && !_loading && _error == null && _more,
+          progress: (_query, conversations.length),
+          onLoadMore: _load,
+          child: ListView(
+            key: PageStorageKey(
+                widget._requests ? 'chat-requests' : 'chat-inbox'),
+            controller: widget.scroll,
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
+              if (!searching) ...widget.leadingItems,
+              _searchField(strings),
+              for (final chat in conversations.take(2)) _conversationTile(chat),
+              if (!widget._requests && !searching && widget.onSelected == null)
+                ListTile(
+                  leading:
+                      const CircleAvatar(child: Icon(Icons.person_outline)),
+                  title: const UiText(Copy.messageRequests),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: _openRequests,
+                ),
+              for (final chat in conversations.skip(2)) _conversationTile(chat),
+              if (searching && widget.remote != null) ...[
+                if (_onlineLoading)
+                  const Center(
+                      child: Padding(
+                          padding: EdgeInsets.all(12),
+                          child: CircularProgressIndicator())),
+                if (online.isNotEmpty) ...[
+                  ListTile(title: Text(strings.chatOnlineResults)),
+                  for (final chat in online) _conversationTile(chat),
+                ],
+                if (_onlineFailed)
+                  ListTile(
+                      title: Text(strings.chatSearchOnlineFailed),
+                      trailing: IconButton(
+                          tooltip: strings.retry,
+                          onPressed: _searchOnline,
+                          icon: const Icon(Icons.refresh))),
+              ],
+              if (!_loading && _error == null && conversations.isEmpty)
+                ListTile(
+                    title: searching
+                        ? Text(_more
+                            ? strings.chatSearchNoLoadedMatches
+                            : strings.chatSearchNoMatches)
+                        : UiText(_more
+                            ? Copy.noConversationsOnThisPage
+                            : Copy.noConversationsYet)),
+              if (!searching)
+                PaginationFooter(
+                  loading: _loading,
+                  hasMore: _more,
+                  error: _error,
+                  onLoadMore: _load,
+                  onRetry: () => _load(reset: _retryReset),
+                ),
+            ],
+          )),
+    );
+  }
+
+  Widget _conversationTile(ChatConversation chat) => MessageListRow(
+        avatar: CachedAvatar(
+          url: chat.avatar,
+          child: Icon(chat.group ? Icons.group_outlined : Icons.person_outline),
+        ),
+        title: Text(chat.title),
+        body: Text(chat.preview, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: chat.unread > 0
+            ? Badge(
+                label: Text(
+                  '${chat.unread}',
+                  style: const TextStyle(
+                      fontFeatures: [FontFeature.tabularFigures()]),
+                ),
+              )
+            : null,
+        onTap: () => _openConversation(chat),
+      );
+}
+
+class ChatThread extends StatefulWidget {
+  const ChatThread(
+      {super.key,
+      required this.api,
+      required this.chat,
+      this.cache,
+      this.drafts,
+      this.remote,
+      this.picker});
+  final ChatApi api;
+  final ChatConversation chat;
+  final MessageCache? cache;
+  final ChatDraftStore? drafts;
+  final ChatRemoteApi? remote;
+  final ImagePicker? picker;
+
+  @override
+  State<ChatThread> createState() => _ChatThreadState();
+}
+
+class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
+  int _threadRevision = 0;
+  (ChatApi, String, bool, bool, int) get _threadIdentity => (
+        widget.api,
+        widget.chat.id,
+        widget.chat.group,
+        widget.chat.request,
+        _threadRevision
+      );
+  (ChatApi, String, bool, bool, int)? _connectedThread;
+  bool get _serviceConnected => _connectedThread == _threadIdentity && _current;
+  bool get _explicitHistory =>
+      widget.chat.requiresExplicitHistoryRead && !_serviceConnected;
+  bool _syncStarted = false;
+  bool _confirmingHistory = false;
+  late final Future<void> _cacheRestoration;
+  bool _cacheRestored = false;
+  late final _snapshot = widget.cache?.thread(widget.api.uid, widget.chat);
+  final _input = TextEditingController();
+  Timer? _draftTimer;
+  AppLifecycleListener? _draftLifecycle;
+  int _draftRevision = 0;
+  int _photoRevision = 0;
+  late final Future<void> _draftRestoration;
+  bool _restoringDraft = false;
+  bool _draftReady = false;
+  OriginalPostDraft? _loadedDraft;
+  Future<void> _restoreDraft() async {
+    final store = widget.drafts;
+    if (store == null) return;
+    final revision = _draftRevision;
+    try {
+      final saved = await store.load();
+      _loadedDraft = saved;
+      final savedFile = await store.loadFile();
+      if (!mounted || !_current) return;
+      _restoringDraft = true;
+      if (revision == _draftRevision) _input.text = saved.text;
+      if (_photoRevision == 0)
+        setState(() => _photo = saved.photos.firstOrNull);
+      if (_photoRevision == 0) setState(() => _pickedFile = savedFile);
+    } catch (_) {
+      if (mounted) setState(() => _sendError = Copy.chatDraftSaveFailed);
+    } finally {
+      _restoringDraft = false;
+    }
+  }
+
+  void _draftChanged() {
+    if (_restoringDraft || _sending || !_current) return;
+    _draftRevision++;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(
+        const Duration(milliseconds: 300), () => unawaited(_persistDraft()));
+  }
+
+  Future<void> _persistDraft() async {
+    final store = widget.drafts;
+    if (store == null) return;
+    final thread = _threadIdentity;
+    await _draftRestoration;
+    if (!mounted || _sending || !_current || _threadIdentity != thread) return;
+    final draft = OriginalPostDraft(
+        text: _input.text, photos: [if (_photo case final photo?) photo]);
+    try {
+      await store.save(draft);
+    } catch (_) {
+      if (mounted) setState(() => _sendError = Copy.chatDraftSaveFailed);
+    }
+  }
+
+  File? _photo;
+  ({File file, String name})? _pickedFile;
+  Future<void> _pickFile() async {
+    if (_sending || _picking || !_draftReady || !_current) return;
+    setState(() {
+      _picking = true;
+      _sendError = null;
+    });
+    ({File file, String name})? picked;
+    try {
+      picked = await ChatFiles.pick();
+      if (picked == null || !mounted || !_current) return;
+      final next = widget.drafts == null
+          ? picked
+          : await widget.drafts!.stageFile(picked.file, picked.name);
+      if (!mounted || !_current) return;
+      final oldDirectory = _photoDirectory, oldFile = _pickedFile;
+      _photoRevision++;
+      setState(() {
+        _pickedFile = next;
+        _photo = null;
+        _photoDirectory = null;
+      });
+      _draftChanged();
+      await _deletePhotoDirectory(oldDirectory);
+      if (widget.drafts == null && oldFile != null) await oldFile.file.delete();
+      if (widget.drafts == null) picked = null;
+    } catch (_) {
+      if (mounted) setState(() => _sendError = Copy.composerPhotoPickFailed);
+    } finally {
+      if (picked != null) {
+        try {
+          await picked.file.delete();
+        } catch (_) {}
+      }
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  bool get _canRecord =>
+      _draftReady &&
+      !_loading &&
+      !_sending &&
+      !_picking &&
+      _photo == null &&
+      _pickedFile == null &&
+      _current &&
+      widget.api.sendFile != null;
+
+  Future<void> _sendVoice(File file) async {
+    var retained = false;
+    if (!_canRecord) {
+      await deleteChatRecording(file);
+      return;
+    }
+    final thread = _threadIdentity;
+    final drafts = widget.drafts;
+    setState(() {
+      _picking = true;
+      _sendError = null;
+    });
+    try {
+      final name = 'voice-${DateTime.now().millisecondsSinceEpoch}.m4a';
+      final staged = drafts == null
+          ? (file: file, name: name)
+          : await drafts.stageFile(file, name);
+      if (!mounted || !_current || _threadIdentity != thread) return;
+      retained = drafts == null;
+      _photoRevision++;
+      setState(() => _pickedFile = staged);
+    } catch (_) {
+      if (mounted && _current && _threadIdentity == thread) {
+        setState(() => _sendError = Copy.chatDraftSaveFailed);
+      }
+      return;
+    } finally {
+      if (!retained) await deleteChatRecording(file);
+      if (mounted) setState(() => _picking = false);
+    }
+    if (mounted && _current && _threadIdentity == thread) await _send();
+  }
+
+  Future<void> _removeFile() async {
+    if (_sending || _picking) return;
+    final previous = _pickedFile;
+    try {
+      if (widget.drafts != null)
+        await widget.drafts!.clearFile();
+      else if (previous != null) await previous.file.delete();
+      if (!mounted) return;
+      _photoRevision++;
+      setState(() => _pickedFile = null);
+    } catch (_) {
+      if (mounted) setState(() => _sendError = Copy.chatDraftSaveFailed);
+    }
+  }
+
+  Directory? _photoDirectory;
+  bool _picking = false;
+  bool get _current => widget.api.isCurrent?.call() != false;
+  Future<void> _deletePhotoDirectory(Directory? directory) async {
+    try {
+      if (directory != null && await directory.exists())
+        await directory.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  Future<void> _removePhoto() async {
+    if (_sending || _picking) return;
+    final old = _photoDirectory;
+    _photoRevision++;
+    setState(() {
+      _photo = null;
+      _photoDirectory = null;
+    });
+    _draftChanged();
+    await _deletePhotoDirectory(old);
+  }
+
+  Future<void> _pickPhoto() async {
+    if (_sending ||
+        _picking ||
+        !_draftReady ||
+        !_current ||
+        widget.api.sendPhoto == null) return;
+    final owner = widget.api.uid,
+        target = widget.chat.id,
+        group = widget.chat.group;
+    setState(() {
+      _picking = true;
+      _sendError = null;
+    });
+    Directory? staging;
+    File? stagedPhoto;
+    var adopted = false;
+    try {
+      final picked = await (widget.picker ?? ImagePicker())
+          .pickImage(source: ImageSource.gallery, requestFullMetadata: false);
+      bool current() =>
+          mounted &&
+          _current &&
+          widget.api.uid == owner &&
+          widget.chat.id == target &&
+          widget.chat.group == group;
+      if (picked == null || !current()) return;
+      final draftStore = widget.drafts;
+      if (draftStore == null)
+        staging = await Directory.systemTemp.createTemp('weibo-chat-photo-');
+      final photo = draftStore == null
+          ? await OriginalPostDraftStore.stagePhoto(picked, staging!,
+              preserveOriginal: true)
+          : await draftStore.savePhoto(picked);
+      stagedPhoto = photo;
+      if (!const {'jpg', 'jpeg', 'png', 'gif'}
+          .contains(photo.path.split('.').last))
+        throw const FeedException(Copy.chatPhotoUnsupported);
+      if (await photo.length() >= 5 * 1024 * 1024)
+        throw const FeedException(Copy.chatPhotoTooLarge);
+      if (!current()) return;
+      final old = _photoDirectory;
+      final oldFile = _pickedFile;
+      if (oldFile != null) {
+        if (widget.drafts != null)
+          await widget.drafts!.clearFile();
+        else
+          await oldFile.file.delete();
+      }
+      if (!current()) return;
+      _photoRevision++;
+      setState(() {
+        _photo = photo;
+        _pickedFile = null;
+        _photoDirectory = staging;
+      });
+      staging = null;
+      adopted = true;
+      _draftChanged();
+      await _deletePhotoDirectory(old);
+    } catch (error) {
+      if (mounted)
+        setState(() => _sendError = error is FeedException
+            ? error.displayMessage
+            : Copy.composerPhotoPickFailed);
+    } finally {
+      if (!adopted && stagedPhoto != null && widget.drafts != null) {
+        try {
+          await widget.drafts!.discardPhoto(stagedPhoto);
+        } catch (_) {}
+      }
+      await _deletePhotoDirectory(staging);
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  final _voice = ChatVoicePlayback();
+  bool _searching = false;
+  String _query = '';
+  List<ChatMessage> _messages = [];
+  bool _loading = false, _sending = false, _older = true;
+  bool _ready = false;
+  Object? _readError, _sendError;
+  bool _retryOlder = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _input.addListener(_draftChanged);
+    _cacheRestoration = _restoreMessages();
+    _draftRestoration = _restoreDraft();
+    _draftRestoration.whenComplete(() {
+      if (mounted) setState(() => _draftReady = true);
+    });
+    _draftLifecycle = AppLifecycleListener(
+        onInactive: () => unawaited(_persistDraft()),
+        onPause: () => unawaited(_persistDraft()));
+    _open();
+    if (widget.cache != null && !_explicitHistory) {
+      _startThreadSync();
+    }
+  }
+
+  void _startThreadSync() {
+    if (_syncStarted) return;
+    _syncStarted = true;
+    startMessageSync(() => _load(silent: _messages.isNotEmpty));
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatThread oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if ((
+          oldWidget.api,
+          oldWidget.chat.id,
+          oldWidget.chat.group,
+          oldWidget.chat.request
+        ) !=
+        (widget.api, widget.chat.id, widget.chat.group, widget.chat.request)) {
+      _threadRevision++;
+      unawaited(_voice.stop());
+      _connectedThread = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _voice.dispose();
+    _draftTimer?.cancel();
+    _draftLifecycle?.dispose();
+    _input.removeListener(_draftChanged);
+    final store = widget.drafts;
+    if (store != null && !_sending) {
+      final text = _input.text, photo = _photo;
+      final textChanged = _draftRevision > 0, photoChanged = _photoRevision > 0;
+      unawaited(() async {
+        await _draftRestoration;
+        await store.save(OriginalPostDraft(
+          text: textChanged ? text : (_loadedDraft?.text ?? text),
+          photos: photoChanged
+              ? [if (photo != null) photo]
+              : (_loadedDraft?.photos ?? [if (photo != null) photo]),
+        ));
+      }()
+          .catchError((Object _) {}));
+    }
+    _input.dispose();
+    if (!_sending) {
+      unawaited(_deletePhotoDirectory(_photoDirectory));
+      if (_pickedFile case final draft? when store == null) {
+        unawaited(deleteChatRecording(draft.file));
+      }
+    }
+    super.dispose();
+  }
+
+  Future<void> _restoreMessages() async {
+    try {
+      final snapshot = _snapshot;
+      if (snapshot != null) {
+        final saved = await snapshot.read();
+        if (!mounted || !_current) return;
+        if (_messages.isEmpty)
+          setState(() => _messages = saved.reversed.toList());
+      }
+    } finally {
+      _cacheRestored = true;
+    }
+  }
+
+  Future<void> _open() async {
+    if (!_cacheRestored) await _cacheRestoration;
+    if (!mounted || !_current) return;
+    if (!_explicitHistory) await _load(silent: _messages.isNotEmpty);
+    if (mounted) setState(() => _ready = true);
+  }
+
+  Future<void> _requestHistory({bool older = false}) async {
+    final requestedThread = _threadIdentity;
+    if (_loading || _sending || !_current || _confirmingHistory) return;
+    if (_explicitHistory) {
+      final strings = AppLocalizations.of(context) ??
+          lookupAppLocalizations(Localizations.localeOf(context));
+      _confirmingHistory = true;
+      bool accepted;
+      try {
+        accepted = await showAppConfirmDialog(
+          context,
+          title: strings.refreshMessages,
+          message: strings.chatHistoryRefreshWarning,
+          cancelLabel: strings.cancel,
+          confirmLabel: strings.refresh,
+        );
+      } finally {
+        _confirmingHistory = false;
+      }
+      if (!accepted) return;
+    }
+    if (!mounted ||
+        !_current ||
+        _loading ||
+        _sending ||
+        _threadIdentity != requestedThread) return;
+    if (!older) setState(_previews.clear);
+    await _load(older: older, userInitiated: true);
+  }
+
+  Future<void> _load(
+      {bool older = false,
+      bool silent = false,
+      bool afterSend = false,
+      bool userInitiated = false}) async {
+    final requestedThread = _threadIdentity;
+    if (_explicitHistory && !userInitiated && !afterSend) return;
+    if (!mounted || !_current) return;
+    if (_loading || (_sending && !afterSend)) return;
+    setState(() {
+      _loading = true;
+      if (!silent) {
+        _readError = null;
+        _retryOlder = older;
+      }
+    });
+    try {
+      if (!_cacheRestored) await _cacheRestoration;
+      if (!mounted || !_current || _threadIdentity != requestedThread) return;
+      final boundary = older ? _messages.firstOrNull?.id : null;
+      final batch = await widget.api.history(widget.chat,
+          olderThan: boundary,
+          userInitiated: userInitiated || afterSend || _serviceConnected);
+      if (!mounted || !_current || _threadIdentity != requestedThread) return;
+      final previous = {for (final item in _messages) item.id: item};
+      final incoming = <String, ChatMessage>{};
+      for (final item in batch) {
+        final old = previous[item.id];
+        incoming[item.id] = old != null && (item.deleted || old.deleted)
+            ? (
+                id: old.id,
+                sender: old.sender,
+                text: old.text,
+                mine: old.mine,
+                senderAvatar: old.senderAvatar,
+                showMemberAvatar: old.showMemberAvatar,
+                isNotice: old.isNotice,
+                deleted: true,
+                links: old.links.isEmpty ? item.links : old.links,
+                image: null,
+                attachment: null,
+              )
+            : item;
+      }
+      final added = incoming.keys.any((id) => !previous.containsKey(id));
+      final merged = older ? {...incoming, ...previous} : {...previous};
+      merged.addAll(incoming);
+      // A refreshed window can overlap the cached window or contain gaps.
+      // Order the merged numeric Weibo message IDs chronologically.
+      final ordered = merged.values.toList();
+      final numericIds = {
+        for (final item in ordered) item.id: BigInt.tryParse(item.id),
+      };
+      if (numericIds.values.every((id) => id != null)) {
+        ordered.sort((a, b) => numericIds[a.id]!.compareTo(numericIds[b.id]!));
+      }
+      setState(() {
+        if (older || !_retryOlder) {
+          _readError = null;
+          _retryOlder = older;
+        }
+        if (older) _older = added;
+        _messages = ordered;
+      });
+      await _snapshot?.write(_messages.reversed);
+    } catch (error) {
+      if (mounted &&
+          _current &&
+          _threadIdentity == requestedThread &&
+          !silent) {
+        setState(() => _readError = _errorText(error));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _send() async {
+    final sendingThread = _threadIdentity;
+    final drafts = widget.drafts;
+    final text = _input.text.trim();
+    final file = _pickedFile;
+    final photo = _photo, sendingDirectory = _photoDirectory;
+    if (_sending ||
+        _picking ||
+        !_draftReady ||
+        _loading ||
+        (text.isEmpty && photo == null && file == null) ||
+        !_current) return;
+    setState(() {
+      _sending = true;
+      _sendError = null;
+    });
+    final sentDraft = OriginalPostDraft(
+        text: _input.text, photos: [if (photo != null) photo]);
+    try {
+      _draftTimer?.cancel();
+      if (drafts case final store?) {
+        try {
+          await store.save(sentDraft);
+        } catch (_) {
+          throw const FeedException(Copy.chatDraftSaveFailed);
+        }
+      }
+      if (!_current || _threadIdentity != sendingThread) return;
+      if (file != null) {
+        final send = widget.api.sendFile;
+        if (send == null)
+          throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
+        await send(widget.chat, file.file, file.name, text);
+      } else if (photo == null) {
+        await widget.api.sendText(widget.chat, text);
+      } else {
+        final send = widget.api.sendPhoto;
+        if (send == null)
+          throw const FeedException(Copy.composerPhotoUploadFailed);
+        await send(widget.chat, photo, text);
+      }
+      if (!_current || _threadIdentity != sendingThread) return;
+      if (mounted) unawaited(AppHaptics.medium(context));
+      if (mounted &&
+          widget.chat.requiresExplicitHistoryRead &&
+          !_serviceConnected) {
+        setState(() => _connectedThread = sendingThread);
+        _startThreadSync();
+      }
+      var draftCleanupFailed = false;
+      try {
+        await drafts?.clearAfterSend(sentDraft, expectedFile: file);
+      } catch (_) {
+        draftCleanupFailed = true;
+      }
+      if (!mounted || !_current || _threadIdentity != sendingThread) return;
+      final directory = _photoDirectory;
+      _photoRevision++;
+      setState(() {
+        _photo = null;
+        _pickedFile = null;
+        _photoDirectory = null;
+      });
+      _input.clear();
+      _draftTimer?.cancel();
+      if (draftCleanupFailed)
+        setState(() => _sendError = Copy.chatDraftCleanupFailed);
+      await _deletePhotoDirectory(directory);
+      if (drafts == null && file != null) await file.file.delete();
+      if (!mounted || !_current || _threadIdentity != sendingThread) return;
+      await _load(afterSend: true);
+    } catch (error) {
+      if (mounted && _current && _threadIdentity == sendingThread) {
+        setState(() => _sendError = error is FeedException
+            ? error.displayMessage
+            : Copy.deliveryCouldNotBeConfirmedRefreshThe);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _sending = false);
+      } else {
+        await _deletePhotoDirectory(sendingDirectory);
+        if (drafts == null && file != null)
+          await deleteChatRecording(file.file);
+      }
+    }
+  }
+
+  late final _detail = PostDetailApi(getJson: widget.api.getJson);
+  final _previews = <String, Future<WeiboPost?>>{};
+
+  Future<WeiboPost?> _preview(String id) async {
+    try {
+      return (await _detail.fetchPost(id)).post;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Widget _sharedLink(ChatLink link) {
+    final id = sharedWeiboPostId(link.url);
+    if (id == null) return _linkButton(link);
+    if (!_previews.containsKey(id) && _previews.length >= 128) {
+      _previews.remove(_previews.keys.first);
+    }
+    return FutureBuilder<WeiboPost?>(
+      future: _previews.putIfAbsent(id, () => _preview(id)),
+      builder: (context, snapshot) {
+        final post = snapshot.data;
+        if (post == null) return _linkButton(link);
+        final image =
+            post.images.firstOrNull ?? post.retweet?.images.firstOrNull;
+        final avatarUrl =
+            image == null ? (post.avatarUrl ?? post.retweet?.avatarUrl) : null;
+        final previewUrl = image?.thumbnailUrl ?? avatarUrl;
+        return ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 300),
+          child: TextButton(
+            onPressed: () => _openSharedPost(post),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (previewUrl != null && previewUrl.isNotEmpty) ...[
+                  ClipRRect(
+                    borderRadius:
+                        BorderRadius.circular(image != null ? 6 : 24),
+                    child: CachedImage(previewUrl,
+                        width: image != null ? 56 : 48,
+                        height: image != null ? 56 : 48,
+                        fit: BoxFit.cover,
+                        cacheWidth: 168,
+                        errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Flexible(
+                    child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(post.author,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600)),
+                    if (post.text.isNotEmpty)
+                      Text(post.text,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall),
+                  ],
+                )),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openSharedPost(WeiboPost post) async {
+    if (!_current) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => PostDetailPage(initial: post, api: _detail)));
+  }
+
+  Future<void> _openLink(ChatLink link) async {
+    if (!_current) return;
+    final id = sharedWeiboPostId(link.url);
+    if (id != null) {
+      await _openSharedPost(
+          WeiboPost(id: id, author: ui(context, Copy.weiboUser), text: ''));
+      return;
+    }
+    for (final appUri in officialWeiboChatUris(
+      id: widget.chat.id,
+      group: widget.chat.group,
+    )) {
+      try {
+        if (await launchUrl(appUri, mode: LaunchMode.externalApplication)) {
+          return;
+        }
+      } catch (_) {
+        // Fall through to next official client scheme or browser fallback.
+      }
+    }
+    try {
+      if (await launchUrl(Uri.parse(link.url),
+          mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // The message stays readable when no browser is available.
+    }
+    if (mounted) {
+      showAppToast(context, ui(context, Copy.unableToOpenLink),
+          tone: AppToastTone.error);
+    }
+  }
+
+  Widget _linkButton(ChatLink link) => TextButton.icon(
+        onPressed: () => _openLink(link),
+        icon: const Icon(Icons.link, size: 18),
+        label: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(link.title.isEmpty ? ui(context, Copy.webLink) : link.title,
+                maxLines: 2, overflow: TextOverflow.ellipsis),
+            Text(link.url,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall),
+          ],
+        ),
+      );
+
+  Future<MediaFileLease?> _attachmentLease(
+    ReadingStore? store,
+    String uid,
+    ChatFileAttachment attachment,
+    bool Function() isActive, {
+    bool forPlayback = true,
+  }) async {
+    if (store == null || store.owner.value != uid || !isActive()) return null;
+    final lease = await store.media.obtainLease(
+      uid,
+      attachment.url,
+      video: attachment.kind == ChatAttachmentKind.video,
+      attachment: true,
+      isActive: isActive,
+    );
+    if (lease == null || !forPlayback) return lease;
+    return prepareChatPlaybackFile(lease, attachment.extension, isActive);
+  }
+
+  Future<void> _openAttachment(ChatFileAttachment attachment,
+      {bool preview = true}) async {
+    if (!_current) return;
+    await _voice.stop();
+    if (!mounted || !_current) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => ChatAttachmentViewer(
+        attachment: attachment,
+        uid: widget.api.uid,
+        preview: preview,
+      ),
+    ));
+  }
+
+  Future<void> _openChatVideo(ChatFileAttachment attachment) async {
+    if (!_current) return;
+    await _voice.stop();
+    if (!mounted || !_current) return;
+    final store = ReadingScope.of(context), uid = widget.api.uid;
+    final thread = _threadIdentity, generation = store?.generation;
+    bool active() =>
+        mounted &&
+        _current &&
+        _threadIdentity == thread &&
+        store?.generation == generation;
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final filename = attachment.name.isEmpty
+        ? 'video.${attachment.extension}'
+        : attachment.name;
+    await Navigator.of(context).push<void>(MediaViewerRoute(
+      builder: (_) => VideoViewerPage(
+        video: PostVideo(
+          title: attachment.name.isEmpty
+              ? strings.chatVideoMessage
+              : attachment.name,
+          duration: attachment.seconds == null
+              ? null
+              : Duration(seconds: attachment.seconds!),
+        ),
+        localSource: (available) => _attachmentLease(
+          store,
+          uid,
+          attachment,
+          () => active() && available(),
+        ),
+        onSave: (context) async {
+          if (!active()) return;
+          MediaFileLease? lease;
+          try {
+            lease = await _attachmentLease(store, uid, attachment, active,
+                forPlayback: false);
+            if (lease != null && active() && context.mounted) {
+              await ChatFiles.export(lease.file, filename);
+            }
+          } catch (_) {
+            if (context.mounted && active()) {
+              showAppToast(
+                  context, ui(context, Copy.unableToLoadPleaseTryAgainLater),
+                  tone: AppToastTone.error);
+            }
+          } finally {
+            lease?.release();
+          }
+        },
+      ),
+    ));
+  }
+
+  Widget _attachmentBubble(ChatMessage message, ChatFileAttachment attachment) {
+    final enabled = _current;
+    final key = (message.id, attachment.url);
+    return switch (attachment.kind) {
+      ChatAttachmentKind.voice => ChatVoiceBubble(
+          attachment: attachment,
+          messageKey: key,
+          playback: _voice,
+          onPlay: !enabled
+              ? null
+              : () {
+                  final store = ReadingScope.of(context), uid = widget.api.uid;
+                  final thread = _threadIdentity,
+                      generation = store?.generation;
+                  unawaited(_voice.toggle(
+                    key,
+                    store: store,
+                    current: () =>
+                        mounted &&
+                        _current &&
+                        _threadIdentity == thread &&
+                        store?.generation == generation,
+                    load: (active) =>
+                        _attachmentLease(store, uid, attachment, active),
+                  ));
+                },
+          onSave: !enabled
+              ? null
+              : () => _openAttachment(attachment, preview: false),
+        ),
+      ChatAttachmentKind.video => ChatVideoBubble(
+          attachment: attachment,
+          onOpen: !enabled ? null : () => _openChatVideo(attachment),
+        ),
+      ChatAttachmentKind.file => TextButton.icon(
+          icon: const Icon(Icons.description_outlined),
+          label: Text(
+            attachment.name.isEmpty
+                ? attachment.extension.toUpperCase()
+                : attachment.name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          onPressed: !enabled ? null : () => _openAttachment(attachment),
+        ),
+    };
+  }
+
+  Widget _messageRow(BuildContext context, ChatMessage message) {
+    final colors = Theme.of(context).colorScheme;
+    if (message.isNotice && !message.deleted) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: SizedBox(
+          width: double.infinity,
+          child: Text(
+            message.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        ),
+      );
+    }
+    final bubble = Card(
+      color: message.mine ? colors.primaryContainer : colors.surfaceContainer,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.chat.group && !message.mine && message.sender.isNotEmpty)
+              Text(message.sender,
+                  style: Theme.of(context).textTheme.labelSmall),
+            if (message.attachment != null
+                ? message.text.trim().isNotEmpty &&
+                    message.text != message.attachment!.name &&
+                    !const {
+                      '附件信息',
+                      '[文件]',
+                      '[语音]',
+                      '[视频]',
+                      '文件',
+                      '语音',
+                      '视频',
+                      '此消息类型暂不支持显示'
+                    }.contains(message.text)
+                : (message.image == null && message.links.isEmpty ||
+                    message.image != null &&
+                        message.text.isNotEmpty &&
+                        !const {'[图片]', '图片', '附件信息'}.contains(message.text) ||
+                    message.image == null &&
+                        (message.text != '网页链接' &&
+                            message.text != '此消息类型暂不支持显示' &&
+                            !message.links.any((link) =>
+                                message.text == link.title ||
+                                message.text == link.url))))
+              SelectionArea(child: EmojiText(message.text)),
+            if (message.attachment case final attachment? when !message.deleted)
+              _attachmentBubble(message, attachment),
+            if (!message.deleted && message.image != null)
+              _messageImage(message.image!),
+            if (!message.deleted)
+              for (final link in message.links) _sharedLink(link),
+            if (message.deleted) const DeletedMessageLabel(),
+          ],
+        ),
+      ),
+    );
+    if (!message.showMemberAvatar) {
+      return Align(
+        alignment: message.mine
+            ? AlignmentDirectional.centerEnd
+            : AlignmentDirectional.centerStart,
+        child: bubble,
+      );
+    }
+    final url = message.senderAvatar;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.only(top: 4, end: 4),
+          child: CachedAvatar(
+            url: url,
+            radius: 16,
+            child: const Icon(Icons.person_outline, size: 18),
+          ),
+        ),
+        Flexible(child: bubble),
+      ],
+    );
+  }
+
+  Widget _messageImage(PostImage image) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: GestureDetector(
+          key: ValueKey('chat-image-${image.fullUrl}'),
+          onTap: () => Navigator.of(context).push<void>(MediaViewerRoute<void>(
+              builder: (_) => ImageViewer(images: [image], initialIndex: 0))),
+          child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: SizedBox(
+                  width: 200,
+                  height: 160,
+                  child: CachedImage(image.thumbnailUrl,
+                      fit: BoxFit.cover,
+                      cacheWidth: 600,
+                      errorBuilder: (_, __, ___) => const Center(
+                          child: Icon(Icons.broken_image_outlined)))))));
+
+  void _closeSearch() {
+    setState(() {
+      _searching = false;
+      _query = '';
+    });
+  }
+
+  Widget _searchResults(BuildContext context, AppLocalizations strings) {
+    final matches = _query.isEmpty
+        ? const <ChatMessage>[]
+        : _messages.reversed.where((message) =>
+            message.text.toLowerCase().contains(_query) ||
+            message.links.any((link) =>
+                link.title.toLowerCase().contains(_query) ||
+                link.url.toLowerCase().contains(_query)));
+    return AutoPagination(
+        key: const ValueKey('chat-search-pagination'),
+        enabled: !_explicitHistory &&
+            _ready &&
+            !_loading &&
+            _readError == null &&
+            _older &&
+            _query.isNotEmpty,
+        progress: (_query, matches.length),
+        onLoadMore: () => _load(older: true),
+        child: ListView(
+          key: const PageStorageKey('chat-thread-search'),
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(12),
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          children: [
+            for (final message in matches) _messageRow(context, message),
+            if (!_loading && _query.isNotEmpty && matches.isEmpty)
+              ListTile(
+                  title: Text(_explicitHistory && _messages.isEmpty
+                      ? strings.chatNoCachedHistory
+                      : _older
+                          ? strings.chatThreadSearchNoLoadedMatches
+                          : strings.chatThreadSearchNoMatches)),
+            if (_query.isNotEmpty)
+              PaginationFooter(
+                loading: _loading,
+                hasMore: _older && (!_explicitHistory || _messages.isNotEmpty),
+                error: _readError,
+                onLoadMore: () => _explicitHistory
+                    ? _requestHistory(older: true)
+                    : _load(older: true),
+                onRetry: () => _explicitHistory
+                    ? _requestHistory(older: _retryOlder)
+                    : _load(older: _retryOlder),
+                showEnd: !_explicitHistory || _messages.isNotEmpty,
+              ),
+          ],
+        ));
+  }
+
+  Future<void> _showGroupMenu(AppLocalizations strings) async {
+    final remote = widget.remote;
+    if (remote == null) return;
+    final thread = _threadIdentity;
+    final selected = await showAppActionSheet<bool>(
+      context,
+      actions: [
+        AppSheetAction(
+          value: true,
+          label: strings.chatGroupInfo,
+          icon: Icons.group_outlined,
+        ),
+      ],
+    );
+    if (selected != true ||
+        !mounted ||
+        _threadIdentity != thread ||
+        widget.remote != remote) return;
+    final left = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ChatGroupPage(api: remote, id: thread.$2),
+      ),
+    );
+    if (left == true && mounted && _threadIdentity == thread) {
+      Navigator.pop(context, true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    return PopScope(
+      canPop: !_searching,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _searching) _closeSearch();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: _searching
+              ? TextField(
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: strings.chatThreadSearch,
+                    border: InputBorder.none,
+                  ),
+                  onChanged: (value) =>
+                      setState(() => _query = value.trim().toLowerCase()),
+                  onSubmitted: (_) => FocusScope.of(context).unfocus(),
+                )
+              : Text(widget.chat.title),
+          actions: [
+            if (_searching)
+              IconButton(
+                tooltip: strings.closeSearch,
+                onPressed: _closeSearch,
+                icon: const Icon(Icons.close),
+              )
+            else ...[
+              if (widget.chat.group && widget.remote != null)
+                IconButton(
+                  tooltip: strings.moreOptions,
+                  icon: const Icon(Icons.more_horiz),
+                  onPressed: () => _showGroupMenu(strings),
+                ),
+              IconButton(
+                tooltip: strings.chatThreadSearch,
+                onPressed:
+                    _sending ? null : () => setState(() => _searching = true),
+                icon: const Icon(Icons.search),
+              ),
+              IconButton(
+                tooltip: ui(context, Copy.refreshMessages),
+                onPressed:
+                    _loading || _sending ? null : () => _requestHistory(),
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ],
+        ),
+        body: SafeArea(
+          child: _searching
+              ? _searchResults(context, strings)
+              : Column(children: [
+                  Expanded(
+                    child: AutoPagination(
+                        key: const ValueKey('chat-history-pagination'),
+                        enabled: !_explicitHistory &&
+                            _ready &&
+                            !_loading &&
+                            _readError == null &&
+                            _older &&
+                            _messages.isNotEmpty,
+                        progress: _messages.length,
+                        onLoadMore: () => _load(older: true),
+                        child: ListView(
+                          key: const PageStorageKey('chat-thread-messages'),
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          reverse: true,
+                          padding: const EdgeInsets.all(12),
+                          children: [
+                            for (final message in _messages.reversed)
+                              _messageRow(context, message),
+                            if (_explicitHistory && _messages.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 12),
+                                child: Text(strings.chatCachedHistory,
+                                    textAlign: TextAlign.center,
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall),
+                              ),
+                            PaginationFooter(
+                              loading: _loading,
+                              hasMore: _older && _messages.isNotEmpty,
+                              error: _readError,
+                              onLoadMore: () => _explicitHistory
+                                  ? _requestHistory(older: true)
+                                  : _load(older: true),
+                              onRetry: () => _explicitHistory
+                                  ? _requestHistory(older: _retryOlder)
+                                  : _load(older: _retryOlder),
+                              endLabel: _messages.isEmpty
+                                  ? (_explicitHistory
+                                      ? strings.chatNoCachedHistory
+                                      : Copy.noMessagesYet)
+                                  : Copy.youReAllCaughtUp,
+                            ),
+                          ],
+                        )),
+                  ),
+                  if (_pickedFile case final file?)
+                    ListTile(
+                        key: const Key('chat-file-preview'),
+                        leading: const Icon(Icons.attach_file),
+                        title: Text(file.name,
+                            maxLines: 2, overflow: TextOverflow.ellipsis),
+                        trailing: IconButton(
+                            tooltip: strings.chatRemoveFile,
+                            onPressed:
+                                _sending || _picking ? null : _removeFile,
+                            icon: const Icon(Icons.close))),
+                  if (_photo case final photo?)
+                    Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                                start: 12, top: 8),
+                            child: SizedBox(
+                                key: const Key('chat-photo-preview'),
+                                width: 88,
+                                height: 88,
+                                child: Stack(children: [
+                                  Positioned.fill(
+                                      child: ClipRRect(
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          child: Image.file(photo,
+                                              fit: BoxFit.cover,
+                                              errorBuilder: (_, __, ___) =>
+                                                  const Icon(
+                                                      Icons.image_outlined)))),
+                                  Positioned(
+                                      top: 0,
+                                      right: 0,
+                                      child: IconButton.filledTonal(
+                                          tooltip: strings.composerRemovePhoto,
+                                          onPressed: _sending || _picking
+                                              ? null
+                                              : _removePhoto,
+                                          icon: const Icon(Icons.close,
+                                              size: 18))),
+                                ])))),
+                  if (_sendError case final message?)
+                    Padding(
+                        padding: const EdgeInsets.all(8),
+                        child: UiText(message)),
+                  ChatComposer(
+                    controller: _input,
+                    enabled: !_sending && !_picking,
+                    sending: _sending,
+                    canSend: _draftReady &&
+                        !_loading &&
+                        (_input.text.trim().isNotEmpty ||
+                            _photo != null ||
+                            _pickedFile != null),
+                    onPickPhoto:
+                        widget.api.sendPhoto == null ? null : _pickPhoto,
+                    onPickFile: widget.api.sendFile == null ? null : _pickFile,
+                    onRecordVoice: _canRecord ? _sendVoice : null,
+                    voiceOwner: _threadIdentity,
+                    onChanged: (_) => setState(() {}),
+                    onSend: _send,
+                  ),
+                ]),
+        ),
+      ),
+    );
+  }
+}

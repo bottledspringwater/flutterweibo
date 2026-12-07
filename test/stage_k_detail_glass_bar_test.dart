@@ -1,0 +1,316 @@
+import 'dart:ui' show Tristate;
+
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutterweibo/detail/detail_action_bar_settings.dart';
+import 'package:flutterweibo/detail/post_actions.dart';
+import 'package:flutterweibo/detail/post_detail_api.dart';
+import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/navigation/client_shell.dart';
+import 'package:flutterweibo/sharing/share_menu.dart';
+import 'package:flutterweibo/ui/app_ui.dart';
+
+const _post = WeiboPost(id: '123', author: '作者', text: '测试正文');
+final _capsule = find.byKey(const Key('detail-action-bar'));
+Finder _inCapsule(Finder matching) =>
+    find.descendant(of: _capsule, matching: matching);
+
+Future<void> _openDetail(
+  WidgetTester tester, {
+  bool reduceTransparency = false,
+  bool canRepost = true,
+  bool includeLikeStatus = true,
+  List<String>? writes,
+  int comments = 0,
+}) async {
+  var liked = false;
+  final api = PostDetailApi(getJson: (uri) async {
+    if (uri.path == '/statuses/show') {
+      return {
+        'ok': 1,
+        'data': {
+          'idstr': _post.id,
+          'text': _post.text,
+          'can_repost': canRepost,
+          if (includeLikeStatus) 'attitudes_status': liked ? 1 : 0,
+        },
+      };
+    }
+    return {
+      'ok': 1,
+      'data': {
+        'max': 0,
+        'data': [
+          for (var index = 1; index <= comments; index++)
+            {
+              'id': '$index',
+              'text': '第 $index 条评论',
+              'user': {'screen_name': '读者'},
+            },
+        ],
+      },
+    };
+  });
+  await tester.pumpWidget(PostActions(
+    api: PostActionsApi(
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {'st': 'test-token', 'login': true},
+      },
+      postForm: (uri, _) async {
+        writes?.add(uri.path);
+        if (uri.path == '/api/attitudes/create') liked = true;
+        if (uri.path == '/api/attitudes/destroy') liked = false;
+        return {'ok': 1};
+      },
+    ),
+    child: MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      builder: (_, child) => GlassAccessibilityScope(
+        reduceTransparency: reduceTransparency,
+        child: child!,
+      ),
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => AppRow(
+            title: '打开详情',
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => PostDetailPage(initial: _post, api: api),
+            )),
+          ),
+        ),
+      ),
+    ),
+  ));
+  await tester.tap(find.text('打开详情'));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await AppHaptics.load();
+    await DetailActionBarSettings.load();
+  });
+
+  testWidgets('detail AppBar keeps Back, Share and More with no title',
+      (tester) async {
+    await _openDetail(tester);
+    final bar = find.byType(AppBar);
+    expect(tester.widget<AppBar>(bar).title, isNull);
+    final back =
+        find.descendant(of: bar, matching: find.byType(GlassCircleButton));
+    final share = find.descendant(of: bar, matching: find.byType(ShareButton));
+    final more = find.descendant(of: bar, matching: find.byTooltip('更多操作'));
+    expect(back, findsOneWidget);
+    expect(share, findsOneWidget);
+    expect(more, findsOneWidget);
+    final group =
+        find.descendant(of: bar, matching: find.byType(GlassActionGroup));
+    expect(group, findsOneWidget);
+    expect(find.ancestor(of: share, matching: group), findsOneWidget);
+    expect(find.ancestor(of: more, matching: group), findsOneWidget);
+    final center = tester.getCenter(bar).dx;
+    expect(tester.getCenter(back).dx, lessThan(center));
+    expect(tester.getCenter(share).dx, greaterThan(center));
+    expect(tester.getCenter(more).dx, greaterThan(tester.getCenter(share).dx));
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(find.byType(PostDetailPage), findsNothing);
+  });
+
+  testWidgets('icon actions retain tooltips, semantics, haptics and behavior',
+      (tester) async {
+    await AppHaptics.setMode(AppHapticMode.all);
+    final feedback = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          feedback.add(call.arguments);
+        }
+        return null;
+      },
+    );
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+
+    final writes = <String>[];
+    await _openDetail(tester, writes: writes);
+    feedback.clear();
+    expect(_inCapsule(find.byType(Text)), findsNothing);
+    for (final (label, icon) in [
+      ('转发', Icons.repeat_rounded),
+      ('评论', Icons.chat_bubble_outline_rounded),
+      ('赞', Icons.favorite_border_rounded),
+    ]) {
+      expect(_inCapsule(find.byIcon(icon)), findsOneWidget);
+      expect(_inCapsule(find.byTooltip(label)), findsOneWidget);
+      expect(_inCapsule(find.bySemanticsLabel(label)), findsOneWidget);
+    }
+
+    await tester.tap(_inCapsule(find.byTooltip('转发')));
+    await tester.pumpAndSettle();
+    expect(feedback, ['HapticFeedbackType.selectionClick']);
+    await tester.tap(find.byKey(const Key('composer-send')));
+    await tester.pumpAndSettle();
+    expect(writes.single, '/api/statuses/repost');
+
+    feedback.clear();
+    await tester.tap(_inCapsule(find.byTooltip('评论')));
+    await tester.pumpAndSettle();
+    expect(feedback, ['HapticFeedbackType.selectionClick']);
+    await tester.enterText(find.byType(TextField), '一条新评论');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('composer-send')));
+    await tester.pumpAndSettle();
+    expect(writes.last, '/api/comments/create');
+
+    feedback.clear();
+    await tester.tap(_inCapsule(find.byTooltip('赞')));
+    await tester.pumpAndSettle();
+    expect(feedback, ['HapticFeedbackType.lightImpact']);
+    expect(writes.last, '/api/attitudes/create');
+    expect(_inCapsule(find.byIcon(Icons.favorite_rounded)), findsOneWidget);
+    expect(_inCapsule(find.byTooltip('已赞')), findsOneWidget);
+    final likedSemantics = _inCapsule(find.bySemanticsLabel('已赞'));
+    expect(likedSemantics, findsOneWidget);
+    expect(
+      tester
+          .getSemantics(likedSemantics)
+          .getSemanticsData()
+          .flagsCollection
+          .isToggled,
+      Tristate.isTrue,
+    );
+    final heart = tester.widget<Icon>(
+      _inCapsule(find.byIcon(Icons.favorite_rounded)),
+    );
+    expect(heart.color, const Color(0xffc52543));
+
+    await tester.tap(_inCapsule(find.byTooltip('已赞')));
+    await tester.pumpAndSettle();
+    expect(writes.last, '/api/attitudes/destroy');
+    expect(
+        _inCapsule(find.byIcon(Icons.favorite_border_rounded)), findsOneWidget);
+  });
+
+  testWidgets('detail can like a post without a reported like status',
+      (tester) async {
+    final writes = <String>[];
+    await _openDetail(tester, includeLikeStatus: false, writes: writes);
+
+    await tester.tap(_inCapsule(find.byTooltip('赞')));
+    await tester.pumpAndSettle();
+
+    expect(writes, ['/api/attitudes/create']);
+    expect(_inCapsule(find.byTooltip('已赞')), findsOneWidget);
+  });
+
+  testWidgets('glass stays at the right while the last comment clears it',
+      (tester) async {
+    await _openDetail(tester, comments: 20);
+    expect(tester.widget<Align>(_capsule).alignment, Alignment.bottomRight);
+    final surface = _inCapsule(find.byType(GlassContainer));
+    expect(surface, findsOneWidget);
+    final rect = tester.getRect(surface);
+    expect(rect.width, inInclusiveRange(148, 164));
+    expect(rect.height, 48);
+    expect(
+        find.descendant(
+          of: find.byType(PostDetailPage),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing);
+    final scroll =
+        tester.widget<CustomScrollView>(find.byType(CustomScrollView));
+    scroll.controller!.jumpTo(scroll.controller!.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(surface), rect);
+    expect(
+        tester
+            .getBottomRight(
+                find.byKey(const ValueKey((DetailTab.comments, '20'))))
+            .dy,
+        lessThan(rect.top));
+  });
+
+  testWidgets('appearance selection docks left and survives a reload',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: ClientShell(
+        authenticated: true,
+        accountStatus: 'Connected',
+        onClearSession: () async {},
+        feedBuilder: (_, __) => const SizedBox.shrink(),
+        onFeedSelected: (_) {},
+        onLogin: () {},
+        onProfile: () {},
+        onSearch: (_, __) {},
+      ),
+    ));
+    await tester.tap(find.byTooltip('Me'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+
+    final row = find.widgetWithText(AppRow, 'Post detail action bar');
+    await tester.scrollUntilVisible(row, 150,
+        scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppRow>(row).value, 'Bottom right (default)');
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bottom left'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppRow>(row).value, 'Bottom left');
+    expect(DetailActionBarSettings.side.value, DetailActionBarSide.left);
+
+    const storage = FlutterSecureStorage();
+    final saved = await storage.readAll();
+    FlutterSecureStorage.setMockInitialValues({});
+    await DetailActionBarSettings.load();
+    expect(DetailActionBarSettings.side.value, DetailActionBarSide.right);
+    await _openDetail(tester);
+    expect(tester.widget<Align>(_capsule).alignment, Alignment.bottomRight);
+    FlutterSecureStorage.setMockInitialValues(saved);
+    await DetailActionBarSettings.load();
+    await tester.pumpAndSettle();
+    expect(tester.widget<Align>(_capsule).alignment, Alignment.bottomLeft);
+    expect(tester.getTopLeft(_inCapsule(find.byType(GlassContainer))).dx, 16);
+  });
+
+  testWidgets('reduced transparency uses an opaque elevated capsule',
+      (tester) async {
+    await _openDetail(tester, reduceTransparency: true, canRepost: false);
+    expect(_inCapsule(find.byType(GlassContainer)), findsNothing);
+    final solid = tester.widget<Material>(_inCapsule(find.byWidgetPredicate(
+      (widget) => widget is Material && widget.elevation > 0,
+    )));
+    expect(solid.color!.a, 1);
+    expect(_inCapsule(find.byType(BackdropFilter)), findsNothing);
+    final repost = tester.widget<Semantics>(_inCapsule(find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.label == '转发',
+    )));
+    expect(repost.properties.enabled, isFalse);
+  });
+}
