@@ -143,6 +143,9 @@ class MediaPlaybackController(
                 }
                 result.success(null)
             }
+            "setAudioMixWithOthers" -> {
+                result.success(null)
+            }
             "updateNowPlaying" -> {
                 val args = call.arguments as? Map<*, *>
                 if (args != null) {

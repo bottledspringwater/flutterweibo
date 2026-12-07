@@ -38,6 +38,7 @@ import 'comment_like_menu.dart';
 import '../ui/app_ui.dart';
 import '../ui/app_theme_data.dart'
     show appCardDividerColor, appCardDividerThickness, appInputRadius;
+import '../navigation/home_board_navigation.dart' show HomeStyleTabs;
 
 class DetailNotificationTarget {
   const DetailNotificationTarget({
@@ -857,8 +858,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   Widget _buildTabs(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final commentsState = _lists[DetailTab.comments]!;
     return DecoratedBox(
+      key: const ValueKey('detail-tabs'),
       decoration: BoxDecoration(
         border: Border(
           bottom: BorderSide(
@@ -868,57 +870,42 @@ class _PostDetailPageState extends State<PostDetailPage> {
         ),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          for (final tab in DetailTab.values)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: tab == _selected,
-                child: AppPressable(
-                  enableFeedback: false,
-                  onPressed: () => _select(tab),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 48),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        Align(
-                          alignment: Alignment.center,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 12),
-                            child: UiText(
-                              Copy.labelWithValue,
-                              args: [ui(context, tab.label), _count(tab)],
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures()
-                                ],
-                                color: tab == _selected
-                                    ? colors.onSurface
-                                    : colors.onSurfaceVariant,
-                                fontWeight:
-                                    tab == _selected ? FontWeight.w600 : null,
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (tab == _selected)
-                          Positioned(
-                            bottom: 0,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: colors.primary,
-                                borderRadius: BorderRadius.circular(2),
-                              ),
-                              child: const SizedBox(width: 24, height: 2),
-                            ),
-                          ),
-                      ],
-                    ),
+          Expanded(
+            child: HomeStyleTabs<DetailTab>(
+              id: 'detail',
+              compact: true,
+              labels: {
+                for (final tab in DetailTab.values)
+                  tab: resolveCopy(
+                    Copy.labelWithValue,
+                    AppLocalizations.of(context) ??
+                        lookupAppLocalizations(Localizations.localeOf(context)),
+                    [ui(context, tab.label), _count(tab)],
                   ),
+              },
+              selected: _selected,
+              onSelected: _select,
+              labelBuilder: (tab, label) => DefaultTextStyle.merge(
+                style: const TextStyle(
+                  fontFeatures: [FontFeature.tabularFigures()],
                 ),
+                child: label,
+              ),
+            ),
+          ),
+          if (_selected == DetailTab.comments)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 6, end: 12),
+              child: AppSegmentedControl<DetailOrder>(
+                compact: true,
+                value: commentsState.order,
+                segments: {
+                  DetailOrder.hot: ui(context, Copy.top),
+                  DetailOrder.time: ui(context, Copy.latest),
+                },
+                onChanged: _mutating ? null : _changeOrder,
               ),
             ),
         ],
@@ -1131,27 +1118,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                   SliverToBoxAdapter(
                                       child: _message(message, _loadPost)),
                                 SliverToBoxAdapter(child: _buildTabs(context)),
-                                if (_selected == DetailTab.comments)
-                                  SliverToBoxAdapter(
-                                    child: Align(
-                                      alignment: AlignmentDirectional.centerEnd,
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 16, vertical: 4),
-                                        child: AppSegmentedControl<DetailOrder>(
-                                          value: state.order,
-                                          segments: {
-                                            DetailOrder.hot:
-                                                ui(context, Copy.top),
-                                            DetailOrder.time:
-                                                ui(context, Copy.latest),
-                                          },
-                                          onChanged:
-                                              _mutating ? null : _changeOrder,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
                                 if (focusedThread != null)
                                   SliverToBoxAdapter(
                                       child: KeyedSubtree(

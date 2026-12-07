@@ -4152,4 +4152,19 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get profileBackToTop => 'Back to top';
+
+  @override
+  String get settingsLoopVideo => 'Loop video playback';
+
+  @override
+  String get videoLoopOn => 'Disable loop';
+
+  @override
+  String get videoLoopOff => 'Enable loop';
+
+  @override
+  String get videoLoopEnabledToast => 'Loop playback enabled';
+
+  @override
+  String get videoLoopDisabledToast => 'Loop playback disabled';
 }

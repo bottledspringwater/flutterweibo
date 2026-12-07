@@ -1357,5 +1357,10 @@
   "videoExpandFullscreen": "展开全屏",
   "videoCloseFloating": "关闭悬浮窗",
   "profileViewAvatar": "查看头像",
-  "profileBackToTop": "回到顶部"
+  "profileBackToTop": "回到顶部",
+  "settingsLoopVideo": "视频循环播放",
+  "videoLoopOn": "关闭循环播放",
+  "videoLoopOff": "开启循环播放",
+  "videoLoopEnabledToast": "已开启循环播放",
+  "videoLoopDisabledToast": "已关闭循环播放"
 }

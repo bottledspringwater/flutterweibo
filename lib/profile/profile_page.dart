@@ -389,15 +389,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     if (!_scroll.hasClients) return;
     unawaited(AppHaptics.light(context));
     _showBackToTop.value = false;
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _scroll.jumpTo(0);
-    } else {
-      await _scroll.animateTo(
-        0,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOut,
-      );
-    }
+    _scroll.jumpTo(0);
   }
 
   Widget _lastSeenBanner(BuildContext context, LatestSeenPost saved) {

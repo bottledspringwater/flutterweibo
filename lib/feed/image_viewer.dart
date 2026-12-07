@@ -19,6 +19,7 @@ import 'image_vision.dart';
 import 'live_photo_hint.dart';
 import 'live_photo_indicator.dart';
 import 'media_save_button.dart';
+import 'media_system_control.dart';
 import 'media_viewer_surface.dart';
 import 'video_playback_settings.dart';
 import 'video_viewer.dart';
@@ -467,10 +468,14 @@ class _GalleryImageState extends State<_GalleryImage>
       return;
     }
     _motionLease = lease;
+    final muted = VideoPlaybackSettings.muteLivePhoto.value;
+    unawaited(MediaSystemControl.setAudioMixWithOthers(muted));
+    final options = VideoPlayerOptions(mixWithOthers: muted);
     final controller = lease != null
-        ? VideoPlayerController.file(lease.file)
+        ? VideoPlayerController.file(lease.file, videoPlayerOptions: options)
         : VideoPlayerController.networkUrl(Uri.parse(url),
-            httpHeaders: cachedImageHeaders(url) ?? const {});
+            httpHeaders: cachedImageHeaders(url) ?? const {},
+            videoPlayerOptions: options);
     _motion = controller;
     try {
       await controller.initialize().timeout(const Duration(seconds: 20));
@@ -518,9 +523,11 @@ class _GalleryImageState extends State<_GalleryImage>
   }
 
   void _syncMotionVolume() {
+    final muted = VideoPlaybackSettings.muteLivePhoto.value;
+    unawaited(MediaSystemControl.setAudioMixWithOthers(muted));
     final controller = _motion;
     if (controller == null || !_motionReady) return;
-    final volume = VideoPlaybackSettings.muteLivePhoto.value ? 0.0 : 1.0;
+    final volume = muted ? 0.0 : 1.0;
     _queueMotion(() async {
       if (_motion == controller) await controller.setVolume(volume);
     });

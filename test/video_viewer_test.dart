@@ -7,7 +7,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/media_system_control.dart';
 import 'package:flutterweibo/feed/post_card.dart';
+import 'package:flutterweibo/feed/video_playback_settings.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 void main() {
   late TestVideoPlatform platform;
@@ -196,6 +199,74 @@ void main() {
     await tester.pump();
     expect(platform.disposed, contains(2));
   });
+  testWidgets(
+      'muted video mixes with other audio, skips Now Playing, and toggles loop control',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    VideoPlaybackSettings.resetForTest(muteVideo: true, loopVideo: false);
+    final mediaCalls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      MediaSystemControl.channel,
+      (call) async {
+        mediaCalls.add(call);
+        return null;
+      },
+    );
+    addTearDown(() {
+      VideoPlaybackSettings.resetForTest();
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(MediaSystemControl.channel, null);
+    });
+
+    const post = WeiboPost(
+      id: '10',
+      author: '作者',
+      text: '静音循环测试',
+      videos: [video],
+    );
+    await tester.pumpWidget(const MaterialApp(
+      locale: Locale('zh'),
+      supportedLocales: [Locale('zh')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: Scaffold(body: SingleChildScrollView(child: PostCard(post: post))),
+    ));
+    await tester.tap(find.byTooltip('播放视频'));
+    await tester.pumpAndSettle();
+
+    // Muted start must mix with music and must not hijack Now Playing.
+    expect(platform.mixWithOthersCalls, contains(true));
+    expect(
+      mediaCalls
+          .where((c) => c.method == 'setAudioMixWithOthers')
+          .map((c) => c.arguments),
+      contains(true),
+    );
+    expect(mediaCalls.where((c) => c.method == 'updateNowPlaying'), isEmpty);
+    expect(platform.loopCalls.last, isFalse);
+
+    // Toggling loop control persists and calls setLooping(true).
+    await tester.tap(find.byTooltip('开启循环播放'));
+    await tester.pumpAndSettle();
+    expect(VideoPlaybackSettings.loopVideo.value, isTrue);
+    expect(platform.loopCalls.last, isTrue);
+    expect(find.byTooltip('关闭循环播放'), findsOneWidget);
+    // Let the loop feedback toast dismiss before tapping controls below it.
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+
+    // Unmuting disables audio mixing and publishes Now Playing.
+    await tester.tap(find.byTooltip('取消静音'));
+    await tester.pumpAndSettle();
+    expect(
+      mediaCalls
+          .where((c) => c.method == 'setAudioMixWithOthers')
+          .map((c) => c.arguments)
+          .last,
+      isFalse,
+    );
+    expect(
+        mediaCalls.where((c) => c.method == 'updateNowPlaying'), isNotEmpty);
+  });
 }
 
 // Replace only the native player boundary; navigation and controllers are real.
@@ -203,6 +274,8 @@ class TestVideoPlatform extends VideoPlayerPlatform {
   final sources = <DataSource>[];
   final streams = <int, StreamController<VideoEvent>>{};
   final disposed = <int>[];
+  final loopCalls = <bool>[];
+  final mixWithOthersCalls = <bool>[];
   bool fail = false;
 
   @override
@@ -240,13 +313,18 @@ class TestVideoPlatform extends VideoPlayerPlatform {
   @override
   Future<Duration> getPosition(int playerId) async => Duration.zero;
   @override
-  Future<void> setLooping(int playerId, bool looping) async {}
+  Future<void> setLooping(int playerId, bool looping) async {
+    loopCalls.add(looping);
+  }
+
   @override
   Future<void> setVolume(int playerId, double volume) async {}
   @override
   Future<void> setPlaybackSpeed(int playerId, double speed) async {}
   @override
-  Future<void> setMixWithOthers(bool mixWithOthers) async {}
+  Future<void> setMixWithOthers(bool mixWithOthers) async {
+    mixWithOthersCalls.add(mixWithOthers);
+  }
   @override
   Future<void> setPreventsDisplaySleepDuringVideoPlayback(
       int playerId, bool preventsDisplaySleepDuringVideoPlayback) async {}

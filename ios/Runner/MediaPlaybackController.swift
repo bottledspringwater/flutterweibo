@@ -17,6 +17,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private var savedBrightness: CGFloat?
   private var remoteCommandsRegistered = false
   private var backgroundPlaybackAllowed = false
+  private var mixWithOthers = false
 
   // Native iOS PiP host state
   private var pipHostView: UIView?
@@ -39,7 +40,6 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     switch call.method {
     case "getSystemVolume":
       let session = AVAudioSession.sharedInstance()
-      try? session.setActive(true)
       result(Double(session.outputVolume))
 
     case "setSystemVolume":
@@ -88,7 +88,17 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     case "setBackgroundPlaybackEnabled":
       let enabled = (call.arguments as? Bool) ?? false
       backgroundPlaybackAllowed = enabled
-      configureAudioSession(active: enabled)
+      configureAudioSession(active: enabled && !mixWithOthers)
+      result(nil)
+
+    case "setAudioMixWithOthers":
+      let mix = (call.arguments as? Bool) ?? false
+      let wasExclusive = !mixWithOthers
+      mixWithOthers = mix
+      if mix && wasExclusive {
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      }
+      configureAudioSession(active: !mix && backgroundPlaybackAllowed)
       result(nil)
 
     case "updateNowPlaying":
@@ -179,7 +189,11 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private func configureAudioSession(active: Bool) {
     let session = AVAudioSession.sharedInstance()
     do {
-      try session.setCategory(.playback, mode: .moviePlayback, options: [])
+      if mixWithOthers {
+        try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+      } else {
+        try session.setCategory(.playback, mode: .moviePlayback, options: [])
+      }
       if active {
         try session.setActive(true)
       }
