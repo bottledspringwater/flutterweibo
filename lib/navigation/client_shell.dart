@@ -30,6 +30,7 @@ import '../l10n/app_language.dart';
 import '../l10n/ui_text.dart';
 import 'dart:convert';
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -59,9 +60,11 @@ class ClientShell extends StatefulWidget {
       context.dependOnInheritedWidgetOfExactType<_HomeFeedTopInset>()?.value ??
       0;
 
-  static double homeFeedBottomInsetOf(BuildContext context) =>
-      MediaQuery.viewPaddingOf(context).bottom +
-      GlassBottomNavigation.overlayClearance;
+  static double homeFeedBottomInsetOf(BuildContext context) => math.max(
+        MediaQuery.paddingOf(context).bottom,
+        MediaQuery.viewPaddingOf(context).bottom +
+            GlassBottomNavigation.overlayClearance,
+      );
 
   const ClientShell(
       {super.key,

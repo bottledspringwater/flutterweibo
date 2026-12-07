@@ -26,6 +26,7 @@ import '../detail/post_actions.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import 'dart:async';
+import 'dart:math' as math;
 import '../feed/feed_list.dart' show ReadingFeedButton;
 import '../navigation/glass_bottom_navigation.dart' show GlassBottomNavigation;
 import 'package:material_ui/material_ui.dart';
@@ -378,12 +379,16 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
-  double _readingBottomInset(BuildContext context) =>
-      12 +
-      (widget.embedded
-          ? MediaQuery.viewPaddingOf(context).bottom +
-              GlassBottomNavigation.overlayClearance
-          : MediaQuery.paddingOf(context).bottom);
+  double _readingBottomInset(BuildContext context) {
+    final paddingBottom = MediaQuery.paddingOf(context).bottom;
+    if (!widget.embedded) return 12 + paddingBottom;
+    return 12 +
+        math.max(
+          paddingBottom,
+          MediaQuery.viewPaddingOf(context).bottom +
+              GlassBottomNavigation.overlayClearance,
+        );
+  }
 
   Future<void> _scrollToTop() async {
     if (!_scroll.hasClients) return;
