@@ -67,6 +67,15 @@ class LatestTimeline {
     _trim();
   }
 
+  bool remove(String id) {
+    final before = posts.length;
+    posts.removeWhere((post) => post.id == id);
+    if (posts.length == before) return false;
+    gaps.remove(id);
+    if (anchor == id) anchor = null;
+    return true;
+  }
+
   void _splice(int index, FeedPage page, String boundary) {
     final known = posts.skip(index).toList();
     final returned = {for (final post in page.posts) post.id: post};
