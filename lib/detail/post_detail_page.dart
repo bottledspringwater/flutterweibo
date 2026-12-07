@@ -5,6 +5,7 @@ import '../profile/profile_navigation.dart';
 import '../reading/cached_image.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import '../ui/app_glass.dart';
 import '../widgets/auto_pagination.dart';
 import '../feed/keyword_filters.dart';
 import '../feed/filtered_content.dart';
@@ -1312,11 +1313,11 @@ class _DetailActionBar extends StatelessWidget {
                 ? GlassQuality.standard
                 : null,
             useOwnLayer: true,
-            settings: LiquidGlassSettings(
-              glassColor: colors.surfaceContainerHigh.withValues(alpha: .78),
+            settings: appLiquidGlassSettings(
+              context,
+              glassColor: colors.surfaceContainerHigh.withValues(alpha: .80),
               blur: 8,
               thickness: 8,
-              chromaticAberration: 0,
             ),
             child: actions,
           );

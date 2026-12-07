@@ -1753,11 +1753,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               : GlassContainer(
                   shape: const LiquidRoundedSuperellipse(borderRadius: 24),
                   quality: quality,
-                  settings: LiquidGlassSettings(
-                    glassColor: scheme.surface.withValues(alpha: .72),
+                  settings: appLiquidGlassSettings(
+                    context,
+                    glassColor: scheme.surface.withValues(alpha: .76),
                     blur: 10,
                     thickness: 10,
-                    chromaticAberration: 0,
                   ),
                   child: Material(
                       type: MaterialType.transparency,

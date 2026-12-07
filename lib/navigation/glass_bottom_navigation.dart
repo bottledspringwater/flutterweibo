@@ -23,7 +23,66 @@ const _androidGlassAdaptiveConfig = GlassAdaptiveScopeConfig(
   maxQuality: GlassQuality.standard,
 );
 
-/// Wraps [child] in the app's adaptive LiquidGlass scope, iOS 27 theme,
+const _appGlassTheme = GlassThemeData(
+  style: GlassStyle.ios27,
+  light: GlassThemeVariant(
+    settings: GlassThemeSettings(
+      glassColor: Color(0x87F8F8F8),
+      saturation: 1.6,
+      blur: 0.6,
+      blurWeight: 0.8,
+      frost: 14,
+      frostOpacity: 0.73,
+      frostClamp: 0.4,
+      frostWeight: 2.0,
+      thickness: 24,
+      refractiveIndex: 1.18,
+      lensModel: GlassLensModel.paraxial,
+      lightAngle: 1.5707963267948966,
+      lightIntensity: 0.10,
+      ambientStrength: 0,
+      fresnelStrength: 0.16,
+      chromaticAberration: 0,
+      edgeAbsorption: 0.03,
+      rimShade: 0.5,
+      rimLight: 0.22,
+      bodyShade: 0,
+      specularSharpness: GlassSpecularSharpness.soft,
+    ),
+    quality: null,
+    glowColors: GlassGlowColors.fallback,
+  ),
+  dark: GlassThemeVariant(
+    settings: GlassThemeSettings(
+      glassColor: Color(0x1FFFFFFF),
+      saturation: 1.25,
+      blur: 0.6,
+      blurWeight: 2.5,
+      frost: 14,
+      frostOpacity: 0.85,
+      frostClamp: -0.45,
+      frostWeight: 0.5,
+      thickness: 24,
+      refractiveIndex: 1.18,
+      lensModel: GlassLensModel.paraxial,
+      lightAngle: -1.5707963267948966,
+      lightIntensity: 0.06,
+      ambientStrength: 0,
+      fresnelStrength: 0.12,
+      chromaticAberration: 0,
+      edgeAbsorption: 0.03,
+      rimShade: 0.45,
+      rimShadeEnds: 0,
+      rimLight: 0.18,
+      bodyShade: 0.24,
+      specularSharpness: GlassSpecularSharpness.soft,
+    ),
+    quality: null,
+    glowColors: GlassGlowColors.fallback,
+  ),
+);
+
+/// Wraps [child] in the app's adaptive LiquidGlass scope, softened iOS 27 theme,
 /// Material [Theme.maybeBrightnessOf] bridge, and system accessibility flags.
 Widget wrapWithAppLiquidGlass(Widget child) => LiquidGlassWidgets.wrap(
       adaptiveQuality: true,
@@ -32,7 +91,7 @@ Widget wrapWithAppLiquidGlass(Widget child) => LiquidGlassWidgets.wrap(
           : appGlassAdaptiveConfig,
       respectSystemAccessibility: true,
       brightnessResolver: Theme.maybeBrightnessOf,
-      theme: const GlassThemeData.ios27(),
+      theme: _appGlassTheme,
       child: child,
     );
 
