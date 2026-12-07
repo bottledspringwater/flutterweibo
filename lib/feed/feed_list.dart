@@ -632,22 +632,23 @@ class ReadingFeedButton extends StatelessWidget {
       child: AppPressable(
         borderRadius: radius,
         onPressed: onPressed,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 42),
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          alignment: Alignment.center,
-          child: DefaultTextStyle.merge(
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: colors.onSurface,
-              fontWeight: FontWeight.w500,
-            ),
-            child: IconTheme.merge(
-              data: IconThemeData(color: colors.onSurface, size: 16),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, size: 16),
-                const SizedBox(width: 6),
-                Flexible(child: Text(label)),
-              ]),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 38),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: DefaultTextStyle.merge(
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: colors.onSurface,
+                fontWeight: FontWeight.w500,
+              ),
+              child: IconTheme.merge(
+                data: IconThemeData(color: colors.onSurface, size: 16),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Icon(icon, size: 16),
+                  const SizedBox(width: 6),
+                  Flexible(child: Text(label)),
+                ]),
+              ),
             ),
           ),
         ),

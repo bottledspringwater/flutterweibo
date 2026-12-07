@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/gestures.dart' show TapGestureRecognizer;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/detail/article_reader_page.dart';
@@ -265,5 +266,94 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Old account body'), findsNothing);
     expect(find.byType(ArticleReaderPage), findsNothing);
+  });
+
+  testWidgets(
+      'article reader converts HTML anchors and bare URLs into clickable external links',
+      (tester) async {
+    final launched = <Uri>[];
+    const richArticle = PostArticle(
+      title: 'Link article',
+      summary: 'See summary link https://example.com/summary。',
+      id: '2309404991583169675468',
+      url: articleUrl,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: ArticleReaderPage(
+          article: richArticle,
+          openExternalLink: (uri) async {
+            launched.add(uri);
+            return true;
+          },
+          loadArticle: (_) async => '''
+            <div class="WB_editor_iframe">
+              <p>点击这里访问 <a href="https://example.com/anchor?a=1">官方主页</a> 查看详情。</p>
+              <blockquote>原文直链：https://example.org/bare-url)</blockquote>
+              <p><a href="javascript:alert(1)">不安全链接</a></p>
+            </div>
+          ''',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Tap the HTML anchor link inside the paragraph.
+    final anchorRich = find.byWidgetPredicate(
+      (w) => w is Text && w.textSpan != null && w.textSpan!.toPlainText().contains('官方主页'),
+    );
+    expect(anchorRich, findsOneWidget);
+    final anchorSpan = tester.widget<Text>(anchorRich).textSpan! as TextSpan;
+    final clickableAnchor = anchorSpan.children!
+        .whereType<TextSpan>()
+        .firstWhere((s) => s.text == '官方主页');
+    expect(clickableAnchor.recognizer, isNotNull);
+    (clickableAnchor.recognizer! as TapGestureRecognizer).onTap!();
+    await tester.pump();
+    expect(launched, [Uri.parse('https://example.com/anchor?a=1')]);
+
+    // Tap the bare URL inside the quote block (trailing `)` trimmed cleanly).
+    final quoteRich = find.byWidgetPredicate(
+      (w) =>
+          w is Text &&
+          w.textSpan != null &&
+          w.textSpan!.toPlainText().contains('https://example.org/bare-url'),
+    );
+    expect(quoteRich, findsOneWidget);
+    final quoteSpan = tester.widget<Text>(quoteRich).textSpan! as TextSpan;
+    final clickableBare = quoteSpan.children!
+        .whereType<TextSpan>()
+        .firstWhere((s) => s.text == 'https://example.org/bare-url');
+    expect(clickableBare.recognizer, isNotNull);
+    (clickableBare.recognizer! as TapGestureRecognizer).onTap!();
+    await tester.pump();
+    expect(launched.last, Uri.parse('https://example.org/bare-url'));
+
+    // Tap the bare URL inside the article summary (trailing Chinese `。` trimmed).
+    final summaryRich = find.byWidgetPredicate(
+      (w) =>
+          w is Text &&
+          w.textSpan != null &&
+          w.textSpan!.toPlainText().contains('https://example.com/summary'),
+    );
+    expect(summaryRich, findsOneWidget);
+    final summarySpan = tester.widget<Text>(summaryRich).textSpan! as TextSpan;
+    final clickableSummary = summarySpan.children!
+        .whereType<TextSpan>()
+        .firstWhere((s) => s.text == 'https://example.com/summary');
+    (clickableSummary.recognizer! as TapGestureRecognizer).onTap!();
+    await tester.pump();
+    expect(launched.last, Uri.parse('https://example.com/summary'));
+
+    // Unsafe `javascript:` anchor must NOT become clickable.
+    expect(find.text('不安全链接'), findsOneWidget);
+    final unsafeText = tester.widget<Text>(find.text('不安全链接'));
+    expect(unsafeText.textSpan, isNull);
   });
 }
