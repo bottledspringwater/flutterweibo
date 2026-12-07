@@ -7502,6 +7502,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Close floating player'**
   String get videoCloseFloating;
+
+  /// No description provided for @profileViewAvatar.
+  ///
+  /// In en, this message translates to:
+  /// **'View avatar'**
+  String get profileViewAvatar;
+
+  /// No description provided for @profileBackToTop.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to top'**
+  String get profileBackToTop;
 }
 
 class _AppLocalizationsDelegate

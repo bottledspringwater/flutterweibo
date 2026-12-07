@@ -1,5 +1,12 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/image_viewer.dart';
+import 'package:flutterweibo/feed/live_photo_indicator.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/profile/profile_cache.dart';
+import 'package:flutterweibo/profile/profile_section_controller.dart';
+import 'package:flutterweibo/profile/profile_section_view.dart';
 import 'package:flutterweibo/profile/profile_sections.dart';
 
 Map<String, dynamic> post(String id, [String text = '内容']) => {
@@ -481,5 +488,205 @@ void main() {
             container: '42'));
     expect(collection.posts.single.id, '1');
     expect(collection.next, isNull);
+  });
+
+  test(
+      'desktop album getImageWall preserves livephoto type, HTTPS video URL, and origin mid while excluding GIFs',
+      () async {
+    final api = ProfileSectionsApi(getJson: (uri) async {
+      expect(uri.path, '/ajax/profile/getImageWall');
+      return {
+        'ok': 1,
+        'data': {
+          'list': [
+            {
+              'pid': '001AbcDEFw0123456789012345678901',
+              'mid': '5123456789012345',
+              'type': 'livephoto',
+              'video':
+                  'http://livephoto.us.sinaimg.cn/002liveClip.mov?Expires=1900000000&ssig=abc',
+            },
+            {
+              'pid': '001AbcDEFw01234567890g2345678902',
+              'mid': '5123456789012346',
+              'type': 'gif',
+              'video': 'http://g.us.sinaimg.cn/002gifClip.mp4',
+            },
+          ],
+          'since_id': 0,
+        },
+      };
+    });
+    final page = await api.fetch('12',
+        const ProfileSection(id: 'album', label: '相册', desktopName: 'album'));
+    expect(page.images, hasLength(2));
+    final live = page.images[0];
+    expect(live.isLivePhoto, isTrue);
+    expect(live.mediaType, 'livephoto');
+    expect(live.liveVideoUrl,
+        'https://livephoto.us.sinaimg.cn/002liveClip.mov?Expires=1900000000&ssig=abc');
+    expect(live.originPostId, '5123456789012345');
+    expect(live.picId, '001AbcDEFw0123456789012345678901');
+
+    final gif = page.images[1];
+    expect(gif.isGif, isTrue);
+    expect(gif.isLivePhoto, isFalse);
+  });
+
+  test('desktop album detail normalizes protocol-relative livephoto video URLs',
+      () async {
+    final api = ProfileSectionsApi(getJson: (uri) async {
+      expect(uri.path, '/ajax/profile/getAlbumDetail');
+      return {
+        'ok': 1,
+        'data': {
+          'list': [
+            {
+              'pid': '001AbcDEFw0123456789012345678903',
+              'mid': '5123456789012347',
+              'type': 'livephoto',
+              'video': '//livephoto.us.sinaimg.cn/003detailClip.mov',
+            },
+          ],
+          'since_id': 0,
+        },
+      };
+    });
+    final page = await api.fetch(
+        '12',
+        const ProfileSection(
+            id: 'detail',
+            label: '相册',
+            container: 'album-1',
+            desktopName: 'albumDetail'));
+    final live = page.images.single;
+    expect(live.isLivePhoto, isTrue);
+    expect(live.liveVideoUrl, 'https://livephoto.us.sinaimg.cn/003detailClip.mov');
+    expect(live.originPostId, '5123456789012347');
+  });
+
+  test('mobile card47 album resolves livephoto from mblog pics and upgrades HTTP',
+      () async {
+    final api = ProfileSectionsApi(
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'cards': [
+                  {
+                    'card_type': 47,
+                    'pics': [
+                      {
+                        'pic_id': 'live-pic-1',
+                        'pic_middle': 'https://wx1.sinaimg.cn/bmiddle/live.jpg',
+                        'mblog': {
+                          'mid': '5123456789012348',
+                          'pics': [
+                            {
+                              'pid': 'live-pic-1',
+                              'type': 'livephoto',
+                              'videoSrc':
+                                  'http://livephoto.us.sinaimg.cn/mobileLive.mov',
+                              'large': {
+                                'url': 'https://wx1.sinaimg.cn/large/live.jpg'
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            });
+    final page = await api.fetch(
+        '12',
+        const ProfileSection(
+            id: 'album-mobile', label: '相册', container: 'server-album'));
+    final live = page.images.single;
+    expect(live.isLivePhoto, isTrue);
+    expect(live.fullUrl, 'https://wx1.sinaimg.cn/large/live.jpg');
+    expect(live.liveVideoUrl, 'https://livephoto.us.sinaimg.cn/mobileLive.mov');
+    expect(live.picId, 'live-pic-1');
+    expect(live.originPostId, '5123456789012348');
+  });
+
+  test('ProfileCache preserves livephoto metadata and upgrades legacy http URL',
+      () {
+    final encoded = ProfileCache.encodePage(const ProfileSectionPage(images: [
+      PostImage(
+        thumbnailUrl: 'https://wx1.sinaimg.cn/orj360/live.jpg',
+        fullUrl: 'https://wx1.sinaimg.cn/mw2000/live.jpg',
+        viewerUrl: 'https://wx1.sinaimg.cn/large/live.jpg',
+        liveVideoUrl: 'http://livephoto.us.sinaimg.cn/cached.mov',
+        mediaType: 'livephoto',
+        picId: 'live-pic-2',
+        originPostId: '5123456789012349',
+      ),
+    ]));
+    final decoded = ProfileCache.decodePage(encoded)!;
+    final live = decoded.images.single;
+    expect(live.isLivePhoto, isTrue);
+    expect(live.liveVideoUrl, 'https://livephoto.us.sinaimg.cn/cached.mov');
+    expect(live.picId, 'live-pic-2');
+    expect(live.originPostId, '5123456789012349');
+  });
+
+  testWidgets(
+      'profile album grid displays Live Photo badge and opens Live Photo in ImageViewer',
+      (tester) async {
+    const liveImage = PostImage(
+      thumbnailUrl: 'https://example.invalid/thumb.jpg',
+      viewerUrl: 'https://example.invalid/large.jpg',
+      fullUrl: 'https://example.invalid/mw2000.jpg',
+      liveVideoUrl: 'https://livephoto.us.sinaimg.cn/grid.mov',
+      mediaType: 'livephoto',
+      picId: 'live-grid-1',
+      originPostId: '5123456789012350',
+    );
+    final controller = ProfileSectionController(
+      load: (_) async => const ProfileSectionPage(images: [liveImage]),
+    );
+    await controller.refresh();
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      localizationsDelegates: [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => CustomScrollView(
+            slivers: profileSectionSlivers(
+              context,
+              uid: '12',
+              state: controller,
+              getJson: (_) async => const {'ok': 1, 'data': {}},
+              section: const ProfileSection(
+                  id: 'album', label: '相册', desktopName: 'album'),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    final indicator =
+        tester.widget<LivePhotoIndicator>(find.byType(LivePhotoIndicator));
+    expect(indicator.image.isLivePhoto, isTrue);
+    expect(indicator.showGif, isTrue);
+    expect(find.bySemanticsLabel('Live Photo'), findsOneWidget);
+
+    await tester.tap(find.byType(LivePhotoIndicator));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final viewer = tester.widget<ImageViewer>(find.byType(ImageViewer));
+    expect(viewer.images.single.isLivePhoto, isTrue);
+    expect(viewer.images.single.liveVideoUrl,
+        'https://livephoto.us.sinaimg.cn/grid.mov');
+
+    controller.dispose();
   });
 }

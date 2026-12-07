@@ -97,6 +97,7 @@ class ProfileCache {
               'type': i.mediaType,
               'width': i.width,
               'height': i.height,
+              if (i.picId != null) 'picId': i.picId,
             }
         ],
         'links': [
@@ -119,10 +120,11 @@ class ProfileCache {
               originPostId: i['mid'] as String?,
               fullUrl: i['full'] as String,
               viewerUrl: i['viewer'] as String?,
-              liveVideoUrl: i['live'] as String?,
-              mediaType: i['type'] as String?,
+              liveVideoUrl: mediaUrl(i['live']),
+              mediaType: normalizePostMediaType(i['type']),
               width: i['width'] as int?,
-              height: i['height'] as int?)
+              height: i['height'] as int?,
+              picId: i['picId'] as String?)
       ],
       links: [
         for (final l in (p['links'] as List? ?? []).map(asMap))

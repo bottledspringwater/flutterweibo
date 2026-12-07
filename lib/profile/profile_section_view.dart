@@ -55,14 +55,22 @@ Future<void> _previewAlbumImage(BuildContext context, List<PostImage> images,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(appInputRadius),
-                child: CachedImage(
-                  image.viewerUrl,
+                child: SizedBox(
                   width: double.infinity,
                   height: (MediaQuery.sizeOf(sheet).height * .34)
                       .clamp(100.0, 320.0),
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) =>
-                      const Icon(Icons.broken_image_outlined),
+                  child: LivePhotoIndicator(
+                    image: image,
+                    showGif: true,
+                    child: CachedImage(
+                      image.viewerUrl,
+                      width: double.infinity,
+                      height: double.infinity,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) =>
+                          const Icon(Icons.broken_image_outlined),
+                    ),
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -83,7 +91,7 @@ Future<void> _previewAlbumImage(BuildContext context, List<PostImage> images,
                 MediaSaveButton(
                   url: image.fullUrl,
                   livePhotoVideoUrl:
-                      image.isLivePhoto ? image.liveVideoUrl : null,
+                      image.isLivePhoto ? mediaUrl(image.liveVideoUrl) : null,
                   rowLabel: strings.profileAlbumSaveImage,
                 ),
               ]),
@@ -229,6 +237,7 @@ List<Widget> profileSectionSlivers(BuildContext context,
                         borderRadius: BorderRadius.circular(8),
                         child: LivePhotoIndicator(
                             image: image,
+                            showGif: true,
                             child: CachedImage(image.thumbnailUrl,
                                 fit: BoxFit.cover,
                                 cacheWidth: 360,

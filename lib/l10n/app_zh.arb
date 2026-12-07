@@ -1355,5 +1355,7 @@
   "videoFloatingExternal": "应用外悬浮窗",
   "videoPipUnavailable": "当前设备不支持系统悬浮窗",
   "videoExpandFullscreen": "展开全屏",
-  "videoCloseFloating": "关闭悬浮窗"
+  "videoCloseFloating": "关闭悬浮窗",
+  "profileViewAvatar": "查看头像",
+  "profileBackToTop": "回到顶部"
 }

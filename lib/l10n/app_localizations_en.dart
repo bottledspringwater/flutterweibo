@@ -4146,4 +4146,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get videoCloseFloating => 'Close floating player';
+
+  @override
+  String get profileViewAvatar => 'View avatar';
+
+  @override
+  String get profileBackToTop => 'Back to top';
 }

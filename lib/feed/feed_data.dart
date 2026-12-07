@@ -158,13 +158,23 @@ PostImage? _postImage(Map<String, dynamic> info,
   if (preview == null) return null;
   // A desktop feed can already be using bmiddle. Start above the preview.
   final abovePreview = variants.skip(variants.indexOf(preview) + 1);
+  final liveVideo = mediaUrl(info['video']) ??
+      mediaUrl(info['videoSrc']) ??
+      mediaUrl(info['video_src']) ??
+      mediaUrl(info['livephoto']) ??
+      mediaUrl(info['live_photo']);
+  final rawType = normalizePostMediaType(info['type']);
   return PostImage(
     thumbnailUrl: preview,
     viewerUrl: abovePreview.firstOrNull ?? preview,
     fullUrl: abovePreview.lastOrNull ?? preview,
-    liveVideoUrl: webUrl(info['video']) ?? webUrl(info['videoSrc']),
-    mediaType:
-        info['type'] is String ? (info['type'] as String).toLowerCase() : null,
+    liveVideoUrl: liveVideo,
+    mediaType: rawType ??
+        (isLikelyLivePhotoVideoUrl(liveVideo) &&
+                !_isGifUrl(preview) &&
+                !_isGifUrl(abovePreview.lastOrNull)
+            ? 'livephoto'
+            : null),
     width: integer(large['width']) ??
         integer(asMap(info['largest'])['width']) ??
         integer(asMap(info['original'])['width']) ??
@@ -966,6 +976,34 @@ String? webUrl(Object? value) {
       !['http', 'https'].contains(uri.scheme)) return null;
   return uri.toString();
 }
+
+/// Validates a media URL and upgrades cleartext HTTP to HTTPS so Android/iOS
+/// players, disk caching, and Sina CDN referer checks all accept it.
+String? mediaUrl(Object? value) {
+  final url = webUrl(value);
+  if (url == null) return null;
+  final uri = Uri.parse(url);
+  return uri.scheme == 'http' ? uri.replace(scheme: 'https').toString() : url;
+}
+
+String? normalizePostMediaType(Object? value) {
+  if (value is! String) return null;
+  final normalized = value.trim().toLowerCase();
+  if (normalized.isEmpty) return null;
+  if (normalized == 'live_photo') return 'livephoto';
+  return normalized;
+}
+
+bool isLikelyLivePhotoVideoUrl(String? url) {
+  if (url == null) return false;
+  final uri = Uri.tryParse(url);
+  if (uri == null) return false;
+  return uri.host.toLowerCase().startsWith('livephoto.') ||
+      uri.path.toLowerCase().endsWith('.mov');
+}
+
+bool _isGifUrl(String? url) =>
+    url != null && Uri.tryParse(url)?.path.toLowerCase().endsWith('.gif') == true;
 
 bool _isVideoPage(String url) {
   final uri = Uri.parse(url);

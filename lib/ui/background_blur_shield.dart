@@ -15,25 +15,58 @@ class BackgroundBlurShield extends StatefulWidget {
 
 class _BackgroundBlurShieldState extends State<BackgroundBlurShield> {
   late final AppLifecycleListener _lifecycle;
+  AppLifecycleState? _previousState;
+  bool _returningToForeground = false;
   late bool _visible;
 
-  bool get _shouldShow =>
-      BackgroundBlurSettings.enabled.value &&
-      switch (WidgetsBinding.instance.lifecycleState) {
-        AppLifecycleState.inactive ||
-        AppLifecycleState.hidden ||
-        AppLifecycleState.paused =>
-          true,
-        _ => false,
+  static int _lifecycleDepth(AppLifecycleState? state) => switch (state) {
+        AppLifecycleState.resumed => 0,
+        AppLifecycleState.inactive => 1,
+        AppLifecycleState.hidden => 2,
+        AppLifecycleState.paused => 3,
+        AppLifecycleState.detached => 4,
+        null => 0,
       };
+
+  bool get _shouldShow {
+    if (!BackgroundBlurSettings.enabled.value) return false;
+    if (BackgroundBlurSettings.screenLockedOrOff.value) return false;
+    if (_returningToForeground) return false;
+    return switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.inactive ||
+      AppLifecycleState.hidden ||
+      AppLifecycleState.paused =>
+        true,
+      _ => false,
+    };
+  }
 
   @override
   void initState() {
     super.initState();
+    BackgroundBlurSettings.ensurePlatformListener();
+    _previousState = WidgetsBinding.instance.lifecycleState;
     _visible = _shouldShow;
-    _lifecycle =
-        AppLifecycleListener(onStateChange: (_) => _updateVisibility());
+    _lifecycle = AppLifecycleListener(onStateChange: _onLifecycleChanged);
     BackgroundBlurSettings.enabled.addListener(_updateVisibility);
+    BackgroundBlurSettings.screenLockedOrOff.addListener(_updateVisibility);
+  }
+
+  void _onLifecycleChanged(AppLifecycleState state) {
+    final prevDepth = _lifecycleDepth(_previousState);
+    final nextDepth = _lifecycleDepth(state);
+    if (state == AppLifecycleState.resumed) {
+      _returningToForeground = false;
+    } else if (nextDepth < prevDepth) {
+      // Returning toward foreground (e.g. paused -> hidden -> inactive on
+      // lock-screen unlock or app return): dismiss blur immediately so the
+      // first visible frame isn't flashed through a stale blur overlay.
+      _returningToForeground = true;
+    } else if (nextDepth > prevDepth) {
+      _returningToForeground = false;
+    }
+    _previousState = state;
+    _updateVisibility();
   }
 
   void _updateVisibility() {
@@ -44,6 +77,7 @@ class _BackgroundBlurShieldState extends State<BackgroundBlurShield> {
   @override
   void dispose() {
     BackgroundBlurSettings.enabled.removeListener(_updateVisibility);
+    BackgroundBlurSettings.screenLockedOrOff.removeListener(_updateVisibility);
     _lifecycle.dispose();
     super.dispose();
   }

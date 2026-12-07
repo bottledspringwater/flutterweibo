@@ -192,7 +192,7 @@ class _ImageViewerState extends State<ImageViewer> {
   }
 
   List<Widget> _imageActions(PostImage image) {
-    final motion = image.isLivePhoto ? image.liveVideoUrl : null;
+    final motion = image.isLivePhoto ? mediaUrl(image.liveVideoUrl) : null;
     final id = image.originPostId;
     final open = widget.onOpenPost;
     final VoidCallback? openOriginal =
@@ -440,7 +440,7 @@ class _GalleryImageState extends State<_GalleryImage>
   /// Initializes the clip in the background so a long press can start playing
   /// at once. At most one decoder exists per active page.
   Future<void> _warmMotion() async {
-    final url = webUrl(widget.image.liveVideoUrl);
+    final url = mediaUrl(widget.image.liveVideoUrl);
     if (url == null ||
         !widget.image.isLivePhoto ||
         !widget.active ||
