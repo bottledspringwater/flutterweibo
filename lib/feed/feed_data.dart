@@ -334,6 +334,92 @@ List<FavoriteTag>? parseFavoriteTagRows(Object? rows) {
   return List.unmodifiable(tags);
 }
 
+enum PostNegativeFeedbackKind { throwBatch, menuBack, negativesUpdate }
+
+/// Official Weibo negative-feedback menu metadata delivered on a feed item
+/// (`mblog_menus_new` / `mblog_menus` / `menus`).
+class PostNegativeFeedback {
+  const PostNegativeFeedback({
+    required this.kind,
+    this.actionlog,
+    this.menuKey,
+    this.label,
+  });
+
+  final PostNegativeFeedbackKind kind;
+  final Object? actionlog;
+  final String? menuKey;
+  final String? label;
+
+  Map<String, dynamic> toSnapshot() => {
+        'kind': kind.name,
+        if (actionlog != null) 'actionlog': actionlog,
+        if (menuKey != null && menuKey!.isNotEmpty) 'menuKey': menuKey,
+        if (label != null && label!.isNotEmpty) 'label': label,
+      };
+
+  static PostNegativeFeedback? fromSnapshot(Object? raw) {
+    final map = asMap(raw);
+    if (map.isEmpty) return null;
+    final kind = switch (map['kind']) {
+      'throwBatch' => PostNegativeFeedbackKind.throwBatch,
+      'menuBack' => PostNegativeFeedbackKind.menuBack,
+      'negativesUpdate' => PostNegativeFeedbackKind.negativesUpdate,
+      _ => null,
+    };
+    if (kind == null) return null;
+    return PostNegativeFeedback(
+      kind: kind,
+      actionlog: map['actionlog'],
+      menuKey: map['menuKey'] as String?,
+      label: map['label'] as String?,
+    );
+  }
+}
+
+PostNegativeFeedback? _parseNegativeFeedback(Map<String, dynamic> json) {
+  for (final key in const ['mblog_menus_new', 'mblog_menus']) {
+    final rawList = json[key];
+    if (rawList is! List) continue;
+    for (final raw in rawList) {
+      final item = asMap(raw);
+      final type = '${item['type'] ?? ''}';
+      final name = '${item['name'] ?? ''}'.trim();
+      if (type == 'mblog_menus_no_interst' ||
+          type == 'mblog_menus_no_interst_filter') {
+        return PostNegativeFeedback(
+          kind: PostNegativeFeedbackKind.throwBatch,
+          actionlog: item['actionlog'],
+          label: name.isEmpty ? null : name,
+        );
+      }
+      if (type == 'mblog_menus_hide_status' && name == '不感兴趣') {
+        return PostNegativeFeedback(
+          kind: PostNegativeFeedbackKind.menuBack,
+          actionlog: item['actionlog'],
+          menuKey: '1',
+          label: name,
+        );
+      }
+    }
+  }
+  final menus = json['menus'];
+  if (menus is List) {
+    for (final raw in menus) {
+      final item = asMap(raw);
+      final name = '${item['name'] ?? ''}'.trim();
+      if (name == '今日不再出现此类内容' && item['actionlog'] != null) {
+        return PostNegativeFeedback(
+          kind: PostNegativeFeedbackKind.negativesUpdate,
+          actionlog: item['actionlog'],
+          label: name,
+        );
+      }
+    }
+  }
+  return null;
+}
+
 class WeiboPost {
   const WeiboPost({
     required this.id,
@@ -366,6 +452,7 @@ class WeiboPost {
     this.canRepost,
     this.isLongText = false,
     this.editCount = 0,
+    this.negativeFeedback,
     this.pinned,
     this.pinnedObservedAt,
     this.visibilityType,
@@ -431,6 +518,7 @@ class WeiboPost {
   final List<FavoriteTag>? favoriteTags;
   final bool isLongText;
   final int editCount;
+  final PostNegativeFeedback? negativeFeedback;
 
   factory WeiboPost.fromJson(Map<String, dynamic> json,
       {bool includeRetweet = true}) {
@@ -498,6 +586,7 @@ class WeiboPost {
       editCount: (integer(json['edit_count']) ?? 0) > 0
           ? integer(json['edit_count'])!
           : ('${json['edit_at'] ?? ''}'.trim().isNotEmpty ? 1 : 0),
+      negativeFeedback: _parseNegativeFeedback(json),
       liked: weiboFlag(json['liked']) ?? weiboFlag(json['attitudes_status']),
       favorited: weiboFlag(json['favorited']),
       favoriteTags: parseFavoriteTagRows(json['tags']),

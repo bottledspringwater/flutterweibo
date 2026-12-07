@@ -66,6 +66,7 @@ class PostActionsApi {
       this.generation,
       this.desktopGetJson,
       this.desktopPostForm,
+      this.desktopPostJson,
       this.guardedDesktopPost,
       this.desktopGeneration,
       this.uploadPostPhoto,
@@ -78,12 +79,82 @@ class PostActionsApi {
   final Future<Map<String, dynamic>> Function(Uri)? desktopGetJson;
   final Future<Map<String, dynamic>> Function(Uri, Map<String, String>)?
       desktopPostForm;
+  final Future<Map<String, dynamic>> Function(Uri, Map<String, dynamic>)?
+      desktopPostJson;
   final Future<Map<String, dynamic>> Function(
       Uri, Map<String, String>, void Function())? guardedDesktopPost;
   final int Function()? desktopGeneration;
   final Future<Map<String, dynamic>> Function(File, String, String,
       {required bool group})? uploadChatPhoto;
   bool get canBlock => desktopGetJson != null && desktopPostForm != null;
+  bool get canSubmitNegativeFeedback => desktopPostJson != null;
+
+  /// Submits Weibo's official "not interested" feedback for a feed post whose
+  /// server payload supplied [WeiboPost.negativeFeedback].
+  Future<void> submitNotInterested(WeiboPost post) async {
+    final feedback = post.negativeFeedback;
+    final writeJson = desktopPostJson;
+    if (feedback == null ||
+        writeJson == null ||
+        !RegExp(r'^[1-9]\d*$').hasMatch(post.id)) {
+      throw const FeedException(Copy.actionFailedCheckTheResultBeforeTrying);
+    }
+    if (_sending) {
+      throw const FeedException(Copy.pleaseWaitForThePreviousActionTo);
+    }
+    _sending = true;
+    final startDesktopGen = desktopGeneration?.call();
+    final startMobileGen = generation?.call();
+    void checkCurrent() {
+      if (desktopGeneration?.call() != startDesktopGen ||
+          generation?.call() != startMobileGen) {
+        throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck2);
+      }
+    }
+
+    try {
+      checkCurrent();
+      switch (feedback.kind) {
+        case PostNegativeFeedbackKind.throwBatch:
+          if (feedback.actionlog != null) {
+            final res = await writeJson(
+              Uri.https('weibo.com', '/ajax/feed/throwbatch'),
+              {'actionlog': feedback.actionlog},
+            );
+            checkCurrent();
+            if (res.containsKey('ok') && res['ok'] == 0) {
+              requireSuccess(res);
+            }
+          }
+        case PostNegativeFeedbackKind.menuBack:
+          if (feedback.actionlog != null) {
+            await writeJson(
+              Uri.https('weibo.com', '/ajax/feed/throwbatch'),
+              {'actionlog': feedback.actionlog},
+            );
+            checkCurrent();
+          }
+          final res = await writeJson(
+            Uri.https('weibo.com', '/ajax/feed/menuback'),
+            {
+              'menu_key': feedback.menuKey ?? '1',
+              'mid': post.id,
+            },
+          );
+          checkCurrent();
+          requireSuccess(res);
+        case PostNegativeFeedbackKind.negativesUpdate:
+          final res = await writeJson(
+            Uri.https('weibo.com', '/ajax/statuses/negativesUpdate'),
+            {'actionlog': feedback.actionlog},
+          );
+          checkCurrent();
+          requireSuccess(res);
+      }
+    } finally {
+      _sending = false;
+    }
+  }
 
   Future<UserFollowState> readFollowState(String target) async {
     late UserFollowState state;

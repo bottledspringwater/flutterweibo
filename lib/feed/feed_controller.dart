@@ -239,6 +239,24 @@ class FeedController extends ChangeNotifier {
     }
   }
 
+  /// Removes a single post from the active feed (e.g. after official
+  /// "not interested" feedback is accepted by the server).
+  bool removePost(String id) {
+    if (_disposed || id.isEmpty) return false;
+    if (_owner != null) {
+      if (!_timeline.remove(id)) return false;
+      _publishTimelinePosts();
+      _persist();
+      notifyListeners();
+      return true;
+    }
+    final next = _posts.where((post) => post.id != id).toList();
+    if (next.length == _posts.length) return false;
+    _posts = List.unmodifiable(next);
+    notifyListeners();
+    return true;
+  }
+
   void reset() {
     if (_disposed) return;
     _generation++;

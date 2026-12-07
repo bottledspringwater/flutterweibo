@@ -14,6 +14,7 @@ import 'feed_controller.dart';
 import 'post_card.dart';
 import 'grouped_repost_card.dart';
 import 'repost_grouping_settings.dart';
+import '../detail/post_actions.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
 import 'feed_data.dart';
@@ -382,6 +383,12 @@ class _FeedListState extends State<FeedList>
   }
 
   Widget _card(WeiboPost post, {Key? key}) => Builder(builder: (context) {
+        final actions = PostActions.maybeOf(context);
+        final canDislike = post.negativeFeedback != null &&
+            widget.hasSession &&
+            !widget.sessionPending &&
+            actions != null &&
+            actions.canSubmitNegativeFeedback;
         return PostCard(
           key: key ?? ValueKey(post.id),
           post: post,
@@ -390,6 +397,12 @@ class _FeedListState extends State<FeedList>
           canBookmark: widget.hasSession && !widget.sessionPending,
           showFullTextLink: widget.showFullTextLink,
           getJson: widget.detailApi?.getJson,
+          onNotInterested: !canDislike
+              ? null
+              : () async {
+                  await actions.submitNotInterested(post);
+                  widget.controller.removePost(post.id);
+                },
           onOpen: widget.detailApi == null ? null : () => _openPost(post),
           onOpenRetweet: widget.detailApi == null ? null : _openPost,
         );

@@ -44,6 +44,8 @@ Map<String, dynamic> postToSnapshot(WeiboPost post) => {
       'canRepost': post.canRepost,
       if (post.isLongText) 'isLongText': true,
       if (post.editCount > 0) 'editCount': post.editCount,
+      if (post.negativeFeedback case final feedback?)
+        'negativeFeedback': feedback.toSnapshot(),
       if (post.article case final article?)
         'article': {
           'title': article.title,
@@ -108,6 +110,8 @@ WeiboPost postFromSnapshot(Map<String, dynamic> row, {DateTime? createdAt}) {
     canRepost: row['canRepost'] as bool?,
     isLongText: row['isLongText'] == true,
     editCount: row['editCount'] as int? ?? 0,
+    negativeFeedback:
+        PostNegativeFeedback.fromSnapshot(row['negativeFeedback']),
     article: _articleFromSnapshot(asMap(row['article'])),
     poll: _pollFromSnapshot(asMap(row['poll'])),
     mediaItems: media.items,

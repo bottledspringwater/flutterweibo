@@ -457,6 +457,9 @@ class WeiboTransport {
           '/ajax/setting/updateProfileBasic',
           '/ajax/setting/updateProfileExtend',
           '/ajax/setting/updateNickNameVaild',
+          '/ajax/feed/throwbatch',
+          '/ajax/feed/menuback',
+          '/ajax/statuses/negativesUpdate',
         }.contains(uri.path)) {
       throw const FeedException(Copy.thisAddressIsOutsideTheCurrentWeibo);
     }
@@ -495,6 +498,9 @@ class WeiboTransport {
                   '/ajax/setting/deleteFilteredStatus',
                   '/ajax/setting/updateBlockWords',
                   '/ajax/statuses/filterWeibo',
+                  '/ajax/feed/throwbatch',
+                  '/ajax/feed/menuback',
+                  '/ajax/statuses/negativesUpdate',
                   '/ajax/setting/updateProfileBasic',
                   '/ajax/setting/updateProfileExtend',
                   '/ajax/setting/updateNickNameVaild',

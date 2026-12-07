@@ -249,6 +249,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
       uploadChatPhoto: _actionTransport.uploadChatPhoto,
       desktopGetJson: _blockTransport.getJson,
       desktopPostForm: _blockTransport.postForm,
+      desktopPostJson: _blockTransport.postJson,
       guardedDesktopPost: (uri, fields, check) =>
           _blockTransport.postForm(uri, fields, beforeSend: check),
       desktopGeneration: () => _desktopSession.generation,

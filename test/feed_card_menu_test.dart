@@ -2,9 +2,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
+import 'package:flutterweibo/feed/feed_controller.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/feed/keyword_filters.dart';
 import 'package:flutterweibo/feed/post_card.dart';
+import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/ui/app_theme_data.dart';
 import 'package:material_ui/material_ui.dart';
@@ -184,5 +187,148 @@ void main() {
     await tester.tap(find.text('屏蔽此账号'));
     await tester.pumpAndSettle();
     expect(filters.match(post), (reason: FilterReason.account, value: '作者'));
+  });
+
+  test(
+      'parses official Weibo negative feedback menus and round-trips through snapshots',
+      () {
+    final followingPost = WeiboPost.fromJson({
+      'idstr': '5001',
+      'text_raw': '全部关注里的推荐内容',
+      'user': {'id': '77', 'screen_name': '博主A'},
+      'mblog_menus_new': [
+        {
+          'type': 'mblog_menus_no_interst',
+          'name': '对此条不感兴趣',
+          'actionlog': {
+            'act_code': 4778,
+            'ext': 'unLike_type:not_interest|mid:5001',
+          },
+        },
+      ],
+    });
+    expect(followingPost.negativeFeedback, isNotNull);
+    expect(followingPost.negativeFeedback!.kind,
+        PostNegativeFeedbackKind.throwBatch);
+    expect(followingPost.negativeFeedback!.label, '对此条不感兴趣');
+
+    final restored = postFromSnapshot(postToSnapshot(followingPost));
+    expect(restored.negativeFeedback, isNotNull);
+    expect(
+        restored.negativeFeedback!.kind, PostNegativeFeedbackKind.throwBatch);
+    expect(
+      (restored.negativeFeedback!.actionlog as Map)['act_code'],
+      4778,
+    );
+
+    final adPost = WeiboPost.fromJson({
+      'idstr': '5002',
+      'text_raw': '推广内容',
+      'user': {'id': '78', 'screen_name': '广告主'},
+      'mblog_menus_new': [
+        {
+          'type': 'mblog_menus_hide_status',
+          'name': '不感兴趣',
+          'actionlog': 'act_code:1234',
+        },
+      ],
+    });
+    expect(adPost.negativeFeedback?.kind, PostNegativeFeedbackKind.menuBack);
+    expect(adPost.negativeFeedback?.menuKey, '1');
+
+    final negPost = WeiboPost.fromJson({
+      'idstr': '5003',
+      'text_raw': '今日推荐',
+      'user': {'id': '79', 'screen_name': '博主C'},
+      'menus': [
+        {
+          'name': '今日不再出现此类内容',
+          'actionlog': 'neg_log_1',
+        },
+      ],
+    });
+    expect(negPost.negativeFeedback?.kind,
+        PostNegativeFeedbackKind.negativesUpdate);
+  });
+
+  testWidgets(
+      'FeedList submits official not-interested feedback and removes post from timeline',
+      (tester) async {
+    final submitted = <(Uri, Map<String, dynamic>)>[];
+    final targetPost = WeiboPost.fromJson({
+      'idstr': '99001',
+      'text_raw': '这条微博将要被标记为不感兴趣',
+      'user': {'id': '100', 'screen_name': '关注博主'},
+      'mblog_menus_new': [
+        {
+          'type': 'mblog_menus_no_interst',
+          'name': '对此条不感兴趣',
+          'actionlog': {'act_code': 4778, 'mid': '99001'},
+        },
+      ],
+    });
+    final keptPost = WeiboPost.fromJson({
+      'idstr': '99002',
+      'text_raw': '这条微博保留在列表里',
+      'user': {'id': '101', 'screen_name': '另一个博主'},
+    });
+
+    final controller = FeedController(
+      load: (_) async => FeedPage(posts: [targetPost, keptPost]),
+    );
+    addTearDown(controller.dispose);
+    await controller.refresh();
+
+    final api = PostActionsApi(
+      getJson: (_) async => const {},
+      postForm: (_, __) async => const {'ok': 1},
+      desktopPostJson: (uri, json) async {
+        submitted.add((uri, json));
+        return const {'ok': 1};
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: PostActions(
+          api: api,
+          child: Scaffold(
+            body: FeedList(
+              controller: controller,
+              storageKey: 'following',
+              hasSession: true,
+              onOpenSession: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('这条微博将要被标记为不感兴趣'), findsOneWidget);
+    expect(find.text('这条微博保留在列表里'), findsOneWidget);
+
+    await tester.longPress(find.text('这条微博将要被标记为不感兴趣'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('不感兴趣'), findsOneWidget);
+    await tester.tap(find.text('不感兴趣'));
+    await tester.pumpAndSettle();
+
+    expect(submitted, hasLength(1));
+    expect(submitted.single.$1.path, '/ajax/feed/throwbatch');
+    expect(
+      (submitted.single.$2['actionlog'] as Map)['mid'],
+      '99001',
+    );
+    expect(find.text('这条微博将要被标记为不感兴趣'), findsNothing);
+    expect(find.text('这条微博保留在列表里'), findsOneWidget);
+    expect(find.text('已反馈'), findsOneWidget);
   });
 }
