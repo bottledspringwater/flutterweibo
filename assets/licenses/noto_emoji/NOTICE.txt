@@ -1,0 +1,5 @@
+assets/fonts/NotoColorEmojiNew.ttf is a subset (Unicode 14+ emoji blocks plus a few
+ZWJ sequences) of Noto Color Emoji, Copyright 2013 Google LLC, licensed under the
+SIL Open Font License, Version 1.1 (https://openfontlicense.org). The subset is
+distributed under the same license; the font is not sold by itself.
+https://github.com/googlefonts/noto-emoji

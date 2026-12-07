@@ -1,0 +1,95 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+/// Recent global queries on this device, scoped to a verified UID or guest.
+class SearchHistoryStore extends ChangeNotifier {
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false, storageNamespace: 'weibo_ui'),
+    iOptions: IOSOptions(accountName: 'weibo_ui'),
+  );
+  static const _limit = 20;
+  Future<void> _pending = Future.value();
+  bool _disposed = false;
+
+  static const _prefix = 'weibo.search.recent.v1.';
+
+  String _key(String? uid) => '$_prefix${uid == null ? 'guest' : 'uid.$uid'}';
+
+  Future<List<String>> _read(String? uid) async {
+    final saved = await _storage.read(key: _key(uid));
+    if (saved == null) return const [];
+    try {
+      final decoded = jsonDecode(saved);
+      if (decoded is List) {
+        return decoded
+            .whereType<String>()
+            .map((term) => term.trim())
+            .where((term) => term.isNotEmpty)
+            .toSet()
+            .take(_limit)
+            .toList(growable: false);
+      }
+    } on FormatException {
+      return const [];
+    }
+    return const [];
+  }
+
+  Future<List<String>> read(String? uid) async {
+    await _pending;
+    return _read(uid);
+  }
+
+  Future<void> record(String? uid, String query) {
+    final term = query.trim();
+    if (term.isEmpty) return Future.value();
+    return _edit(
+        uid,
+        () async => [
+              term,
+              ...(await _read(uid)).where((value) => value != term),
+            ].take(_limit).toList(growable: false));
+  }
+
+  Future<void> remove(String? uid, String query) => _edit(uid,
+      () async => (await _read(uid)).where((term) => term != query).toList());
+
+  Future<void> clear(String? uid) => _edit(uid, () async => const []);
+
+  Future<void> clearAll() => _enqueue(() async {
+        final values = await _storage.readAll();
+        for (final key
+            in values.keys.where((key) => key.startsWith(_prefix)).toList()) {
+          await _storage.delete(key: key);
+        }
+      });
+
+  Future<void> _enqueue(Future<void> Function() write) {
+    final operation = _pending.then((_) async {
+      await write();
+      if (!_disposed) notifyListeners();
+    });
+    _pending =
+        operation.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return operation;
+  }
+
+  Future<void> _edit(String? uid, Future<List<String>> Function() update) =>
+      _enqueue(() async {
+        final terms = await update();
+        final key = _key(uid);
+        if (terms.isEmpty) {
+          await _storage.delete(key: key);
+        } else {
+          await _storage.write(key: key, value: jsonEncode(terms));
+        }
+      });
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}

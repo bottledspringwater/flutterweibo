@@ -1,0 +1,50 @@
+# Dart & Flutter generated state
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+.flutter-plugins
+.flutter-plugins-dependencies
+.metadata
+**/build/
+coverage/
+
+# Android & iOS generated files, local SDK paths, and signing
+**/.gradle/
+**/.kotlin/
+**/.cxx/
+**/Pods/
+**/.symlinks/
+**/ephemeral/
+**/DerivedData/
+**/xcuserdata/
+**/local.properties
+**/key.properties
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+ios/Flutter/Flutter.podspec
+ios/Runner/GeneratedPluginRegistrant.*
+android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+*.jks
+*.keystore
+*.p12
+*.p8
+*.mobileprovision
+.env
+.env.*
+!.env.example
+
+# Workstation & editor state
+.DS_Store
+._*
+*.iml
+.idea/
+.vscode/settings.json
+
+# Release artifacts & logs
+*.log
+*.dmg
+*.apk
+*.aab
+*.ipa
+*.xcarchive

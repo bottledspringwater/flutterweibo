@@ -1,0 +1,156 @@
+import 'dart:convert';
+
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' show Cookie;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../feed/feed_data.dart';
+import 'web_session.dart';
+import 'weibo_site.dart';
+
+abstract interface class SavedAccountsStorage {
+  Future<String?> read();
+  Future<void> write(String value);
+}
+
+class SecureSavedAccountsStorage implements SavedAccountsStorage {
+  const SecureSavedAccountsStorage();
+
+  static const _key = 'weibo.accounts.v1';
+  static const _storage = FlutterSecureStorage(
+    aOptions:
+        AndroidOptions(resetOnError: false, storageNamespace: 'weibo_accounts'),
+    iOptions: IOSOptions(
+        accountName: 'weibo_accounts',
+        accessibility: KeychainAccessibility.first_unlock_this_device),
+  );
+
+  @override
+  Future<String?> read() => _storage.read(key: _key);
+
+  @override
+  Future<void> write(String value) => _storage.write(key: _key, value: value);
+}
+
+class SavedAccount {
+  SavedAccount({
+    required this.uid,
+    required this.screenName,
+    required this.avatarUrl,
+    required Iterable<Cookie> mobileCookies,
+    required Iterable<Cookie> desktopCookies,
+    required this.loginFingerprint,
+    required this.updatedAt,
+  })  : _mobileCookies = _copy(mobileCookies, WeiboSite.mobile),
+        _desktopCookies = _copy(desktopCookies, WeiboSite.desktop) {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) ||
+        WebSession.fingerprint(_mobileCookies) != loginFingerprint) {
+      throw const FormatException('Invalid saved account');
+    }
+  }
+
+  final String uid, screenName, loginFingerprint;
+  final String? avatarUrl;
+  final List<Cookie> _mobileCookies, _desktopCookies;
+  final DateTime updatedAt;
+  List<Cookie> get mobileCookies => _copy(_mobileCookies, WeiboSite.mobile);
+  List<Cookie> get desktopCookies => _copy(_desktopCookies, WeiboSite.desktop);
+
+  static List<Cookie> _copy(Iterable<Cookie> cookies, WeiboSite site) =>
+      List.unmodifiable(cookies
+          .where((c) => site.acceptsDomain(c.domain))
+          .map((c) => Cookie.fromMap(c.toMap())!));
+
+  factory SavedAccount.fromJson(Map<String, dynamic> json) {
+    List<Cookie> cookies(String key) => (json[key] as List)
+        .map((value) => Cookie.fromMap(asMap(value))!)
+        .toList(growable: false);
+    return SavedAccount(
+      uid: json['uid'] as String,
+      screenName: json['screenName'] as String,
+      avatarUrl: json['avatarUrl'] as String?,
+      mobileCookies: cookies('mobileCookies'),
+      desktopCookies: cookies('desktopCookies'),
+      loginFingerprint: json['loginFingerprint'] as String,
+      updatedAt: DateTime.parse(json['updatedAt'] as String),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'uid': uid,
+        'screenName': screenName,
+        'avatarUrl': avatarUrl,
+        'mobileCookies': _mobileCookies.map((c) => c.toMap()).toList(),
+        'desktopCookies': _desktopCookies.map((c) => c.toMap()).toList(),
+        'loginFingerprint': loginFingerprint,
+        'updatedAt': updatedAt.toUtc().toIso8601String(),
+      };
+}
+
+class SavedAccountsStore {
+  SavedAccountsStore({this.storage = const SecureSavedAccountsStorage()});
+
+  final SavedAccountsStorage storage;
+  Future<void>? _pending;
+
+  Future<T> _run<T>(Future<T> Function() action) {
+    final result = _pending?.then((_) => action()) ?? Future<T>.sync(action);
+    late final Future<void> tail;
+    tail = result.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
+      if (identical(_pending, tail)) _pending = null;
+    });
+    _pending = tail;
+    return result;
+  }
+
+  Future<List<SavedAccount>> _read() async {
+    final value = await storage.read();
+    if (value == null) return [];
+    return [
+      for (final row in jsonDecode(value) as List)
+        SavedAccount.fromJson(asMap(row)),
+    ];
+  }
+
+  Future<List<SavedAccount>> load() => _run(() async {
+        final accounts = await _read();
+        accounts.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        return List.unmodifiable(accounts);
+      });
+
+  Future<void> upsert(SavedAccount account, {bool Function()? isCurrent}) =>
+      _run(() async {
+        if (isCurrent?.call() == false) return;
+        final accounts = await _read();
+        if (isCurrent?.call() == false) return;
+        for (final other in accounts) {
+          if (other.uid != account.uid &&
+              other.loginFingerprint == account.loginFingerprint) {
+            throw const FormatException(
+                'Credential already linked to another account');
+          }
+        }
+        final previous =
+            accounts.where((a) => a.uid == account.uid).firstOrNull;
+        final current = account.screenName.isEmpty && previous != null
+            ? SavedAccount(
+                uid: account.uid,
+                screenName: previous.screenName,
+                avatarUrl: previous.avatarUrl,
+                mobileCookies: account.mobileCookies,
+                desktopCookies: account.desktopCookies,
+                loginFingerprint: account.loginFingerprint,
+                updatedAt: account.updatedAt,
+              )
+            : account;
+        await _write([current, ...accounts.where((a) => a.uid != account.uid)]);
+      });
+
+  Future<void> remove(String uid) => _run(() async {
+        final accounts = await _read();
+        final remaining = accounts.where((a) => a.uid != uid).toList();
+        if (accounts.length != remaining.length) await _write(remaining);
+      });
+
+  Future<void> _write(Iterable<SavedAccount> accounts) =>
+      storage.write(jsonEncode(accounts.map((a) => a.toJson()).toList()));
+}

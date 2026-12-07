@@ -1,0 +1,350 @@
+import '../ui/app_theme_data.dart' show appInputRadius;
+import '../feed/media_save_button.dart';
+import '../feed/media_viewer_surface.dart';
+import '../reading/cached_image.dart';
+import 'dart:async';
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../detail/post_detail_api.dart';
+import '../detail/post_detail_page.dart';
+import '../feed/feed_data.dart';
+import '../feed/image_viewer.dart';
+import '../feed/live_photo_indicator.dart';
+import '../feed/post_card.dart';
+import '../l10n/app_localizations.dart';
+import '../l10n/ui_text.dart';
+import '../supertopics/supertopic_link.dart';
+import '../widgets/auto_pagination.dart';
+import 'profile_sections.dart';
+import 'profile_section_controller.dart';
+import 'profile_cache.dart';
+import '../reading/reading_history.dart';
+import '../reading/reading_position.dart';
+import '../ui/app_ui.dart';
+
+enum _AlbumPreviewAction { original, fullImage }
+
+void _openAlbumPost(NavigatorState navigator, String id, ProfileJson getJson) {
+  if (!navigator.mounted) return;
+  unawaited(navigator.push<void>(MaterialPageRoute(
+      builder: (_) => PostDetailPage(
+          initial: WeiboPost(id: id, author: '', text: ''),
+          api: PostDetailApi(getJson: getJson)))));
+}
+
+void _openAlbumImage(NavigatorState navigator, List<PostImage> images,
+    int index, ProfileJson getJson) {
+  unawaited(navigator.push<void>(MediaViewerRoute(
+      builder: (_) => ImageViewer(
+          images: images,
+          initialIndex: index,
+          onOpenPost: (id) => _openAlbumPost(navigator, id, getJson)))));
+}
+
+Future<void> _previewAlbumImage(BuildContext context, List<PostImage> images,
+    int index, ProfileJson getJson) async {
+  final navigator = Navigator.of(context);
+  final image = images[index];
+  final id = image.originPostId;
+  final strings = AppLocalizations.of(context) ??
+      lookupAppLocalizations(Localizations.localeOf(context));
+  unawaited(AppHaptics.medium(context));
+  final action = await showAppBottomSheet<_AlbumPreviewAction>(context,
+      builder: (sheet) => SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(appInputRadius),
+                child: CachedImage(
+                  image.viewerUrl,
+                  width: double.infinity,
+                  height: (MediaQuery.sizeOf(sheet).height * .34)
+                      .clamp(100.0, 320.0),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) =>
+                      const Icon(Icons.broken_image_outlined),
+                ),
+              ),
+              const SizedBox(height: 8),
+              AppSection(children: [
+                if (id != null)
+                  AppRow(
+                    icon: Icons.article_outlined,
+                    title: strings.profileViewOriginalPost,
+                    onTap: () =>
+                        Navigator.of(sheet).pop(_AlbumPreviewAction.original),
+                  ),
+                AppRow(
+                  icon: Icons.fullscreen_rounded,
+                  title: strings.profileAlbumViewFull,
+                  onTap: () =>
+                      Navigator.of(sheet).pop(_AlbumPreviewAction.fullImage),
+                ),
+                MediaSaveButton(
+                  url: image.fullUrl,
+                  livePhotoVideoUrl:
+                      image.isLivePhoto ? image.liveVideoUrl : null,
+                  rowLabel: strings.profileAlbumSaveImage,
+                ),
+              ]),
+            ]),
+          ));
+  if (!context.mounted) return;
+  switch (action) {
+    case _AlbumPreviewAction.original:
+      if (id != null) _openAlbumPost(navigator, id, getJson);
+    case _AlbumPreviewAction.fullImage:
+      _openAlbumImage(navigator, images, index, getJson);
+    case null:
+      break;
+  }
+}
+
+typedef ProfileJson = Future<Map<String, dynamic>> Function(Uri);
+
+Future<void> openProfileSectionLink(BuildContext context, String uid,
+    ProfileSectionLink link, ProfileJson getJson) async {
+  try {
+    final uri = Uri.parse(link.url);
+    final topic = superTopicContainerId(link.url);
+    final open = SuperTopicLinkScope.maybeOf(context);
+    if (topic != null && open != null) {
+      open(topic);
+      return;
+    }
+    final container = uri.queryParameters['containerid'];
+    if (['m.weibo.cn', 'weibo.com', 'www.weibo.com'].contains(uri.host) &&
+        ['http', 'https'].contains(uri.scheme) &&
+        uri.userInfo.isEmpty &&
+        (!uri.hasPort || uri.port == (uri.scheme == 'https' ? 443 : 80)) &&
+        container != null &&
+        RegExp(r'^[A-Za-z0-9_-]{1,300}$').hasMatch(container)) {
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => ProfileSectionPageView(
+              uid: uid,
+              section: ProfileSection(
+                  id: 'container:$container',
+                  label: link.title.isEmpty
+                      ? (AppLocalizations.of(context) ??
+                              lookupAppLocalizations(
+                                  Localizations.localeOf(context)))
+                          .profileSectionMore
+                      : link.title,
+                  container: container,
+                  desktopName: uri.path == '/ajax/profile/getAlbumDetail'
+                      ? 'albumDetail'
+                      : null),
+              getJson: getJson)));
+    } else if (['https', 'http'].contains(uri.scheme) && uri.userInfo.isEmpty) {
+      final opened = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
+      if (!opened)
+        throw const FeedException(Copy.noUsableContentReturnedTryAgainLater);
+    }
+  } catch (_) {
+    if (context.mounted)
+      showAppToast(
+          context, ui(context, Copy.noUsableContentReturnedTryAgainLater),
+          tone: AppToastTone.error);
+  }
+}
+
+List<Widget> profileSectionSlivers(BuildContext context,
+    {required String uid,
+    required ProfileSectionController state,
+    required ProfileJson getJson,
+    required ProfileSection section,
+    ReadingViewport? reading}) {
+  final strings = AppLocalizations.of(context) ??
+      lookupAppLocalizations(Localizations.localeOf(context));
+  return [
+    if (state.data.links.isNotEmpty)
+      SliverToBoxAdapter(
+          key: const ValueKey('profile-subalbum-menu'),
+          child: SizedBox(
+              height: 52,
+              child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  itemCount: state.data.links.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (context, index) {
+                    final link = state.data.links[index];
+                    final scheme = Theme.of(context).colorScheme;
+                    final pill = AppPressable(
+                        borderRadius: BorderRadius.circular(16),
+                        onPressed: () =>
+                            openProfileSectionLink(context, uid, link, getJson),
+                        child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 6),
+                            decoration: BoxDecoration(
+                                color: scheme.surfaceContainerHighest,
+                                borderRadius: BorderRadius.circular(16)),
+                            child: Text(
+                                link.title.isEmpty
+                                    ? strings.profileSectionMore
+                                    : link.title,
+                                maxLines: 1,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelLarge
+                                    ?.copyWith(color: scheme.onSurface))));
+                    return reading?.item('link:${link.url}', pill) ?? pill;
+                  }))),
+    SliverList.builder(
+        itemCount: state.data.posts.length,
+        itemBuilder: (context, index) {
+          final post = state.data.posts[index];
+          void open(WeiboPost p) =>
+              Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (_) => PostDetailPage(
+                      initial: p, api: PostDetailApi(getJson: getJson))));
+          final card = PostCard(
+              post: post,
+              getJson: getJson,
+              onOpen: () => open(post),
+              onOpenRetweet: open);
+          return reading?.item('post:${post.id}', card) ?? card;
+        }),
+    if (state.data.images.isNotEmpty)
+      SliverPadding(
+          padding: const EdgeInsets.all(12),
+          sliver: SliverGrid.builder(
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                  maxCrossAxisExtent: 180,
+                  mainAxisSpacing: 6,
+                  crossAxisSpacing: 6),
+              itemCount: state.data.images.length,
+              itemBuilder: (context, index) {
+                final images = state.data.images;
+                final image = images[index];
+                final tile = AppPressable(
+                    borderRadius: BorderRadius.circular(8),
+                    onPressed: () => _openAlbumImage(
+                        Navigator.of(context), images, index, getJson),
+                    onLongPress: () =>
+                        _previewAlbumImage(context, images, index, getJson),
+                    child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LivePhotoIndicator(
+                            image: image,
+                            child: CachedImage(image.thumbnailUrl,
+                                fit: BoxFit.cover,
+                                cacheWidth: 360,
+                                errorBuilder: (_, __, ___) =>
+                                    const Icon(Icons.broken_image_outlined)))));
+                return reading?.item('image:${image.fullUrl}', tile) ?? tile;
+              })),
+    SliverToBoxAdapter(
+        child: PaginationFooter(
+            loading: state.loading,
+            hasMore: state.hasMore,
+            error: state.error,
+            onLoadMore: state.more,
+            onRetry: state.retry,
+            showEnd: state.attempted,
+            endLabel: state.data.posts.isEmpty &&
+                    state.data.images.isEmpty &&
+                    state.data.links.isEmpty
+                ? Copy.noPostsAvailable
+                : Copy.youReAllCaughtUp)),
+    SliverToBoxAdapter(
+        child: Center(
+            child: TextButton.icon(
+                icon: const Icon(Icons.open_in_new),
+                label: Text(strings.profileSectionOpenWeb),
+                onPressed: () => openProfileSectionLink(
+                    context,
+                    uid,
+                    ProfileSectionLink(
+                        title: section.label,
+                        url: profileSectionWebUri(uid, section).toString()),
+                    getJson)))),
+  ];
+}
+
+class ProfileSectionPageView extends StatefulWidget {
+  const ProfileSectionPageView(
+      {super.key,
+      required this.uid,
+      required this.section,
+      required this.getJson});
+  final String uid;
+  final ProfileSection section;
+  final ProfileJson getJson;
+  @override
+  State<ProfileSectionPageView> createState() => _ProfileSectionPageViewState();
+}
+
+class _ProfileSectionPageViewState extends State<ProfileSectionPageView> {
+  ProfileCache? _cache;
+  String get _cacheKey =>
+      '${widget.section.id}|${widget.section.container}|${widget.section.desktopName}';
+  late final _state = ProfileSectionController(
+      restore: () async => _cache?.loadSection(_cacheKey),
+      save: (page) async => _cache?.saveSection(_cacheKey, page),
+      load: (cursor) => ProfileSectionsApi(getJson: widget.getJson)
+          .fetch(widget.uid, widget.section, cursor: cursor));
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_state.refresh());
+    });
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = ReadingScope.of(context),
+        owner = ReadingScope.of(context)?.owner.value;
+    if (store != null && owner != null)
+      _cache ??= ProfileCache(store, owner, widget.uid);
+  }
+
+  @override
+  void dispose() {
+    _state.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _cache == null
+      ? _body(context)
+      : ValueListenableBuilder(
+          valueListenable: _cache!.store.owner,
+          builder: (_, owner, __) => owner == _cache!.owner
+              ? _body(context)
+              : Scaffold(appBar: AppBar()));
+
+  Widget _body(BuildContext context) => Scaffold(
+      appBar: AppBar(title: Text(profileSectionLabel(context, widget.section))),
+      body: AnimatedBuilder(
+          animation: _state,
+          builder: (context, _) => AppRefreshIndicator(
+              onRefresh: _state.refresh,
+              child: AutoPagination(
+                  enabled:
+                      !_state.loading && _state.hasMore && _state.error == null,
+                  progress: (
+                    _state.pages,
+                    _state.data.next?.parameters.toString()
+                  ),
+                  onLoadMore: _state.more,
+                  child: CustomScrollView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: profileSectionSlivers(context,
+                          uid: widget.uid,
+                          state: _state,
+                          getJson: widget.getJson,
+                          section: widget.section))))));
+}
+
+String profileSectionLabel(BuildContext context, ProfileSection section) {
+  final strings = AppLocalizations.of(context) ??
+      lookupAppLocalizations(Localizations.localeOf(context));
+  return section.desktopName == 'videoLikes'
+      ? strings.profileLikedVideos
+      : section.label;
+}

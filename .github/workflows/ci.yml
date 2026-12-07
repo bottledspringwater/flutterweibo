@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  analyze-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies & generate localizations
+        run: |
+          flutter pub get
+          flutter gen-l10n
+
+      - name: Audit ARB references
+        run: python3 tool/audit_arb_references.py
+
+      - name: Static analysis
+        run: flutter analyze --no-pub
+
+      - name: Run unit & widget tests
+        run: flutter test --no-pub

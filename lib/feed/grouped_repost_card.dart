@@ -1,0 +1,178 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../identity/user_name.dart';
+import '../l10n/app_localizations.dart';
+import '../l10n/ui_text.dart';
+import '../profile/profile_navigation.dart';
+import '../reading/cached_image.dart';
+import '../ui/app_ui.dart';
+import '../ui/app_theme_data.dart'
+    show appCardDividerColor, appCardDividerThickness;
+import 'feed_data.dart';
+import 'filtered_content.dart';
+import 'post_card.dart';
+
+class GroupedRepostCard extends StatefulWidget {
+  const GroupedRepostCard({
+    super.key,
+    required this.posts,
+    required this.buildPost,
+    required this.readingKey,
+    this.onOpen,
+    this.postFooter,
+    this.getJson,
+  });
+
+  final List<WeiboPost> posts;
+  final Widget Function(WeiboPost) buildPost;
+  final Key Function(String) readingKey;
+  final ValueChanged<WeiboPost>? onOpen;
+  final Widget Function(BuildContext, WeiboPost)? postFooter;
+  final Future<Map<String, dynamic>> Function(Uri)? getJson;
+
+  @override
+  State<GroupedRepostCard> createState() => _GroupedRepostCardState();
+}
+
+class _GroupedRepostCardState extends State<GroupedRepostCard> {
+  bool _expanded = false;
+
+  Widget _reposter(BuildContext context, WeiboPost post) {
+    final theme = Theme.of(context);
+    final open = widget.onOpen;
+    final openAuthor = profileTap(context,
+        uid: post.authorUid,
+        name: post.author,
+        avatar: post.avatarUrl,
+        getJson: widget.getJson);
+    return KeyedSubtree(
+      key: widget.readingKey(post.id),
+      child: FilteredContent(
+        identity: post.id,
+        match: (filters) => filters.match(post),
+        child: AppPressable(
+          enableFeedback: false,
+          onPressed: open == null ? null : () => open(post),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: openAuthor,
+                child: CachedAvatar(
+                    url: post.avatarUrl,
+                    radius: 16,
+                    child: const Icon(Icons.person_outline, size: 16)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(children: [
+                        Expanded(
+                            child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: openAuthor,
+                            child: UserName(
+                              name: post.author,
+                              identity: post.identity,
+                              style: theme.textTheme.labelLarge,
+                            ),
+                          ),
+                        )),
+                        if (post.rawTime.isNotEmpty)
+                          Flexible(
+                            child: Text(
+                                ui(
+                                    context,
+                                    formatWeiboTime(post.rawTime,
+                                        parsed: post.createdAt)),
+                                textAlign: TextAlign.end,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant)),
+                          ),
+                      ]),
+                      if (post.text.isNotEmpty)
+                        PostBodyText(
+                            post: post,
+                            onOpen: open == null ? null : () => open(post),
+                            style: theme.textTheme.bodyMedium),
+                      if (widget.postFooter case final footer?)
+                        footer(context, post),
+                    ]),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
+    final original = widget.posts.first.retweet!;
+    final open = widget.onOpen;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+      child: AppSection(children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 10, end: 4),
+          child: OverflowBar(
+            alignment: MainAxisAlignment.spaceBetween,
+            overflowAlignment: OverflowBarAlignment.end,
+            spacing: 6,
+            children: [
+              Text(strings.groupedRepostCount(widget.posts.length),
+                  style: theme.textTheme.labelLarge),
+              TextButton(
+                onPressed: () {
+                  unawaited(AppHaptics.tap(context));
+                  setState(() => _expanded = !_expanded);
+                },
+                child: Text(_expanded
+                    ? strings.groupedRepostCollapse
+                    : strings.groupedRepostExpand),
+              ),
+            ],
+          ),
+        ),
+        if (_expanded)
+          for (final post in widget.posts) widget.buildPost(post)
+        else ...[
+          for (final post in widget.posts) _reposter(context, post),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+            child: Material(
+              color: theme.colorScheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                side: BorderSide(
+                    color: appCardDividerColor(theme),
+                    width: appCardDividerThickness),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: PostCard(
+                post: original,
+                showMetrics: false,
+                timelineImages: true,
+                showFullTextLink: true,
+                getJson: widget.getJson,
+                onOpen: open == null ? null : () => open(original),
+                onOpenRetweet: open,
+              ),
+            ),
+          ),
+        ],
+      ]),
+    );
+  }
+}

@@ -1,0 +1,432 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/l10n/copy.dart';
+import 'package:flutterweibo/messages/webim_transport.dart';
+import 'package:flutterweibo/session/web_session.dart';
+import 'package:flutterweibo/session/weibo_site.dart';
+
+class _Store extends SessionCookieStore {
+  @override
+  Future<List<Cookie>> read(InAppWebViewController? controller) async =>
+      [Cookie(name: 'SUB', value: 'desktop-only', domain: '.weibo.com')];
+  @override
+  Future<String> userAgent() async => 'synthetic-agent';
+  @override
+  Future<void> write(io.Cookie cookie) async {}
+  @override
+  Future<bool> clear() async => true;
+}
+
+class _Headers implements io.HttpHeaders {
+  final values = <String, Object>{};
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) =>
+      values[name] = value;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Response extends Stream<List<int>> implements io.HttpClientResponse {
+  _Response(this.body, {this.statusCode = 200, this.beforeBody});
+  final String body;
+  final void Function()? beforeBody;
+  @override
+  final int statusCode;
+  @override
+  StreamSubscription<List<int>> listen(void Function(List<int>)? onData,
+      {Function? onError, void Function()? onDone, bool? cancelOnError}) {
+    beforeBody?.call();
+    return Stream.value(utf8.encode(body)).listen(onData,
+        onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Request implements io.HttpClientRequest {
+  _Request(this.response);
+  final _Response response;
+  final body = StringBuffer();
+  final bytes = <int>[];
+  @override
+  int contentLength = -1;
+  @override
+  void add(List<int> value) => bytes.addAll(value);
+  bool aborted = false, closed = false, failWriting = false;
+  @override
+  final _Headers headers = _Headers();
+  @override
+  bool followRedirects = true;
+  @override
+  void write(Object? object) {
+    body.write(object);
+    if (failWriting) throw const io.SocketException('synthetic write failure');
+  }
+
+  @override
+  void abort([Object? exception, StackTrace? stackTrace]) => aborted = true;
+  @override
+  Future<io.HttpClientResponse> close() async {
+    closed = true;
+    return response;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Client implements io.HttpClient {
+  final requests = <(String, Uri, _Request)>[];
+  final responses = <_Response>[];
+  Future<void> Function(String method, Uri uri)? connecting;
+  @override
+  Duration? connectionTimeout;
+  Future<io.HttpClientRequest> _open(String method, Uri uri) async {
+    final request = _Request(responses.removeAt(0));
+    requests.add((method, uri, request));
+    await connecting?.call(method, uri);
+    return request;
+  }
+
+  @override
+  Future<io.HttpClientRequest> getUrl(Uri uri) => _open('GET', uri);
+  @override
+  Future<io.HttpClientRequest> postUrl(Uri uri) => _open('POST', uri);
+  @override
+  void close({bool force = false}) {}
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void main() {
+  const search = '/webim/2/direct_messages/messageboxsearch.json';
+  const send = '/webim/2/direct_messages/new.json';
+  late WebSession session;
+  late _Client client;
+  late WebImTransport transport;
+  var owner = '1', apiCookie = 'api-only';
+  setUp(() {
+    owner = '1';
+    apiCookie = 'api-only';
+    session = WebSession(site: WeiboSite.desktop, store: _Store());
+    client = _Client();
+    transport = WebImTransport(
+        session: session,
+        owner: () => owner,
+        cookiesFor: (uri) async {
+          expect(uri.scheme, 'https');
+          expect(uri.host, 'api.weibo.com');
+          return [
+            Cookie(
+                name: 'SUB', value: apiCookie, domain: '.weibo.com', path: '/')
+          ];
+        },
+        client: () => client);
+  });
+  tearDown(() {
+    transport.dispose();
+    session.dispose();
+  });
+  void identity([String uid = '1']) =>
+      client.responses.add(_Response('{"profile":{"id":"$uid"}}'));
+  test('rejects unlisted paths and alternate hosts before reading credentials',
+      () async {
+    for (final path in [
+      'https://evil.test$search',
+      '//api.weibo.com$search',
+      '$search?x=1',
+      '/webim/groupchat/../query.json',
+      '/webim/unknown.json'
+    ]) {
+      await expectLater(
+          transport.get(path, {}, '1'), throwsA(isA<FeedException>()));
+    }
+    await expectLater(
+        transport.post(search, {}, '1'), throwsA(isA<FeedException>()));
+    expect(client.requests, isEmpty);
+  });
+  test('requires API profile identity and sends only exact API cookies',
+      () async {
+    identity();
+    client.responses.add(_Response('{"contacts":{"contact_result_list":[]}}'));
+    await transport.get(search, {'q': 'a & b'}, '1');
+    expect(client.requests, hasLength(2));
+    expect(client.requests.first.$2.path, '/webim/query_primary_info.json');
+    for (final item in client.requests) {
+      expect(item.$2.queryParameters['source'], '209678993');
+      expect(item.$3.followRedirects, isFalse);
+      expect(
+          item.$3.headers.values[io.HttpHeaders.cookieHeader], 'SUB=api-only');
+    }
+  });
+  test('profile mismatch prevents the requested read or write', () async {
+    identity('2');
+    await expectLater(transport.post(send, {'uid': '9', 'text': 'hello'}, '1'),
+        throwsA(isA<FeedException>()));
+    expect(client.requests, hasLength(1));
+  });
+  test('changed native jar after identity prevents subsequent request',
+      () async {
+    client.responses.add(_Response('{"profile":{"id":"1"}}',
+        beforeBody: () => apiCookie = 'replaced'));
+    await expectLater(
+        transport.get(search, {}, '1'), throwsA(isA<FeedException>()));
+    expect(client.requests, hasLength(1));
+  });
+  test('owner change during connection aborts POST before credentials or body',
+      () async {
+    identity();
+    client.responses.add(_Response('{"id":"77"}'));
+    client.connecting = (method, uri) async {
+      if (method == 'POST') owner = '2';
+    };
+    await expectLater(
+        transport.post(send, {'uid': '9', 'text': 'private'}, '1'),
+        throwsA(isA<FeedException>()));
+    final request = client.requests.last.$3;
+    expect(request.aborted, isTrue);
+    expect(request.closed, isFalse);
+    expect(request.body.isEmpty, isTrue);
+    expect(request.headers.values, isEmpty);
+  });
+  test('generation change while body arrives discards a read', () async {
+    identity();
+    client.responses.add(_Response('{"contacts":{}}'));
+    // A web flow increments generation even before its asynchronous restore ends.
+    client.responses.last = _Response('{"contacts":{}}', beforeBody: () {
+      unawaited(session.beginWebFlow());
+    });
+    await expectLater(
+        transport.get(search, {}, '1'), throwsA(isA<FeedException>()));
+  });
+  test('redirect and HTML identity responses never advance to operation',
+      () async {
+    for (final response in [
+      _Response('', statusCode: 302),
+      _Response('<html>login</html>')
+    ]) {
+      client.responses.add(response);
+      await expectLater(
+          transport.get(search, {}, '1'), throwsA(isA<FeedException>()));
+    }
+    expect(client.requests, hasLength(2));
+  });
+  test('POST form encodes fields and requires an explicit acknowledgment',
+      () async {
+    identity();
+    client.responses.add(_Response('{"id":"77"}'));
+    await transport.post(send, {'uid': '9', 'text': 'a & b=中'}, '1');
+    final form = Uri.splitQueryString(client.requests.last.$3.body.toString());
+    expect(form, {'uid': '9', 'text': 'a & b=中', 'source': '209678993'});
+    for (final body in ['{}', '{"unexpected":"value"}', '<html>login</html>']) {
+      identity();
+      client.responses.add(_Response(body));
+      await expectLater(
+          transport.post(send, {'uid': '9', 'text': 'x'}, '1'),
+          throwsA(isA<FeedException>().having((e) => e.displayMessage,
+              'unconfirmed', Copy.deliveryCouldNotBeConfirmedRefreshThe)));
+    }
+    expect(client.requests.where((r) => r.$1 == 'POST'), hasLength(4));
+  });
+  test(
+      'missing exact API cookie rejects without falling back to desktop header',
+      () async {
+    apiCookie = '';
+    await expectLater(
+        transport.get(search, {}, '1'), throwsA(isA<FeedException>()));
+    expect(client.requests, isEmpty);
+  });
+  test('private upload uses verified init and plupload multipart slices',
+      () async {
+    final dir = await io.Directory.systemTemp.createTemp('webim-file-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = await io.File('${dir.path}/private.txt')
+        .writeAsBytes(List.filled(1500, 65));
+    identity();
+    client.responses.addAll([
+      _Response('{"fileToken":"private-token","length":1}'),
+      _Response('{}'),
+      _Response('{"fid":"private-fid"}')
+    ]);
+    expect(await transport.uploadFile(file, '1', target: '9', group: false),
+        'private-fid');
+    expect(client.requests, hasLength(4));
+    final init = Uri.splitQueryString(client.requests[1].$3.body.toString());
+    expect(init['name'], 'private.txt');
+    expect(init['length'], '1500');
+    expect(init['type'], 'dm_attachment_default');
+    expect(
+        jsonDecode(init['extprops']!), {'uploadType': 1, 'recipientId': '9'});
+    for (var i = 0; i < 2; i++) {
+      final request = client.requests[i + 2].$3;
+      expect(client.requests[i + 2].$2.queryParameters,
+          {'source': '209678993', 'is_chunk': '1'});
+      final multipart = latin1.decode(request.bytes);
+      expect(multipart, contains('name="file"; filename="private.txt"'));
+      expect(multipart, contains('name="filetoken"\r\n\r\nprivate-token'));
+      expect(multipart, contains('name="chunk"\r\n\r\n$i'));
+      expect(multipart, contains('name="chunks"\r\n\r\n2'));
+      expect(multipart, contains('name="startloc"\r\n\r\n${i * 1024}'));
+      expect(request.contentLength, request.bytes.length);
+    }
+  });
+  test('zero byte and oversized files never create a remote upload', () async {
+    final dir = await io.Directory.systemTemp.createTemp('webim-file-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = await io.File('${dir.path}/empty').writeAsBytes([]);
+    await expectLater(
+        transport.uploadFile(file, '1', target: '9', group: false),
+        throwsA(isA<FeedException>()));
+    final handle = await file.open(mode: io.FileMode.write);
+    await handle.truncate(104857601);
+    await handle.close();
+    await expectLater(
+        transport.uploadFile(file, '1', target: '9', group: false),
+        throwsA(isA<FeedException>()));
+    expect(client.requests, isEmpty);
+  });
+  test('upload requires fid from final response and never retries', () async {
+    final dir = await io.Directory.systemTemp.createTemp('webim-file-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file =
+        await io.File('${dir.path}/private.txt').writeAsString('private');
+    identity();
+    client.responses
+        .addAll([_Response('{"fileToken":"t","length":256}'), _Response('{}')]);
+    await expectLater(transport.uploadFile(file, '1', target: '9', group: true),
+        throwsA(isA<FeedException>()));
+    expect(client.requests, hasLength(3));
+    expect(
+        jsonDecode(Uri.splitQueryString(
+            client.requests[1].$3.body.toString())['extprops']!)['uploadType'],
+        3);
+    final multipart = latin1.decode(client.requests.last.$3.bytes);
+    expect(multipart, contains('name="chunk"\r\n\r\n0'));
+    expect(multipart, contains('name="chunks"\r\n\r\n1'));
+  });
+  test('changed jar after a submitted write reports uncertain delivery',
+      () async {
+    identity();
+    client.responses
+        .add(_Response('{"id":"77"}', beforeBody: () => apiCookie = 'changed'));
+    await expectLater(
+        transport.post(send, {'uid': '9', 'text': 'x'}, '1'),
+        throwsA(isA<FeedException>().having((e) => e.displayMessage,
+            'unconfirmed', Copy.deliveryCouldNotBeConfirmedRefreshThe)));
+    expect(client.requests.where((r) => r.$1 == 'POST'), hasLength(1));
+  });
+  test('negative response flags override an otherwise plausible message id',
+      () async {
+    for (final body in ['{"id":"77","ok":0}', '{"id":"77","result":false}']) {
+      identity();
+      client.responses.add(_Response(body));
+      await expectLater(transport.post(send, {'uid': '9', 'text': 'x'}, '1'),
+          throwsA(isA<FeedException>()));
+    }
+  });
+  test('jar change during private upload connection aborts the chunk',
+      () async {
+    final dir = await io.Directory.systemTemp.createTemp('webim-file-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file =
+        await io.File('${dir.path}/private.txt').writeAsString('private');
+    identity();
+    client.responses.addAll([
+      _Response('{"fileToken":"t","length":256}'),
+      _Response('{"fid":"f"}')
+    ]);
+    client.connecting = (method, uri) async {
+      if (uri.path.endsWith('uploadx.json')) apiCookie = 'changed';
+    };
+    await expectLater(
+        transport.uploadFile(file, '1', target: '9', group: false),
+        throwsA(isA<FeedException>()));
+    final chunk = client.requests.last.$3;
+    expect(chunk.aborted, isTrue);
+    expect(chunk.closed, isFalse);
+    expect(chunk.bytes, isEmpty);
+  });
+  test('foreign-domain native cookies cannot authorize the API', () async {
+    transport.dispose();
+    transport = WebImTransport(
+        session: session,
+        owner: () => owner,
+        client: () => client,
+        cookiesFor: (uri) async =>
+            [Cookie(name: 'SUB', value: 'foreign', domain: '.evil.test')]);
+    await expectLater(
+        transport.get(search, {}, '1'), throwsA(isA<FeedException>()));
+    expect(client.requests, isEmpty);
+  });
+  test('a body write failure is unconfirmed because bytes may already be sent',
+      () async {
+    identity();
+    client.responses.add(_Response('{"id":"77"}'));
+    client.connecting = (method, uri) async {
+      if (method == 'POST') client.requests.last.$3.failWriting = true;
+    };
+    await expectLater(
+        transport.post(send, {'uid': '9', 'text': 'x'}, '1'),
+        throwsA(isA<FeedException>().having((e) => e.displayMessage,
+            'unconfirmed', Copy.deliveryCouldNotBeConfirmedRefreshThe)));
+    expect(client.requests.last.$3.closed, isFalse);
+  });
+
+  test(
+      'source confirmed group creation and pending invitations require typed acknowledgments',
+      () async {
+    identity();
+    client.responses.add(_Response('{"friends":[]}'));
+    await transport.get('/webim/query_bilateral_friends.json', {}, '1');
+    identity();
+    client.responses.add(_Response('{"id":"888"}'));
+    await transport.post(
+        '/webim/groupchat/create.json', {'name': 'group', 'uids': '9,10'}, '1');
+    for (final pending in ['["9",10]', '"9,10"']) {
+      identity();
+      client.responses.add(_Response('{"need_validate_invite_uids":$pending}'));
+      await transport.post(
+          '/webim/groupchat/join.json', {'id': '888', 'uids': '9,10'}, '1');
+    }
+    identity();
+    client.responses.add(_Response('{"need_validate_invite_uids":{"9":true}}'));
+    await expectLater(
+        transport.post(
+            '/webim/groupchat/join.json', {'id': '888', 'uids': '9'}, '1'),
+        throwsA(isA<FeedException>()));
+  });
+
+  test('private download identity verification requires the API profile owner',
+      () async {
+    identity();
+    await transport.verifyAccount('1');
+    identity('2');
+    await expectLater(
+        transport.verifyAccount('1'), throwsA(isA<FeedException>()));
+    expect(client.requests, hasLength(2));
+    expect(
+        client.requests
+            .every((r) => r.$2.path == '/webim/query_primary_info.json'),
+        isTrue);
+  });
+  test(
+      'native API jar read failure preserves login and gives a recoverable error',
+      () async {
+    transport.dispose();
+    transport = WebImTransport(
+        session: session,
+        owner: () => owner,
+        client: () => client,
+        cookiesFor: (uri) async =>
+            throw StateError('synthetic native failure'));
+    await expectLater(
+        transport.get(search, {}, '1'), throwsA(isA<FeedException>()));
+    expect(session.hasCookies, isTrue);
+    expect(client.requests, isEmpty);
+  });
+}

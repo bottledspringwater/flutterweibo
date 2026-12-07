@@ -1,0 +1,359 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/messages/messages_api.dart';
+import 'package:flutterweibo/messages/messages_controller.dart';
+
+void main() {
+  test('clears each interaction reminder even if one request fails', () async {
+    final api = MessagesApi(
+        getJson: (_) async => throw StateError('unused'),
+        getDesktopJson: (_) async => throw StateError('unused'));
+    final writes = <(Uri, Map<String, dynamic>)>[];
+    await api.clearNotificationReminders((uri, fields) async {
+      writes.add((uri, fields));
+      if (fields['type'] == 'cmt') throw StateError('network failure');
+      return {
+        'ok': 1,
+        'data': {'result': true}
+      };
+    });
+    expect(writes, hasLength(4));
+    for (final (uri, fields) in writes) {
+      expect(uri, Uri.https('weibo.com', '/ajax/message/remind'));
+      expect(fields['value'], 0);
+    }
+    expect(
+        writes.map((write) => write.$2['type']),
+        unorderedEquals(
+            ['mention_status', 'all_mention_cmt', 'cmt', 'attitude']));
+  });
+
+  test('account restored while inbox is loading cannot reveal another account',
+      () async {
+    String? expected = '123';
+    final api = MessagesApi(
+        getJson: (_) async => throw StateError('unused'),
+        expectedUid: () => expected,
+        getDesktopJson: (uri) async {
+          if (uri.path == '/ajax/statuses/config')
+            return {'ok': 1, 'data': '123'};
+          expected = '456';
+          return {
+            'ok': 1,
+            'data': {
+              'comments': [
+                {
+                  'idstr': '1',
+                  'text': 'wrong account',
+                  'user': {'idstr': '3', 'screen_name': 'user'}
+                }
+              ],
+              'next_cursor': 0
+            }
+          };
+        });
+    await expectLater(
+        api.fetch(MessageKind.comments, 1),
+        throwsA(isA<FeedException>()
+            .having((e) => e.needsSession, 'needsSession', true)));
+  });
+  final post = {
+    'idstr': '10',
+    'text': '原帖',
+    'user': {'idstr': '1', 'screen_name': '作者'}
+  };
+  Map<String, dynamic> comment(String id) => {
+        'idstr': id,
+        'text': '回复',
+        'user': {'idstr': '3', 'screen_name': '读者'},
+        'status': post,
+        'reply_comment': {'text': '上一条评论'},
+      };
+  Future<Map<String, dynamic>> noMobile(Uri _) async =>
+      throw StateError('unexpected mobile request');
+  test('desktop comments preserve opaque cursor, original post and reply',
+      () async {
+    final requests = <Uri>[];
+    final api = MessagesApi(
+        getJson: noMobile,
+        expectedUid: () => '123',
+        getDesktopJson: (uri) async {
+          requests.add(uri);
+          if (uri.path == '/ajax/statuses/config')
+            return {'ok': 1, 'data': '123'};
+          return {
+            'ok': 1,
+            'data': {
+              'comments': [comment('2')],
+              'next_cursor': '9007199254740993',
+              'total_number': 475
+            }
+          };
+        });
+    final page = await api.fetch(MessageKind.comments, 1);
+    expect(page.items.single.post!.id, '10');
+    expect(page.items.single.reply, '上一条评论');
+    expect(page.nextCursor, contains('\"desktop\":\"9007199254740993\"'));
+    expect(page.hasMore, true);
+    expect(requests.last.toString(), 'https://weibo.com/ajax/message/cmt');
+    await api.fetch(MessageKind.comments, 2, cursor: page.nextCursor);
+    expect(requests.last.queryParameters, {'max_id': '9007199254740993'});
+  });
+  test('following comments preserve the desktop filter across pages', () async {
+    final requests = <Uri>[];
+    final api = MessagesApi(
+      getJson: noMobile,
+      expectedUid: () => '123',
+      getDesktopJson: (uri) async {
+        if (uri.path == '/ajax/statuses/config')
+          return {'ok': 1, 'data': '123'};
+        requests.add(uri);
+        return {
+          'ok': 1,
+          'data': {
+            'comments': [comment('5')],
+            'next_cursor': 'older'
+          },
+        };
+      },
+    );
+    final first = await api.fetch(MessageKind.comments, 1,
+        commentCategory: CommentCategory.following);
+    await api.fetch(MessageKind.comments, 2,
+        commentCategory: CommentCategory.following, cursor: first.nextCursor);
+    expect(requests.map((uri) => uri.path), everyElement('/ajax/message/cmt'));
+    expect(requests.map((uri) => uri.queryParameters), [
+      {'filter_by_author': '1'},
+      {'filter_by_author': '1', 'max_id': 'older'},
+    ]);
+  });
+
+  test('sent comments use each site’s sent endpoint before accepting data',
+      () async {
+    final requests = <Uri>[];
+    final api = MessagesApi(
+      getJson: (uri) async {
+        requests.add(uri);
+        return {'ok': 1, 'data': false};
+      },
+      getDesktopJson: (uri) async {
+        if (uri.path == '/ajax/statuses/config')
+          return {'ok': 1, 'data': '123'};
+        requests.add(uri);
+        return {
+          'ok': 1,
+          'data': {
+            'comments': [comment('5')],
+            'next_cursor': 0
+          },
+        };
+      },
+    );
+    final result = await api.fetch(MessageKind.comments, 1,
+        commentCategory: CommentCategory.sent);
+    expect(result.source, 'desktop');
+    expect(requests.map((uri) => uri.path),
+        unorderedEquals(['/message/myCmt', '/ajax/message/myCmt']));
+  });
+
+  test('likes keep mobile endpoint and actor-specific deduplication', () async {
+    final api = MessagesApi(
+        getDesktopJson: (_) async =>
+            throw StateError('unexpected desktop request'),
+        getJson: (uri) async {
+          expect(uri.toString(), 'https://m.weibo.cn/message/attitude?page=1');
+          return {
+            'ok': 1,
+            'data': {
+              'data': [
+                comment('2'),
+                {
+                  ...comment('2'),
+                  'user': {'idstr': '4', 'screen_name': '另一位读者'}
+                }
+              ],
+              'maxPage': 1
+            }
+          };
+        });
+    final page = await api.fetch(MessageKind.likes, 1);
+    expect(page.items.map((e) => e.id), ['2:3', '2:4']);
+    expect(page.hasMore, false);
+  });
+  test('post mentions include originals and reposts across desktop pages',
+      () async {
+    var mobileCalls = 0;
+    final desktopCursors = <String?>[];
+    final api = MessagesApi(
+        getJson: (uri) async {
+          expect(uri.queryParameters['page'], '1');
+          mobileCalls++;
+          if (mobileCalls <= 2) throw StateError('mobile unavailable');
+          return {
+            'ok': 1,
+            'data': {'data': [], 'maxPage': 1}
+          };
+        },
+        expectedUid: () => '123',
+        getDesktopJson: (uri) async {
+          if (uri.path == '/ajax/statuses/config')
+            return {'ok': 1, 'data': '123'};
+          desktopCursors.add(uri.queryParameters['max_id']);
+          if (!uri.hasQuery)
+            return {
+              'ok': 1,
+              'data': {
+                'statuses': [post],
+                'next_cursor': 'next'
+              }
+            };
+          expect(uri.queryParameters, {'max_id': 'next'});
+          return {
+            'ok': 1,
+            'data': {
+              'statuses': [
+                {...post, 'idstr': '11', 'retweeted_status': post}
+              ],
+              'next_cursor': 0
+            }
+          };
+        });
+    final first = await api.fetch(MessageKind.reposts, 1);
+    expect(first.items.single.post!.id, '10');
+    expect(first.sourceIds, ['10:1']);
+    expect(first.hasMore, true);
+    final second =
+        await api.fetch(MessageKind.reposts, 2, cursor: first.nextCursor);
+    expect(second.items.single.post!.id, '11');
+    expect(second.items.single.post!.retweet!.id, '10');
+    expect(second.hasMore, true,
+        reason: 'Mobile failure keeps its first page pending');
+    final third =
+        await api.fetch(MessageKind.reposts, 3, cursor: second.nextCursor);
+    expect(third.items, isEmpty);
+    expect(third.hasMore, false);
+    expect(mobileCalls, 3);
+    expect(desktopCursors, [null, 'next'],
+        reason: 'Desktop must remain completed when mobile recovers');
+  });
+  test('identity failure and account mismatch are not empty inboxes', () async {
+    for (final uid in ['0', '', '456']) {
+      var listRequested = false;
+      final api = MessagesApi(
+          getJson: noMobile,
+          expectedUid: () => '123',
+          getDesktopJson: (uri) async {
+            if (uri.path == '/ajax/statuses/config')
+              return {'ok': 1, 'data': uid};
+            listRequested = true;
+            return {
+              'ok': 1,
+              'data': {'comments': []}
+            };
+          });
+      await expectLater(
+          api.fetch(MessageKind.comments, 1),
+          throwsA(isA<FeedException>()
+              .having((e) => e.needsSession, 'needsSession', true)));
+      expect(listRequested, false);
+    }
+  });
+  test('desktop false payload is rejected; only real empty array ends paging',
+      () async {
+    for (final data in [
+      false,
+      true,
+      {'unexpected': []},
+      {'comments': <dynamic>[], 'next_cursor': 0}
+    ]) {
+      final api = MessagesApi(
+          getJson: noMobile,
+          expectedUid: () => '123',
+          getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
+              ? {'ok': 1, 'data': '123'}
+              : {'ok': 1, 'data': data});
+      if (data is Map && data.containsKey('comments')) {
+        await expectLater(
+            api.fetch(MessageKind.comments, 1), throwsA(isA<FeedException>()));
+      } else {
+        await expectLater(
+            api.fetch(MessageKind.comments, 1), throwsA(isA<FeedException>()));
+      }
+    }
+  });
+  test(
+      'mobile empty and failed desktop remains an error rather than fake empty',
+      () async {
+    final api = MessagesApi(
+        getJson: (_) async => {'ok': 1, 'data': false},
+        getDesktopJson: noMobile);
+    await expectLater(api.fetch(MessageKind.likes, 1), throwsA(isA<Object>()));
+  });
+  test('shape diagnostics never include private values or dynamic keys', () {
+    final shape = messageResponseShape({
+      'data': {
+        'comments': [],
+        'next_cursor': 'private-cursor',
+        'private-id': 'secret',
+        'text': 'private body'
+      }
+    });
+    expect(shape, contains('list(0)'));
+    expect(shape, isNot(contains('secret')));
+    expect(shape, isNot(contains('private')));
+  });
+  test('paging retry preserves cursor and rows; refresh clears cursor',
+      () async {
+    var fail = false;
+    final requests = <String?>[];
+    final controller = MessagesController(load: (page, cursor) async {
+      requests.add(cursor);
+      if (fail) throw Exception('network');
+      return MessagePage([MessageEntry(id: '$page', author: '用户', text: '消息')],
+          sourceIds: ['$page'],
+          hasMore: page < 2,
+          nextCursor: page < 2 ? '9007199254740993' : null);
+    });
+    await controller.refresh();
+    fail = true;
+    await controller.more();
+    expect(controller.items.length, 1);
+    final pagingError = controller.error;
+    expect(pagingError, isNotNull);
+    await controller.sync();
+    expect(controller.error, pagingError);
+    fail = false;
+    await controller.retry();
+    expect(requests, [null, '9007199254740993', null, '9007199254740993']);
+    expect(controller.error, isNull);
+    expect(controller.items.length, 2);
+    await controller.refresh();
+    expect(requests.last, null);
+    expect(controller.items.length, 1);
+    controller.dispose();
+  });
+  test('repeated mobile source rows stop despite increasing page cursor',
+      () async {
+    final controller = MessagesController(
+        load: (page, _) async => MessagePage([],
+            sourceIds: ['same'],
+            hasMore: true,
+            nextCursor: 'mobile:${page + 1}'));
+    await controller.refresh();
+    expect(controller.hasMore, true);
+    await controller.more();
+    expect(controller.hasMore, false);
+    controller.dispose();
+  });
+  test('cursor progress allows empty pages and stops repeating cursors',
+      () async {
+    final controller = MessagesController(
+        load: (_, __) async => const MessagePage([],
+            sourceIds: [], hasMore: true, nextCursor: 'next'));
+    await controller.refresh();
+    expect(controller.hasMore, true);
+    await controller.more();
+    expect(controller.hasMore, false);
+    controller.dispose();
+  });
+}

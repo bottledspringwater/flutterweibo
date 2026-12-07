@@ -1,0 +1,1277 @@
+import '../identity/user_identity.dart';
+import '../supertopics/supertopic_link.dart';
+import '../text/mention_links.dart';
+import 'package:flutter/widgets.dart' show Locale;
+
+import '../l10n/app_localizations.dart';
+import '../l10n/ui_text.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html;
+
+import '../emoji/emoji_catalog.dart';
+
+enum FeedKind { following, recommended, hot }
+
+class FeedException implements Exception {
+  const FeedException(this.displayMessage, {this.needsSession = false});
+
+  final Object displayMessage;
+
+  String get message =>
+      resolveCopy(displayMessage, lookupAppLocalizations(const Locale('zh')));
+  final bool needsSession;
+
+  @override
+  String toString() => message;
+}
+
+class FeedCursor {
+  const FeedCursor(this.parameters);
+
+  final Map<String, String> parameters;
+
+  bool sameAs(FeedCursor? other) =>
+      other != null &&
+      parameters.length == other.parameters.length &&
+      parameters.entries
+          .every((entry) => other.parameters[entry.key] == entry.value);
+}
+
+class PostImage {
+  const PostImage(
+      {required this.thumbnailUrl,
+      required this.fullUrl,
+      String? viewerUrl,
+      this.liveVideoUrl,
+      this.mediaType,
+      this.width,
+      this.height,
+      this.picId,
+      this.originPostId})
+      : viewerUrl = viewerUrl ?? fullUrl;
+
+  final String thumbnailUrl;
+  final String viewerUrl;
+  final String fullUrl;
+  final String? liveVideoUrl;
+  final String? mediaType;
+  bool get isGif =>
+      const {'gif', 'gifvideos', 'dynamic'}.contains(mediaType) ||
+      [thumbnailUrl, viewerUrl, fullUrl].any((url) =>
+          Uri.tryParse(url)?.path.toLowerCase().endsWith('.gif') == true);
+  // GIFs can also have an MP4 URL; only the explicit web type identifies Live Photo.
+  bool get isLivePhoto =>
+      mediaType == 'livephoto' && !isGif && webUrl(liveVideoUrl) != null;
+  final int? width;
+  final int? height;
+  final String? picId;
+  final String? originPostId;
+
+  bool matches(PostImage other) =>
+      (picId != null && picId!.isNotEmpty && picId == other.picId) ||
+      _sameMediaAsset(thumbnailUrl, other.thumbnailUrl);
+
+  /// Opens known Weibo CDN thumbnails at the large size.
+  PostImage withLargeFallback() {
+    if (viewerUrl != thumbnailUrl || fullUrl != thumbnailUrl) {
+      return this;
+    }
+    final uri = Uri.tryParse(thumbnailUrl);
+    if (uri == null ||
+        !uri.host.endsWith('.sinaimg.cn') ||
+        uri.pathSegments.length < 2 ||
+        !const {
+          'thumb150',
+          'thumb180',
+          'thumbnail',
+          'small',
+          'square',
+          'orj360',
+          'orj480',
+          'bmiddle',
+          'mw690',
+          'wap360',
+          'wap720',
+        }.contains(uri.pathSegments.first)) {
+      return this;
+    }
+    final large =
+        thumbnailUrl.replaceFirst('/${uri.pathSegments.first}/', '/large/');
+    return PostImage(
+      thumbnailUrl: thumbnailUrl,
+      viewerUrl: large,
+      fullUrl: large,
+      liveVideoUrl: liveVideoUrl,
+      mediaType: mediaType,
+      width: width,
+      height: height,
+      picId: picId,
+      originPostId: originPostId,
+    );
+  }
+
+  PostImage withFallback(PostImage other) => PostImage(
+        thumbnailUrl: thumbnailUrl,
+        viewerUrl: viewerUrl == thumbnailUrl ? other.viewerUrl : viewerUrl,
+        fullUrl: fullUrl == thumbnailUrl ? other.fullUrl : fullUrl,
+        liveVideoUrl: liveVideoUrl ?? other.liveVideoUrl,
+        mediaType: mediaType ?? other.mediaType,
+        width: width ?? other.width,
+        height: height ?? other.height,
+        picId: picId ?? other.picId,
+        originPostId: originPostId ?? other.originPostId,
+      );
+}
+
+PostImage? _postImage(Map<String, dynamic> info,
+    {String? previewUrl, String? picId}) {
+  String? variantUrl(Object? value) =>
+      imageUrl(asMap(value)['url']) ?? imageUrl(value);
+  final thumb = variantUrl(info['thumbnail']) ??
+      variantUrl(info['orj360']) ??
+      variantUrl(info['orj480']) ??
+      variantUrl(info['wap360']) ??
+      variantUrl(info['pic_small']) ??
+      imageUrl(info['thumb_url']);
+  final middle = variantUrl(info['bmiddle']) ??
+      variantUrl(info['mw690']) ??
+      variantUrl(info['wap720']) ??
+      variantUrl(info['pic_middle']);
+  final large = asMap(info['large']);
+  final largeUrl = variantUrl(info['large']) ??
+      variantUrl(info['pic_large']) ??
+      variantUrl(info['pic_big']) ??
+      imageUrl(info['large_url']);
+  final high = variantUrl(info['mw2000']);
+  final original = variantUrl(info['original']) ??
+      variantUrl(info['largest']) ??
+      variantUrl(info['pic_ori']);
+  final variants =
+      [middle, largeUrl, high, original].whereType<String>().toSet().toList();
+  final preview = previewUrl ??
+      middle ??
+      thumb ??
+      variants.firstOrNull ??
+      imageUrl(info['url']) ??
+      imageUrl(info['pic_url']) ??
+      imageUrl(info['image_url']);
+  if (preview == null) return null;
+  // A desktop feed can already be using bmiddle. Start above the preview.
+  final abovePreview = variants.skip(variants.indexOf(preview) + 1);
+  return PostImage(
+    thumbnailUrl: preview,
+    viewerUrl: abovePreview.firstOrNull ?? preview,
+    fullUrl: abovePreview.lastOrNull ?? preview,
+    liveVideoUrl: webUrl(info['video']) ?? webUrl(info['videoSrc']),
+    mediaType:
+        info['type'] is String ? (info['type'] as String).toLowerCase() : null,
+    width: integer(large['width']) ??
+        integer(asMap(info['largest'])['width']) ??
+        integer(asMap(info['original'])['width']) ??
+        integer(asMap(info['bmiddle'])['width']) ??
+        integer(asMap(info['geo'])['width']),
+    height: integer(large['height']) ??
+        integer(asMap(info['largest'])['height']) ??
+        integer(asMap(info['original'])['height']) ??
+        integer(asMap(info['bmiddle'])['height']) ??
+        integer(asMap(info['geo'])['height']),
+    picId: picId,
+  );
+}
+
+List<PostImage> _topLevelImages(Map<String, dynamic> json) {
+  final pics = json['pics'];
+  final infos = asMap(json['pic_infos']);
+  final images = <PostImage>[];
+  if (pics is List) {
+    for (final raw in pics) {
+      final pic = asMap(raw);
+      final id = _picId(pic['pid'] ?? pic['pic_id']);
+      final image = _postImage({...asMap(infos[id]), ...pic},
+          previewUrl: imageUrl(pic['url']), picId: id);
+      if (image != null) images.add(image);
+    }
+  }
+  if (images.isEmpty && json['pic_ids'] is List) {
+    for (final id in (json['pic_ids'] as List).toSet()) {
+      final image = _postImage(asMap(infos['$id']), picId: _picId(id));
+      if (image != null) images.add(image);
+    }
+  }
+  return List.unmodifiable(images);
+}
+
+String? _picId(Object? value) => switch (value) {
+      String id when id.isNotEmpty && id != '0' => id,
+      int id when id > 0 => '$id',
+      _ => null,
+    };
+
+String? _mediaAsset(String? url) {
+  final uri = url == null ? null : Uri.tryParse(url);
+  if (uri == null || uri.pathSegments.isEmpty) return null;
+  if (uri.host.endsWith('.sinaimg.cn') || uri.host.endsWith('.sinaimg.com')) {
+    final last = uri.pathSegments.last;
+    if (uri.hasQuery && !last.contains('.') && last.length < 16) {
+      return 'sinaimg:${uri.path}?${uri.query}';
+    }
+    return 'sinaimg:${last.split('.').first}';
+  }
+  return '${uri.host}${uri.path}${uri.hasQuery ? '?${uri.query}' : ''}';
+}
+
+bool _sameMediaAsset(String? a, String? b) {
+  final asset = _mediaAsset(a);
+  return asset != null && asset == _mediaAsset(b);
+}
+
+sealed class PostMedia {
+  const PostMedia();
+}
+
+class PostMediaImage extends PostMedia {
+  const PostMediaImage(this.image);
+  final PostImage image;
+}
+
+class PostMediaVideo extends PostMedia {
+  const PostMediaVideo(this.video);
+  final PostVideo video;
+}
+
+List<PostImage> parsePostImages(Map<String, dynamic> json) =>
+    List.unmodifiable(_parsePostMedia(json)
+        .items
+        .whereType<PostMediaImage>()
+        .map((item) => item.image));
+
+List<PostMedia> orderPostMedia(List<PostImage> images, List<PostVideo> videos) {
+  final remaining = [...videos];
+  return List.unmodifiable([
+    for (final image in images)
+      if (remaining.indexWhere((video) => video.matchesCover(image))
+          case final index when index >= 0)
+        PostMediaVideo(remaining.removeAt(index).withCover(image.thumbnailUrl))
+      else if (!videos.any((video) => video.matchesCover(image)))
+        PostMediaImage(image),
+    for (final video in remaining) PostMediaVideo(video),
+  ]);
+}
+
+({List<PostMedia> items, bool structured}) _parsePostMedia(
+    Map<String, dynamic> json) {
+  final videos = parsePostVideos(json);
+  final pictures = _topLevelImages(json);
+  final raw = asMap(json['mix_media_info'])['items'];
+  if (raw is List) {
+    final infos = asMap(json['pic_infos']);
+    final mixed = <PostMedia>[];
+    for (final item in raw.map(asMap)) {
+      final data = asMap(item['data']);
+      switch (item['type']) {
+        case 'pic':
+          final id = _picId(data['pic_id'] ?? data['pid'] ?? item['id']);
+          final fallback = pictures
+              .where((picture) => id != null && picture.picId == id)
+              .firstOrNull;
+          final image = _postImage({...asMap(infos[id]), ...data}, picId: id);
+          if (image != null) {
+            mixed.add(PostMediaImage(
+                fallback == null ? image : image.withFallback(fallback)));
+          } else if (fallback != null) {
+            mixed.add(PostMediaImage(fallback));
+          }
+        case 'video':
+          final parsed = _pageVideo(data);
+          final video = videos.where(parsed.matches).firstOrNull ?? parsed;
+          final cover = pictures.where(video.matchesCover).firstOrNull;
+          if (video.hasSource || video.coverUrl != null || cover != null) {
+            mixed.add(PostMediaVideo(
+                cover == null ? video : video.withCover(cover.thumbnailUrl)));
+          }
+      }
+    }
+    if (mixed.isNotEmpty) {
+      return (items: List.unmodifiable(mixed), structured: true);
+    }
+  }
+  return (items: orderPostMedia(pictures, videos), structured: false);
+}
+
+typedef PostAudience = ({
+  int type,
+  String? label,
+  bool? canRepost,
+  int observedAt
+});
+
+typedef PostPin = ({bool pinned, int observedAt});
+
+class FavoriteTag {
+  const FavoriteTag({required this.id, required this.name, this.count});
+  final String id, name;
+  final int? count;
+}
+
+List<FavoriteTag>? parseFavoriteTagRows(Object? rows) {
+  if (rows is! List) return null;
+  final tags = <FavoriteTag>[];
+  final ids = <String>{};
+  for (final row in rows) {
+    final data = asMap(row);
+    final id = '${data['id'] ?? ''}';
+    final label = data['tag'];
+    final name = label is String ? plainText(label).trim() : '';
+    final count = integer(data['count']);
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(id) ||
+        !ids.add(id) ||
+        name.isEmpty ||
+        data['count'] != null && (count == null || count < 0)) {
+      return null;
+    }
+    tags.add(FavoriteTag(id: id, name: name, count: count));
+  }
+  return List.unmodifiable(tags);
+}
+
+class WeiboPost {
+  const WeiboPost({
+    required this.id,
+    required this.author,
+    this.identity = const UserIdentity(),
+    required this.text,
+    this.emojiImages = const {},
+    this.superTopicLinks = const {},
+    this.mentionLinks = const {},
+    this.avatarUrl,
+    this.authorUid,
+    this.createdAt,
+    this.rawTime = '',
+    this.source = '',
+    this.region = '',
+    List<PostImage> images = const [],
+    List<PostVideo> videos = const [],
+    List<PostMedia>? mediaItems,
+    this.hasStructuredMedia = false,
+    this.shortLinks = const {},
+    this.article,
+    this.poll,
+    this.retweet,
+    this.comments = 0,
+    this.reposts = 0,
+    this.likes = 0,
+    this.liked,
+    this.favorited,
+    this.favoriteTags,
+    this.canRepost,
+    this.isLongText = false,
+    this.editCount = 0,
+    this.pinned,
+    this.pinnedObservedAt,
+    this.visibilityType,
+    this.visibilityLabel,
+    this.visibilityObservedAt,
+  })  : _images = images,
+        _videos = videos,
+        _mediaItems = mediaItems;
+
+  final String id;
+  final String author;
+  final UserIdentity identity;
+  final bool? pinned;
+  final int? pinnedObservedAt;
+  PostPin? get pin => pinned != null && pinnedObservedAt != null
+      ? (pinned: pinned!, observedAt: pinnedObservedAt!)
+      : null;
+  final int? visibilityType;
+  final String? visibilityLabel;
+  final int? visibilityObservedAt;
+  PostAudience? get audience =>
+      visibilityType == null || visibilityObservedAt == null
+          ? null
+          : (
+              type: visibilityType!,
+              label: visibilityLabel,
+              canRepost: canRepost,
+              observedAt: visibilityObservedAt!
+            );
+  final String text;
+  final Map<String, String> emojiImages;
+  final Map<String, String> superTopicLinks;
+  final Map<String, String> mentionLinks;
+  final Map<String, String> shortLinks;
+  final String? avatarUrl;
+  final String? authorUid;
+  final DateTime? createdAt;
+  final String rawTime;
+  final String source;
+  final String region;
+  final List<PostImage> _images;
+  final List<PostVideo> _videos;
+  final List<PostMedia>? _mediaItems;
+  final bool hasStructuredMedia;
+  List<PostMedia> get mediaItems =>
+      _mediaItems ?? orderPostMedia(_images, _videos);
+  List<PostImage> get images => _mediaItems == null
+      ? _images
+      : List.unmodifiable(
+          _mediaItems.whereType<PostMediaImage>().map((item) => item.image));
+  List<PostVideo> get videos => _mediaItems == null
+      ? _videos
+      : List.unmodifiable(
+          _mediaItems.whereType<PostMediaVideo>().map((item) => item.video));
+  final PostArticle? article;
+  final PostPoll? poll;
+  final WeiboPost? retweet;
+  final int comments;
+  final int reposts;
+  final int likes;
+  final bool? liked, favorited, canRepost;
+  // Null is an unknown assignment, while an empty list is explicitly untagged.
+  final List<FavoriteTag>? favoriteTags;
+  final bool isLongText;
+  final int editCount;
+
+  factory WeiboPost.fromJson(Map<String, dynamic> json,
+      {bool includeRetweet = true}) {
+    final user = asMap(json['user']);
+    final page = asMap(json['page_info']);
+    final media = _parsePostMedia(json);
+    final emojiImages = <String, String>{};
+    final imageAnchors = <(int, int), String>{};
+    final raw = json['text_raw'];
+    final body = '${json['text'] ?? ''}';
+    final parsed = raw is! String ||
+            body.toLowerCase().contains(RegExp('<img|<a\\s'))
+        ? plainText(body, emojiImages: emojiImages, imageAnchors: imageAnchors)
+        : '';
+    final text = _labelShortLinks(raw is String ? raw : parsed, body, json,
+        parsed: parsed,
+        imageAnchors: imageAnchors,
+        standaloneVideo:
+            media.items.length == 1 && media.items.single is PostMediaVideo);
+    final retweet = asMap(json['retweeted_status']);
+    final time = '${json['created_at'] ?? ''}';
+    final visible = asMap(json['visible']);
+    final visibilityLabel =
+        plainText('${visible['text'] ?? visible['label'] ?? ''}').trim();
+    final pinLabel = asMap(json['title'])['text'] ?? json['mblogtypename'];
+    return WeiboPost(
+      id: '${json['idstr'] ?? json['id'] ?? ''}',
+      author: '${user['screen_name'] ?? '微博用户'}',
+      identity: UserIdentity.fromJson(user),
+      authorUid: user['idstr'] != null || user['id'] != null
+          ? '${user['idstr'] ?? user['id']}'
+          : null,
+      text: text.value,
+      shortLinks: text.links,
+      emojiImages: Map.unmodifiable(emojiImages),
+      superTopicLinks: parseSuperTopicLinks(body),
+      mentionLinks: parseMentionLinks(body, text: text.value),
+      avatarUrl:
+          imageUrl(user['profile_image_url']) ?? imageUrl(user['avatar_hd']),
+      rawTime: time,
+      createdAt: parseWeiboTime(time),
+      source: plainText('${json['source'] ?? ''}'),
+      region: normalizeRegion(
+          json['region_name'] ?? json['ip_location'] ?? json['region']),
+      mediaItems: media.items,
+      hasStructuredMedia: media.structured,
+      article: PostArticle.fromPage(page, status: json),
+      poll: PostPoll.fromPage(page,
+          postId: '${json['idstr'] ?? json['id'] ?? ''}'),
+      retweet: includeRetweet && retweet.isNotEmpty
+          ? WeiboPost.fromJson(retweet, includeRetweet: false)
+          : null,
+      comments: integer(json['comments_count']) ?? 0,
+      reposts: integer(json['reposts_count']) ?? 0,
+      likes: integer(json['attitudes_count']) ?? 0,
+      pinned: weiboFlag(json['isTop']) ??
+          weiboFlag(json['is_top']) ??
+          (pinLabel == '置顶' ? true : null),
+      visibilityType: integer(visible['type']),
+      visibilityObservedAt: integer(visible['type']) == null
+          ? null
+          : DateTime.now().microsecondsSinceEpoch,
+      visibilityLabel: visibilityLabel.isEmpty ? null : visibilityLabel,
+      isLongText: weiboFlag(json['isLongText']) == true,
+      editCount: (integer(json['edit_count']) ?? 0) > 0
+          ? integer(json['edit_count'])!
+          : ('${json['edit_at'] ?? ''}'.trim().isNotEmpty ? 1 : 0),
+      liked: weiboFlag(json['liked']) ?? weiboFlag(json['attitudes_status']),
+      favorited: weiboFlag(json['favorited']),
+      favoriteTags: parseFavoriteTagRows(json['tags']),
+      canRepost: (integer(asMap(json['visible'])['type']) ?? 0) > 0
+          ? false
+          : weiboFlag(json['can_repost']),
+    );
+  }
+}
+
+class PostVideo {
+  const PostVideo({
+    required this.title,
+    this.pageUrl,
+    this.streamUrl,
+    this.coverUrl,
+    this.duration,
+    this.objectId,
+    this.coverPicId,
+  });
+
+  final String title;
+  final String? pageUrl;
+  final String? streamUrl;
+  final String? coverUrl;
+  final Duration? duration;
+  final String? objectId;
+  final String? coverPicId;
+
+  bool get hasSource =>
+      pageUrl != null ||
+      streamUrl != null ||
+      (objectId != null && RegExp(r'^\d+:\d+$').hasMatch(objectId!));
+
+  bool matchesCover(PostImage image) =>
+      !image.isLivePhoto &&
+      ((coverPicId != null && coverPicId == image.picId) ||
+          _sameMediaAsset(coverUrl, image.thumbnailUrl) ||
+          _sameMediaAsset(coverUrl, image.fullUrl));
+
+  bool matches(PostVideo other) {
+    final id = objectId ?? _videoObjectId(pageUrl);
+    final otherId = other.objectId ?? _videoObjectId(other.pageUrl);
+    if (id != null && otherId != null) return id == otherId;
+    return (pageUrl != null && pageUrl == other.pageUrl) ||
+        (streamUrl != null && streamUrl == other.streamUrl) ||
+        (coverPicId != null && coverPicId == other.coverPicId) ||
+        _sameMediaAsset(coverUrl, other.coverUrl);
+  }
+
+  PostVideo withCover(String url) =>
+      withFallback(PostVideo(title: '微博视频', coverUrl: url));
+
+  PostVideo withFallback(PostVideo other) => PostVideo(
+        title: title == '微博视频' ? other.title : title,
+        pageUrl: pageUrl ?? other.pageUrl,
+        streamUrl: streamUrl ?? other.streamUrl,
+        coverUrl: coverUrl ?? other.coverUrl,
+        duration: duration ?? other.duration,
+        objectId: objectId ?? other.objectId,
+        coverPicId: coverPicId ?? other.coverPicId,
+      );
+}
+
+List<PostVideo> parsePostVideos(Map<String, dynamic> json) {
+  final markup = '${json['text'] ?? ''}';
+  final rawText = '${json['text_raw'] ?? ''}';
+  final anchors = html.parseFragment(markup).querySelectorAll('a[href]');
+  final shortVideoLinks = anchors
+      .where((anchor) => plainText(anchor.innerHtml).contains('微博视频'))
+      .map((anchor) => webUrl(anchor.attributes['href']))
+      .whereType<String>()
+      .where((url) => Uri.parse(url).host == 't.cn')
+      .toSet();
+  final videos = <PostVideo>[];
+  void add(PostVideo video) {
+    if (!video.hasSource) return;
+    final index = videos.indexWhere((old) =>
+        old.matches(video) ||
+        (video.objectId == null &&
+            video.pageUrl != null &&
+            shortVideoLinks.length == 1 &&
+            old.streamUrl != null &&
+            old.objectId != null &&
+            Uri.parse(video.pageUrl!).host == 't.cn' &&
+            video.title != '微博视频' &&
+            video.title == old.title &&
+            videos.where((item) => item.title == video.title).length == 1));
+    if (index < 0) {
+      videos.add(video);
+    } else {
+      videos[index] = videos[index].withFallback(video);
+    }
+  }
+
+  final page = asMap(json['page_info']);
+  if (page['type'] == 'video' || page['object_type'] == 'video') {
+    add(_pageVideo(page));
+  }
+  final mixed = asMap(json['mix_media_info'])['items'];
+  if (mixed is List) {
+    for (final raw in mixed) {
+      final item = asMap(raw);
+      if (item['type'] == 'video') add(_pageVideo(asMap(item['data'])));
+    }
+  }
+
+  final expandedLinks = <String, PostVideo>{};
+  final entities = json['url_struct'];
+  if (entities is List) {
+    for (final raw in entities) {
+      final entity = asMap(raw);
+      final short = webUrl(entity['short_url']);
+      if (short == null ||
+          ![
+            short,
+            Uri.parse(short).replace(scheme: 'http').toString(),
+            Uri.parse(short).replace(scheme: 'https').toString()
+          ].any((url) => markup.contains(url) || rawText.contains(url))) {
+        continue;
+      }
+      final target = webUrl(entity['long_url']) ??
+          webUrl(entity['h5_target_url']) ??
+          short;
+      final title = _videoTitle(entity['url_title'] ?? entity['title']);
+      if (entity['object_type'] == 'video' ||
+          _isVideoPage(target) ||
+          title.contains('微博视频')) {
+        final video = PostVideo(
+            title: title, pageUrl: target, objectId: _videoObjectId(target));
+        expandedLinks[short] = video;
+        add(video);
+      }
+    }
+  }
+  for (final anchor in anchors) {
+    final url = webUrl(anchor.attributes['href']);
+    if (url == null) continue;
+    if (expandedLinks[url] case final expanded?) {
+      add(expanded);
+      continue;
+    }
+    final title = _videoTitle(anchor.innerHtml);
+    if (_isVideoPage(url) ||
+        (Uri.parse(url).host == 't.cn' && title.contains('微博视频'))) {
+      add(PostVideo(title: title, pageUrl: url, objectId: _videoObjectId(url)));
+    }
+  }
+  // Some responses provide only text_raw; recognize explicit video page URLs.
+  for (final match in RegExp(r'https?://[^\s<>"\x27]+').allMatches(rawText)) {
+    final url = webUrl(match[0]);
+    if (url != null && _isVideoPage(url)) {
+      add(PostVideo(
+          title: '微博视频', pageUrl: url, objectId: _videoObjectId(url)));
+    }
+  }
+  return List.unmodifiable(videos.map((video) => PostVideo(
+      title: video.title,
+      pageUrl: video.pageUrl ??
+          (video.objectId != null &&
+                  RegExp(r'^\d+:\d+$').hasMatch(video.objectId!)
+              ? Uri.https('video.weibo.com', '/show', {'fid': video.objectId!})
+                  .toString()
+              : null),
+      streamUrl: video.streamUrl,
+      coverUrl: video.coverUrl,
+      duration: video.duration,
+      objectId: video.objectId,
+      coverPicId: video.coverPicId)));
+}
+
+PostVideo _pageVideo(Map<String, dynamic> page) {
+  final media = asMap(page['media_info']);
+  final goto =
+      media['goto'] == true || media['goto'] == 1 || media['goto'] == '1';
+  String? stream;
+  if (!goto) {
+    for (final key in [
+      'mp4_720p_mp4',
+      'mp4_hd_url',
+      'mp4_sd_url',
+      'stream_url_hd',
+      'stream_url'
+    ]) {
+      final url = webUrl(media[key]);
+      if (url != null && !_isVideoPage(url)) {
+        final uri = Uri.parse(url);
+        // Weibo's CDN supports HTTPS; leave the signed query untouched.
+        stream = uri.scheme == 'http' &&
+                (uri.host.endsWith('.weibocdn.com') ||
+                    uri.host.endsWith('.sinaimg.cn'))
+            ? uri.replace(scheme: 'https').toString()
+            : url;
+        break;
+      }
+    }
+  }
+  final pageUrl = webUrl(page['page_url']) ??
+      webUrl(media['h5_url']) ??
+      (goto ? webUrl(media['stream_url']) : null);
+  final rawId = page['object_id'] is String
+      ? (page['object_id'] as String).trim()
+      : _videoObjectId(pageUrl);
+  final id = rawId != null && rawId.isNotEmpty ? rawId : null;
+  final pic = page['page_pic'];
+  final picInfo = asMap(page['pic_info']);
+  final bigPic = asMap(asMap(media['big_pic_info'])['pic_big']);
+  final titles = media['titles'];
+  final title = media['video_title'] ??
+      (titles is List && titles.isNotEmpty
+          ? asMap(titles.first)['title']
+          : null) ??
+      page['page_title'] ??
+      page['content1'];
+  final seconds = num.tryParse(
+      '${media['duration'] ?? page['video_duration'] ?? page['duration']}');
+  return PostVideo(
+    title: _videoTitle(title),
+    pageUrl: pageUrl,
+    streamUrl: stream,
+    coverUrl: imageUrl(pic is String ? pic : asMap(pic)['url']) ??
+        imageUrl(asMap(picInfo['pic_middle'])['url']) ??
+        imageUrl(asMap(picInfo['pic_small'])['url']) ??
+        imageUrl(bigPic['url']),
+    duration: seconds != null && seconds.isFinite && seconds > 0
+        ? Duration(milliseconds: (seconds * 1000).round())
+        : null,
+    objectId: id,
+    coverPicId: _picId(page['pic_id'] ??
+        page['pid'] ??
+        asMap(pic)['pid'] ??
+        asMap(pic)['pic_id'] ??
+        picInfo['pic_id'] ??
+        bigPic['pid']),
+  );
+}
+
+const postImageLinkLabel = '查看图片';
+
+final _imageExtension =
+    RegExp(r'\.(?:avif|gif|heic|jpeg|jpg|png|webp)$', caseSensitive: false);
+
+bool isPostImageUrl(Uri uri) =>
+    uri.host == 'sinaimg.cn' ||
+    uri.host.endsWith('.sinaimg.cn') ||
+    _imageExtension.hasMatch(uri.path);
+
+bool isPostImageLink(Uri uri) => uri.host == 't.cn' || isPostImageUrl(uri);
+
+({String value, Map<String, String> links}) _labelShortLinks(
+    String text, String markup, Map<String, dynamic> json,
+    {required String parsed,
+    required Map<(int, int), String> imageAnchors,
+    required bool standaloneVideo}) {
+  const shortPattern = r'https?://t\.cn/[A-Za-z0-9_-]+';
+  final shortLink = RegExp(shortPattern, caseSensitive: false);
+  final entities = json['url_struct'];
+  if (imageAnchors.isEmpty && entities is! List && !shortLink.hasMatch(text)) {
+    return (value: text, links: const {});
+  }
+  String linkKey(String url) {
+    final uri = Uri.parse(url);
+    return uri.host == 't.cn' ? uri.path : url;
+  }
+
+  final targets = <String, ({String label, String url, bool video})>{};
+  final directImages = <String>{};
+  final entityImages = <String>{};
+  if (entities is List) {
+    for (final entity in entities.map(asMap)) {
+      final short = webUrl(entity['short_url']);
+      final long = webUrl(entity['long_url']);
+      final h5 = webUrl(entity['h5_target_url']);
+      final label =
+          plainText('${entity['url_title'] ?? entity['title'] ?? ''}');
+      if (label.isEmpty) continue;
+      if (label == postImageLinkLabel) {
+        final sources = [long, h5, short].whereType<String>();
+        final images = sources.where((url) => isPostImageUrl(Uri.parse(url)));
+        final url = images.firstOrNull ??
+            sources.where((url) => Uri.parse(url).host == 't.cn').firstOrNull;
+        if (url == null) continue;
+        entityImages.add(url);
+        directImages.addAll(images);
+        for (final source in sources) {
+          targets[linkKey(source)] = (label: label, url: url, video: false);
+        }
+      } else if (short != null && Uri.parse(short).host == 't.cn') {
+        final url = long ?? h5 ?? short;
+        targets[linkKey(short)] = (
+          label: label,
+          url: url,
+          video: entity['object_type'] == 'video' ||
+              _isVideoPage(url) ||
+              label.contains('微博视频'),
+        );
+      }
+    }
+  }
+  for (final anchor in html.parseFragment(markup).querySelectorAll('a[href]')) {
+    final url = webUrl(anchor.attributes['href']);
+    if (url == null) continue;
+    final image = _postImageAnchor(anchor);
+    final label =
+        image == null ? plainText(anchor.innerHtml) : postImageLinkLabel;
+    if (Uri.parse(url).host != 't.cn') {
+      if (image == null) continue;
+      directImages.add(url);
+    }
+    if (label.isEmpty || shortLink.hasMatch(label)) continue;
+    targets.putIfAbsent(linkKey(url),
+        () => (label: label, url: url, video: label.contains('微博视频')));
+  }
+  final output = StringBuffer();
+  final links = <String, String>{};
+  var cursor = 0;
+  final pattern = directImages.isEmpty
+      ? shortLink
+      : RegExp(
+          [
+            ...directImages.map(RegExp.escape),
+            shortPattern,
+          ].join('|'),
+          caseSensitive: false);
+  for (final match in pattern.allMatches(text)) {
+    final short = match[0]!;
+    final target = targets[linkKey(short)];
+    if (target == null) continue;
+    if (standaloneVideo && target.video && text.trim() == short) {
+      return (value: '', links: const {});
+    }
+    output.write(text.substring(cursor, match.start));
+    final start = output.length;
+    output.write(target.label);
+    links['$start:${output.length}'] = target.url;
+    cursor = match.end;
+  }
+  output.write(text.substring(cursor));
+  final value = output.toString();
+  for (final MapEntry(key: (start, end), value: url) in imageAnchors.entries) {
+    // HTML offsets can only be reused where the rendered prefix agrees.
+    if (value.startsWith(parsed.substring(0, end))) {
+      final target = targets[linkKey(url)];
+      links.putIfAbsent('$start:$end',
+          () => target?.label == postImageLinkLabel ? target!.url : url);
+    }
+  }
+  if (links.isEmpty && entityImages.length == 1) {
+    final start = value.indexOf(postImageLinkLabel);
+    if (start >= 0 && start == value.lastIndexOf(postImageLinkLabel)) {
+      links['$start:${start + postImageLinkLabel.length}'] =
+          entityImages.single;
+    }
+  }
+  return (value: value, links: Map.unmodifiable(links));
+}
+
+String _videoTitle(Object? value) {
+  final title = value is String ? plainText(value) : '';
+  return title.isEmpty ? '微博视频' : title;
+}
+
+/// Only web links are navigable. Relative links belong to the mobile site.
+String? webUrl(Object? value) {
+  if (value is! String || value.trim().isEmpty) return null;
+  final raw = value.trim();
+  if (RegExp(r'[\x00-\x20\\]').hasMatch(raw)) return null;
+  final normalized = raw.startsWith('//')
+      ? 'https:$raw'
+      : raw.startsWith('/')
+          ? 'https://m.weibo.cn$raw'
+          : raw;
+  final uri = Uri.tryParse(normalized);
+  if (uri == null ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      !['http', 'https'].contains(uri.scheme)) return null;
+  return uri.toString();
+}
+
+bool _isVideoPage(String url) {
+  final uri = Uri.parse(url);
+  return (uri.host == 'video.weibo.com' && uri.path == '/show') ||
+      (['weibo.com', 'www.weibo.com'].contains(uri.host) &&
+          uri.path.startsWith('/tv/show/')) ||
+      (uri.host == 'm.weibo.cn' && uri.path.startsWith('/s/video/'));
+}
+
+String? _videoObjectId(String? url) {
+  if (url == null || !_isVideoPage(url)) return null;
+  final uri = Uri.parse(url);
+  final value = uri.queryParameters['fid'] ??
+      uri.queryParameters['object_id'] ??
+      (uri.path.startsWith('/tv/show/') ? uri.pathSegments.last : null);
+  return value != null && value.isNotEmpty ? value : null;
+}
+
+class FeedPage {
+  const FeedPage({required this.posts, this.next});
+
+  final List<WeiboPost> posts;
+  final FeedCursor? next;
+
+  factory FeedPage.fromJson(Map<String, dynamic> json) {
+    requireSuccess(json);
+    final data = asMap(json['data']);
+    if (data['cards'] is! List &&
+        data['statuses'] is! List &&
+        data['trends'] is! List) {
+      throw const FeedException(Copy.unableToFindPostsInTheResponse);
+    }
+    final posts = <String, WeiboPost>{};
+    void collect(Object? value) {
+      if (value is List) {
+        for (final item in value) {
+          collect(item);
+        }
+      } else if (value is Map) {
+        final item = asMap(value);
+        final mblog = asMap(item['mblog']);
+        if (mblog.isNotEmpty) {
+          collect(mblog);
+        } else if ((item['id'] != null || item['idstr'] != null) &&
+            (item['text'] != null || item['text_raw'] != null)) {
+          final post = WeiboPost.fromJson(item);
+          if (post.id.isNotEmpty) posts.putIfAbsent(post.id, () => post);
+        } else {
+          collect(item['card_group']);
+          collect(item['feeds']);
+        }
+      }
+    }
+
+    collect(data['trends']);
+    collect(data['cards'] ?? data['statuses']);
+    final info = asMap(data['cardlistInfo']);
+    final since = '${info['since_id'] ?? ''}';
+    final page = integer(data['page'] ?? info['page']);
+    final max = '${data['max_id'] ?? ''}';
+    FeedCursor? next;
+    if (posts.isNotEmpty) {
+      if (since.isNotEmpty && since != '0') {
+        next = FeedCursor(Map.unmodifiable({'since_id': since}));
+      } else if (page != null && page > 0) {
+        next = FeedCursor(Map.unmodifiable({'page': '$page'}));
+      } else if (max.isNotEmpty && max != '0') {
+        next = FeedCursor(Map.unmodifiable({'max_id': max}));
+      }
+    }
+    return FeedPage(posts: List.unmodifiable(posts.values), next: next);
+  }
+}
+
+void requireSuccess(Map<String, dynamic> json) {
+  if (json['ok'] == 1 || json['ok'] == true) return;
+  final needsSession = json['ok'] == -100 || json['url'] != null;
+  throw FeedException(
+    needsSession
+        ? Copy.pleaseLogInAgainOrCompleteVerification
+        : Copy.noUsableContentReturnedTryAgainLater,
+    needsSession: needsSession,
+  );
+}
+
+Map<String, dynamic> asMap(Object? value) =>
+    value is Map ? Map<String, dynamic>.from(value) : {};
+
+bool? weiboFlag(Object? value) => switch (value) {
+      true || 1 || '1' => true,
+      false || 0 || '0' => false,
+      _ => null,
+    };
+
+int? integer(Object? value) => value is int ? value : int.tryParse('$value');
+
+String? imageUrl(Object? value) {
+  if (value is! String || value.isEmpty) return null;
+  final normalized = value.startsWith('//') ? 'https:$value' : value;
+  final uri = Uri.tryParse(normalized);
+  if (uri == null ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty ||
+      !['http', 'https'].contains(uri.scheme)) return null;
+  return uri.replace(scheme: 'https').toString();
+}
+
+String? _postImageAnchor(dom.Element anchor) {
+  final label = anchor.querySelector('.surl-text')?.text ?? anchor.text;
+  if (label.trim() != postImageLinkLabel) return null;
+  final url = webUrl(anchor.attributes['href']);
+  return url != null && isPostImageLink(Uri.parse(url)) ? url : null;
+}
+
+String plainText(String value,
+    {Map<String, String>? emojiImages, Map<(int, int), String>? imageAnchors}) {
+  final output = StringBuffer();
+  final anchors = <int, String>{};
+  void visit(dom.Node node) {
+    if (node is dom.Text) {
+      output.write(node.data);
+    } else if (node is dom.Element) {
+      if (node.localName == 'script' || node.localName == 'style') return;
+      final url = imageAnchors != null && node.localName == 'a'
+          ? _postImageAnchor(node)
+          : null;
+      if (url != null) {
+        anchors[output.length] = url;
+        output.write(postImageLinkLabel);
+      } else if (node.localName == 'img') {
+        final alt = node.attributes['alt'] ?? '';
+        output.write(alt);
+        final token = alt.trim();
+        if (emojiImages != null &&
+            emojiImages.length < 100 &&
+            EmojiCatalog.isToken(token)) {
+          final url = EmojiCatalog.allowedUrl(node.attributes['src']);
+          if (url != null) emojiImages.putIfAbsent(token, () => url);
+        }
+      } else if (node.localName == 'br') {
+        output.writeln();
+      } else {
+        for (final child in node.nodes) {
+          visit(child);
+        }
+        if (['p', 'div', 'li'].contains(node.localName)) output.writeln();
+      }
+    }
+  }
+
+  for (final node in html.parseFragment(value).nodes) {
+    visit(node);
+  }
+  final raw = output.toString();
+  final newlines = RegExp(r'\n{3,}');
+  String normalize(String text) => text.replaceAll(newlines, '\n\n');
+  final normalized = normalize(raw);
+  final trimmed = normalized.trim();
+  if (anchors.isNotEmpty) {
+    final leading = normalized.length - normalized.trimLeft().length;
+    for (final entry in anchors.entries) {
+      final start = normalize(raw.substring(0, entry.key)).length - leading;
+      imageAnchors![(start, start + postImageLinkLabel.length)] = entry.value;
+    }
+  }
+  return trimmed;
+}
+
+DateTime? parseWeiboTime(String value) {
+  final match = RegExp(
+          r'^\w{3} (\w{3})\s+(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) ([+-])(\d{2})(\d{2}) (\d{4})$')
+      .firstMatch(value);
+  if (match == null) return DateTime.tryParse(value);
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec'
+  ];
+  final month = months.indexOf(match[1]!);
+  if (month < 0) return null;
+  final local = DateTime.utc(
+      int.parse(match[9]!),
+      month + 1,
+      int.parse(match[2]!),
+      int.parse(match[3]!),
+      int.parse(match[4]!),
+      int.parse(match[5]!));
+  final offset = Duration(
+      minutes: (int.parse(match[7]!) * 60 + int.parse(match[8]!)) *
+          (match[6] == '+' ? 1 : -1));
+  return local.subtract(offset);
+}
+
+Object formatWeiboTime(String raw, {DateTime? parsed}) {
+  final date = (parsed ?? parseWeiboTime(raw.trim()))?.toLocal();
+  if (date == null) {
+    if (raw.trim() == '刚刚') return Copy.justNow;
+    final relative = RegExp(r'^(\d+)(分钟前|小时前|天前)$').firstMatch(raw.trim());
+    if (relative == null) return raw;
+    return CopyMessage(
+        switch (relative[2]) {
+          '分钟前' => Copy.message0minago,
+          '小时前' => Copy.message0hrago,
+          _ => Copy.message0daysago,
+        },
+        [relative[1]!]);
+  }
+  final now = DateTime.now();
+  String two(int value) => '$value'.padLeft(2, '0');
+  final clock = '${two(date.hour)}:${two(date.minute)}';
+  if (date.year == now.year && date.month == now.month && date.day == now.day)
+    return CopyMessage(Copy.todayAt, [clock]);
+  return '${date.year == now.year ? '' : '${date.year}-'}${two(date.month)}-${two(date.day)} $clock';
+}
+
+class PostArticle {
+  const PostArticle({
+    required this.title,
+    this.summary,
+    this.author,
+    this.coverUrl,
+    this.id,
+    this.url,
+    this.webOnly = false,
+  });
+
+  final String title;
+  final String? summary, author, coverUrl, id, url;
+
+  final bool webOnly;
+
+  static PostArticle? fromPage(Map<String, dynamic> page,
+      {Map<String, dynamic> status = const {}}) {
+    if (page['object_type'] != 'article' && page['type'] != 'article') {
+      return null;
+    }
+    final title =
+        _embedText(page['content1']) ?? _embedText(page['page_title']);
+    if (title == null) return null;
+    var url = webUrl(page['page_url']);
+    final links = status['url_struct'];
+    if (url == null && page['page_id'] != null && links is List) {
+      for (final link in links.map(asMap)) {
+        if (link['page_id'] != page['page_id']) continue;
+        url = webUrl(link['long_url']) ?? webUrl(link['h5_target_url']);
+        if (url != null) break;
+      }
+    }
+    final id = articleIdFromUrl(url == null ? null : Uri.parse(url)) ??
+        _articleId(page['page_id']) ??
+        _articleId(page['object_id']);
+    return PostArticle(
+      title: title,
+      summary: _embedText(page['content2']) ??
+          _embedText(page['content2_html']) ??
+          _embedText(page['page_desc']),
+      author: _embedText(page['author_name']) ??
+          _embedText(asMap(page['author'])['screen_name']) ??
+          _embedText(asMap(page['user'])['screen_name']),
+      coverUrl: imageUrl(asMap(page['page_pic'])['url']) ??
+          imageUrl(page['page_pic']),
+      id: id,
+      // The desktop feed reserves bit 2 of mblog_vip_type for articles.
+      webOnly: ((integer(status['mblog_vip_type']) ?? 0) & 2) != 0,
+      url: url ??
+          (id == null ? null : 'https://weibo.com/ttarticle/p/show?id=$id'),
+    );
+  }
+}
+
+String? _articleId(Object? value) {
+  final raw = '${value ?? ''}';
+  return RegExp(r'^[0-9]{10,32}$').hasMatch(raw) ? raw : null;
+}
+
+String? articleIdFromUrl(Uri? uri) {
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.port != 443 ||
+      uri.userInfo.isNotEmpty) return null;
+  if (const {'weibo.com', 'www.weibo.com', 'm.weibo.cn'}.contains(uri.host) &&
+      uri.path == '/ttarticle/p/show') {
+    return _articleId(uri.queryParameters['id']);
+  }
+  if (uri.host == 'card.weibo.com') {
+    final match = RegExp(r'^/article/m/show/id/([0-9]+)$').firstMatch(uri.path);
+    return _articleId(match?[1]);
+  }
+  return null;
+}
+
+class PostPoll {
+  const PostPoll({
+    required this.title,
+    this.options = const [],
+    this.participants,
+    this.multiple,
+    this.ended,
+    this.expiresAt,
+    this.remaining,
+    this.url,
+  });
+
+  final String title;
+  final List<PostPollOption> options;
+  final int? participants;
+  final bool? multiple, ended;
+  final DateTime? expiresAt;
+  final String? remaining, url;
+
+  static PostPoll? fromPage(Map<String, dynamic> page, {String? postId}) {
+    const kinds = {'vote', 'hudongvote'};
+    if (!kinds.contains(page['type']) && !kinds.contains(page['object_type'])) {
+      return null;
+    }
+    final card = asMap(page['card_info']);
+    final nested = asMap(card['vote_object']);
+    final direct = asMap(page['vote_object']);
+    final vote = nested.isNotEmpty
+        ? nested
+        : direct.isNotEmpty
+            ? direct
+            : page;
+    final title = _embedText(page['page_title']) ?? _embedText(vote['content']);
+    if (title == null) return null;
+    final rawOptions = vote['vote_list'];
+    final expires = integer(vote['expire_date']);
+    return PostPoll(
+      title: title,
+      options: List.unmodifiable([
+        if (rawOptions is List)
+          for (final option in rawOptions.map(asMap))
+            if (_embedText(option['content']) case final label?)
+              PostPollOption(
+                text: label,
+                votes: _nonNegative(option['part_num']),
+                fraction: _pollFraction(option['part_ratio']),
+              ),
+      ]),
+      participants: _nonNegative(vote['part_info']),
+      multiple: weiboFlag(vote['is_multi_select']),
+      ended: switch (integer(vote['state'])) {
+        0 => true,
+        1 => false,
+        _ => null,
+      },
+      expiresAt: expires != null && expires > 0 && expires < 253402300800
+          ? DateTime.fromMillisecondsSinceEpoch(expires * 1000, isUtc: true)
+          : null,
+      remaining: _embedText(vote['remaining_time']),
+      url: webUrl(vote['target_url']) ??
+          webUrl(page['page_url']) ??
+          (postId != null && RegExp(r'^[1-9][0-9]*$').hasMatch(postId)
+              ? 'https://m.weibo.cn/detail/$postId'
+              : null),
+    );
+  }
+}
+
+class PostPollOption {
+  const PostPollOption({required this.text, this.votes, this.fraction});
+
+  final String text;
+  final int? votes;
+  final double? fraction;
+}
+
+String? _embedText(Object? value) {
+  if (value is! String) return null;
+  final text = plainText(value).trim();
+  return text.isEmpty ? null : text;
+}
+
+int? _nonNegative(Object? value) {
+  final number = integer(value);
+  return number != null && number >= 0 ? number : null;
+}
+
+double? _pollFraction(Object? value) {
+  final fraction = double.tryParse('$value');
+  return fraction != null && fraction >= 0 && fraction <= 1 ? fraction : null;
+}
+
+/// Normalizes a Weibo IP location label ("发布于 北京", "来自广东" -> "北京").
+String normalizeRegion(Object? value) {
+  var text = plainText('${value ?? ''}').trim();
+  text = text.replaceFirst(RegExp(r'^(发布于|来自)\s*'), '').trim();
+  return text;
+}

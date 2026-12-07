@@ -1,0 +1,172 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../l10n/ui_text.dart';
+
+/// Shared by forward lists and reverse chat lists. In both cases extentAfter
+/// measures the remaining distance towards the next page.
+class AutoPagination extends StatefulWidget {
+  const AutoPagination({
+    super.key,
+    required this.enabled,
+    required this.progress,
+    required this.onLoadMore,
+    required this.child,
+  });
+
+  final bool enabled;
+  final Object progress;
+  final Future<void> Function() onLoadMore;
+  final Widget child;
+
+  static const threshold = 300.0;
+
+  @override
+  State<AutoPagination> createState() => _AutoPaginationState();
+}
+
+class _AutoPaginationState extends State<AutoPagination> {
+  ScrollMetrics? _metrics;
+  ScrollPosition? _position;
+  Object? _lastRequest;
+  bool _scheduled = false;
+  bool _inFlight = false;
+  bool _scrolled = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _schedule();
+  }
+
+  @override
+  void didUpdateWidget(AutoPagination oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _schedule();
+  }
+
+  void _observe(ScrollMetrics metrics, int depth, BuildContext? context) {
+    if (depth != 0 || metrics.axis != Axis.vertical) return;
+    _metrics = metrics;
+    if (context != null) _position = Scrollable.maybeOf(context)?.position;
+    _schedule();
+  }
+
+  void _schedule() {
+    if (_scheduled || _inFlight || !widget.enabled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _scheduled = false;
+      final metrics = _position ?? _metrics;
+      if (!mounted ||
+          !widget.enabled ||
+          !TickerMode.valuesOf(context).enabled ||
+          ModalRoute.of(context)?.isCurrent == false ||
+          _inFlight ||
+          metrics == null ||
+          !metrics.hasContentDimensions ||
+          (!_scrolled && metrics.maxScrollExtent > metrics.minScrollExtent) ||
+          metrics.extentAfter > AutoPagination.threshold ||
+          _lastRequest == widget.progress) return;
+      _inFlight = true;
+      _lastRequest = widget.progress;
+      try {
+        await widget.onLoadMore();
+      } finally {
+        _inFlight = false;
+        if (mounted) _schedule();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (notification) {
+          _observe(
+              notification.metrics, notification.depth, notification.context);
+          return false;
+        },
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification.depth == 0 &&
+                notification.metrics.axis == Axis.vertical) {
+              if (notification is ScrollStartNotification &&
+                  notification.dragDetails != null &&
+                  !_inFlight) {
+                _lastRequest = null;
+              }
+              final delta = switch (notification) {
+                ScrollUpdateNotification(:final scrollDelta) =>
+                  scrollDelta ?? 0,
+                OverscrollNotification(:final overscroll) => overscroll,
+                _ => 0.0,
+              };
+              if (delta > 0) _scrolled = true;
+            }
+            _observe(
+                notification.metrics, notification.depth, notification.context);
+            return false;
+          },
+          child: widget.child,
+        ),
+      );
+}
+
+class PaginationFooter extends StatelessWidget {
+  const PaginationFooter({
+    super.key,
+    required this.loading,
+    required this.hasMore,
+    required this.onLoadMore,
+    this.error,
+    this.onRetry,
+    this.endLabel = Copy.youReAllCaughtUp,
+    this.actions = const [],
+    this.showEnd = true,
+  });
+
+  final bool loading, hasMore, showEnd;
+  final Object? error;
+  final VoidCallback onLoadMore;
+  final VoidCallback? onRetry;
+  final Object endLabel;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Center(
+            child: loading
+                ? const SizedBox.square(
+                    dimension: 24,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : error != null
+                    ? Column(mainAxisSize: MainAxisSize.min, children: [
+                        UiText(error!, textAlign: TextAlign.center),
+                        TextButton(
+                            onPressed: onRetry,
+                            child: const UiText(Copy.retry)),
+                        ...actions,
+                      ])
+                    : hasMore
+                        ? TextButton(
+                            onPressed: onLoadMore,
+                            child: const UiText(Copy.loadMore))
+                        : showEnd
+                            ? UiText(endLabel,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .onSurfaceVariant))
+                            : const SizedBox.shrink(),
+          ),
+        ),
+      );
+}

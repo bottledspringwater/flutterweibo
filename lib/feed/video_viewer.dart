@@ -1,0 +1,1192 @@
+import 'dart:async';
+import 'dart:io' show Platform;
+
+import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
+
+import '../l10n/app_localizations.dart';
+import '../l10n/ui_text.dart';
+import '../reading/cached_image.dart';
+import '../reading/media_cache.dart';
+import '../reading/reading_history.dart';
+import '../reading/reading_store.dart';
+import '../sharing/media_share_menu.dart';
+import '../ui/app_ui.dart';
+import 'feed_data.dart';
+import 'floating_video_overlay.dart';
+import 'media_save_button.dart';
+import 'media_system_control.dart';
+import 'media_viewer_surface.dart';
+import 'video_playback_settings.dart';
+
+class VideoViewer extends StatelessWidget {
+  const VideoViewer({
+    super.key,
+    required this.video,
+    this.refresh,
+    this.initialSession,
+  });
+
+  final PostVideo video;
+  final Future<PostVideo?> Function()? refresh;
+  final FloatingVideoSession? initialSession;
+
+  @override
+  Widget build(BuildContext context) => MediaVideoPlayback(
+        video: video,
+        refresh: refresh,
+        initialSession: initialSession,
+      );
+}
+
+/// Fullscreen playback for authenticated media resolved to an owned cache file.
+class VideoViewerPage extends StatelessWidget {
+  const VideoViewerPage({
+    super.key,
+    required this.video,
+    required this.localSource,
+    this.onSave,
+  });
+
+  final PostVideo video;
+  final Future<MediaFileLease?> Function(bool Function()) localSource;
+  final Future<void> Function(BuildContext)? onSave;
+
+  @override
+  Widget build(BuildContext context) => MediaVideoPlayback(
+        video: video,
+        localSource: localSource,
+        onSaveLocal: onSave,
+      );
+}
+
+List<Widget> videoViewerActions(
+    BuildContext context, MediaViewerController chrome, PostVideo video) {
+  final url = webUrl(video.streamUrl);
+  final original = webUrl(video.pageUrl) == null
+      ? null
+      : () => _openOriginal(context, video);
+  return [
+    if (url != null) ...[
+      MediaSaveButton(url: url, video: true, inGlassGroup: true),
+      MediaShareMenu(
+          isActive: () => !chrome.closing,
+          url: url,
+          video: true,
+          onOpenOriginal: original),
+    ] else if (original != null)
+      GlassTopAction(
+          tooltip: ui(context, Copy.openOriginalVideo),
+          onPressed: original,
+          icon: const Icon(Icons.open_in_new_rounded)),
+  ];
+}
+
+Future<void> _openOriginal(BuildContext context, PostVideo video) async {
+  final url = webUrl(video.pageUrl);
+  if (url == null) return;
+  try {
+    if (await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication)) {
+      return;
+    }
+  } catch (_) {/* Show a usable error without exposing the signed URL. */}
+  if (context.mounted) {
+    showAppToast(context, ui(context, Copy.unableToOpenTheVideoPageTry),
+        tone: AppToastTone.error);
+  }
+}
+
+/// Plays the current video in either a standalone route or a gallery page.
+class MediaVideoPlayback extends StatefulWidget {
+  const MediaVideoPlayback({
+    super.key,
+    required this.video,
+    this.refresh,
+    this.galleryChrome,
+    this.active = true,
+    this.onVideoRefreshed,
+    this.localSource,
+    this.onSaveLocal,
+    this.initialSession,
+  });
+
+  final PostVideo video;
+  final Future<PostVideo?> Function()? refresh;
+  final MediaViewerController? galleryChrome;
+  final bool active;
+  final ValueChanged<PostVideo>? onVideoRefreshed;
+  final Future<MediaFileLease?> Function(bool Function())? localSource;
+  final Future<void> Function(BuildContext)? onSaveLocal;
+  final FloatingVideoSession? initialSession;
+
+  @override
+  State<MediaVideoPlayback> createState() => _MediaVideoPlaybackState();
+}
+
+enum _VideoEdge { left, right }
+
+class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
+    with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
+  late final _standaloneChrome = MediaViewerController();
+  MediaViewerController get _chrome =>
+      widget.galleryChrome ?? _standaloneChrome;
+
+  final _idle = ValueNotifier(const VideoPlayerValue.uninitialized());
+  VideoPlayerController? _controller;
+  MediaFileLease? _localVideo;
+  Object? _error;
+  bool _foreground = true;
+  int _attempt = 0;
+  bool _started = false;
+  bool _handedOffToFloating = false;
+  bool _pausedForNativePip = false;
+  PostVideo? _resolved;
+  PostVideo get _video => _resolved ?? widget.video;
+  ReadingStore? _mediaStore;
+  String? _mediaOwner;
+  int? _mediaGeneration;
+
+  static const _speeds = [.75, 1.0, 1.25, 1.5, 2.0];
+  late double _baseSpeed = widget.initialSession?.speed ?? 1;
+  late bool _muted =
+      widget.initialSession?.muted ?? VideoPlaybackSettings.muteVideo.value;
+  double _brightness = 0.5;
+  double _volume = 0.5;
+  bool _brightnessAdjusted = false;
+  bool _boosting = false;
+  bool _speedSheetOpen = false;
+  _VideoEdge? _dragEdge, _levelHud, _seekHud;
+  double _dragLevel = 0.5;
+  Timer? _hudTimer;
+  StreamSubscription<MediaRemoteCommand>? _remoteSub;
+  DateTime _lastNowPlayingSync = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _lastSyncedPlaying = false;
+
+  AppLocalizations get _strings =>
+      AppLocalizations.of(context) ??
+      lookupAppLocalizations(Localizations.localeOf(context));
+
+  bool get _gesturesEnabled => VideoPlaybackSettings.gesturesEnabled.value;
+
+  _VideoEdge? _edge(double x, double width) {
+    if (x < width * .35) return _VideoEdge.left;
+    if (x >= width * .65) return _VideoEdge.right;
+    return null;
+  }
+
+  String _speedLabel(double rate) => _strings.videoSpeedValue(
+      rate == rate.roundToDouble() ? rate.toStringAsFixed(1) : rate.toString());
+
+  void _clearGestureState() {
+    _hudTimer?.cancel();
+    _boosting = false;
+    _dragEdge = _levelHud = _seekHud = null;
+  }
+
+  void _hideHudAfter(Duration delay) {
+    _hudTimer?.cancel();
+    _hudTimer = Timer(delay, () {
+      if (mounted) setState(() => _levelHud = _seekHud = null);
+    });
+  }
+
+  Future<void> _applyVideoChange(Future<void> Function() change) async {
+    try {
+      await change();
+    } catch (_) {
+      // An interrupted gesture or closing player can race the native command.
+    }
+  }
+
+  Future<void> _syncHardwareLevels() async {
+    final results = await Future.wait([
+      MediaSystemControl.getScreenBrightness(),
+      MediaSystemControl.getSystemVolume(),
+    ]);
+    if (!mounted) return;
+    if (results[0] case final b? when _dragEdge != _VideoEdge.left) {
+      _brightness = b;
+    }
+    if (results[1] case final v? when _dragEdge != _VideoEdge.right) {
+      _volume = v;
+    }
+  }
+
+  void _boostSpeed() {
+    if (!_gesturesEnabled) return;
+    final player = _controller;
+    if (player == null || !_canPlay || _chrome.isMultitouchSequence) return;
+    setState(() => _boosting = true);
+    unawaited(AppHaptics.medium(context));
+    unawaited(_applyVideoChange(() => player.setPlaybackSpeed(2)));
+  }
+
+  void _endBoost() {
+    if (!_boosting) return;
+    setState(() => _boosting = false);
+    if (_controller case final player?) {
+      unawaited(_applyVideoChange(() => player.setPlaybackSpeed(_baseSpeed)));
+    }
+  }
+
+  Future<void> _chooseSpeed() async {
+    final player = _controller;
+    if (player == null || !_canPlay || _speedSheetOpen) return;
+    _speedSheetOpen = true;
+    try {
+      final selected = await showAppActionSheet<double>(
+        context,
+        title: _strings.videoPlaybackSpeed,
+        selectionFeedback: true,
+        actions: [
+          for (final rate in _speeds)
+            AppSheetAction(
+                value: rate,
+                label: _speedLabel(rate),
+                selected: rate == _baseSpeed),
+        ],
+      );
+      if (!mounted ||
+          !_canPlay ||
+          player != _controller ||
+          selected == null ||
+          selected == _baseSpeed) return;
+      setState(() => _baseSpeed = selected);
+      if (!_boosting) {
+        await _applyVideoChange(() => player.setPlaybackSpeed(selected));
+      }
+      _syncNowPlaying(force: true);
+    } finally {
+      _speedSheetOpen = false;
+    }
+  }
+
+  Future<void> _toggleMute() async {
+    final player = _controller;
+    if (player == null || !_canPlay) return;
+    setState(() => _muted = !_muted);
+    unawaited(AppHaptics.selection(context));
+    await _applyVideoChange(() => player.setVolume(_muted ? 0.0 : 1.0));
+  }
+
+  Future<void> _toggleGestures() async {
+    final next = !_gesturesEnabled;
+    if (!next) {
+      _endBoost();
+      _finishLevelDrag();
+    }
+    unawaited(AppHaptics.selection(context));
+    await VideoPlaybackSettings.setGesturesEnabled(next);
+    if (mounted) {
+      showAppToast(
+        context,
+        next
+            ? _strings.videoGesturesEnabledToast
+            : _strings.videoGesturesDisabledToast,
+      );
+    }
+  }
+
+  void _minimizeToFloating() {
+    final player = _controller;
+    if (player == null || !player.value.isInitialized) return;
+    _endBoost();
+    _finishLevelDrag();
+    player.removeListener(_onControllerTick);
+    final lease = _localVideo;
+    _controller = null;
+    _localVideo = null;
+    _handedOffToFloating = true;
+    if (_brightnessAdjusted) {
+      _brightnessAdjusted = false;
+      unawaited(MediaSystemControl.restoreScreenBrightness());
+    }
+    FloatingVideoManager.instance.minimize(
+      FloatingVideoSession(
+        video: _video,
+        controller: player,
+        localLease: lease,
+        refresh: widget.refresh,
+        speed: _baseSpeed,
+        muted: _muted,
+        mediaOwner: _mediaOwner,
+        mediaGeneration: _mediaGeneration,
+      ),
+    );
+    unawaited(AppHaptics.tap(context));
+    Navigator.of(context).maybePop();
+  }
+
+  Future<void> _enterSystemPip() async {
+    final player = _controller;
+    if (player == null || !player.value.isInitialized) return;
+    final value = player.value;
+    final size = value.size;
+    final aspectW = size.width > 0 ? size.width.round() : 16;
+    final aspectH = size.height > 0 ? size.height.round() : 9;
+    final wasPlaying = value.isPlaying;
+    final ok = await MediaSystemControl.enterPictureInPicture(
+      streamUrl: webUrl(_video.streamUrl),
+      filePath: _localVideo?.file.path,
+      headers: const {'Referer': 'https://m.weibo.cn/'},
+      positionMs: value.position.inMilliseconds,
+      speed: _baseSpeed,
+      muted: _muted,
+      isPlaying: wasPlaying,
+      aspectWidth: aspectW,
+      aspectHeight: aspectH,
+    );
+    if (!ok) {
+      if (mounted) {
+        showAppToast(context, _strings.videoPipUnavailable);
+      }
+      return;
+    }
+    if (Platform.isIOS && wasPlaying) {
+      _pausedForNativePip = true;
+      unawaited(_applyVideoChange(() => player.pause()));
+    }
+  }
+
+  void _seek(_VideoEdge? edge) {
+    if (edge == null) {
+      unawaited(_toggle());
+      return;
+    }
+    if (!_gesturesEnabled) return;
+    final player = _controller;
+    if (player == null || !_canPlay || _chrome.isMultitouchSequence) return;
+    final value = player.value;
+    final delta = Duration(seconds: edge == _VideoEdge.left ? -10 : 10);
+    final micros = (value.position + delta)
+        .inMicroseconds
+        .clamp(0, value.duration.inMicroseconds);
+    setState(() {
+      _seekHud = edge;
+      _levelHud = null;
+    });
+    _hideHudAfter(const Duration(milliseconds: 800));
+    unawaited(AppHaptics.light(context));
+    unawaited(
+        _applyVideoChange(() => player.seekTo(Duration(microseconds: micros))));
+  }
+
+  void _startLevelDrag(_VideoEdge? edge) {
+    if (!_gesturesEnabled) {
+      _dragEdge = null;
+      return;
+    }
+    _dragEdge = edge;
+    if (edge == null) return;
+    _dragLevel = edge == _VideoEdge.left ? _brightness : _volume;
+    // Refresh from real hardware so the first drag aligns with actual OS level.
+    if (edge == _VideoEdge.left) {
+      unawaited(MediaSystemControl.getScreenBrightness().then((live) {
+        if (mounted && live != null && _dragEdge == _VideoEdge.left && _levelHud == null) {
+          _brightness = live;
+          _dragLevel = live;
+        }
+      }));
+    } else {
+      unawaited(MediaSystemControl.getSystemVolume().then((live) {
+        if (mounted && live != null && _dragEdge == _VideoEdge.right && _levelHud == null) {
+          _volume = live;
+          _dragLevel = live;
+        }
+      }));
+    }
+  }
+
+  void _changeLevel(double delta, double height) {
+    if (!_gesturesEnabled) return;
+    final edge = _dragEdge;
+    final player = _controller;
+    if (player == null ||
+        edge == null ||
+        !_canPlay ||
+        _chrome.isMultitouchSequence) return;
+    final left = edge == _VideoEdge.left;
+    _dragLevel =
+        (_dragLevel - delta / (height * .65)).clamp(left ? .01 : 0.0, 1.0);
+    _hudTimer?.cancel();
+    setState(() {
+      _levelHud = edge;
+      _seekHud = null;
+      if (left) {
+        _brightness = _dragLevel;
+        _brightnessAdjusted = true;
+      } else {
+        _volume = _dragLevel;
+        if (_muted && _volume > 0) {
+          _muted = false;
+          unawaited(_applyVideoChange(() => player.setVolume(1.0)));
+        }
+      }
+    });
+    if (left) {
+      unawaited(MediaSystemControl.setScreenBrightness(_brightness));
+    } else {
+      unawaited(MediaSystemControl.setSystemVolume(_volume));
+    }
+  }
+
+  void _finishLevelDrag() {
+    if (_dragEdge == null) return;
+    _dragEdge = null;
+    if (_levelHud != null) _hideHudAfter(const Duration(milliseconds: 600));
+  }
+
+  @override
+  bool get wantKeepAlive => widget.galleryChrome != null;
+
+  bool get _ownsMedia =>
+      _mediaStore == null ||
+      (_mediaStore!.owner.value == _mediaOwner &&
+          _mediaStore!.generation == _mediaGeneration);
+
+  bool get _canPlay => _ownsMedia && widget.active && !_chrome.closing;
+
+  void _mediaOwnerChanged() {
+    if (_ownsMedia) return;
+    _stop();
+    setState(() {});
+  }
+
+  void _chromeChanged() {
+    if (!_chrome.closing) {
+      if (_chrome.isMultitouchSequence) {
+        _endBoost();
+        _finishLevelDrag();
+      }
+      return;
+    }
+    _attempt++;
+    if (!_handedOffToFloating) {
+      _controller?.pause();
+    }
+  }
+
+  void _onControllerTick() {
+    final player = _controller;
+    if (player == null || !player.value.isInitialized) return;
+    final playing = player.value.isPlaying;
+    final now = DateTime.now();
+    if (playing != _lastSyncedPlaying ||
+        now.difference(_lastNowPlayingSync).inMilliseconds >= 1000) {
+      _syncNowPlaying(force: true);
+    }
+  }
+
+  void _syncAutoPip() {
+    final player = _controller;
+    if (player == null || !player.value.isInitialized || !_canPlay) return;
+    final size = player.value.size;
+    unawaited(MediaSystemControl.setAutoPip(
+      enabled: VideoPlaybackSettings.autoPipOnBackground.value,
+      aspectWidth: size.width > 0 ? size.width.round() : 16,
+      aspectHeight: size.height > 0 ? size.height.round() : 9,
+    ));
+  }
+
+  void _syncNowPlaying({bool force = false}) {
+    final player = _controller;
+    if (player == null || !player.value.isInitialized || _handedOffToFloating) {
+      return;
+    }
+    final value = player.value;
+    _lastNowPlayingSync = DateTime.now();
+    _lastSyncedPlaying = value.isPlaying;
+    unawaited(MediaSystemControl.updateNowPlaying(
+      title: _video.title.isNotEmpty ? _video.title : 'FlutterWeibo',
+      isPlaying: value.isPlaying,
+      position: value.position,
+      duration: value.duration,
+      speed: _baseSpeed,
+      backgroundAllowed: VideoPlaybackSettings.backgroundPlayback.value,
+    ));
+  }
+
+  void _onRemoteCommand(MediaRemoteCommand command) {
+    final player = _controller;
+    if (player == null || !_canPlay || _handedOffToFloating) return;
+    switch (command.action) {
+      case MediaRemoteAction.play:
+        unawaited(_applyVideoChange(() => player.play()));
+      case MediaRemoteAction.pause:
+        unawaited(_applyVideoChange(() => player.pause()));
+      case MediaRemoteAction.togglePlayPause:
+        unawaited(_toggle(allowBackground: true));
+      case MediaRemoteAction.seekForward:
+        final v = player.value;
+        final target = (v.position + const Duration(seconds: 10))
+            .inMicroseconds
+            .clamp(0, v.duration.inMicroseconds);
+        unawaited(_applyVideoChange(
+            () => player.seekTo(Duration(microseconds: target))));
+      case MediaRemoteAction.seekBackward:
+        final v = player.value;
+        final target = (v.position - const Duration(seconds: 10))
+            .inMicroseconds
+            .clamp(0, v.duration.inMicroseconds);
+        unawaited(_applyVideoChange(
+            () => player.seekTo(Duration(microseconds: target))));
+      case MediaRemoteAction.stop:
+        unawaited(_applyVideoChange(() => player.pause()));
+        unawaited(MediaSystemControl.clearNowPlaying());
+      case MediaRemoteAction.pipRestored:
+        if (_pausedForNativePip) {
+          _pausedForNativePip = false;
+          if (command.positionMs case final ms? when ms >= 0) {
+            unawaited(_applyVideoChange(
+                () => player.seekTo(Duration(milliseconds: ms))));
+          }
+          if (command.isPlaying == true) {
+            unawaited(_applyVideoChange(() => player.play()));
+          }
+        }
+    }
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    _syncAutoPip();
+    _syncNowPlaying(force: true);
+    setState(() {});
+  }
+
+  void _onPipChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    MediaSystemControl.ensureInitialized();
+    WidgetsBinding.instance.addObserver(this);
+    _chrome.addListener(_chromeChanged);
+    _remoteSub = MediaSystemControl.remoteCommands.listen(_onRemoteCommand);
+    MediaSystemControl.isInPictureInPicture.addListener(_onPipChanged);
+    VideoPlaybackSettings.gesturesEnabled.addListener(_onSettingsChanged);
+    VideoPlaybackSettings.backgroundPlayback.addListener(_onSettingsChanged);
+    VideoPlaybackSettings.autoPipOnBackground.addListener(_onSettingsChanged);
+    unawaited(_syncHardwareLevels());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (widget.galleryChrome == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.isCurrentOf(context) != false) {
+          unawaited(AppHaptics.tap(context));
+        }
+      });
+    }
+    _mediaStore = ReadingScope.of(context);
+    _mediaOwner = _mediaStore?.owner.value;
+    _mediaGeneration = _mediaStore?.generation;
+    _mediaStore?.owner.addListener(_mediaOwnerChanged);
+
+    if (widget.initialSession case final adopted?) {
+      _adoptSession(adopted);
+    } else {
+      // Close any existing in-app floating video when starting a fresh video.
+      if (widget.active && FloatingVideoManager.instance.isActive) {
+        FloatingVideoManager.instance.close();
+      }
+      unawaited(_start());
+    }
+  }
+
+  void _adoptSession(FloatingVideoSession session) {
+    _controller = session.controller;
+    _localVideo = session.localLease;
+    _baseSpeed = session.speed;
+    _muted = session.muted;
+    session.controller.addListener(_onControllerTick);
+    _syncAutoPip();
+    _syncNowPlaying(force: true);
+    setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant MediaVideoPlayback oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.galleryChrome != widget.galleryChrome) {
+      (oldWidget.galleryChrome ?? _standaloneChrome)
+          .removeListener(_chromeChanged);
+      _chrome.addListener(_chromeChanged);
+      updateKeepAlive();
+    }
+    if (oldWidget.video != widget.video) _resolved = null;
+    if (oldWidget.active && !widget.active) {
+      _stop();
+    } else if ((!oldWidget.active && widget.active) ||
+        oldWidget.video != widget.video) {
+      if (widget.active && FloatingVideoManager.instance.isActive) {
+        FloatingVideoManager.instance.close();
+      }
+      unawaited(_start());
+    }
+  }
+
+  bool _isCurrent(int attempt) => mounted && _canPlay && attempt == _attempt;
+
+  Future<void> _start({bool refreshed = false}) async {
+    if (!_canPlay) return;
+    final attempt = ++_attempt;
+    final previous = _controller, previousLease = _localVideo;
+    previous?.removeListener(_onControllerTick);
+    _localVideo = null;
+    setState(() {
+      _clearGestureState();
+      _controller = null;
+      _error = null;
+    });
+    await _disposeVideo(previous, previousLease);
+    if (!_isCurrent(attempt)) return;
+    final url = webUrl(_video.streamUrl);
+    final source = widget.localSource;
+    if (url == null && source == null) {
+      setState(() => _error = Copy.thisVideoCanOnlyBeViewedOn);
+      return;
+    }
+    try {
+      final store = _mediaStore, owner = _mediaOwner;
+      final local = source != null
+          ? await source(() => _isCurrent(attempt))
+          : store == null || owner == null
+              ? null
+              : await store.media.cachedLease(owner, url!);
+      if (!_isCurrent(attempt)) {
+        local?.release();
+        return;
+      }
+      if (source != null && local == null) {
+        setState(() => _error = Copy.unableToPlayThisVideoTryAgain);
+        return;
+      }
+      _localVideo = local;
+      final options = VideoPlayerOptions(allowBackgroundPlayback: true);
+      final controller = local != null
+          ? VideoPlayerController.file(local.file, videoPlayerOptions: options)
+          : VideoPlayerController.networkUrl(
+              Uri.parse(url!),
+              httpHeaders: const {'Referer': 'https://m.weibo.cn/'},
+              videoPlayerOptions: options,
+            );
+      setState(() => _controller = controller);
+      await controller.initialize().timeout(const Duration(seconds: 25));
+      if (!_isCurrent(attempt)) return;
+      controller.addListener(_onControllerTick);
+      await controller.setVolume(_muted ? 0.0 : 1.0);
+      await controller.setPlaybackSpeed(_baseSpeed);
+      if (_isCurrent(attempt) && _foreground) await controller.play();
+      _syncAutoPip();
+      _syncNowPlaying(force: true);
+    } catch (_) {
+      if (!_isCurrent(attempt)) return;
+      if (!refreshed && widget.refresh != null) {
+        try {
+          final fresh = await widget.refresh!();
+          if (!_isCurrent(attempt)) return;
+          if (fresh != null && webUrl(fresh.streamUrl) != null) {
+            _resolved = fresh.withFallback(_video);
+            widget.onVideoRefreshed?.call(_resolved!);
+            await _start(refreshed: true);
+            return;
+          }
+        } catch (_) {/* Keep the existing retry and original-page actions. */}
+      }
+      if (_isCurrent(attempt)) {
+        setState(() => _error = Copy.unableToPlayThisVideoTryAgain);
+      }
+    }
+  }
+
+  void _stop() {
+    _attempt++;
+    _clearGestureState();
+    if (_handedOffToFloating) return;
+    final controller = _controller, lease = _localVideo;
+    controller?.removeListener(_onControllerTick);
+    _controller = null;
+    _localVideo = null;
+    if (controller?.value.isPlaying == true) unawaited(controller!.pause());
+    unawaited(_disposeVideo(controller, lease));
+    if (!FloatingVideoManager.instance.isActive) {
+      unawaited(MediaSystemControl.setAutoPip(enabled: false));
+      unawaited(MediaSystemControl.clearNowPlaying());
+    }
+  }
+
+  Future<void> _disposeVideo(
+      VideoPlayerController? controller, MediaFileLease? lease) async {
+    try {
+      await controller?.dispose();
+    } finally {
+      lease?.release();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) {
+      _endBoost();
+      _finishLevelDrag();
+      final keepPlaying = VideoPlaybackSettings.backgroundPlayback.value ||
+          MediaSystemControl.isInPictureInPicture.value ||
+          VideoPlaybackSettings.autoPipOnBackground.value;
+      if (!keepPlaying) {
+        _controller?.pause();
+      }
+    }
+  }
+
+  Future<void> _toggle({bool allowBackground = false}) async {
+    final controller = _controller;
+    final attempt = _attempt;
+    if (controller == null || !_isCurrent(attempt)) return;
+    try {
+      if (controller.value.isPlaying) {
+        await controller.pause();
+      } else {
+        if (controller.value.position >= controller.value.duration &&
+            controller.value.duration > Duration.zero) {
+          await controller.seekTo(Duration.zero);
+        }
+        if (_isCurrent(attempt) && (_foreground || allowBackground)) {
+          await controller.play();
+        }
+      }
+      _syncNowPlaying(force: true);
+    } catch (_) {
+      if (_isCurrent(attempt)) {
+        setState(() => _error = Copy.unableToPlayThisVideoTryAgain);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _remoteSub?.cancel();
+    MediaSystemControl.isInPictureInPicture.removeListener(_onPipChanged);
+    VideoPlaybackSettings.gesturesEnabled.removeListener(_onSettingsChanged);
+    VideoPlaybackSettings.backgroundPlayback.removeListener(_onSettingsChanged);
+    VideoPlaybackSettings.autoPipOnBackground
+        .removeListener(_onSettingsChanged);
+    _mediaStore?.owner.removeListener(_mediaOwnerChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    _chrome.removeListener(_chromeChanged);
+    if (_brightnessAdjusted) {
+      _brightnessAdjusted = false;
+      unawaited(MediaSystemControl.restoreScreenBrightness());
+    }
+    _stop();
+    _idle.dispose();
+    if (widget.galleryChrome == null) _standaloneChrome.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    if (!_ownsMedia) {
+      return Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            automaticallyImplyLeading: false,
+            leading:
+                GlassCircleButton.maybeLeadingOf(context, darkOverlay: true),
+          ));
+    }
+    if (!widget.active) return _cover();
+    final inAndroidPip =
+        MediaSystemControl.isInPictureInPicture.value && Platform.isAndroid;
+    return ValueListenableBuilder<VideoPlayerValue>(
+        valueListenable: _controller ?? _idle,
+        builder: (context, value, child) {
+          final failed = _error != null || value.hasError;
+          final ready = !failed && value.isInitialized;
+          if (inAndroidPip && ready) {
+            return ColoredBox(
+              color: Colors.black,
+              child: _canvas(value, true),
+            );
+          }
+          final canvas = failed || !ready
+              ? MediaViewerGestureRegion(
+                  controller: _chrome,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _chrome.toggleControls,
+                    child: failed
+                        ? _failure(_error ?? Copy.unableToPlayThisVideoTryAgain)
+                        : _canvas(value, ready),
+                  ),
+                )
+              : _gestureSurface(value);
+          final controls = ready ? _playbackControls(value) : null;
+          if (widget.galleryChrome != null) {
+            return Stack(fit: StackFit.expand, children: [
+              canvas,
+              if (controls != null)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: MediaViewerPlaybackControls(
+                      controller: _chrome, child: controls),
+                ),
+            ]);
+          }
+          return MediaViewerScaffold(
+              controller: _chrome,
+              title: Text(_video.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 16)),
+              actions: [
+                if (ready) ...[
+                  GlassTopAction(
+                    tooltip: _strings.videoFloatingInApp,
+                    icon: const Icon(Icons.picture_in_picture_alt_rounded),
+                    onPressed: _minimizeToFloating,
+                  ),
+                  GlassTopAction(
+                    tooltip: _strings.videoFloatingExternal,
+                    icon: const Icon(Icons.picture_in_picture_rounded),
+                    onPressed: () => unawaited(_enterSystemPip()),
+                  ),
+                ],
+                if (widget.localSource == null)
+                  ...videoViewerActions(context, _chrome, _video)
+                else if (widget.onSaveLocal case final save?
+                    when _localVideo != null)
+                  GlassTopAction(
+                    tooltip: _strings.chatSaveAttachment,
+                    icon: const Icon(Icons.save_outlined),
+                    onPressed: () => save(context),
+                  ),
+              ],
+              bodyBuilder: (_, __) => canvas,
+              bottomControls: controls);
+        });
+  }
+
+  Widget _gestureSurface(VideoPlayerValue value) => LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth, height = constraints.maxHeight;
+          final gesturesOn = _gesturesEnabled;
+          return MediaViewerGestureRegion(
+            controller: _chrome,
+            canDismiss: (start, size) =>
+                !gesturesOn ||
+                (!_boosting && _edge(start.dx, size.width) == null),
+            child: GestureDetector(
+              key: const ValueKey('video-gesture-surface'),
+              behavior: HitTestBehavior.opaque,
+              onTap: _chrome.toggleControls,
+              onDoubleTapDown: gesturesOn
+                  ? (event) => _seekStart = event.localPosition.dx
+                  : null,
+              onDoubleTap:
+                  gesturesOn ? () => _seek(_edge(_seekStart, width)) : null,
+              onLongPressStart: gesturesOn ? (_) => _boostSpeed() : null,
+              onLongPressEnd: gesturesOn ? (_) => _endBoost() : null,
+              onLongPressCancel: gesturesOn ? _endBoost : null,
+              dragStartBehavior: DragStartBehavior.down,
+              onVerticalDragStart: gesturesOn
+                  ? (event) =>
+                      _startLevelDrag(_edge(event.localPosition.dx, width))
+                  : null,
+              onVerticalDragUpdate: gesturesOn
+                  ? (event) => _changeLevel(event.primaryDelta ?? 0, height)
+                  : null,
+              onVerticalDragEnd: gesturesOn ? (_) => _finishLevelDrag() : null,
+              onVerticalDragCancel: gesturesOn ? _finishLevelDrag : null,
+              child: Stack(fit: StackFit.expand, children: [
+                _canvas(value, true),
+                IgnorePointer(child: _gestureHud()),
+              ]),
+            ),
+          );
+        },
+      );
+
+  double _seekStart = 0;
+
+  Widget _gestureHud() => Stack(children: [
+        if (_boosting)
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + kToolbarHeight + 12,
+            left: 12,
+            right: 12,
+            child: Center(
+                child: _hudPill(Text(_strings.videoSpeedBoost,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white)))),
+          ),
+        if (_seekHud case final edge?)
+          Align(
+            alignment: Alignment(edge == _VideoEdge.left ? -.65 : .65, 0),
+            child: _hudPill(Text(
+              edge == _VideoEdge.left
+                  ? _strings.videoSeekBackward
+                  : _strings.videoSeekForward,
+              style: const TextStyle(color: Colors.white),
+            )),
+          ),
+        if (_levelHud case final edge?)
+          Align(
+            alignment: Alignment(edge == _VideoEdge.left ? -.9 : .9, 0),
+            child: _levelIndicator(edge),
+          ),
+      ]);
+
+  Widget _hudPill(Widget child) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: .72),
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: child,
+        ),
+      );
+
+  Widget _levelIndicator(_VideoEdge edge) {
+    final left = edge == _VideoEdge.left;
+    final label = left ? _strings.videoBrightness : _strings.videoVolume;
+    final level = left ? _brightness : _volume;
+    return Semantics(
+      label: label,
+      value: '${(level * 100).round()}%',
+      child: _hudPill(Column(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(
+          width: 6,
+          height: 65,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: ColoredBox(
+              color: Colors.white30,
+              child: FractionallySizedBox(
+                heightFactor: level.clamp(0.0, 1.0),
+                alignment: Alignment.bottomCenter,
+                child: const ColoredBox(color: Colors.white),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Icon(
+          left
+              ? Icons.brightness_6_outlined
+              : (level <= 0.01
+                  ? Icons.volume_off_outlined
+                  : Icons.volume_up_outlined),
+          color: Colors.white,
+          size: 20,
+        ),
+      ])),
+    );
+  }
+
+  Widget _cover() => Center(
+          child: switch (_video.coverUrl) {
+        final url? => CachedImage(url,
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => const SizedBox()),
+        null => const SizedBox(),
+      });
+
+  Widget _canvas(VideoPlayerValue value, bool ready) {
+    const spinner =
+        Center(child: CircularProgressIndicator(color: Colors.white));
+    if (!ready) {
+      return Stack(fit: StackFit.expand, children: [_cover(), spinner]);
+    }
+    return Center(
+      child: AspectRatio(
+        aspectRatio: value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
+        child: Stack(fit: StackFit.expand, children: [
+          VideoPlayer(_controller!),
+          if (value.isBuffering) spinner,
+        ]),
+      ),
+    );
+  }
+
+  Widget _controlIcon({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onPressed,
+    bool active = false,
+  }) =>
+      Tooltip(
+        message: tooltip,
+        child: AppPressable(
+          borderRadius: BorderRadius.circular(20),
+          onPressed: onPressed,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(
+              icon,
+              size: 20,
+              color: active ? Colors.white : Colors.white70,
+            ),
+          ),
+        ),
+      );
+
+  Widget _playbackControls(VideoPlayerValue value) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+              color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              VideoProgressIndicator(_controller!,
+                  allowScrubbing: true,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  colors: const VideoProgressColors(
+                      playedColor: Colors.white,
+                      bufferedColor: Colors.white38,
+                      backgroundColor: Colors.white12)),
+              Row(children: [
+                Tooltip(
+                  message:
+                      ui(context, value.isPlaying ? Copy.pause : Copy.play),
+                  child: AppPressable(
+                    borderRadius: BorderRadius.circular(20),
+                    onPressed: _toggle,
+                    child: SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: Icon(
+                        value.isPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    '${videoTime(value.position)} / ${videoTime(value.duration)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: Colors.white70,
+                        fontFeatures: [FontFeature.tabularFigures()],
+                        fontSize: 12),
+                  ),
+                ),
+                _controlIcon(
+                  tooltip: _muted ? _strings.videoUnmute : _strings.videoMute,
+                  icon: _muted
+                      ? Icons.volume_off_rounded
+                      : Icons.volume_up_rounded,
+                  active: !_muted,
+                  onPressed: () => unawaited(_toggleMute()),
+                ),
+                _controlIcon(
+                  tooltip: _gesturesEnabled
+                      ? _strings.videoGesturesOn
+                      : _strings.videoGesturesOff,
+                  icon: _gesturesEnabled
+                      ? Icons.touch_app_outlined
+                      : Icons.do_not_touch_outlined,
+                  active: _gesturesEnabled,
+                  onPressed: () => unawaited(_toggleGestures()),
+                ),
+                if (widget.galleryChrome != null) ...[
+                  _controlIcon(
+                    tooltip: _strings.videoFloatingInApp,
+                    icon: Icons.picture_in_picture_alt_rounded,
+                    active: true,
+                    onPressed: _minimizeToFloating,
+                  ),
+                  _controlIcon(
+                    tooltip: _strings.videoFloatingExternal,
+                    icon: Icons.picture_in_picture_rounded,
+                    active: true,
+                    onPressed: () => unawaited(_enterSystemPip()),
+                  ),
+                ],
+                const SizedBox(width: 4),
+                Tooltip(
+                  message: _strings.videoPlaybackSpeed,
+                  child: AppPressable(
+                    borderRadius: BorderRadius.circular(8),
+                    onPressed: _chooseSpeed,
+                    child: Container(
+                      constraints:
+                          const BoxConstraints(minWidth: 48, minHeight: 36),
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white12,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        _speedLabel(_baseSpeed),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ]),
+            ]),
+          ),
+        ),
+      );
+
+  Widget _failure(Object message) => Center(
+      child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.videocam_off_outlined,
+                color: Colors.white70, size: 40),
+            const SizedBox(height: 12),
+            UiText(message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, height: 1.5)),
+            const SizedBox(height: 16),
+            if (_video.streamUrl != null)
+              MediaViewerControlRegion(
+                  controller: _chrome,
+                  child: AppPillButton(
+                      prominent: true,
+                      onPressed: _start,
+                      label: const UiText(Copy.retry))),
+            if (_video.pageUrl != null) ...[
+              const SizedBox(height: 8),
+              MediaViewerControlRegion(
+                  controller: _chrome,
+                  child: AppPillButton(
+                      onPressed: () => _openOriginal(context, _video),
+                      label: const UiText(Copy.openOriginalVideo))),
+            ],
+          ])));
+}
+
+String videoTime(Duration duration) {
+  String two(int value) => '$value'.padLeft(2, '0');
+  final seconds = duration.inSeconds.clamp(0, 864000);
+  return '${seconds >= 3600 ? '${seconds ~/ 3600}:' : ''}'
+      '${seconds >= 3600 ? two(seconds ~/ 60 % 60) : seconds ~/ 60}:${two(seconds % 60)}';
+}

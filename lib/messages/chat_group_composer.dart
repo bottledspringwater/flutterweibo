@@ -1,0 +1,180 @@
+import 'package:material_ui/material_ui.dart';
+import '../l10n/app_localizations.dart';
+import '../l10n/ui_text.dart';
+import '../reading/cached_image.dart';
+import 'chat_remote_api.dart';
+import '../ui/app_ui.dart';
+
+class ChatGroupComposer extends StatefulWidget {
+  const ChatGroupComposer({super.key, required this.api, this.group});
+  final ChatRemoteApi api;
+  final ChatGroupInfo? group;
+  @override
+  State<ChatGroupComposer> createState() => _ChatGroupComposerState();
+}
+
+class _ChatGroupComposerState extends State<ChatGroupComposer> {
+  final _name = TextEditingController();
+  final _selected = <String>{};
+  List<ChatGroupMember> _friends = [];
+  String _query = '';
+  bool _loading = true, _sending = false;
+  Object? _error;
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final members = await widget.api.bilateralFriends();
+      if (!mounted) return;
+      final existing =
+          widget.group?.members.map((m) => m.id).toSet() ?? <String>{};
+      setState(() =>
+          _friends = members.where((m) => !existing.contains(m.id)).toList());
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = error is ChatRemoteException
+            ? error.messageKey
+            : Copy.unableToLoadPleaseTryAgainLater);
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  bool get _nameValid =>
+      _name.text.trim().isNotEmpty &&
+      _name.text
+              .trim()
+              .runes
+              .fold<int>(0, (count, char) => count + (char <= 255 ? 1 : 2)) <=
+          30;
+  Future<void> _submit() async {
+    if (_sending ||
+        _loading ||
+        _selected.length < (widget.group == null ? 2 : 1) ||
+        widget.group == null && !_nameValid) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      final ChatGroupInfo info;
+      if (widget.group == null) {
+        info =
+            await widget.api.createGroup(_name.text.trim(), _selected.toList());
+      } else {
+        final result = await widget.api
+            .inviteMembers(widget.group!.id, _selected.toList());
+        info = result.info;
+        if (mounted && result.pendingIds.isNotEmpty)
+          showAppToast(context, AppLocalizations.of(context)!.chatInvitePending,
+              tone: AppToastTone.neutral);
+      }
+      if (mounted) Navigator.pop(context, info);
+    } catch (error) {
+      if (mounted)
+        setState(() => _error = error is ChatRemoteException
+            ? error.messageKey
+            : Copy.unableToLoadPleaseTryAgainLater);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final title = widget.group == null
+        ? strings.chatCreateGroup
+        : strings.chatInviteMembers;
+    final friends = _friends
+        .where((m) => m.name.toLowerCase().contains(_query) || m.id == _query);
+    return Scaffold(
+        appBar: AppBar(title: Text(title), actions: [
+          IconButton(
+              tooltip: title,
+              onPressed: _sending ||
+                      _loading ||
+                      _selected.length < (widget.group == null ? 2 : 1) ||
+                      widget.group == null && !_nameValid
+                  ? null
+                  : _submit,
+              icon: _sending
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.check)),
+        ]),
+        body: Column(children: [
+          if (widget.group == null)
+            Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: TextField(
+                    controller: _name,
+                    enabled: !_sending,
+                    maxLength: 30,
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                        labelText: strings.chatGroupName,
+                        errorText: _name.text.isNotEmpty && !_nameValid
+                            ? strings.chatGroupNameInvalid
+                            : null))),
+          Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: TextField(
+                  enabled: !_sending,
+                  onChanged: (value) =>
+                      setState(() => _query = value.trim().toLowerCase()),
+                  decoration: InputDecoration(
+                      hintText: strings.chatSearchContacts,
+                      prefixIcon: const Icon(Icons.search)))),
+          if (_loading) const LinearProgressIndicator(),
+          if (_error case final error?)
+            ListTile(
+                title: UiText(error),
+                trailing: IconButton(
+                    tooltip: strings.retry,
+                    onPressed: _loading || _sending ? null : _load,
+                    icon: const Icon(Icons.refresh))),
+          Expanded(
+              child: ListView(children: [
+            for (final member in friends)
+              Semantics(
+                checked: _selected.contains(member.id),
+                child: ListTile(
+                  enabled: !_sending,
+                  onTap: _sending
+                      ? null
+                      : () => setState(() {
+                            if (!_selected.remove(member.id))
+                              _selected.add(member.id);
+                          }),
+                  leading: CachedAvatar(
+                      url: member.avatar,
+                      child: const Icon(Icons.person_outline)),
+                  title: Text(member.name),
+                  trailing: Icon(_selected.contains(member.id)
+                      ? Icons.check_box
+                      : Icons.check_box_outline_blank),
+                ),
+              ),
+            if (!_loading && _error == null && friends.isEmpty)
+              ListTile(title: Text(strings.chatSearchNoMatches)),
+          ])),
+        ]));
+  }
+}

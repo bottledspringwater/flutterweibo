@@ -1,0 +1,420 @@
+import '../l10n/copy.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
+
+import 'package:crypto/crypto.dart';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+
+import '../feed/feed_data.dart';
+import 'cookie_backup.dart';
+import 'weibo_site.dart';
+
+class SessionSnapshot {
+  const SessionSnapshot(
+      {required this.cookieHeader,
+      required this.userAgent,
+      required this.generation,
+      this.xsrfToken});
+
+  final String cookieHeader;
+  final String userAgent;
+  final String? xsrfToken;
+  final int generation;
+}
+
+abstract class SessionCookieStore {
+  Future<List<Cookie>> read(InAppWebViewController? controller);
+  Future<String> userAgent();
+  Future<void> write(io.Cookie cookie);
+  Future<void> restoreCookie(Cookie cookie) async {
+    final restored = io.Cookie(cookie.name, '${cookie.value}')
+      ..domain = cookie.domain
+      ..path = cookie.path ?? '/'
+      ..secure = cookie.isSecure ?? true
+      ..httpOnly = cookie.isHttpOnly ?? false;
+    if (cookie.expiresDate case final expires?) {
+      restored.expires = DateTime.fromMillisecondsSinceEpoch(expires);
+    }
+    await write(restored);
+  }
+
+  Future<bool> clear();
+}
+
+class NativeSessionCookieStore extends SessionCookieStore {
+  NativeSessionCookieStore({this.site = WeiboSite.mobile});
+  final WeiboSite site;
+  WebUri get _url => WebUri(site.origin);
+  @override
+  Future<List<Cookie>> read(InAppWebViewController? controller) =>
+      CookieManager.instance()
+          .getCookies(url: _url, webViewController: controller);
+  @override
+  Future<String> userAgent() async => site == WeiboSite.desktop
+      ? WeiboSite.desktopUserAgent
+      : await InAppWebViewController.getDefaultUserAgent();
+  @override
+  Future<void> write(io.Cookie cookie) async {
+    final stored = await CookieManager.instance().setCookie(
+      url: _url,
+      name: cookie.name,
+      value: cookie.value,
+      domain: cookie.domain,
+      path: cookie.path ?? '/',
+      expiresDate: cookie.expires?.millisecondsSinceEpoch,
+      maxAge: cookie.maxAge,
+      isSecure: cookie.secure,
+      isHttpOnly: cookie.httpOnly,
+    );
+    if (!stored)
+      throw const FeedException(Copy.unableToRestoreWebviewCookiesYourSaved);
+  }
+
+  @override
+  Future<void> restoreCookie(Cookie cookie) async {
+    final stored = await CookieManager.instance().setCookie(
+        url: _url,
+        name: cookie.name,
+        value: '${cookie.value}',
+        domain: cookie.domain,
+        path: cookie.path ?? '/',
+        expiresDate: cookie.expiresDate,
+        isSecure: cookie.isSecure ?? true,
+        isHttpOnly: cookie.isHttpOnly,
+        sameSite: cookie.sameSite);
+    if (!stored)
+      throw const FeedException(Copy.unableToRestoreWebviewCookiesYourSaved);
+  }
+
+  @override
+  Future<bool> clear() async {
+    // Android's callback is false when the jar was already empty, not an error.
+    await CookieManager.instance().deleteAllCookies();
+    return (await read(null)).isEmpty;
+  }
+}
+
+/// Native cookies plus a secure backup for cookies lost on process/device exit.
+class WebSession extends ChangeNotifier {
+  WebSession(
+      {SessionCookieStore? store,
+      CookieBackup? backup,
+      this.site = WeiboSite.mobile})
+      : _store = store ?? NativeSessionCookieStore(site: site),
+        _backup = backup ?? (store == null ? SecureCookieBackup(site) : null);
+  final WeiboSite site;
+  final CookieBackup? _backup;
+  bool _hydrated = false;
+  bool persistenceFailed = false;
+  final SessionCookieStore _store;
+  List<Cookie> _cookies = [];
+  List<Cookie> _knownCookies = [];
+  String? _userAgent;
+  int _generation = 0;
+  int _webFlows = 0;
+  int _clearRevision = 0;
+  bool _requiresClear = false;
+  bool _disposed = false;
+  bool restoreFailed = false;
+  Future<void> _writes = Future.value();
+  String status = '正在读取本应用已有的网页会话…';
+
+  bool get hasCookies => _cookies.isNotEmpty;
+  bool get canOpenContent => !_disposed && !_requiresClear && _webFlows == 0;
+  String? get loginFingerprint => canOpenContent ? fingerprint(_cookies) : null;
+
+  static String? fingerprint(Iterable<Cookie> cookies) {
+    final login = cookies.where((cookie) => cookie.name == 'SUB').firstOrNull;
+    if (login == null || '${login.value}'.isEmpty) return null;
+    return sha256.convert(utf8.encode('${login.value}')).toString();
+  }
+
+  // Only export a jar from the current generation. Include response updates
+  // when they still belong to the verified credential.
+  List<Cookie> exportCookies() {
+    if (!canOpenContent) return const [];
+    final cookies = fingerprint(_knownCookies) == loginFingerprint
+        ? _knownCookies
+        : _cookies;
+    return List.unmodifiable(cookies
+        .where(_usable)
+        .map((cookie) => Cookie.fromMap(cookie.toMap())!));
+  }
+
+  /// Called inside a coordinated web flow after both native jars are cleared.
+  Future<void> installCookies(List<Cookie> cookies) {
+    if (_webFlows == 0 || _requiresClear || _disposed) {
+      throw StateError('Cookie install requires a cleared web flow');
+    }
+    final generation = _generation;
+    final operation = _writes.then((_) async {
+      void check() {
+        if (_disposed || generation != _generation || _requiresClear) {
+          throw StateError('Cookie install superseded');
+        }
+      }
+
+      check();
+      final usable = cookies.where(_usable).toList();
+      for (final cookie in usable) {
+        await _store.restoreCookie(cookie);
+        check();
+      }
+      await _backup?.write(usable);
+      check();
+      _hydrated = true;
+      _knownCookies = usable;
+    });
+    _writes = operation;
+    return operation;
+  }
+
+  int get cookieCount => _cookies.length;
+  int get generation => _generation;
+  VoidCallback? onAuthenticationRejected;
+
+  void reportAuthenticationRejection(int generation) {
+    if (!_disposed && _generation == generation && _webFlows == 0) {
+      onAuthenticationRejected?.call();
+    }
+  }
+
+  Future<void> beginWebFlow({
+    bool clearExisting = false,
+    Future<void>? beforeClear,
+  }) async {
+    _generation++;
+    _webFlows++;
+    status = '正在准备网页会话…';
+    if (!_disposed) notifyListeners();
+    if (clearExisting) {
+      await clear(beforeClear: beforeClear);
+    } else {
+      await restore();
+    }
+    // A native write already in progress must finish before the WebView loads.
+    await _writes.catchError((Object _) {});
+  }
+
+  void endWebFlow({bool deferNotification = false}) {
+    if (_webFlows == 0) return;
+    _webFlows--;
+    _generation++;
+    if (deferNotification) {
+      scheduleMicrotask(() {
+        if (!_disposed) notifyListeners();
+      });
+    } else if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  Future<bool> restore({InAppWebViewController? controller}) {
+    final generation = _generation;
+    final operation = _writes.catchError((Object _) {}).then((_) async {
+      bool current() => !_disposed && generation == _generation;
+      if (!current()) return false;
+      if (_requiresClear) {
+        restoreFailed = true;
+        return false;
+      }
+      try {
+        if (!_hydrated) {
+          final saved = await _backup?.read() ?? <Cookie>[];
+          if (!current()) return false;
+          _knownCookies = saved;
+          final native = await _store.read(null);
+          for (final cookie in saved) {
+            if (!current()) return false;
+            if (!_usable(cookie) || native.any((c) => c.name == cookie.name))
+              continue;
+            await _store.restoreCookie(cookie);
+          }
+          if (!current()) return false;
+          _hydrated = true;
+        }
+        final cookies = _withKnownMetadata(await _store.read(controller));
+        final userAgent = _userAgent ?? await _store.userAgent();
+        if (!current()) return false;
+        _cookies = cookies;
+        _knownCookies = cookies;
+        _userAgent = userAgent;
+        restoreFailed = false;
+        persistenceFailed = false;
+        var saveFailed = false;
+        try {
+          await _backup?.write(cookies);
+        } catch (_) {
+          saveFailed = true;
+        }
+        if (!current()) return false;
+        persistenceFailed = saveFailed;
+        status = persistenceFailed
+            ? '会话已读取，但安全保存失败，请重试。'
+            : hasCookies
+                ? '已自动读取并安全保存会话，登录状态以接口验证为准。'
+                : '尚未保存会话，请先登录。';
+        notifyListeners();
+        return hasCookies;
+      } catch (_) {
+        if (current()) {
+          restoreFailed = true;
+          status = '暂时无法读取保存的会话，凭证已保留，请重试。';
+          notifyListeners();
+        }
+        return false;
+      }
+    });
+    _writes = operation.then((_) {});
+    return operation;
+  }
+
+  // Older Android WebViews return name/value only. Keep any previously known
+  // attributes for that exact value instead of erasing its expiration date.
+  List<Cookie> _withKnownMetadata(List<Cookie> native) => native
+      .map((cookie) {
+        if (cookie.isSessionOnly != null ||
+            (cookie.domain != null && cookie.path != null)) return cookie;
+        final known = _knownCookies.where((c) =>
+            c.name == cookie.name &&
+            c.value == cookie.value &&
+            (cookie.domain == null || c.domain == cookie.domain));
+        if (known.isEmpty) return cookie;
+        final map = known.first.toMap();
+        for (final entry in cookie.toMap().entries) {
+          if (entry.value != null) map[entry.key] = entry.value;
+        }
+        return Cookie.fromMap(map)!;
+      })
+      .where(_usable)
+      .toList();
+
+  SessionSnapshot get snapshot {
+    if (!canOpenContent) {
+      throw const FeedException(Copy.updatingTheWebSessionReturnToThe,
+          needsSession: true);
+    }
+    if (!hasCookies || _userAgent == null) {
+      throw FeedException(Copy.noSavedSessionPleaseLogInFirst,
+          needsSession: true);
+    }
+    final xsrf = _cookies.where((cookie) => cookie.name == 'XSRF-TOKEN');
+    return SessionSnapshot(
+      cookieHeader:
+          _cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; '),
+      userAgent: _userAgent!,
+      xsrfToken: xsrf.isEmpty ? null : '${xsrf.first.value}',
+      generation: _generation,
+    );
+  }
+
+  Future<void> acceptResponseCookies(List<io.Cookie> cookies, int generation) {
+    if (cookies.isEmpty || _webFlows > 0) return Future.value();
+    _writes = _writes.catchError((Object _) {}).then((_) async {
+      bool current() =>
+          !_disposed &&
+          !_requiresClear &&
+          _webFlows == 0 &&
+          generation == _generation;
+      if (!current()) return;
+      var changed = false;
+      for (final cookie in cookies) {
+        if (!site.acceptsDomain(cookie.domain)) continue;
+        if (!current()) return;
+        await _store.write(cookie);
+        if (!current()) return;
+        changed = true;
+        _knownCookies.removeWhere((c) => c.name == cookie.name);
+        _knownCookies.add(Cookie(
+            name: cookie.name,
+            value: cookie.value,
+            domain: cookie.domain,
+            path: cookie.path ?? '/',
+            isSecure: cookie.secure,
+            isHttpOnly: cookie.httpOnly,
+            expiresDate: cookie.maxAge != null
+                ? DateTime.now()
+                    .add(Duration(seconds: cookie.maxAge!))
+                    .millisecondsSinceEpoch
+                : cookie.expires?.millisecondsSinceEpoch));
+      }
+      if (current() && changed) {
+        final latest = _withKnownMetadata(await _store.read(null));
+        if (current()) {
+          _knownCookies = latest;
+          var saveFailed = false;
+          try {
+            await _backup?.write(latest);
+          } catch (_) {
+            saveFailed = true;
+          }
+          if (current()) persistenceFailed = saveFailed;
+        }
+      }
+    });
+    return _writes;
+  }
+
+  bool _usable(Cookie cookie) =>
+      site.acceptsDomain(cookie.domain) &&
+      (cookie.path == null || cookie.path == '/') &&
+      (cookie.expiresDate == null ||
+          cookie.expiresDate! > DateTime.now().millisecondsSinceEpoch);
+
+  Future<void> clear({Future<void>? beforeClear}) async {
+    final revision = ++_clearRevision;
+    _generation++;
+    _requiresClear = true;
+    _cookies = [];
+    _knownCookies = [];
+    _hydrated = true;
+    restoreFailed = false;
+    persistenceFailed = false;
+    status = '正在清除网页会话…';
+    // Observe a shared handoff immediately, even when an old disk write is pending.
+    final preparation = beforeClear?.then<Object?>((_) => null,
+        onError: (Object error, StackTrace _) => error);
+    final operation = _writes.catchError((Object _) {}).then((_) async {
+      Object? failure = await preparation;
+      try {
+        await _backup?.clear();
+      } catch (error) {
+        failure ??= error;
+      }
+      try {
+        final deleted = await _store.clear();
+        if (!deleted)
+          throw const FeedException(Copy.unableToClearWebSessionTryAgain);
+      } catch (error) {
+        failure ??= error;
+      }
+      if (failure != null)
+        throw const FeedException(Copy.unableToFullyClearTheSessionTry);
+      if (revision == _clearRevision) _requiresClear = false;
+    });
+    _writes = operation;
+    if (!_disposed) notifyListeners();
+    try {
+      await operation;
+      if (revision == _clearRevision) status = '已清除会话，请重新打开微博网页。';
+    } catch (_) {
+      if (revision == _clearRevision) {
+        restoreFailed = true;
+        status = '网页会话清除失败，请重试。';
+      }
+      rethrow;
+    } finally {
+      if (!_disposed && revision == _clearRevision) notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _generation++;
+    super.dispose();
+  }
+}

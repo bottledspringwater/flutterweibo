@@ -1,0 +1,1810 @@
+{
+  "notificationsMarkAllRead": "Mark all as read",
+  "notificationsMarkedRead": "All marked as read",
+  "notificationsMarkReadFailed": "Couldn’t mark all as read. Try again.",
+  "profileAllPosts": "All posts",
+  "profileOriginalPosts": "Original posts",
+  "profileSearchReposts": "Reposts",
+  "profileSearchTextOnly": "Text only",
+  "profileSearchImages": "With images",
+  "profileSearchVideos": "With video",
+  "profileSearchMusic": "With music",
+  "profileAdvancedSearch": "Advanced search",
+  "profileSearchStart": "Start date",
+  "profileSearchEnd": "End date",
+  "profileSearchReset": "Reset",
+  "postPinned": "Pinned",
+  "postVisibilityOnlyMe": "Only me",
+  "postVisibilityFriendsOnly": "Friends circle only",
+  "postVisibilityFollowersOnly": "Followers only",
+  "postVisibilityPaidMembersOnly": "Paid members only",
+  "mediaDownload": "Download",
+  "mediaSaving": "Saving",
+  "mediaSavedToPhotos": "Saved to photos",
+  "mediaSaveFailed": "Save failed. Try again.",
+  "searchFollowingPosts": "Following",
+  "searchProfilePosts": "Search this profile",
+  "@@locale": "en",
+  "detailFromNotification": "From notification",
+  "composerPhotoTooLarge": "Each photo must be 5 MB or smaller.",
+  "composerUnsupportedPhoto": "Choose a JPG, PNG, GIF, WebP, or BMP photo.",
+  "composerPhotoUploadFailed": "Photo upload failed. Check your connection and retry.",
+  "composerPhotoPickFailed": "Couldn’t read photos. Choose them again.",
+  "composerPhotoMembersOnly": "Only Weibo members can attach photos. You can still send text.",
+  "composerPhotoAccessUnknown": "Can’t verify photo access. Retry or send text.",
+  "composerRemovePhoto": "Remove photo",
+  "composerMention": "@",
+  "composerTopic": "Topic",
+  "composerMentionSearch": "Search people",
+  "composerTopicSearch": "Search topics",
+  "composerInsertTyped": "Insert {token}",
+  "@composerInsertTyped": {
+    "placeholders": {
+      "token": {
+        "type": "String"
+      }
+    }
+  },
+  "composerAddPhotos": "Add photos",
+  "composerVisibility": "Audience",
+  "composerVisibilityFollowers": "Followers",
+  "postVisibilityUnavailable": "This post's audience can't be changed right now",
+  "postVisibilityChanged": "This post has changed. Choose again",
+  "postVisibilityUnconfirmed": "Result unconfirmed. Refresh to check first",
+  "postVisibilityConfirm": "Change to {audience}?",
+  "@postVisibilityConfirm": {
+    "placeholders": {
+      "audience": {
+        "type": "String"
+      }
+    }
+  },
+  "postVisibilityPublicWarning": "This post and its comments, likes, and other interactions will become public.",
+  "postVisibilityApply": "Change",
+  "postVisibilitySaved": "Saved",
+  "composerVisibilityPublic": "Public",
+  "composerVisibilityFriends": "Friends circle",
+  "composerVisibilityPrivate": "Only me",
+  "readingTextSize": "Reading text size",
+  "readingTextPreview": "Preview",
+  "readingTextSample": "A quiet morning is a good time to read something worth keeping. [微笑]",
+  "readingTextSmall": "Small",
+  "readingTextStandard": "Standard",
+  "readingTextLarge": "Large",
+  "readingTextExtraLarge": "Extra large",
+  "readingTextSaveFailed": "Couldn’t save the reading text size",
+  "filterSelectedText": "Filter selected text",
+  "keywordFilterAdded": "Keyword filter added",
+  "keywordFilterFailed": "Couldn’t save keyword filters",
+  "removeKeywordFilter": "Remove keyword",
+  "blockOnWeibo": "Block on Weibo",
+  "blockOnWeiboConfirm": "Blocking syncs to Weibo and unfollows this account if you follow it.",
+  "weiboBlockUnavailable": "Unable to block on Weibo. Try again later.",
+  "cannotBlockYourOwnAccount": "You can’t block your own Weibo account",
+  "weiboBlockNeedsMatchingDesktopLogin": "Sign in to Weibo on the web with your current account.",
+  "timelineImageLayoutSaveFailed": "Couldn’t save the image layout setting.",
+  "timelineImagePreferenceFailed": "Couldn’t save the image quality setting.",
+  "unableToLoadPleaseTryAgainLater": "Couldn’t load. Try again.",
+  "messageRequests": "Message requests",
+  "retry": "Retry",
+  "pressBackAgainToExit": "Press back again to exit",
+  "noConversationsOnThisPage": "No conversations on this page",
+  "subscriptions": "Subscriptions",
+  "subscriptionsEmpty": "No followed accounts",
+  "subscriptionAdd": "Subscribe",
+  "subscriptionRemove": "Unsubscribe",
+  "chatSearchContactsAndGroups": "Search contacts and groups",
+  "chatDraftSaveFailed": "Draft not saved. Try again.",
+  "chatDraftCleanupFailed": "Sent. Draft could not be cleared.",
+  "chatAttachment": "Attachment",
+  "chatPlay": "Play",
+  "chatPause": "Pause",
+  "chatPlaybackUnavailable": "Unable to play",
+  "chatRemoveFile": "Remove file",
+  "chatCreateGroup": "New group",
+  "chatInviteMembers": "Invite members",
+  "chatInvitePending": "Invitation awaiting approval",
+  "chatOnlineResults": "Online results",
+  "chatSearchOnlineFailed": "Search failed. Try again.",
+  "chatGroupInfo": "Group info",
+  "chatGroupMembers": "Members",
+  "chatGroupRename": "Rename group",
+  "chatGroupLeave": "Leave group",
+  "chatGroupLeaveConfirm": "You will stop receiving messages from this group.",
+  "chatGroupRemoveMember": "Remove member",
+  "chatGroupMakeAdmin": "Make admin",
+  "chatGroupRemoveAdmin": "Remove admin role",
+  "chatGroupOwner": "Owner",
+  "chatGroupAdmin": "Admin",
+  "chatGroupName": "Group name",
+  "chatGroupNameInvalid": "Up to 15 CJK or 30 Latin characters",
+  "chatSearchContacts": "Search contacts",
+  "chatClearSearch": "Clear search",
+  "chatSearchNoLoadedMatches": "No matches in loaded conversations",
+  "chatSearchNoMatches": "No matching conversations",
+  "chatThreadSearch": "Search chat history",
+  "chatThreadSearchNoLoadedMatches": "No matches in loaded messages",
+  "chatThreadSearchNoMatches": "No matching messages",
+  "noConversationsYet": "No conversations yet",
+  "loadMoreConversations": "Load more conversations",
+  "deliveryCouldNotBeConfirmedRefreshThe": "Delivery unconfirmed. Refresh the chat before retrying.",
+  "unableToOpenLink": "Unable to open link",
+  "webLink": "Web link",
+  "thisMessageTypeIsNotSupportedYet": "This message type is not supported yet",
+  "refreshMessages": "Refresh messages",
+  "chatHistoryRefreshWarning": "Refreshing may trigger an automatic reply from support.",
+  "chatCachedHistory": "Saved messages",
+  "chatNoCachedHistory": "No saved messages",
+  "retry2": "Retry",
+  "noMessagesYet": "No messages yet",
+  "loadEarlierMessages": "Load earlier messages",
+  "message": "Message",
+  "sendMessage": "Send message",
+  "unableToLoadNotificationsTryAgain": "Unable to load notifications. Try again.",
+  "reply0": "Reply: {value0}",
+  "@reply0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "originalPostUnavailable": "Original post unavailable",
+  "logInOrVerifyAccount": "Log in or verify account",
+  "noNotificationsYet": "No notifications yet",
+  "loadMore": "Load more",
+  "noMoreNotifications": "No more notifications",
+  "mentions": "Mentions",
+  "unableToVerifyWhichAccountTheseNotifications": "Unable to verify which account these notifications belong to.",
+  "unableToLoadConversations": "Unable to load conversations.",
+  "groupChat": "Group chat",
+  "weiboUser": "Weibo user",
+  "unableToLoadMessageHistory": "Unable to load message history.",
+  "thisMessageFormatIsNotSupportedYet": "This message format is not supported yet.",
+  "postsMentioningMe": "Posts mentioning me",
+  "postsFromPeopleIFollow": "Posts from people I follow",
+  "originalPosts": "Original posts",
+  "commentsMentioningMe": "Comments mentioning me",
+  "commentsFromPeopleIFollow": "Comments from people I follow",
+  "received": "Received",
+  "sent": "Sent",
+  "repost": "Repost",
+  "comment": "Comment",
+  "like": "Like",
+  "unableToLoadTheNextPageOf": "Couldn’t load more likes. Refresh to retry.",
+  "yourAccountHasChangedRefreshNotifications": "Your account has changed. Refresh notifications.",
+  "unableToLoadLikesRefreshToTry": "Unable to load likes. Refresh to try again.",
+  "unableToLoadTheNextPageRefresh": "Couldn’t load more notifications. Refresh to retry.",
+  "yourWebSessionHasExpiredPleaseLog": "Your login expired. Sign in again.",
+  "theWebSessionsBelongToDifferentAccounts": "The accounts differ. Sign in again.",
+  "noUsableNotificationDataWasReturned": "Couldn’t load notifications. Try again.",
+  "unableToReadNotificationsPleaseTryAgain": "Couldn’t load notifications. Try again.",
+  "unableToReadThisNotification": "Unable to read this notification.",
+  "thisNotificationIsMissingRequiredInformation": "This notification is missing required information.",
+  "likedYourComment": "liked your comment",
+  "likedYourPost": "liked your post",
+  "mentionedYouInAComment": "mentioned you in a comment",
+  "mentionedYouInAPost": "mentioned you in a post",
+  "commentedOnYourPost": "commented on your post",
+  "unableToLoadTheNextPageTry": "Unable to load the next page. Try again.",
+  "showHotSearchFeed": "Show hot searches on the search page",
+  "searchScope": "Search scope",
+  "searchHotSwitch": "Switch trending chart",
+  "searchHotRealtime": "Trending searches",
+  "searchHotEntertainment": "Entertainment",
+  "searchHotSocial": "Society",
+  "searchHotTechnology": "Technology",
+  "searchHotLife": "Lifestyle",
+  "searchHotSports": "Sports",
+  "searchHotAcg": "ACG",
+  "hideNavigationWhileScrolling": "Hide navigation while scrolling",
+  "tapTheHeaderToScrollToTop": "Tap the header to scroll to top",
+  "tapTheCurrentTabToScrollTo": "Tap the current tab to scroll to top",
+  "doubleTapTheCurrentTabToRefresh": "Double-tap the current tab to refresh",
+  "longPressToLikeInFeeds": "Long press to like in feeds",
+  "couldNotSaveSettingsChangesApplyUntil": "Settings weren’t saved. Active until the app closes.",
+  "unableToRefreshTryAgain": "Unable to refresh. Try again.",
+  "couldNotSaveYourHomeFeedPreferences": "Could not save your home feed preferences.",
+  "keepAtLeastOneBuiltInFeed": "Keep at least one built-in feed enabled.",
+  "manageHomeFeeds": "Manage home feeds",
+  "homeBoardsTitle": "Home feeds",
+  "homeBoardsDefault": "Default feeds",
+  "homeBoardsPinned": "Pinned feeds",
+  "homeBoardsEdit": "Edit",
+  "homeBoardsDone": "Done",
+  "homeBoardsUnpin": "Unpin feed",
+  "homeBoardsKeepOne": "Keep at least one feed pinned.",
+  "dragToReorderEnableAFeedTo": "Drag to reorder. Enable to show in the home menu.",
+  "weiboWebsite": "Weibo website",
+  "dragToReorder": "Drag to reorder",
+  "switchFeed": "Switch feed",
+  "navigation": "Navigation",
+  "home": "Home",
+  "search": "Search",
+  "notifications": "Messages",
+  "me": "Me",
+  "settings": "Settings",
+  "comingSoon": "Coming soon",
+  "showMembershipBadges": "Show membership badges",
+  "settingsStorage": "Storage",
+  "appearance": "Appearance",
+  "couldNotSaveThemePreferencePleaseTry": "Could not save the theme. Please try again.",
+  "systemDefault": "System default",
+  "light": "Light",
+  "dark": "Dark",
+  "useTheTopLeftMenuWhenDisabled": "Use the top-left menu when disabled",
+  "navigationGestures": "Navigation gestures",
+  "hideNavigationAsYouScrollDownThe": "Scroll down to hide navigation; up to show it.",
+  "longPressTheHeartOnAPost": "Hold the heart to like or unlike.",
+  "readingAndMedia": "Reading and media",
+  "adjustTextSizeFeedDensityImageQuality": "Adjust text size, feed density, image quality, and video playback.",
+  "muteAndFilter": "Mute and filter",
+  "manageMutedKeywordsAccountsAndContentFilters": "Manage muted keywords, accounts, and content filters.",
+  "notificationSettings": "Notification settings",
+  "storageAndOfflineAccess": "Storage and offline access",
+  "reportAProblem": "Report a problem",
+  "previewAndCopyADiagnosticReport": "Preview and copy a diagnostic report",
+  "logOut": "Log out",
+  "logOutOfWeibo": "Log out of Weibo?",
+  "thisRemovesSavedLoginsForBothWeibo": "Signing out removes saved logins and offline messages from this device. You’ll need to sign in again.",
+  "cancel": "Cancel",
+  "clear": "Clear",
+  "messagesAndGroups": "Messages and groups",
+  "chatTab": "Direct",
+  "likes": "Likes",
+  "myPosts": "My posts",
+  "weiboAccount": "Weibo account",
+  "logInToWeibo": "Log in to Weibo",
+  "followingAndFollowers": "Following and followers",
+  "bookmarksAndLikes": "Bookmarks and likes",
+  "drafts": "Drafts",
+  "accountAndLogin": "Account and login",
+  "seeWhoRecentlyFollowedYou": "See who recently followed you.",
+  "openNavigationMenu": "Open navigation menu",
+  "searchPostsAndPeople": "Search posts and people",
+  "openMessagesAndGroups": "Open messages and groups",
+  "search2": "Search",
+  "closeSearch": "Close search",
+  "newPost": "New post",
+  "notAvailableYet": "Not available yet",
+  "back": "Back",
+  "upTo0Characters": "Up to {value0} characters",
+  "@upTo0Characters": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "weiboEmoji": "Weibo emoji",
+  "recent": "Recent",
+  "noEmojiAvailable": "No emoji available",
+  "emojiYouUseWillAppearHere": "Emoji you use will appear here",
+  "frequentlyUsed": "Frequently used",
+  "other": "Other",
+  "filmAndTv": "Film and TV",
+  "doraemon": "Doraemon",
+  "luoXiaohei": "Luo Xiaohei",
+  "weibo": "Weibo",
+  "thisHomeFeedIsNoLongerAvailable": "This home feed is no longer available.",
+  "unableToOpenTheWeiboWebsite": "Unable to open the Weibo website.",
+  "restoringYourLoginPleaseWait": "Restoring login…",
+  "updatingYourLoginPleaseWait": "Updating login…",
+  "couldNotClearThePreviousSessionTry": "Couldn’t clear the previous login. Retry before logging in.",
+  "noDraftsYet": "No drafts yet",
+  "yourLoginHasChangedReopenTheComposer": "Your login has changed. Reopen the composer.",
+  "postPublishedButTheDraftCouldNot": "Post published, but the draft could not be removed.",
+  "couldNotSaveDraft": "Could not save draft.",
+  "postPublished": "Post published",
+  "unableToOpenDraftsTryAgainLater": "Unable to open drafts. Try again later.",
+  "yourLoginHasChangedGoBackAnd": "Your login changed. Go back and try again.",
+  "logInToViewMessages": "Log in to view messages",
+  "yourAccountHasChangedReturnToNotifications": "Your account has changed. Return to notifications and reopen this page.",
+  "connectToTheInternetToVerifyYour": "Connect to the internet to verify your login before sending.",
+  "connectToTheInternetToVerifyYour2": "Connect to the internet to verify your login before syncing notifications.",
+  "yourAccountHasChanged": "Your account has changed.",
+  "youHaveBeenLoggedOutLocalFeed": "Logged out. Saved logins and offline content cleared.",
+  "unableToClearYourLoginPleaseTry": "Couldn’t sign out. Try again.",
+  "restoringLogin": "Restoring login…",
+  "loggedIn": "Logged in",
+  "loginHasExpired": "Your login has expired. Log in again.",
+  "logInToSeePostsFromPeople": "Log in to see posts from people you follow",
+  "unableToVerifyLoginYourSavedLogin": "Login unverified. Saved login retained.",
+  "searchFailedCheckYourConnectionAndTry": "Search failed. Check your connection and retry.",
+  "enterASearchTerm": "Enter a search term.",
+  "unableToReadSearchResultsTryAgain": "Couldn’t load results. Try again.",
+  "searchWeibo": "Search Weibo",
+  "keywordsNameOrUserId": "Keywords, name, or user ID",
+  "people": "People",
+  "searchResultsFor0": "Search results for “{value0}”",
+  "@searchResultsFor0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "logInOrVerify": "Log in or verify",
+  "searchForPostsOrSwitchToPeople": "Enter keywords to find posts or people.",
+  "noResultsFound": "No results found",
+  "noMoreResults": "No more results",
+  "unableToLoadThisPostTryAgain": "Unable to load this post. Try again.",
+  "unableToLoadTheListTryAgain": "Unable to load the list. Try again.",
+  "reposted": "Reposted",
+  "commentSent": "Comment sent",
+  "actionFailedCheckTheResultBeforeTrying": "Result unconfirmed. Refresh before retrying.",
+  "bookmarked": "Bookmarked",
+  "bookmarkRemoved": "Bookmark removed",
+  "unableToUpdateBookmarkTryAgain": "Unable to update bookmark. Try again.",
+  "moreOptions": "More options",
+  "removeBookmark": "Remove bookmark",
+  "bookmark": "Bookmark",
+  "repostingIsUnavailableForThisPost": "Reposting is unavailable for this post",
+  "sort": "Sort",
+  "latest": "Latest",
+  "top": "Top",
+  "defaultOrder": "Default order",
+  "emptyCategory": "No {value0} yet",
+  "@emptyCategory": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "youReAllCaughtUp": "You’re all caught up",
+  "hideReplies": "Hide replies",
+  "viewRepliesCount": "{count, plural, one{View 1 reply} other{View {count} replies}}",
+  "@viewRepliesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "retryLoadingReplies": "Retry loading replies",
+  "noRepliesAvailable": "No replies available",
+  "invalidCommentId": "Invalid comment ID.",
+  "repost2": "Repost",
+  "writeACommentFirst": "Write a comment first.",
+  "invalidPostId": "Invalid post ID.",
+  "pleaseWaitForThePreviousActionTo": "Previous action in progress. Please wait.",
+  "logInToContinue": "Log in to continue.",
+  "yourLoginHasChangedTryAgain": "Your login has changed. Try again.",
+  "yourLoginHasChangedRefreshToCheck": "Your login has changed. Refresh to check the result.",
+  "actionFailedCheckYourLoginOrComplete": "Action failed. Check your login or complete verification on the website.",
+  "logIn": "Log in",
+  "unableToLoadTheRequestedPostTry": "Unable to load the requested post. Try again.",
+  "viewFullText": "Read full post",
+  "fullTextUnavailable": "Full text unavailable",
+  "couldNotLoadTheFullPostShowing": "Full post unavailable. Pull down to retry.",
+  "unableToSortCommentsByTimeWithout": "Unable to sort comments by time without the author’s details.",
+  "time": "Time",
+  "timeSortingIsUnavailableForThisPost": "Time sorting is unavailable for this post.",
+  "unableToReadTheListPleaseTry": "Can’t read this list right now.",
+  "theResponseIsMissingRequiredInformationTry": "The response is missing required information. Try again later.",
+  "replyTo": "Reply to {username}",
+  "@replyTo": {
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "replySent": "Reply sent",
+  "reply": "Reply",
+  "loadMoreReplies": "Load more replies",
+  "liked": "Liked",
+  "detailActionLike": "Like",
+  "detailActionLiked": "Liked",
+  "longPressToInteract": "Long press to interact",
+  "sendingFailedCheckTheResultBeforeTrying": "Sending failed. Check the result before trying again.",
+  "sending": "Sending…",
+  "send": "Send",
+  "addACommentOptional": "Add a comment (optional)",
+  "writeA0": "Write a {value0}",
+  "@writeA0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "following": "Following",
+  "followers": "Followers",
+  "unableToLoadUsers": "Unable to load users.",
+  "unableToReadUserDetails": "Unable to read user details.",
+  "unableToLoadTryAgain": "Unable to load. Try again.",
+  "invalidUserId": "Invalid user ID.",
+  "unableToLoadThisProfileTryAgain": "Couldn’t load profile. Try again.",
+  "theReturnedProfileDoesNotMatchThis": "The returned profile does not match this user.",
+  "postsAreUnavailableForThisUser": "This user’s posts are unavailable.",
+  "unableToLoadThisProfileTryAgain2": "Unable to load this profile. Try again.",
+  "postsAreUnavailableForThisUser2": "This user’s posts are unavailable.",
+  "noPostsAvailable": "No posts available",
+  "noMorePosts": "No more posts",
+  "verified0": "Verified: {value0}",
+  "@verified0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "followers0": "Followers {value0}",
+  "@followers0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "following0": "Following {value0}",
+  "@following0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "interactions0": "Interactions {value0}",
+  "@interactions0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "posts0": "Posts {value0}",
+  "@posts0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "thisVideoCanOnlyBeViewedOn": "Watch this video on its original page.",
+  "unableToPlayThisVideoTryAgain": "Playback failed. Retry or open the original page.",
+  "unableToOpenTheVideoPageTry": "Unable to open the video page. Try again later.",
+  "openOriginalVideo": "Open original video",
+  "pause": "Pause",
+  "play": "Play",
+  "noBookmarksYet": "No bookmarks yet",
+  "noLikedPostsYet": "No liked posts yet",
+  "unableToLoadChannelsCheckYourLogin": "Couldn’t load channels. Check login and retry.",
+  "popular": "Popular",
+  "rankings": "Rankings",
+  "thisChannelIsCurrentlyUnavailable": "This channel is unavailable.",
+  "thisChannelIsMissingTheInformationNeeded": "Can’t open this channel right now.",
+  "unableToLoadCheckYourConnectionAnd": "Unable to load. Check your connection and try again.",
+  "noPostsYet": "No posts yet",
+  "logInToViewPosts": "Log in to view posts",
+  "logInToSeeYourFollowingFeed": "Log in for followed posts, or choose Trending in the home menu.",
+  "retry3": "Retry",
+  "unableToLoad": "Unable to load",
+  "readyToBrowse": "Ready to browse",
+  "noContentReturnedPullDownToRefresh": "No posts. Pull down to refresh.",
+  "pullDownToLoadNewPosts": "Pull down to load new posts.",
+  "refresh": "Refresh",
+  "noMorePosts2": "No more posts",
+  "logInToViewYourFollowingFeed": "Log in to view your following feed.",
+  "unableToLoadYourFollowingFeedCheck": "Couldn’t load your following feed. Try again.",
+  "playVideo": "Play video",
+  "unableToVerifyLikeStatusLogIn": "Unable to verify like status. Log in or refresh the post before trying again.",
+  "repostingIsUnavailableForThisPost2": "Reposting is unavailable for this post.",
+  "yourLoginHasChangedReopenTheComposer2": "Your login changed. Reopen the composer.",
+  "w": "W",
+  "longImage": "Long image",
+  "weiboVideo": "Weibo video",
+  "unableToFindPostsInTheResponse": "Unable to find posts in the response.",
+  "pleaseLogInAgainOrCompleteVerification": "Please log in again or complete verification on the login page.",
+  "noUsableContentReturnedTryAgainLater": "No usable content returned. Try again later or check your login.",
+  "todayAt": "Today {time}",
+  "@todayAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "myLikes": "My likes",
+  "unableToVerifyTheDesktopLoginFor": "Sign in again with your current account.",
+  "unableToLoad0": "Unable to load {value0}.",
+  "@unableToLoad0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "unableToRead0": "Unable to read {value0}.",
+  "@unableToRead0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "imageFailedToLoadTapToRetry": "Image failed to load. Tap to retry",
+  "viewOriginal": "View original",
+  "latest2": "Latest",
+  "following2": "Following",
+  "forYou": "For you",
+  "trending": "Trending",
+  "favorites": "Favorites",
+  "friends": "Friends",
+  "privateFollows": "Private follows",
+  "originalPosts2": "Original posts",
+  "followingVideos": "Following videos",
+  "nearby": "Nearby",
+  "society": "Society",
+  "technology": "Technology",
+  "celebrities": "Celebrities",
+  "movies": "Movies",
+  "music": "Music",
+  "gadgets": "Gadgets",
+  "cars": "Cars",
+  "gaming": "Gaming",
+  "nearbyDesktop": "Nearby (desktop)",
+  "superTopics": "Super Topics",
+  "vPosts": "V+ posts",
+  "groupPosts": "Group posts",
+  "popularDesktop": "Popular (desktop)",
+  "topPostsDesktop": "Top posts (desktop)",
+  "yesterday": "Yesterday",
+  "twoDaysAgo": "Two days ago",
+  "thisWeek": "This week",
+  "men": "Men",
+  "women": "Women",
+  "mutualFollows": "Mutual follows",
+  "video": "Video",
+  "defaultGroup": "Default group",
+  "myGroups": "My groups",
+  "myChannels": "My channels",
+  "suggestedChannels": "Suggested channels",
+  "message0desktop": "{value0} (desktop)",
+  "@message0desktop": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "thisChannelIsCurrentlyUnavailable2": "This channel is currently unavailable.",
+  "yourFavoritesGroupIsCurrentlyUnavailable": "Your favorites group is currently unavailable.",
+  "logInToViewFollowingGroups": "Log in to view following groups.",
+  "yourDesktopLoginBelongsToADifferent": "The signed-in account differs.",
+  "thisFollowingFeedIsCurrentlyUnavailable": "This following feed is currently unavailable.",
+  "thisFeedOpensOnTheWeiboWebsite": "This feed opens on the Weibo website.",
+  "trendingSearches": "Trending searches",
+  "ranking": "Ranking",
+  "rank": "Rank",
+  "unknown": "Unknown",
+  "notProvided": "Not provided",
+  "weiboClientDiagnosticReport": "Weibo client diagnostic report",
+  "reportFormat1": "Report format: 1",
+  "reportFormat2": "Report format: 2",
+  "nativeDiagnosticEvents": "Native and runtime incidents ({count}):",
+  "@nativeDiagnosticEvents": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "appVersion0": "App version: {value0}",
+  "@appVersion0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "system01": "System: {value0} {value1}",
+  "@system01": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      },
+      "value1": {
+        "type": "String"
+      }
+    }
+  },
+  "generated0": "Generated: {value0}",
+  "@generated0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "stepsToReproduce0": "Steps to reproduce: {value0}",
+  "@stepsToReproduce0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "expectedResult0": "Expected result: {value0}",
+  "@expectedResult0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "actualResult0": "Actual result: {value0}",
+  "@actualResult0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "recentDiagnosticEvents0": "Recent diagnostic events ({value0}):",
+  "@recentDiagnosticEvents0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "noRecordsYet": "No records yet",
+  "reportPreview": "Report preview",
+  "backToEdit": "Back to edit",
+  "copyDiagnosticReport": "Copy diagnostic report",
+  "reportCopied": "Copied",
+  "unableToCreateOrCopyTheReport": "Unable to create or copy the report. Try again.",
+  "theReportIncludesRecentDiagnosticsWithSensitive": "Reports include redacted diagnostics. Leave out account details, passwords, and personal information.",
+  "stepsToReproduce": "Steps to reproduce",
+  "expectedResult": "Expected result",
+  "actualResult": "Actual result",
+  "previewReport": "Preview report",
+  "loginDetectionIsUnavailableGoBackAnd": "Login detection is unavailable. Go back and reopen the login page.",
+  "diagnosticsCouldNotLoadRestartTheApp": "Couldn’t load diagnostics. Restart the app.",
+  "unableToConfirmDiagnosticSettingsCloseAnd": "Setting unconfirmed. Reopen the sign-in page.",
+  "unableToEnableDiagnosticsCollectionHasBeen": "Couldn’t start diagnostics. Try again.",
+  "loginRequests0": "Login requests: {value0}\n",
+  "@loginRequests0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "loginHttpStatus0": "Login HTTP status: {value0}\n",
+  "@loginHttpStatus0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "notRecorded": "Not recorded",
+  "weiboResponseCode0": "Weibo response code: {value0}\n",
+  "@weiboResponseCode0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "verificationStage0": "Verification stage: {value0}\n",
+  "@verificationStage0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "pageRedirect0": "Page redirect: {value0}",
+  "@pageRedirect0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "noFailureRecorded": "No failure recorded",
+  "desktopLoginSavedMobileLoginHasNot": "Web sign-in complete. Continue verification.",
+  "completeLoginOnTheDesktopWeiboWebsite": "Sign in on the web page.",
+  "logInOnTheWebsiteThisPage": "Log in on the website. This page closes automatically when login succeeds.",
+  "verifyingLogin": "Verifying login…",
+  "loggedInSavingYourSession": "Saving your login…",
+  "loginVerifiedButItCouldNotBe": "Login verified, but it could not be saved securely. Retrying…",
+  "unableToVerifyLoginCheckYourConnection": "Unable to verify login. Check your connection.",
+  "loggedInSuccessfully": "Logged in successfully",
+  "unableToLoadTheLoginPageReturn": "Couldn’t load the sign-in page. Try again.",
+  "unableToLoadTheLoginPageHttp": "Unable to load the login page (HTTP {statusCode}). Return to Weibo and try again.",
+  "@unableToLoadTheLoginPageHttp": {
+    "placeholders": {
+      "statusCode": {
+        "type": "String"
+      }
+    }
+  },
+  "logInToWeibo2": "Log in to Weibo",
+  "desktopWeiboLogin": "Web sign-in",
+  "reloadPage": "Reload page",
+  "useTheSameAccountAsYourMobile": "Sign in with the same Weibo account.",
+  "loginDiagnostics0": "Login diagnostics ({value0})",
+  "@loginDiagnostics0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "offByDefault": "Off by default",
+  "messageOn": "On",
+  "unconfirmed": "Unconfirmed",
+  "recordLoginDiagnosticsTemporarily": "Record login diagnostics temporarily",
+  "alsoWritesToTheFlutterDebugConsole": "Also writes to the Flutter debug console. Records status codes and verification stages only, never accounts, passwords, cookies, or response bodies.",
+  "closeAndReopenTheLoginPageTo": "Reopen the sign-in page to confirm recording stopped.",
+  "loginDiagnosticsCopiedWithoutAccountInformation": "Copied",
+  "copyDiagnostics": "Copy diagnostics",
+  "verifyMobileLogin": "Continue verification",
+  "desktopLoginSaved0": "Web sign-in complete. {value0}",
+  "@desktopLoginSaved0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "verifyMobileSession": "Verify login",
+  "returnToWeiboAndRetry": "Return to Weibo and retry",
+  "useDesktopLogin": "Sign in on the web",
+  "mobileWeibo": "Mobile Weibo",
+  "desktopWeibo": "Desktop Weibo",
+  "unableToRestoreWebviewCookiesYourSaved": "Couldn’t restore your login. Your login details are saved.",
+  "readingTheAppSSavedWebSession": "Reading saved login…",
+  "preparingWebSession": "Opening sign-in…",
+  "sessionLoadedButCouldNotBeSaved": "Couldn’t save your login. Try again.",
+  "sessionSavedSecurelyLoginStillNeedsTo": "Login saved securely. Verification pending.",
+  "noSavedSessionPleaseLogInFirst": "Sign in first.",
+  "unableToReadYourSavedLoginIt": "Couldn’t read saved login. It is retained. Retry.",
+  "updatingTheWebSessionReturnToThe": "Updating your login. Try again shortly.",
+  "noSaved0SessionOpenTheLogin": "No saved {value0} session. Open the login page first.",
+  "@noSaved0SessionOpenTheLogin": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "clearingWebSession": "Clearing login details…",
+  "unableToClearWebSessionTryAgain": "Couldn’t clear your login. Try again.",
+  "unableToFullyClearTheSessionTry": "Some login details remain. Try again.",
+  "sessionClearedReopenTheWeiboWebsite": "Login cleared. Reopen Weibo.",
+  "unableToClearWebSessionTryAgain2": "Couldn’t clear your login. Try again.",
+  "unableToStartAGuestSessionTry": "Guest access is unavailable. Try again or sign in.",
+  "thisAddressIsOutsideTheCurrentWeibo": "Can’t open this link.",
+  "unableToReadYourSavedLoginTry": "Couldn’t read your login. Try again.",
+  "requestTimedOutCheckYourConnectionAnd": "Request timed out. Check your connection and try again.",
+  "unableToConnectToWeiboCheckYour": "Unable to connect to Weibo. Check your connection and try again.",
+  "networkRequestFailedTryAgainOrCheck": "Network error. Try again.",
+  "actionsCannotBeSubmittedToThisAddress": "Actions cannot be submitted to this address.",
+  "yourLoginHasChangedTryAgain2": "Your login changed. Try again.",
+  "yourLoginHasChangedRefreshToCheck2": "Your login changed. Refresh to check the result.",
+  "unableToConfirmTheResultRefreshBefore": "Unable to confirm the result. Refresh before trying again to avoid sending twice.",
+  "unableToConnectToWeiboTheAction": "Unable to connect to Weibo. The action was not sent.",
+  "http0NoContentReturnedCheckYour": "HTTP {statusCode}: No content returned. Check your login or try again later.",
+  "@http0NoContentReturnedCheckYour": {
+    "placeholders": {
+      "statusCode": {
+        "type": "String"
+      }
+    }
+  },
+  "unexpectedResponseFormatExpectedAJsonObject": "Couldn’t read the content. Try again.",
+  "aWebpageWasReturnedOpenTheLogin": "Sign in again or complete verification.",
+  "noLoginRequestRecorded": "No login request recorded.",
+  "loginRequestSentWaitingForWeibo": "Login request sent. Waiting for Weibo.",
+  "readingWeiboLoginConfiguration": "Reading Weibo login configuration.",
+  "noValidResponseReceivedTheRequestMay": "Connection failed. Try again.",
+  "weiboLoginConfigurationReceived": "Weibo login configuration received.",
+  "unableToConfirmWeiboLoginConfiguration": "Unable to confirm Weibo login configuration.",
+  "weiboRequiresAdditionalVerificationLoginIsNot": "Weibo requires additional verification. Login is not complete.",
+  "redirectReceivedWaitingToReturnToWeibo": "Verifying your login…",
+  "loginIsNotCompleteCheckTheResponse": "Sign-in incomplete. Try again.",
+  "unableToRestoreLogin": "Couldn’t restore your login.",
+  "loginIdentityNotVerified": "Login identity not verified.",
+  "unexpectedLoginResponseFormat": "Couldn’t verify your login. Try again.",
+  "language": "Language",
+  "appLanguage": "App language",
+  "languageChinese": "简体中文",
+  "languageEnglish": "English",
+  "couldNotSaveLanguagePreferencePleaseTry": "Could not save language preference. Please try again.",
+  "labelWithValue": "{value0} {value1}",
+  "@labelWithValue": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      },
+      "value1": {
+        "type": "String"
+      }
+    }
+  },
+  "deleted": "Deleted",
+  "noCommentsYet": "No comments yet",
+  "noRepostsYet": "No reposts yet",
+  "noLikesYet": "No likes yet",
+  "viewHighResolutionImage": "View high-resolution image",
+  "justNow": "Just now",
+  "message0minago": "{value0} min ago",
+  "@message0minago": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "message0hrago": "{value0} hr ago",
+  "@message0hrago": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "message0daysago": "{value0} days ago",
+  "@message0daysago": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "writeSomething": "Write something…",
+  "yesterday0": "Yesterday {value0}",
+  "@yesterday0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "twoDaysAgo0": "Two days ago {value0}",
+  "@twoDaysAgo0": {
+    "placeholders": {
+      "value0": {
+        "type": "String"
+      }
+    }
+  },
+  "@viewOriginal": {
+    "description": "Action in the image viewer that opens the full-quality image."
+  },
+  "readingHistory": "Reading history",
+  "noReadingHistory": "No reading history yet",
+  "clearReadingHistoryQuestion": "Clear reading history?",
+  "continueTimelineGap": "Load more",
+  "timelineGapUnavailable": "Posts unavailable here",
+  "showNewerPosts": "Show newer posts",
+  "timelineRefreshPageLimit": "Latest feed refresh page limit",
+  "offlineStorageLimit": "Offline storage limit",
+  "offlineStorageUsage": "{size} MB used",
+  "offlineStorageMb": "{size} MB",
+  "offlineStorageOneGb": "1 GB",
+  "@offlineStorageUsage": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "@offlineStorageMb": {
+    "placeholders": {
+      "size": {
+        "type": "int"
+      }
+    }
+  },
+  "editPost": "Edit post",
+  "deletePost": "Delete post",
+  "deletePostQuestion": "Delete this post?",
+  "deletePostWarning": "This cannot be undone.",
+  "postDeleted": "Deleted",
+  "postSaved": "Saved",
+  "ownPostOnly": "You can only change your own posts",
+  "postEditUnavailable": "This post must be edited on the Weibo website",
+  "postChangedReopenEditor": "This post has changed. Reopen the editor.",
+  "postEditNeedsDesktopSession": "Complete web sign-in first.",
+  "commentOptions": "Comment options",
+  "saveChanges": "Save",
+  "unlike": "Unlike",
+  "followUser": "Follow",
+  "unfollowUser": "Unfollow",
+  "unfollowUserQuestion": "Unfollow this account?",
+  "followingUser": "Following",
+  "followStateUnavailable": "Could not verify follow status. Refresh and try again.",
+  "followStateChanged": "Follow status changed. Refresh and try again.",
+  "followResultUnconfirmed": "Could not confirm the result. Refresh to check.",
+  "cannotFollowYourself": "You cannot follow yourself.",
+  "newFollowers": "New followers",
+  "noNewFollowers": "No new followers",
+  "unableToLoadNewFollowers": "Could not load new followers. Try again.",
+  "superTopicDiscover": "Discover",
+  "superTopicFollowing": "Followed",
+  "superTopicSearchHint": "Search supertopics",
+  "superTopicEmpty": "No supertopics found",
+  "superTopicUnavailable": "This supertopic feature is currently unavailable",
+  "unableToLoadSuperTopic": "Could not load supertopic. Try again.",
+  "superTopicNotice": "Notice",
+  "superTopicRules": "Rules",
+  "superTopicOffline": "Saved copy · refresh to update",
+  "superTopicCheckIn": "Check in",
+  "superTopicCheckedIn": "Checked in today",
+  "superTopicPublish": "Post to supertopic",
+  "superTopicActionUnavailable": "This action is unavailable. Refresh to check current permissions.",
+  "superTopicSyncToProfile": "Also post to my profile",
+  "superTopicUnfollowQuestion": "Unfollow this supertopic?",
+  "superTopicUnfollowed": "Unfollowed",
+  "filterPlaceholder": "Show filtered placeholders",
+  "filterPlaceholderHelp": "Show placeholders to view filtered posts once.",
+  "filterContentTypes": "Content types",
+  "filterReposts": "Reposts",
+  "filterImages": "With images",
+  "filterVideos": "With video",
+  "filterTextOnly": "Text only",
+  "filterAccounts": "Locally muted accounts",
+  "filterAccountsHelp": "Add from profile menus. Applies only in this app.",
+  "filterMuteAccount": "Mute account",
+  "filterUnmuteAccount": "Unmute account",
+  "filterAccountMuted": "Account muted",
+  "filterAccountUnmuted": "Account unmuted",
+  "filterViewOnce": "View once",
+  "filterAddKeyword": "Add keyword",
+  "filterKeywordHint": "Text to filter",
+  "filterSaving": "Saving…",
+  "filterSaveFailed": "Couldn’t save. Try again.",
+  "weiboBlockedUsers": "Weibo blocked accounts",
+  "unblockUser": "Unblock",
+  "noBlockedUsers": "No blocked accounts",
+  "profileBlocked": "You blocked this account",
+  "profileBlockedBy": "This account has restricted interactions with you",
+  "filteredKeyword": "Filtered · {value}",
+  "@filteredKeyword": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "filteredAccount": "Muted · {value}",
+  "@filteredAccount": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "filteredContentType": "Filtered · {value}",
+  "@filteredContentType": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "unblockUserConfirm": "Unblock {value}?",
+  "@unblockUserConfirm": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "profileSectionMore": "View more",
+  "profileSectionOpenWeb": "Open on Weibo",
+  "profileSectionUnsupported": "Open this section on Weibo",
+  "profileLikedVideos": "Liked videos",
+  "livePhotoLabel": "Live Photo",
+  "livePhotoPlaybackHint": "Touch and hold to play",
+  "mediaLivePhotoSaved": "Live Photo saved",
+  "mediaMotionPhotoSaved": "Motion Photo saved",
+  "mediaPhotoPermission": "Allow photo access to save",
+  "mediaFormatUnsupported": "This format can’t be saved yet",
+  "mediaTooLarge": "File is too large to save",
+  "mediaDownloadFailed": "Download failed. Try again.",
+  "subscriptionManage": "Manage subscriptions",
+  "subscriptionSearchHint": "Search accounts",
+  "subscriptionIncludeSpecial": "Include Special Follows",
+  "subscriptionSaveFailed": "Couldn’t save. Try again.",
+  "profileViewCover": "View cover",
+  "offlineLibrary": "Offline saves",
+  "offlineAndHistory": "Offline & history",
+  "offlineDownload": "Save offline",
+  "offlineDownloaded": "Saved offline",
+  "offlineDownloading": "Saving offline",
+  "offlineDownloadPaused": "Paused",
+  "offlineDownloadFailed": "Couldn’t save offline",
+  "offlineEmpty": "No posts saved offline",
+  "offlineSearch": "Search offline saves",
+  "offlineStorageFull": "Remove some offline saves or raise the storage limit",
+  "offlineUnsupported": "This media can’t be saved offline",
+  "offlineClearCache": "Clear cache",
+  "offlineKeepSaved": "Keeps posts and media saved offline",
+  "offlineStorageReading": "Posts & profiles",
+  "offlineStorageMedia": "Images & videos",
+  "offlineStorageMessages": "Messages",
+  "offlineStorageDownloads": "Media saved offline",
+  "offlineStoragePending": "Saving offline",
+  "offlineRemoveDownload": "Remove from offline saves",
+  "offlineSaveFailed": "Couldn’t save. Try again.",
+  "offlineSizeMb": "{size} MB",
+  "@offlineSizeMb": {
+    "placeholders": {
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "offlineDownloadChanged": "Update needed",
+  "notificationSettingsTitle": "Notifications",
+  "notificationEnable": "Enable notifications",
+  "notificationComments": "Comments",
+  "notificationLikes": "Likes",
+  "notificationMentions": "Mentions",
+  "notificationFollowers": "New followers",
+  "notificationDirect": "Direct messages",
+  "notificationGroups": "Group chats",
+  "notificationWifiOnly": "Check on Wi-Fi only",
+  "notificationPermissionOff": "System notifications are off",
+  "notificationOpenSettings": "System settings",
+  "notificationSaveFailed": "Couldn’t save settings. Try again.",
+  "notificationSendTest": "Send test notification",
+  "notificationTestTitle": "Test notification",
+  "notificationTestSent": "Test notification sent",
+  "notificationTestFailed": "Couldn’t send the test notification. Try again.",
+  "notificationBackgroundNote": "Background checks may be delayed.",
+  "notificationUnreadCount": "{count, plural, =1{1 unread message} other{{count} unread messages}}",
+  "notificationFollowerCount": "{count, plural, =1{1 new follower} other{{count} new followers}}",
+  "@notificationUnreadCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@notificationFollowerCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatPhotoUnsupported": "Choose a JPG, PNG or GIF image.",
+  "chatPhotoTooLarge": "Images must be under 5 MB.",
+  "notificationRemoteTitle": "Weibo reminder display",
+  "notificationRemoteNote": "Follows Weibo settings",
+  "notificationRemoteNumber": "Numbers",
+  "notificationRemoteDot": "Dot",
+  "notificationRemoteFollowing": "Following: number · Others: dot",
+  "notificationRemoteUnknown": "Unavailable",
+  "notificationRemoteCached": "Saved settings · Refresh failed",
+  "notificationRemoteFailed": "Couldn’t load Weibo settings",
+  "notificationRemoteRefresh": "Refresh Weibo settings",
+  "notificationRemoteFollowingNote": "Following-only counts are unavailable; a dot is shown.",
+  "notificationRemoteUnfollow": "Messages from others",
+  "notificationRemoteReceive": "Receive",
+  "notificationRemoteReject": "Do not receive",
+  "notificationRemotePlacement": "Message placement",
+  "notificationRemoteInbox": "Chat list",
+  "notificationRemoteSeparate": "Separate inbox",
+  "notificationRemoteDmDisplay": "Other messages: reminder",
+  "notificationRemoteGroupReceive": "Group notices",
+  "notificationRemoteGroupDisplay": "Group notice display",
+  "notificationRemoteProtected": "Managed by Weibo protection mode",
+  "notificationLocalTitle": "System notifications",
+  "notificationRemoteLogin": "Log in to view",
+  "notificationRemoteSaved": "Saved settings",
+  "identityVerified": "Verified account",
+  "identityInactive": "Inactive verification",
+  "identityMember": "Member",
+  "identityVipLevel": "VIP {level}",
+  "identitySvipLevel": "SVIP {level}",
+  "@identityVipLevel": {
+    "placeholders": {
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "@identitySvipLevel": {
+    "placeholders": {
+      "level": {
+        "type": "int"
+      }
+    }
+  },
+  "share": "Share",
+  "shareToChat": "Send in Weibo",
+  "shareCopyText": "Copy text",
+  "feedNotInterested": "Not interested",
+  "feedNotInterestedSaved": "Feedback sent",
+  "feedBlock": "Block",
+  "feedBlockLocalHelp": "Applies in this app only",
+  "shareCopyPostBody": "Copy post text",
+  "shareCopyLink": "Copy link",
+  "shareMore": "More sharing",
+  "shareCopied": "Copied",
+  "shareFailed": "Couldn’t share. Try again.",
+  "shareChooseChat": "Choose conversation",
+  "shareSendTo": "Send to {name}",
+  "shareSendFailed": "Send unconfirmed. Check the conversation.",
+  "shareImage": "Share image",
+  "shareVideo": "Share video",
+  "@shareSendTo": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "shareAccountChanged": "Account changed. Choose the conversation again.",
+  "shareSent": "Sent",
+  "chatAddAttachment": "Add attachment",
+  "chatAttachPhoto": "Photo",
+  "chatAttachFile": "File",
+  "pinPost": "Pin",
+  "unpinPost": "Unpin",
+  "postPinSaved": "Post pinned",
+  "postPinRemoved": "Post unpinned",
+  "postPinUnavailable": "Cannot change this pin right now",
+  "postPinPublicOnly": "Only public posts can be pinned",
+  "postPinNeedsDesktop": "Log in again to change pinned posts",
+  "postPinUnconfirmed": "Pin change unconfirmed. Refresh to check.",
+  "backgroundCheckLatest": "Latest background check",
+  "backgroundCheckLoading": "Loading…",
+  "backgroundCheckEmpty": "No checks yet",
+  "backgroundCheckUnavailable": "History unavailable",
+  "backgroundCheckRunning": "Checking",
+  "backgroundCheckIncomplete": "Incomplete",
+  "backgroundCheckChecked": "Checked",
+  "backgroundCheckSkipped": "Skipped",
+  "backgroundCheckFailed": "Failed",
+  "backgroundCheckTimedOut": "Timed out",
+  "backgroundCheckCancelled": "Stopped",
+  "backgroundCheckDisabled": "Notifications disabled",
+  "backgroundCheckSignedOut": "Logged out",
+  "backgroundCheckNoCategories": "No notification types selected",
+  "backgroundCheckWifiRequired": "Waiting for Wi-Fi",
+  "backgroundCheckBusy": "Already checking",
+  "backgroundCheckForeground": "App in use",
+  "backgroundCheckSessionChanged": "Account or settings changed",
+  "backgroundCheckSessionExpired": "Log in again",
+  "backgroundCheckNoData": "No usable data",
+  "backgroundCheckNetwork": "Network error",
+  "backgroundCheckServiceUnavailable": "Service unavailable",
+  "backgroundCheckPermissionOff": "System notifications off",
+  "backgroundCheckDeliveryFailed": "Couldn’t submit notifications",
+  "backgroundCheckReport": "Background checks ({count}):",
+  "@backgroundCheckReport": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "manageFavoriteTags": "Manage tags",
+  "editFavoriteTags": "Edit tags",
+  "favoriteTagCreate": "New tag",
+  "favoriteTagChooseBookmark": "Choose a bookmark for the new tag",
+  "favoriteTagRename": "Rename tag",
+  "favoriteTagDelete": "Delete tag",
+  "favoriteTagDeleteEffect": "This removes the tag from every post that uses it. The posts stay bookmarked.",
+  "favoriteTagName": "Tag name",
+  "favoriteTagNameRequired": "Enter a tag name.",
+  "favoriteTagNameTooLong": "Use up to 12 Chinese characters or 24 ASCII characters.",
+  "favoriteTagNameCharacters": "Use Chinese characters, English letters, numbers, underscores, or colons.",
+  "favoriteTagDuplicate": "This tag already exists.",
+  "favoriteTagLimit": "Choose up to two tags per bookmark.",
+  "favoriteTagWriteFailed": "Couldn’t save tags. Try again.",
+  "favoriteTagAssignmentUnavailable": "Couldn’t load this post’s tags. Refresh and try again.",
+  "favoriteTags": "Bookmark tags",
+  "allFavorites": "All bookmarks",
+  "untaggedFavorites": "Untagged",
+  "favoriteTagsUnavailable": "Couldn’t load tags",
+  "emptyFavoriteTag": "No bookmarks",
+  "returnToReading": "Back to reading",
+  "profileContinueReading": "Continue reading",
+  "profileRecordReading": "Remember reading position",
+  "profileShowReading": "Show resume button",
+  "readingPositionSaveFailed": "Couldn’t save reading position",
+  "mediaLivePhotoShareHint": "Requires a compatible receiving app",
+  "composerMotionPhotoAddedAsStill": "Added as a still photo",
+  "composerLivePhotoEditWarning": "Editing may affect Live Photo playback.",
+  "composerDiscardTitle": "Discard your changes?",
+  "composerKeepEditing": "Keep editing",
+  "composerDiscard": "Discard",
+  "composerPublicWarning": "Anyone can see this post after you publish it.",
+  "settingsBackgroundBlur": "Blur app switcher preview",
+  "pureBlackAppearance": "Pure black (AMOLED)",
+  "signInAgain": "Sign in again",
+  "imageViewerPage": "{index} / {total}",
+  "@imageViewerPage": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "shareLongImage": "Long image",
+  "posterBackground": "Background",
+  "posterWhite": "White",
+  "posterPaper": "Warm paper",
+  "posterGray": "Soft gray",
+  "posterDark": "Dark",
+  "posterStackImages": "Stack multiple images",
+  "posterShowImages": "Show images",
+  "posterCounts": "Repost, comment and like counts",
+  "posterIncludeHotComments": "Include top comments",
+  "posterHotComments": "Top comments",
+  "posterHotCommentsEmpty": "No top comments",
+  "posterHotCommentsFailed": "Couldn’t load top comments",
+  "posterQr": "Original post QR code",
+  "posterScan": "Scan to view post",
+  "posterSave": "Save to photos",
+  "posterSaved": "Saved",
+  "posterShareFailed": "Couldn’t share. Try again.",
+  "posterClose": "Close",
+  "shareLivePhoto": "Share Live Photo",
+  "shareStillImageOnly": "Share still image only",
+  "shareLivePhotoFailed": "Couldn’t share Live Photo",
+  "postActionInProgress": "Working…",
+  "notificationBatteryRestrictions": "Background battery restrictions",
+  "notificationBatteryUnrestricted": "Unrestricted",
+  "notificationBatteryRestricted": "Battery restricted",
+  "backgroundCheckNoNewAlerts": "No new alerts",
+  "backgroundCheckSkippedWifi": "Skipped without Wi-Fi",
+  "backgroundCheckSkippedForeground": "Skipped while app in use",
+  "officialSettingsTitle": "Official account and privacy",
+  "officialSettingsReadOnly": "Synced from Weibo. View only.",
+  "officialSettingsSignIn": "Sign in to view these settings.",
+  "officialSettingsUnavailable": "Couldn’t sync. Try again.",
+  "officialSettingsCached": "Couldn’t refresh. Showing saved settings.",
+  "officialSettingsSaved": "Saved settings",
+  "officialSettingsLastSync": "Last synced",
+  "officialSettingsSyncTime": "{date} {time}",
+  "officialSettingsProfile": "Basic profile",
+  "officialSettingsPrivacy": "Privacy and comments",
+  "officialSettingsWatermarks": "Post watermarks",
+  "officialSettingsNickname": "Nickname",
+  "officialSettingsBio": "Bio",
+  "officialSettingsGender": "Gender",
+  "officialSettingsLocation": "Location",
+  "officialSettingsHistory": "Post visibility period",
+  "officialSettingsLocalRestriction": "Hide posts from nearby users",
+  "officialSettingsProfileLikes": "Who can see profile likes",
+  "officialSettingsProfileComments": "Who can see profile comments",
+  "officialSettingsAllowedCommenters": "Who can comment on my posts",
+  "officialSettingsFirewall": "Comment firewall",
+  "officialSettingsCommentImages": "Allow images in comments",
+  "officialSettingsImageWatermark": "Image watermark",
+  "officialSettingsVideoWatermark": "Video watermark",
+  "officialSettingsWatermarkPosition": "Image watermark position",
+  "officialSettingsAll": "All posts",
+  "officialSettingsHalfYear": "Last 6 months",
+  "officialSettingsOneYear": "Last year",
+  "officialSettingsThreeYears": "Last 3 years",
+  "officialSettingsCustom": "Custom period",
+  "officialSettingsEveryone": "Everyone",
+  "officialSettingsFollowers": "My followers",
+  "officialSettingsFriends": "Close friends",
+  "officialSettingsOnlyMe": "Only me",
+  "officialSettingsFollowing": "People I follow",
+  "officialSettingsOn": "On",
+  "officialSettingsOff": "Off",
+  "officialSettingsBottomRight": "Bottom right",
+  "officialSettingsBottomCenter": "Bottom center",
+  "officialSettingsCenter": "Image center",
+  "officialSettingsMale": "Male",
+  "officialSettingsFemale": "Female",
+  "officialSettingsUnknown": "Unavailable",
+  "@officialSettingsSyncTime": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      },
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "localFilterRules": "Local keywords · No expiry",
+  "filterEditKeyword": "Edit keyword",
+  "officialFilterRules": "Weibo blocks · Read-only",
+  "officialFiltersCached": "Couldn’t refresh. Showing saved rules.",
+  "officialFilterUnknownExpiry": "Posts · Expiry unknown",
+  "officialFilterActive": "Posts · Active until {date}",
+  "@officialFilterActive": {
+    "placeholders": {
+      "date": {
+        "type": "String"
+      }
+    }
+  },
+  "officialFilterExpired": "Posts · Expired",
+  "officialFilterInteraction": "Interactions",
+  "officialFilterUnknownScope": "Scope unknown",
+  "officialFilterNoWords": "No blocked keywords",
+  "officialBlockedPosts": "Blocked posts ({count})",
+  "@officialBlockedPosts": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "officialFilterPartial": "Showing synced posts only",
+  "officialFilterAssistant": "Blocked assistants",
+  "officialFilterUnknownAssistant": "Unknown rule",
+  "officialFilterNoAssistants": "No blocked assistants",
+  "officialFilterAssistantFirstPage": "Showing the first page only",
+  "officialFilterNoPosts": "No blocked posts",
+  "officialFilterUnknownPost": "Blocked post",
+  "filteredOfficialKeyword": "Weibo blocked keyword: {word}",
+  "@filteredOfficialKeyword": {
+    "placeholders": {
+      "word": {
+        "type": "String"
+      }
+    }
+  },
+  "filteredOfficialPost": "Blocked on Weibo",
+  "searchRecent": "Recent searches",
+  "searchClearRecentQuestion": "Clear recent searches?",
+  "searchRemoveRecent": "Remove {query}",
+  "searchHistoryUpdateFailed": "Couldn’t update recent searches. Try again.",
+  "@searchRemoveRecent": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "articleCardLabel": "Article",
+  "articleOpenWeb": "Open on the web",
+  "articleReadOnWeb": "Read full article on the web",
+  "pollCardLabel": "Poll",
+  "pollOpenWeb": "View poll",
+  "pollOngoing": "Open",
+  "pollEnded": "Ended",
+  "pollSingle": "Single choice",
+  "pollMultiple": "Multiple choice",
+  "pollParticipants": "{count} participants",
+  "pollVotes": "{count} votes",
+  "pollPercent": "{value}%",
+  "pollDaysLeft": "{count}d left",
+  "pollHoursLeft": "{count}h left",
+  "pollMinutesLeft": "{count}m left",
+  "@pollParticipants": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@pollVotes": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@pollPercent": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "@pollDaysLeft": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@pollHoursLeft": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "@pollMinutesLeft": {
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "format": "decimalPattern"
+      }
+    }
+  },
+  "followGroupsTitle": "Following groups",
+  "followGroupsDefault": "Default groups",
+  "followGroupsCustom": "Custom groups",
+  "followGroupsEmpty": "No following groups",
+  "followGroupsViewMembers": "View members",
+  "followGroupsMembersTitle": "Group members",
+  "followGroupsEmptyMembers": "No members yet",
+  "followGroupsMembersUnavailable": "Members are unavailable right now. Try again.",
+  "followGroupsAccountChanged": "Your login changed. Go back and reopen this page.",
+  "readingLocalSearch": "Search local posts",
+  "readingFilterAll": "All",
+  "readingFilterMedia": "With media",
+  "readingNoMatches": "No matching posts",
+  "readingResetSearch": "Clear search and filters",
+  "readingSelect": "Select",
+  "readingSelectAll": "Select all",
+  "readingDeselectAll": "Deselect all",
+  "readingSelectedCount": "{count} selected",
+  "readingSelectPost": "Select post",
+  "readingRemoveSelected": "Remove selected",
+  "readingRemoveSelectedQuestion": "Remove selected posts?",
+  "readingRemove": "Remove",
+  "readingRemoved": "Removed",
+  "readingRemoveFailed": "Couldn’t remove posts. Try again.",
+  "readingRemoveDownloadImpact": "Removes the offline copies of the posts and their media.",
+  "readingRemoveHistoryImpact": "Only browsing history on this device is removed.",
+  "readingRemoveHistoryPost": "Remove this history entry",
+  "readingClearHistoryImpact": "Clear all browsing history on this device for this account.",
+  "@readingSelectedCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "chatContactsLoadFailed": "Couldn’t load friends. Try again.",
+  "chatInviteFailed": "Couldn’t invite these friends.",
+  "chatChooseMutualFriends": "Choose friends who follow you back.",
+  "chatRemoteSearchFailed": "Search failed. Try again.",
+  "chatGroupLoadFailed": "Couldn’t load group info. Try again.",
+  "chatGroupNotMember": "You’re no longer in this group.",
+  "chatGroupLeaveUnconfirmed": "Couldn’t confirm you left. Check the group list first.",
+  "chatGroupRemoveFailed": "Couldn’t remove this member.",
+  "chatGroupAdminChangeFailed": "Couldn’t change this member’s permissions.",
+  "chatGroupActionUnconfirmed": "Result unconfirmed. Check the group info first.",
+  "chatRemoteAccountChanged": "Your account or conversation changed.",
+  "chatGroupManageDenied": "You don’t have permission to manage this group.",
+  "chatGroupActionFailed": "Couldn’t complete the action. Try again.",
+  "bottomCompose": "Compose",
+  "bottomNotifications": "Messages",
+  "composerPublish": "Publish",
+  "searchOpenSharedPost": "Open post",
+  "groupedRepostCount": "{count} people reposted this post in a row",
+  "groupedRepostCollapse": "Group",
+  "groupedRepostExpand": "Show separately",
+  "followedTopicsAll": "All",
+  "followedTopicNotCheckedIn": "{name}, not checked in",
+  "@groupedRepostCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@followedTopicNotCheckedIn": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAccountProfile": "Account & profile",
+  "settingsEditProfile": "Edit profile",
+  "settingsEditProfileShort": "Edit profile",
+  "settingsPrivacyWatermark": "Privacy & watermark summary",
+  "settingsAppearanceDisplay": "Appearance & display",
+  "settingsInteractionGestures": "Interaction & gestures",
+  "settingsAppearanceMode": "Appearance mode",
+  "settingsHaptics": "Haptic feedback",
+  "settingsBodyTextSize": "Post text size",
+  "settingsInterfaceLanguage": "App language",
+  "settingsReadingFeedBlocking": "Reading & blocking",
+  "settingsShowFeedActions": "Show feed action buttons",
+  "settingsShowIpLocation": "Show IP location",
+  "profileIpLocation": "IP location: {region}",
+  "@profileIpLocation": {
+    "placeholders": {
+      "region": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsGroupReposts": "Group consecutive reposts",
+  "settingsSquareSingleImage": "Square single-image previews",
+  "settingsShowTrending": "Show trending searches",
+  "settingsReadingPosition": "Reading position",
+  "settingsHomeReadingPosition": "Remember Home reading position",
+  "settingsProfileRecording": "Remember profile reading position",
+  "settingsProfilePrompt": "Show resume prompt on profiles",
+  "settingsImageLoading": "Auto-load full-size images",
+  "settingsImagesAlways": "Always",
+  "settingsImagesWifi": "Wi-Fi only",
+  "settingsOff": "Off",
+  "settingsRefreshPages": "Pages per refresh",
+  "settingsBlocking": "Filters & blocked accounts",
+  "settingsOfficialBlockedKeywords": "Blocked keywords on Weibo",
+  "settingsOfficialBlockedPosts": "Blocked posts on Weibo",
+  "settingsNotificationsMessages": "Messages & notifications",
+  "settingsBackgroundNotifications": "Background alerts & preferences",
+  "settingsEnabled": "On",
+  "settingsDisabled": "Off",
+  "settingsStorageDiagnosticsAbout": "Storage, diagnostics & about",
+  "settingsStorageCache": "Storage & cache",
+  "settingsRuntimeDiagnostics": "Diagnostics & logs",
+  "settingsAboutLicenses": "About & open-source licenses",
+  "settingsLogoutCurrent": "Log out of this account",
+  "settingsClearLocalSearch": "Clear local search history",
+  "settingsClearLocalSearchMessage": "This clears search history for all accounts and guests on this device.",
+  "settingsSearchHint": "Search settings",
+  "settingsSearchEmpty": "No matching settings",
+  "settingsSaveFailed": "Could not save. Try again.",
+  "composerShowKeyboard": "Show keyboard",
+  "profileViewOriginalPost": "View original post",
+  "profileAlbumViewFull": "View full image",
+  "profileAlbumSaveImage": "Save image",
+  "profileLastSeen": "Last seen: {post}",
+  "profileLastSeenPost": "Last seen post",
+  "profileLastSeenJump": "Jump",
+  "profileLastSeenDismiss": "Dismiss last seen prompt",
+  "profileLastSeenMissing": "Couldn’t find the last seen post.",
+  "homeDefaultBoard": "Default home board",
+  "homeDefaultBoardSet": "Set as default home board",
+  "longPressToCompose": "Long-press to compose",
+  "homeHorizontalSwipe": "Swipe between Home boards",
+  "messagesHorizontalSwipe": "Swipe between Messages tabs",
+  "composeAccidentalTap": "Accidental tap? Enable long-press to compose",
+  "composeGuardEnable": "Enable",
+  "homeTopBarGlass": "Liquid glass top bars",
+  "detailActionBarPosition": "Post detail action bar",
+  "detailActionBarBottomRight": "Bottom right (default)",
+  "detailActionBarBottomLeft": "Bottom left",
+  "searchScopePosts": "All",
+  "searchScopePeople": "People",
+  "searchScopeTopics": "Topics",
+  "searchScopeFollowing": "Following",
+  "searchScopeHistory": "Local",
+  "searchScopeRealtime": "Live",
+  "searchScopeImages": "Images",
+  "searchScopeVideos": "Videos",
+  "searchScopeHot": "Popular",
+  "searchScopeSuperTopics": "Super Topics",
+  "searchFilter": "Filters",
+  "searchClearFilters": "Clear",
+  "searchApplyFilters": "Apply filters",
+  "searchFilterType": "Post type",
+  "searchFilterContent": "Contains",
+  "searchFilterTime": "Posted",
+  "searchFilterOriginal": "Original",
+  "searchFilterFollowing": "People I follow",
+  "searchFilterVerified": "Verified users",
+  "searchFilterMedia": "Media",
+  "searchFilterViewpoint": "Viewpoints",
+  "searchFilterShortLink": "With short links",
+  "searchFilterAnyTime": "Any time",
+  "searchFilterHour1": "Past hour",
+  "searchFilterHour24": "Past 24 hours",
+  "searchFilterDay7": "Past 7 days",
+  "searchFilterDay30": "Past 30 days",
+  "searchFilterCustomTime": "Custom",
+  "searchFilterStartHour": "Start hour",
+  "searchFilterEndHour": "End hour",
+  "searchFilterInvalidRange": "Choose an end time on or after the start time.",
+  "@profileLastSeen": {
+    "placeholders": {
+      "post": {
+        "type": "String"
+      }
+    }
+  },
+  "@draftPhotoCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@draftUpdatedDays": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@draftUpdatedHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@draftUpdatedMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "@videoSpeedValue": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "accountSwitchFailed": "Could not switch accounts. Try again or sign in again.",
+  "addAccount": "Add account",
+  "closeComposerDiscard": "Don’t save",
+  "closeComposerDraft": "Save this draft?",
+  "currentAccount": "Current",
+  "draftClear": "Clear",
+  "draftClearMessage": "All drafts and their photos for this account will be deleted.",
+  "draftClearTitle": "Clear drafts?",
+  "draftDelete": "Delete draft",
+  "draftDeleteFailed": "Could not delete drafts. Try again.",
+  "draftKindPost": "Original post",
+  "draftPhotoCount": "{count, plural, =1{1 photo} other{{count} photos}}",
+  "draftUpdatedDays": "{count, plural, =1{1 day ago} other{{count} days ago}}",
+  "draftUpdatedHours": "{count, plural, =1{1 hour ago} other{{count} hours ago}}",
+  "draftUpdatedMinutes": "{count, plural, =1{1 minute ago} other{{count} minutes ago}}",
+  "draftUpdatedNow": "Just now",
+  "hapticAll": "Enhanced (all taps)",
+  "hapticMinimal": "Confirmations & alerts only",
+  "hapticOff": "Off",
+  "hapticTiered": "4-tier standard",
+  "logoutSavedAccountMessage": "This account’s web login and local cache will be cleared. You can sign in again later.",
+  "saveDraft": "Save draft",
+  "switchAccount": "Switch account",
+  "translateText": "Translate",
+  "translationOnline": "Open Google Translate",
+  "translationOnlineDisclosure": "The selected text will be sent to Google Translate.",
+  "translationOpenFailed": "Could not open translation. Try again.",
+  "translationUnavailable": "System translation is unavailable. Copy the text or choose online translation.",
+  "videoBrightness": "Brightness",
+  "videoPlaybackSpeed": "Playback speed",
+  "videoSeekBackward": "−10s",
+  "videoSeekForward": "+10s",
+  "videoSpeedBoost": "⏩ Playing at 2.0x",
+  "videoSpeedValue": "{speed}x",
+  "videoVolume": "Volume",
+  "writeWeibo": "Write a post",
+  "draftSentCleanupFailed": "Sent, but the draft could not be removed.",
+  "notificationFilterTitle": "Filter notifications",
+  "notificationFilterPosts": "Posts",
+  "notificationFilterFollowing": "Following",
+  "notificationFilterOriginal": "Original",
+  "notificationFilterMentions": "Comments",
+  "notificationFilterFollowingComments": "Following comments",
+  "notificationFilterReceived": "Received",
+  "notificationFilterSent": "Sent",
+  "backupSettings": "Backup & restore",
+  "backupFiles": "Backup files",
+  "backupContents": "Backups include settings and lists. Posts and media saved offline stay on this device.",
+  "backupExport": "Export JSON backup",
+  "backupImport": "Import JSON backup",
+  "backupCreate": "Create backup",
+  "backupRefresh": "Refresh backups",
+  "backupRestore": "Restore backup",
+  "backupMerge": "Merge",
+  "backupMergeDescription": "Combine lists and use the saved preferences.",
+  "backupOverwrite": "Overwrite",
+  "backupOverwriteDescription": "Replace current settings and lists included in the backup. Local items missing from those lists will be removed.",
+  "backupDelete": "Delete backup",
+  "backupDeleteDescription": "This snapshot will be removed from storage.",
+  "backupCloudUnavailable": "Cloud backup unavailable",
+  "backupCloudFiles": "Choose iCloud Drive in Files when exporting or importing.",
+  "backupSaved": "Backup saved",
+  "backupRestored": "Backup restored",
+  "backupInvalid": "This backup is invalid or unsupported.",
+  "backupFailed": "Backup operation failed. Try again.",
+  "backupAccountChanged": "Your account changed. Reopen Backup & restore.",
+  "backupLoginRequired": "Log in to restore local subscriptions.",
+  "backupRollbackFailed": "Restore failed. Some settings may have changed.",
+  "imageVisionScan": "Scan codes in image",
+  "imageVisionText": "Extract text from image",
+  "imageVisionCodes": "Recognized codes",
+  "imageVisionScanning": "Recognizing…",
+  "imageVisionNoCodes": "No QR codes or barcodes found.",
+  "imageVisionNoText": "No text found.",
+  "imageVisionUnavailable": "Image recognition is unavailable on this device.",
+  "imageVisionFailed": "Could not recognize this image. Try again.",
+  "imageVisionOpenPost": "Open Weibo post",
+  "imageVisionOpenProfile": "Open Weibo profile",
+  "imageVisionCopyCode": "Copy content",
+  "imageVisionOpenExternal": "Open externally",
+  "imageVisionCopyAll": "Copy all",
+  "chatRecordVoice": "Record voice",
+  "chatStartRecording": "Start recording",
+  "chatRecording": "Recording",
+  "chatRecordingPermission": "Allow microphone access in system settings.",
+  "chatRecordingFailed": "Could not record audio. Try again.",
+  "chatRecordingTooShort": "The recording is too short.",
+  "chatVoiceMessage": "Voice message",
+  "chatVideoMessage": "Video message",
+  "chatSaveAttachment": "Save file",
+  "backupDownloading": "iCloud is downloading this backup. Try again shortly.",
+  "postEdited": "Edited",
+  "editHistoryTitle": "Edit history",
+  "editHistoryEmpty": "No edit history available",
+  "editHistoryCurrent": "Current",
+  "editHistoryOriginal": "Original",
+  "editHistoryVersion": "Edit #{number}",
+  "@editHistoryVersion": {
+    "placeholders": {
+      "number": {
+        "type": "int"
+      }
+    }
+  },
+  "editHistoryTapToRestore": "Tap to restore",
+  "editHistoryRestoredBanner": "Restored view · {version}",
+  "@editHistoryRestoredBanner": {
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "longPressToComposeHint": "Long-press to compose a new post",
+  "meTabPosts": "Posts",
+  "meTabComments": "Comments",
+  "meTabLikes": "Likes",
+  "meTabFavorites": "Bookmarks",
+  "meTabAlbum": "Photos",
+  "meTabHistory": "History",
+  "welcomeSkip": "Skip",
+  "welcomeTitle": "Welcome to FlutterWeibo",
+  "welcomeSubtitle": "Complete these quick steps for the full experience",
+  "welcomeLoginTitle": "Sign in to Weibo",
+  "welcomeLoginDoneSubtitle": "Signed in",
+  "welcomeLoginSubtitle": "View your timeline, messages, and interactions (stored locally)",
+  "welcomeLoginDone": "Signed in",
+  "welcomeLoginAction": "Sign in",
+  "welcomeNotificationTitle": "Allow notifications",
+  "welcomeNotificationDoneSubtitle": "Notifications enabled for timely alerts",
+  "welcomeNotificationSubtitle": "Allow alerts for new messages and special follows",
+  "welcomeBatteryTitle": "Unrestricted battery",
+  "welcomeBatteryDoneSubtitle": "Set to unrestricted for reliable background checks",
+  "welcomeBatterySubtitle": "Prevent battery savers from delaying background alerts",
+  "welcomeAutoStartTitle": "Allow background auto-start",
+  "welcomeAutoStartDoneSubtitle": "Opened system auto-start settings",
+  "welcomeAutoStartSubtitle": "Let the system restart background checks after cleanup",
+  "welcomeActionEnabled": "Enabled",
+  "welcomeActionConfigured": "Opened",
+  "welcomeActionGoSettings": "Set up",
+  "welcomeStart": "Get started",
+  "settingsSetupWizard": "Setup wizard",
+  "settingsSetupWizardSubtitle": "Reopen onboarding to configure sign-in, notifications, and permissions",
+  "settingsVideoMedia": "Video & media playback",
+  "settingsMuteVideo": "Mute videos by default",
+  "settingsMuteLivePhoto": "Mute Live Photos",
+  "settingsVideoGestures": "Video gesture controls",
+  "settingsVideoBackgroundPlayback": "Background video playback",
+  "settingsVideoAutoPip": "Auto Picture-in-Picture on home",
+  "videoMute": "Mute",
+  "videoUnmute": "Unmute",
+  "videoGesturesOn": "Disable gestures",
+  "videoGesturesOff": "Enable gestures",
+  "videoGesturesEnabledToast": "Video gestures enabled",
+  "videoGesturesDisabledToast": "Video gestures disabled",
+  "videoFloatingInApp": "In-app floating player",
+  "videoFloatingExternal": "System Picture-in-Picture",
+  "videoPipUnavailable": "Picture-in-Picture isn’t available on this device",
+  "videoExpandFullscreen": "Expand fullscreen",
+  "videoCloseFloating": "Close floating player"
+}

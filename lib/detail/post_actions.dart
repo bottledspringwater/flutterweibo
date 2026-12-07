@@ -1,0 +1,813 @@
+import '../l10n/copy.dart';
+import '../diagnostics/diagnostic_log.dart';
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'original_post_draft.dart';
+import 'post_visibility_actions.dart';
+export 'post_visibility_actions.dart';
+export 'post_pin_actions.dart';
+
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/widgets.dart';
+import '../feed/feed_data.dart';
+import '../profile/profile_api.dart';
+import '../identity/user_identity.dart';
+
+class PostActions extends InheritedWidget {
+  const PostActions({super.key, required this.api, required super.child});
+  final PostActionsApi api;
+  static PostActionsApi? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<PostActions>()?.api;
+  @override
+  bool updateShouldNotify(PostActions oldWidget) => oldWidget.api != api;
+}
+
+/// A checked server snapshot. It cannot be constructed by callers or reused
+/// after an account change. Media and visibility are carried through unchanged.
+class PostEditDraft {
+  PostEditDraft._(this.id, this.owner, this.text, this.fields, this.signature,
+      this.mobileGeneration, this.desktopGeneration, this.hasLivePhoto);
+  final String id, owner, text, signature;
+  final Map<String, String> fields;
+  final int? mobileGeneration, desktopGeneration;
+  final bool hasLivePhoto;
+}
+
+class UserFollowState {
+  const UserFollowState(this.owner, this.profile);
+  final String owner;
+  final UserProfile profile;
+}
+
+typedef BlockedUser = ({
+  String name,
+  String? avatar,
+  String description,
+  UserIdentity identity,
+});
+
+class ProfileBlockState {
+  const ProfileBlockState(
+      {required this.owner,
+      required this.blocked,
+      required this.blockedBy,
+      this.message});
+  final String owner;
+  final bool? blocked, blockedBy;
+  final String? message;
+}
+
+class PostActionsApi {
+  PostActionsApi(
+      {required this.getJson,
+      required this.postForm,
+      this.generation,
+      this.desktopGetJson,
+      this.desktopPostForm,
+      this.guardedDesktopPost,
+      this.desktopGeneration,
+      this.uploadPostPhoto,
+      this.uploadChatPhoto});
+  final Future<Map<String, dynamic>> Function(Uri) getJson;
+  final Future<Map<String, dynamic>> Function(Uri, Map<String, String>)
+      postForm;
+  final int Function()? generation;
+  final Future<Map<String, dynamic>> Function(File, String)? uploadPostPhoto;
+  final Future<Map<String, dynamic>> Function(Uri)? desktopGetJson;
+  final Future<Map<String, dynamic>> Function(Uri, Map<String, String>)?
+      desktopPostForm;
+  final Future<Map<String, dynamic>> Function(
+      Uri, Map<String, String>, void Function())? guardedDesktopPost;
+  final int Function()? desktopGeneration;
+  final Future<Map<String, dynamic>> Function(File, String, String,
+      {required bool group})? uploadChatPhoto;
+  bool get canBlock => desktopGetJson != null && desktopPostForm != null;
+
+  Future<UserFollowState> readFollowState(String target) async {
+    late UserFollowState state;
+    await _withPostingSession((_, owner, ensureCurrent) async {
+      final profile = await ProfileApi(getJson: getJson).fetch(target);
+      ensureCurrent();
+      if (!RegExp(r'^[1-9]\d*$').hasMatch(owner)) {
+        throw const FeedException(Copy.logInToContinue, needsSession: true);
+      }
+      state = UserFollowState(owner, profile);
+    });
+    return state;
+  }
+
+  Future<UserFollowState> setFollowing(String target, bool following,
+      {required String expectedUid, required bool expectedFollowing}) async {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(target)) {
+      throw const FeedException(Copy.invalidUserId);
+    }
+    late UserFollowState state;
+    await _withPostingSession((token, owner, ensureCurrent) async {
+      if (owner == target) {
+        throw const FeedException(Copy.cannotFollowYourself);
+      }
+      final profiles = ProfileApi(getJson: getJson);
+      final before = await profiles.fetch(target);
+      ensureCurrent();
+      if (before.isFollowing == null) {
+        throw const FeedException(Copy.followStateUnavailable);
+      }
+      if (before.isFollowing != expectedFollowing ||
+          following == expectedFollowing) {
+        throw const FeedException(Copy.followStateChanged);
+      }
+      // Official mobile Follow button sends its CURRENT sub_type to both
+      // create and destory (the latter spelling is the website endpoint).
+      await _submit(
+          following ? '/api/friendships/create' : '/api/friendships/destory',
+          {'uid': target, 'sub_type': expectedFollowing ? '1' : '0'},
+          token,
+          ensureCurrent);
+      final after = await profiles.fetch(target);
+      ensureCurrent(submitted: true);
+      if (after.isFollowing != following) {
+        throw const FeedException(Copy.followResultUnconfirmed);
+      }
+      state = UserFollowState(owner, after);
+    }, expectedUid: expectedUid);
+    return state;
+  }
+
+  Future<({String owner, void Function() check})> _blockSession(
+      {String? expectedOwner}) async {
+    final readDesktop = desktopGetJson;
+    if (readDesktop == null)
+      throw const FeedException(Copy.weiboBlockUnavailable);
+    final mobileBefore = generation?.call();
+    final desktopBefore = desktopGeneration?.call();
+    void check() {
+      if (mobileBefore != generation?.call() ||
+          desktopBefore != desktopGeneration?.call()) {
+        throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck);
+      }
+    }
+
+    final mobile = await getJson(Uri.https('m.weibo.cn', '/api/config'));
+    requireSuccess(mobile);
+    check();
+    final account = asMap(mobile['data']);
+    final owner = '${account['uid'] ?? ''}';
+    if (weiboFlag(account['login']) != true ||
+        !RegExp(r'^[1-9]\d*$').hasMatch(owner)) {
+      throw const FeedException(Copy.logInToContinue, needsSession: true);
+    }
+    if (expectedOwner != null && owner != expectedOwner) {
+      throw const FeedException(Copy.yourLoginHasChangedTryAgain);
+    }
+    final desktop = await readDesktop(
+        Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+    check();
+    if (weiboFlag(desktop['ok']) != true || '${desktop['data']}' != owner) {
+      throw const FeedException(Copy.weiboBlockNeedsMatchingDesktopLogin,
+          needsSession: true);
+    }
+    return (owner: owner, check: check);
+  }
+
+  Future<ProfileBlockState> readBlockState(String uid) async {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid))
+      throw const FeedException(Copy.invalidUserId);
+    final session = await _blockSession();
+    session.check();
+    final json = await desktopGetJson!(Uri.https(
+        'weibo.com', '/ajax/profile/info', {'uid': uid, 'scene': 'profile'}));
+    session.check();
+    requireSuccess(json);
+    final data = asMap(json['data']);
+    final user = asMap(data['user']);
+    if ('${user['idstr'] ?? user['id'] ?? ''}' != uid) {
+      throw const FeedException(Copy.theReturnedProfileDoesNotMatchThis);
+    }
+    final message = data['blockText'];
+    return ProfileBlockState(
+        owner: session.owner,
+        blocked: weiboFlag(data['block']),
+        blockedBy: weiboFlag(data['block_me']),
+        message: message is String && message.trim().isNotEmpty
+            ? plainText(message)
+            : null);
+  }
+
+  Future<({String owner, List<BlockedUser> users, bool more})> blockedUsers(
+      int page,
+      {String? expectedOwner}) async {
+    if (page < 1) throw const FeedException(Copy.unableToLoadUsers);
+    final session = await _blockSession(expectedOwner: expectedOwner);
+    session.check();
+    final json = await desktopGetJson!(Uri.https(
+        'weibo.com', '/ajax/setting/getFilteredUsers', {'page': '$page'}));
+    session.check();
+    requireSuccess(json);
+    final rows = json['card_group'];
+    if (rows is! List) throw const FeedException(Copy.unableToLoadUsers);
+    final users = <String, BlockedUser>{};
+    for (final raw in rows) {
+      final row = asMap(raw);
+      final name = row['title_sub'];
+      if (name is! String || plainText(name).trim().isEmpty) {
+        throw const FeedException(Copy.unableToLoadUsers);
+      }
+      final cleanName = plainText(name).trim();
+      final embedded = asMap(row['user']);
+      users[cleanName] = (
+        name: cleanName,
+        avatar: imageUrl(row['pic']),
+        description: plainText('${row['desc1'] ?? ''}'),
+        identity: UserIdentity.fromJson(embedded.isEmpty ? row : embedded),
+      );
+    }
+    final next = json['next_cursor'];
+    if (next != null && next is! String && next is! int) {
+      throw const FeedException(Copy.unableToLoadUsers);
+    }
+    return (
+      owner: session.owner,
+      users: users.values.toList(),
+      more: rows.isNotEmpty &&
+          next != null &&
+          '$next'.isNotEmpty &&
+          '$next' != '0'
+    );
+  }
+
+  Future<void> blockUser(String uid, {String? expectedOwner}) =>
+      _changeBlock(uid: uid, block: true, expectedOwner: expectedOwner);
+
+  Future<void> unblockUser(
+          {String? uid, String? screenName, required String expectedOwner}) =>
+      _changeBlock(
+          uid: uid,
+          screenName: screenName,
+          block: false,
+          expectedOwner: expectedOwner);
+
+  Future<void> _changeBlock(
+      {String? uid,
+      String? screenName,
+      required bool block,
+      String? expectedOwner}) async {
+    final writeDesktop = desktopPostForm;
+    if (!canBlock ||
+        writeDesktop == null ||
+        (uid != null
+            ? !RegExp(r'^[1-9]\d*$').hasMatch(uid)
+            : screenName == null || screenName.trim().isEmpty)) {
+      throw const FeedException(Copy.weiboBlockUnavailable);
+    }
+    if (_sending)
+      throw const FeedException(Copy.pleaseWaitForThePreviousActionTo);
+    _sending = true;
+    try {
+      final session = await _blockSession(expectedOwner: expectedOwner);
+      if (session.owner == uid)
+        throw const FeedException(Copy.cannotBlockYourOwnAccount);
+      final path = block
+          ? '/ajax/statuses/filterUser'
+          : uid != null
+              ? '/ajax/statuses/deleteFilters'
+              : '/ajax/setting/deleteFilteredUser';
+      final fields = <String, String>{
+        if (uid != null) 'uid': uid else 'screen_name': screenName!,
+        if (block) ...{'status': '1', 'interact': '1', 'follow': '1'},
+      };
+      session.check();
+      final result = await writeDesktop(Uri.https('weibo.com', path), fields);
+      session.check();
+      requireSuccess(result);
+    } finally {
+      _sending = false;
+    }
+  }
+
+  final longPressFeedLike = ValueNotifier(false);
+  bool _sending = false;
+
+  Future<void> sendChat(String id, String text,
+      {required bool group, File? photo, String? expectedUid}) async {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(id))
+      throw const FeedException(Copy.invalidPostId);
+    if (photo == null) {
+      return _send(group ? '/api/groupchat/send' : '/api/chat/send', id,
+          {group ? 'gid' : 'uid': id, 'content': _text(text)},
+          expectedUid: expectedUid);
+    }
+    if (uploadChatPhoto == null)
+      throw const FeedException(Copy.composerPhotoUploadFailed);
+    await _withPostingSession((token, uid, ensureCurrent) async {
+      final size = await photo.length();
+      final extension = photo.path.split('.').last.toLowerCase();
+      if (size <= 0 || size >= 5 * 1024 * 1024)
+        throw const FeedException(Copy.chatPhotoTooLarge);
+      if (!const {'jpg', 'jpeg', 'png', 'gif'}.contains(extension))
+        throw const FeedException(Copy.chatPhotoUnsupported);
+      ensureCurrent();
+      final fid =
+          await _chatPhotoOperation(DiagnosticEvent.chatPhotoUpload, () async {
+        final uploaded = await uploadChatPhoto!(photo, token, id, group: group);
+        ensureCurrent();
+        requireSuccess(uploaded);
+        final value = asMap(uploaded['data'])['fids'];
+        final fid = value is int && value > 0 ? '$value' : value;
+        if (fid is! String ||
+            fid.trim().isEmpty ||
+            fid.length > 512 ||
+            fid.contains(RegExp(r'[\r\n]'))) {
+          throw const FeedException(Copy.composerPhotoUploadFailed);
+        }
+        return fid;
+      });
+      await _chatPhotoOperation(
+          DiagnosticEvent.chatPhotoSend,
+          () => _submit(
+              group ? '/api/groupchat/send' : '/api/chat/send',
+              {
+                group ? 'gid' : 'uid': id,
+                'media_type': '1',
+                'fids': fid,
+                if (text.trim().isNotEmpty) 'content': text.trim(),
+              },
+              token,
+              ensureCurrent));
+    }, expectedUid: expectedUid);
+  }
+
+  Future<T> _chatPhotoOperation<T>(
+      DiagnosticEvent event, Future<T> Function() operation) async {
+    final span =
+        DiagnosticLog.app.begin(event, source: DiagnosticSource.mobile);
+    try {
+      final result = await operation();
+      span.finish(DiagnosticOutcome.succeeded, count: 1);
+      return result;
+    } on FeedException catch (error) {
+      span.finish(error.needsSession
+          ? DiagnosticOutcome.needsSession
+          : DiagnosticOutcome.failed);
+      rethrow;
+    } catch (_) {
+      span.finish(DiagnosticOutcome.failed);
+      rethrow;
+    }
+  }
+
+  Future<void> publish(
+    String text, {
+    List<File> photos = const [],
+    PostVisibility visibility = PostVisibility.everyone,
+    String? expectedUid,
+  }) async {
+    if (photos.length > OriginalPostDraft.maxPhotos) {
+      throw const FeedException(Copy.composerPhotoUploadFailed);
+    }
+    final content =
+        photos.isNotEmpty && text.trim().isEmpty ? '分享图片' : _text(text);
+    if (visibility == PostVisibility.followers) {
+      return publishToFollowers(content, photos, expectedUid: expectedUid);
+    }
+    await _send(
+      '/api/statuses/update',
+      null,
+      {
+        'content': content,
+        if (visibility != PostVisibility.everyone)
+          'visible': '${visibility.code}',
+      },
+      photos: photos,
+      expectedUid: expectedUid,
+    );
+  }
+
+  Future<void> comment(String id, String text,
+          {File? photo, String? expectedUid}) =>
+      _send('/api/comments/create', id,
+          {'mid': id, 'content': _commentText(text, photo)},
+          photos: [if (photo != null) photo], expectedUid: expectedUid);
+
+  Future<void> reply(String id, String commentId, String text,
+      {File? photo, String? expectedUid}) {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(commentId)) {
+      throw const FeedException(Copy.invalidCommentId);
+    }
+    return _send('/api/comments/reply', id,
+        {'mid': id, 'cid': commentId, 'content': _commentText(text, photo)},
+        photos: [if (photo != null) photo], expectedUid: expectedUid);
+  }
+
+  String _commentText(String text, File? photo) =>
+      photo != null && text.trim().isEmpty ? '图片评论' : _text(text);
+
+  Future<void> repost(String id, String text,
+          {File? photo, String? expectedUid}) =>
+      _send('/api/statuses/repost', id,
+          {'mid': id, 'content': text.trim().isEmpty ? '转发微博' : text.trim()},
+          photos: [if (photo != null) photo], expectedUid: expectedUid);
+
+  Future<void> setCommentLiked(String id, bool liked) async {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(id)) {
+      throw const FeedException(Copy.invalidCommentId);
+    }
+    await _send(liked ? '/api/likes/update' : '/api/likes/destroy', id,
+        {'id': id, 'type': 'comment'});
+  }
+
+  Future<Map<String, dynamic>> _requireOwner(String id, String uid) async {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(id)) {
+      throw const FeedException(Copy.invalidPostId);
+    }
+    final json =
+        await getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': id}));
+    requireSuccess(json);
+    final post = asMap(json['data']);
+    final user = asMap(post['user']);
+    if ('${post['idstr'] ?? post['id']}' != id ||
+        '${user['idstr'] ?? user['id']}' != uid) {
+      throw const FeedException(Copy.ownPostOnly);
+    }
+    return post;
+  }
+
+  Future<void> deletePost(String id, {required String expectedUid}) =>
+      _withPostingSession((token, uid, ensureCurrent) async {
+        await _requireOwner(id, uid);
+        ensureCurrent();
+        await _submit('/profile/delMyblog', {'mid': id}, token, ensureCurrent);
+      }, expectedUid: expectedUid);
+
+  Future<PostEditDraft> _readEdit(String id, String uid,
+      Map<String, dynamic> original, void Function() ensureCurrent) async {
+    ensureCurrent();
+    final read = desktopGetJson;
+    if (read == null || desktopPostForm == null) {
+      throw const FeedException(Copy.postEditNeedsDesktopSession);
+    }
+    final identity = await read(
+        Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+    ensureCurrent();
+    requireSuccess(identity);
+    if ('${identity['data']}' != uid) {
+      throw const FeedException(Copy.postEditNeedsDesktopSession,
+          needsSession: true);
+    }
+    final json = await read(
+        Uri.https('weibo.com', '/ajax/statuses/checkCanEdit', {'mid': id}));
+    ensureCurrent();
+    requireSuccess(json);
+    final tip = plainText('${json['tip_message'] ?? ''}');
+    if (tip.isNotEmpty) throw FeedException(tip);
+    final checked = asMap(json['status']);
+    if (checked.isEmpty ||
+        (checked['idstr'] != null && '${checked['idstr']}' != id) ||
+        (checked['id'] != null && '${checked['id']}' != id)) {
+      throw const FeedException(Copy.postEditUnavailable);
+    }
+    final status = {...original, ...checked};
+    final visible = integer(asMap(status['visible'])['type']);
+    Object? pics = status['pic_ids'];
+    if (pics == null && status['url_struct'] is List) {
+      for (final raw in status['url_struct'] as List) {
+        final item = asMap(raw);
+        if (item['pic_ids'] != null) {
+          if (pics != null) throw const FeedException(Copy.postEditUnavailable);
+          pics = item['pic_ids'];
+        }
+      }
+    }
+    if (pics == null &&
+        (asMap(status['pic_infos']).isNotEmpty ||
+            (status['pics'] is List && (status['pics'] as List).isNotEmpty) ||
+            (integer(status['pic_num']) ?? 0) > 0)) {
+      throw const FeedException(Copy.postEditUnavailable);
+    }
+    final raw = checked['text_raw'] ??
+        asMap(checked['longText'])['longTextContent'] ??
+        checked['text'];
+    // Unknown attachments cannot safely be reconstructed by a text editor.
+    final page = asMap(status['page_info']);
+    if ('${status['idstr'] ?? status['id']}' != id ||
+        raw is! String ||
+        visible == null ||
+        (pics != null && pics is! List) ||
+        [status['mix_media_info'], status['blog_audio']].any((v) => switch (v) {
+              null => false,
+              Map() => v.isNotEmpty,
+              List() => v.isNotEmpty,
+              String() => v.trim().isNotEmpty,
+              _ => true,
+            }) ||
+        ['video', 'audio', 'hudongvote', 'article']
+            .contains(page['object_type']) ||
+        weiboFlag(status['is_paid']) == true ||
+        weiboFlag(status['isMarkdown'] ?? status['is_markdown']) == true) {
+      throw const FeedException(Copy.postEditUnavailable);
+    }
+    final rawIds = pics as List? ?? const [];
+    final pidPattern = RegExp(r'^[A-Za-z0-9_-]+$');
+    if (rawIds.any((value) =>
+        (value is! String && value is! int) ||
+        !pidPattern.hasMatch('$value'))) {
+      throw const FeedException(Copy.postEditUnavailable);
+    }
+    final ids = rawIds.map((value) => '$value').toList();
+    // Either response may omit metadata. The desktop type can still be
+    // explicit even when the edit response contains no playable image URL.
+    final hasLivePhoto = [original, checked, status].any((source) {
+      final infos = asMap(source['pic_infos']);
+      return infos.values.any((info) =>
+              '${asMap(info)['type']}'.toLowerCase() == 'livephoto') ||
+          parsePostImages({...source, 'pic_ids': ids})
+              .any((image) => image.isLivePhoto);
+    });
+    final originalIds = original['pic_ids'];
+    if (hasLivePhoto &&
+        (ids.isEmpty ||
+            originalIds is List &&
+                originalIds.isNotEmpty &&
+                !listEquals(
+                    ids, originalIds.map((value) => '$value').toList()))) {
+      throw const FeedException(Copy.postEditUnavailable);
+    }
+    // checkCanEdit returns the editor's escaped source, not rendered post HTML.
+    // Follow the website's unescapeHTML without stripping literal <...> text.
+    final text = checked['text_raw'] != null
+        ? raw
+        : raw
+            .replaceAll('&lt;', '<')
+            .replaceAll('&gt;', '>')
+            .replaceAll('&amp;', '&')
+            .replaceAll('&quot;', '"')
+            .replaceAll('&apos;', "'")
+            .replaceAll('&#39;', "'")
+            .replaceAll('<br />', '\n');
+    final fields = Map<String, String>.unmodifiable({
+      'mid': id,
+      'pic_id': ids.isEmpty
+          ? ''
+          : jsonEncode([
+              for (final id in ids) {'pid': id}
+            ]),
+      'visible': '$visible',
+      'share_id': '${status['share_id'] ?? ''}',
+      'media': '',
+      'vote': '',
+      if (status['pic_focus_point'] != null)
+        'pic_focus_point': jsonEncode(status['pic_focus_point']),
+    });
+    return PostEditDraft._(
+        id,
+        uid,
+        text,
+        fields,
+        jsonEncode([text, fields, status['edit_count'], hasLivePhoto]),
+        generation?.call(),
+        desktopGeneration?.call(),
+        hasLivePhoto);
+  }
+
+  Future<PostEditDraft> prepareEdit(String id,
+      {required String expectedUid}) async {
+    late PostEditDraft draft;
+    final desktopBefore = desktopGeneration?.call();
+    await _withPostingSession((_, uid, ensureCurrent) async {
+      void check() {
+        ensureCurrent();
+        if (desktopBefore != desktopGeneration?.call()) {
+          throw const FeedException(Copy.yourLoginHasChangedTryAgain);
+        }
+      }
+
+      check();
+      final original = await _requireOwner(id, uid);
+      draft = await _readEdit(id, uid, original, check);
+    }, expectedUid: expectedUid);
+    return draft;
+  }
+
+  Future<void> editPost(PostEditDraft draft, String text) async {
+    final content = _text(text);
+    void current() {
+      if (draft.mobileGeneration != generation?.call() ||
+          draft.desktopGeneration != desktopGeneration?.call()) {
+        throw const FeedException(Copy.yourLoginHasChangedReopenTheComposer);
+      }
+    }
+
+    current();
+    await _withPostingSession((_, uid, ensureCurrent) async {
+      void check() {
+        current();
+        ensureCurrent();
+      }
+
+      check();
+      final original = await _requireOwner(draft.id, uid);
+      final latest = await _readEdit(draft.id, uid, original, check);
+      check();
+      if (latest.signature != draft.signature) {
+        throw const FeedException(Copy.postChangedReopenEditor);
+      }
+      final uri = Uri.https('weibo.com', '/ajax/statuses/modify');
+      final fields = {...draft.fields, 'content': content};
+      final guarded = guardedDesktopPost;
+      final result = await (guarded != null
+          ? guarded(uri, fields, check)
+          : desktopPostForm!(uri, fields));
+      ensureCurrent(submitted: true);
+      current();
+      requireSuccess(result);
+      if (result['error'] != null && result['error'] != false ||
+          asMap(result['data'])['verify'] == true) {
+        throw FeedException(plainText('${result['msg'] ?? ''}').isNotEmpty
+            ? plainText('${result['msg']}')
+            : Copy.actionFailedCheckTheResultBeforeTrying);
+      }
+    }, expectedUid: draft.owner);
+  }
+
+  Future<void> checkPhotoAccess({String? expectedUid}) =>
+      _withPostingSession((_, uid, ensureCurrent) async {
+        await _requirePhotoMembership(uid);
+        ensureCurrent();
+      }, expectedUid: expectedUid);
+
+  Future<void> _requirePhotoMembership(String uid) async {
+    if (uploadPostPhoto == null || !RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
+      throw const FeedException(Copy.composerPhotoAccessUnknown);
+    }
+    final response = await getJson(Uri.https('m.weibo.cn', '/api/users/show'));
+    requireSuccess(response);
+    final profile = asMap(response['data']);
+    final rank = int.tryParse('${profile['mbrank']}');
+    final type = int.tryParse('${profile['mbtype']}');
+    if ('${profile['idstr'] ?? profile['id']}' != uid) {
+      throw const FeedException(Copy.composerPhotoAccessUnknown);
+    }
+    if (rank == 0 || type == 0) {
+      throw const FeedException(Copy.composerPhotoMembersOnly);
+    }
+    if (rank == null || type == null || rank < 0 || type < 0) {
+      throw const FeedException(Copy.composerPhotoAccessUnknown);
+    }
+  }
+
+  Future<String> _uploadPhoto(File photo, String token) async {
+    try {
+      final response = await uploadPostPhoto!(photo, token);
+      if (response['ok'] == -100 || response['ok'] == '-100') {
+        throw const FeedException(Copy.logInToContinue, needsSession: true);
+      }
+      final id = response['pic_id'];
+      if ((response['ok'] == 0 || response['ok'] == false) ||
+          id is! String ||
+          !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) {
+        final message =
+            plainText('${response['msg'] ?? response['message'] ?? ''}');
+        throw FeedException(
+            message.isEmpty ? Copy.composerPhotoUploadFailed : message);
+      }
+      return id;
+    } on FeedException {
+      rethrow;
+    } catch (_) {
+      throw const FeedException(Copy.composerPhotoUploadFailed);
+    }
+  }
+
+  Future<void> setFavorited(String id, bool favorited) => _send(
+      favorited ? '/api/statuses/createfav' : '/api/statuses/destroyfav',
+      id,
+      {'id': id});
+
+  Future<void> setLiked(String id, bool liked) => _send(
+        liked ? '/api/attitudes/create' : '/api/attitudes/destroy',
+        id,
+        {'id': id, 'attitude': 'heart'},
+      );
+
+  String _text(String value) {
+    if (value.trim().isEmpty)
+      throw const FeedException(Copy.writeACommentFirst);
+    return value.trim();
+  }
+
+  Future<void> _send(
+    String path,
+    String? id,
+    Map<String, String> fields, {
+    List<File> photos = const [],
+    String? expectedUid,
+  }) async {
+    if (id != null && !RegExp(r'^[1-9]\d*$').hasMatch(id))
+      throw const FeedException(Copy.invalidPostId);
+    await _withPostingSession((token, uid, ensureCurrent) async {
+      final ids = <String>[];
+      if (photos.isNotEmpty) {
+        await _requirePhotoMembership(uid);
+        ensureCurrent();
+        for (final photo in photos) {
+          ids.add(await _uploadPhoto(photo, token));
+          ensureCurrent();
+        }
+      }
+      await _submit(
+          path,
+          {
+            ...fields,
+            if (ids.isNotEmpty) 'picId': ids.join(','),
+          },
+          token,
+          ensureCurrent);
+    }, expectedUid: expectedUid);
+  }
+
+  /// Shares the account guard and single-write lock with all other composers.
+  Future<T> withPostingSession<T>(
+      Future<T> Function(String token, String uid,
+              void Function({bool submitted}) ensureCurrent)
+          action,
+      {required String expectedUid}) async {
+    late T result;
+    await _withPostingSession((token, uid, ensureCurrent) async {
+      result = await action(token, uid, ensureCurrent);
+    }, expectedUid: expectedUid);
+    return result;
+  }
+
+  Future<List<String>> uploadPhotosForSession(List<File> photos, String token,
+      String uid, void Function({bool submitted}) ensureCurrent) async {
+    if (photos.length > OriginalPostDraft.maxPhotos) {
+      throw const FeedException(Copy.composerPhotoUploadFailed);
+    }
+    if (photos.isEmpty) return const [];
+    await _requirePhotoMembership(uid);
+    ensureCurrent();
+    final ids = <String>[];
+    for (final photo in photos) {
+      ids.add(await _uploadPhoto(photo, token));
+      ensureCurrent();
+    }
+    return ids;
+  }
+
+  Future<void> _withPostingSession(
+    Future<void> Function(String, String, void Function({bool submitted}))
+        action, {
+    String? expectedUid,
+  }) async {
+    if (_sending)
+      throw const FeedException(Copy.pleaseWaitForThePreviousActionTo);
+    _sending = true;
+    final before = generation?.call();
+    void ensureCurrent({bool submitted = false}) {
+      if (before != generation?.call()) {
+        throw FeedException(submitted
+            ? Copy.yourLoginHasChangedRefreshToCheck
+            : Copy.yourLoginHasChangedTryAgain);
+      }
+    }
+
+    try {
+      final config = await getJson(Uri.https('m.weibo.cn', '/api/config'));
+      requireSuccess(config);
+      final data = asMap(config['data']);
+      final token = data['st'];
+      if (weiboFlag(data['login']) != true ||
+          token is! String ||
+          token.isEmpty) {
+        throw const FeedException(Copy.logInToContinue, needsSession: true);
+      }
+      final uid = '${data['uid'] ?? ''}';
+      if (expectedUid != null && uid != expectedUid) {
+        throw const FeedException(Copy.yourLoginHasChangedReopenTheComposer);
+      }
+      ensureCurrent();
+      await action(token, uid, ensureCurrent);
+    } finally {
+      _sending = false;
+    }
+  }
+
+  Future<void> _submit(String path, Map<String, String> fields, String token,
+      void Function({bool submitted}) ensureCurrent) async {
+    ensureCurrent();
+    final result =
+        await postForm(Uri.https('m.weibo.cn', path), {...fields, 'st': token});
+    ensureCurrent(submitted: true);
+    if (const {'/api/chat/send', '/api/groupchat/send'}.contains(path) &&
+        !const {1, 0, true, false, -100, '-100'}.contains(result['ok'])) {
+      throw const FeedException(Copy.deliveryCouldNotBeConfirmedRefreshThe);
+    }
+    if (result['ok'] != 1 && result['ok'] != true) {
+      final message = plainText('${result['msg'] ?? result['message'] ?? ''}');
+      throw FeedException(
+          message.isEmpty ? Copy.actionFailedCheckYourLoginOrComplete : message,
+          needsSession: result['ok'] == -100);
+    }
+  }
+}

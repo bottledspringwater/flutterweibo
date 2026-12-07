@@ -1,0 +1,795 @@
+import 'package:html/parser.dart' as html;
+
+import '../l10n/copy.dart';
+import '../identity/user_identity.dart';
+import '../text/mention_links.dart';
+import '../feed/feed_data.dart';
+import 'edit_history.dart';
+import '../feed/post_snapshot.dart';
+
+enum DetailOrder { time, hot }
+
+enum DetailTab { reposts, comments, likes }
+
+extension DetailTabLabel on DetailTab {
+  Copy get label => switch (this) {
+        DetailTab.reposts => Copy.repost,
+        DetailTab.comments => Copy.comment,
+        DetailTab.likes => Copy.likes,
+      };
+}
+
+class PostDetail {
+  const PostDetail(this.post,
+      {this.visibility,
+      this.canRepost,
+      this.liked,
+      this.favorited,
+      this.warning});
+  final WeiboPost post;
+  final String? visibility;
+  // null means unknown, not permission granted or denied.
+  final bool? canRepost;
+  final bool? liked, favorited;
+  final Object? warning;
+}
+
+class DetailEntry {
+  const DetailEntry(
+      {required this.id,
+      required this.author,
+      this.identity = const UserIdentity(),
+      required this.text,
+      this.avatar,
+      this.uid,
+      this.time = '',
+      this.region = '',
+      this.replyCount,
+      this.liked,
+      this.likeCount,
+      this.emojiImages = const {},
+      this.mentionLinks = const {},
+      this.images = const [],
+      this.replies = const [],
+      this.post});
+  final Map<String, String> emojiImages, mentionLinks;
+  final List<PostImage> images;
+
+  /// Preview sub-comments (楼中楼) embedded in the comment row, if any.
+  final List<DetailEntry> replies;
+  final String id, author, text, time, region;
+  final UserIdentity identity;
+  final String? avatar, uid;
+  final WeiboPost? post;
+  final int? replyCount, likeCount;
+  final bool? liked;
+}
+
+class DetailEntries {
+  const DetailEntries(this.entries, {required this.hasMore, this.cursor});
+  final List<DetailEntry> entries;
+  final bool hasMore;
+  final FeedCursor? cursor;
+}
+
+class PostDetailApi {
+  PostDetailApi({required this.getJson, this.canReadDesktopMedia});
+  final Future<Map<String, dynamic>> Function(Uri) getJson;
+  final bool Function()? canReadDesktopMedia;
+
+  void _success(Map<String, dynamic> json) {
+    if (json['ok'] == 1 || json['ok'] == true) return;
+    final message = plainText('${json['msg'] ?? json['message'] ?? ''}');
+    if (message.isNotEmpty) {
+      throw FeedException(message,
+          needsSession: json['ok'] == -100 ||
+              json['url'] != null ||
+              message.contains('登录'));
+    }
+    requireSuccess(json);
+  }
+
+  Future<PostDetail> fetchPost(String id, {WeiboPost? initial}) async {
+    final json =
+        await getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': id}));
+    _success(json);
+    final data = Map<String, dynamic>.from(asMap(json['data']));
+    if ('${data['idstr'] ?? data['id'] ?? ''}' != id) {
+      throw const FeedException(Copy.unableToLoadTheRequestedPostTry);
+    }
+    Copy? warning;
+    Future<void> expand(Map<String, dynamic> post) async {
+      if (weiboFlag(post['isLongText']) != true) return;
+      final embedded = asMap(post['longText'])['longTextContent'];
+      try {
+        final content =
+            embedded ?? await _longText('${post['idstr'] ?? post['id']}');
+        if (content is! String || content.isEmpty)
+          throw const FeedException(Copy.fullTextUnavailable);
+        post.remove('text_raw');
+        post['text'] = content;
+        post['isLongText'] = false;
+      } catch (_) {
+        warning = Copy.couldNotLoadTheFullPostShowing;
+      }
+    }
+
+    await expand(data);
+    final retweet = asMap(data['retweeted_status']);
+    if (retweet.isNotEmpty) {
+      await expand(retweet);
+      data['retweeted_status'] = retweet;
+    }
+    final visible = asMap(data['visible']);
+    final label = visible['text'] ?? visible['label'];
+    final mobile = WeiboPost.fromJson(data);
+    var post = reconcilePostMedia(mobile, initial);
+    bool? liked = post.liked;
+    if (canReadDesktopMedia?.call() == true &&
+        (_mayHaveMoreMedia(mobile) || liked == null)) {
+      final desktop = await _desktopPost(id);
+      if (desktop != null) {
+        post = reconcilePostMedia(post, desktop);
+        liked ??= desktop.liked;
+      }
+    }
+    return PostDetail(post,
+        visibility:
+            label is String && label.isNotEmpty ? plainText(label) : null,
+        canRepost: post.canRepost,
+        liked: liked,
+        favorited: post.favorited,
+        warning: warning);
+  }
+
+  /// Resolves the authoritative like state for [id], preferring desktop
+  /// `weibo.com/ajax/statuses/show` (which reliably includes `attitudes_status`)
+  /// before falling back to mobile `m.weibo.cn/statuses/show`.
+  Future<({bool? liked, int? likes})> fetchLikeStatus(String id) async {
+    final desktop = await _desktopPost(id);
+    if (desktop?.liked != null) {
+      return (liked: desktop!.liked, likes: desktop.likes);
+    }
+    try {
+      final detail = await fetchPost(id);
+      return (liked: detail.liked, likes: detail.post.likes);
+    } catch (_) {
+      return (liked: desktop?.liked, likes: desktop?.likes);
+    }
+  }
+
+  bool _mayHaveMoreMedia(WeiboPost post) =>
+      (!post.hasStructuredMedia &&
+          post.videos.isNotEmpty &&
+          post.mediaItems.length > 1) ||
+      (post.retweet != null && _mayHaveMoreMedia(post.retweet!));
+
+  Future<WeiboPost?> _desktopPost(String id) async {
+    try {
+      final response = await getJson(
+          Uri.https('weibo.com', '/ajax/statuses/show', {'id': id}));
+      if (response.containsKey('ok')) _success(response);
+      final row = response.containsKey('id') || response.containsKey('idstr')
+          ? response
+          : asMap(response['data']);
+      if ('${row['idstr'] ?? row['id'] ?? ''}' == id)
+        return WeiboPost.fromJson(row);
+    } catch (_) {
+      // Keep the mobile response usable when desktop media is unavailable.
+    }
+    return null;
+  }
+
+  Future<Object?> _longText(String id) async {
+    final json =
+        await getJson(Uri.https('m.weibo.cn', '/statuses/extend', {'id': id}));
+    _success(json);
+    return asMap(json['data'])['longTextContent'];
+  }
+
+  Future<List<EditHistoryEntry>> loadEditHistory(String id) async {
+    final json = await getJson(
+      Uri.https('weibo.com', '/ajax/statuses/editHistory', {'id': id}),
+    );
+    return parseEditHistoryResponse(json);
+  }
+
+  Future<DetailEntries> fetchEntries(String id, DetailTab tab,
+      {int page = 1,
+      DetailOrder? order,
+      FeedCursor? cursor,
+      String? authorUid}) async {
+    if (tab == DetailTab.comments && order == DetailOrder.time) {
+      if (authorUid == null)
+        throw const FeedException(Copy.unableToSortCommentsByTimeWithout);
+      return _timeComments(id, authorUid, cursor);
+    }
+    if (tab == DetailTab.comments && order == DetailOrder.hot) {
+      final desktopCursor = cursor?.parameters['flow'] == '0';
+      if (authorUid != null && (cursor == null || desktopCursor)) {
+        try {
+          final json = await _readDesktopComments(id, authorUid, {
+            ...?cursor?.parameters,
+            'flow': '0',
+          });
+          return _cursorEntries(json, json['data'], cursor,
+              extra: const {'flow': '0'});
+        } catch (_) {
+          // Start the mobile list from its first page if desktop is unavailable.
+        }
+      }
+      final mobileCursor = desktopCursor ? null : cursor;
+      final json = await getJson(Uri.https('m.weibo.cn', '/comments/hotflow', {
+        'id': id,
+        'mid': id,
+        'max_id_type': '0',
+        ...?mobileCursor?.parameters,
+      }));
+      _success(json);
+      final data = asMap(json['data']);
+      return _cursorEntries(data, data['data'], mobileCursor);
+    }
+    final path = switch (tab) {
+      DetailTab.reposts => '/api/statuses/repostTimeline',
+      DetailTab.comments => '/api/comments/show',
+      DetailTab.likes => '/api/attitudes/show',
+    };
+    final json = await getJson(
+        Uri.https('m.weibo.cn', path, {'id': id, 'page': '$page'}));
+    _success(json);
+    final data = asMap(json['data']);
+    final entries = _parseEntries(data['data'], tab);
+    final max = integer(data['max']);
+    return DetailEntries(entries,
+        hasMore: entries.isNotEmpty && (max == null || page < max));
+  }
+
+  Future<Map<String, dynamic>> _readDesktopComments(
+      String id, String authorUid, Map<String, String> params) async {
+    final json =
+        await getJson(Uri.https('weibo.com', '/ajax/statuses/buildComments', {
+      'id': id,
+      'uid': authorUid,
+      'is_mix': '0',
+      'fetch_level': '0',
+      'is_reload': '1',
+      'is_show_bulletin': '2',
+      'count': '20',
+      'locale': 'zh-CN',
+      ...params,
+    }));
+    _success(json);
+    return json;
+  }
+
+  Future<DetailEntries> _timeComments(
+      String id, String authorUid, FeedCursor? cursor) async {
+    var flow = cursor?.parameters['flow'];
+    if (flow == null) {
+      final initial = await _readDesktopComments(id, authorUid, const {});
+      final filters = initial['filter_group'];
+      if (filters is List) {
+        for (final raw in filters) {
+          final filter = asMap(raw);
+          final param = '${filter['param'] ?? ''}';
+          if ('${filter['title'] ?? ''}'.contains('时间') &&
+              RegExp(r'^flow=\d+$').hasMatch(param)) {
+            flow = param.substring(5);
+            break;
+          }
+        }
+      }
+      if (flow == null)
+        throw const FeedException(Copy.timeSortingIsUnavailableForThisPost);
+    }
+    final json = await _readDesktopComments(
+        id, authorUid, {'flow': flow, ...?cursor?.parameters});
+    return _cursorEntries(json, json['data'], cursor, extra: {'flow': flow});
+  }
+
+  Future<DetailEntries> fetchReplies(String commentId,
+      {String? authorUid, FeedCursor? cursor}) async {
+    final useDesktop = authorUid != null &&
+        authorUid.isNotEmpty &&
+        canReadDesktopMedia?.call() == true &&
+        cursor?.parameters['_source'] != 'mobile';
+    if (useDesktop) {
+      try {
+        final desktopParams = <String, String>{
+          'is_mix': '1',
+          'fetch_level': '1',
+          'flow': '0',
+          ...?cursor?.parameters,
+        }..remove('_source');
+        final json = await _readDesktopComments(
+            commentId, authorUid, desktopParams);
+        return _cursorEntries(json, json['data'], cursor,
+            extra: const {'_source': 'desktop'}, chronological: true);
+      } on FeedException catch (error) {
+        if (error.needsSession) rethrow;
+        // Fall back to mobile replies if desktop buildComments rejects.
+      } catch (_) {
+        // Fall back to mobile replies.
+      }
+    }
+    final mobileParams = <String, String>{
+      'cid': commentId,
+      'max_id': '0',
+      'max_id_type': '0',
+      ...?cursor?.parameters,
+    }..remove('_source');
+    final json = await getJson(
+        Uri.https('m.weibo.cn', '/comments/hotFlowChild', mobileParams));
+    _success(json);
+    return _cursorEntries(json, json['data'], cursor,
+        extra: const {'_source': 'mobile'}, chronological: true);
+  }
+
+  DetailEntries _cursorEntries(
+      Map<String, dynamic> data, Object? rows, FeedCursor? previous,
+      {Map<String, String> extra = const {}, bool chronological = false}) {
+    final parsed = _parseEntries(rows, DetailTab.comments);
+    final entries =
+        chronological ? sortRepliesChronologically(parsed) : parsed;
+    final max = '${data['max_id_str'] ?? data['max_id'] ?? '0'}';
+    final next = FeedCursor({
+      ...extra,
+      'max_id': max,
+      if (data['max_id_type'] != null) 'max_id_type': '${data['max_id_type']}',
+    });
+    final more = max.isNotEmpty && max != '0' && !next.sameAs(previous);
+    return DetailEntries(entries, hasMore: more, cursor: more ? next : null);
+  }
+
+  List<DetailEntry> _previewReplies(Map<String, dynamic> row) {
+    final rows = row['comments'];
+    if (rows is! List || rows.isEmpty) return const [];
+    try {
+      return List.unmodifiable(
+          sortRepliesChronologically(_parseEntries(rows, DetailTab.comments)));
+    } catch (_) {
+      // A malformed preview never hides the parent comment.
+      return const [];
+    }
+  }
+
+  List<DetailEntry> _parseEntries(Object? rows, DetailTab tab) {
+    if (rows is! List)
+      throw const FeedException(Copy.unableToReadTheListPleaseTry);
+    final entries = <DetailEntry>[];
+    for (final raw in rows) {
+      final row = asMap(raw);
+      var user = asMap(row['user']);
+      if (user.isEmpty && tab == DetailTab.likes) user = row;
+      final entryId = '${row['idstr'] ?? row['id'] ?? user['id'] ?? ''}';
+      if (entryId.isEmpty || user.isEmpty)
+        throw const FeedException(
+            Copy.theResponseIsMissingRequiredInformationTry);
+      final emojiImages = <String, String>{};
+      final images = tab == DetailTab.comments
+          ? parseCommentImages(row)
+          : const <PostImage>[];
+      // The photo is rendered below the text, so drop its link placeholder.
+      final markup = images.isEmpty
+          ? '${row['text'] ?? ''}'
+          : stripCommentImageLabel('${row['text'] ?? ''}');
+      var text = plainText(markup, emojiImages: emojiImages);
+      if (images.isNotEmpty) text = _stripBareCommentLabel(text);
+      entries.add(DetailEntry(
+          id: entryId,
+          uid: RegExp(r'^[1-9]\d*$')
+                  .hasMatch('${user['idstr'] ?? user['id'] ?? ''}')
+              ? '${user['idstr'] ?? user['id']}'
+              : null,
+          author: '${user['screen_name'] ?? '微博用户'}',
+          identity: UserIdentity.fromJson(user),
+          avatar: imageUrl(user['profile_image_url']) ??
+              imageUrl(user['avatar_hd']),
+          text: text,
+          emojiImages: Map.unmodifiable(emojiImages),
+          mentionLinks: parseMentionLinks(markup),
+          images: images,
+          liked: weiboFlag(row['liked']),
+          likeCount: integer(row['like_count']) ?? integer(row['like_counts']),
+          time: '${row['created_at'] ?? ''}',
+          region: normalizeRegion(
+              row['region_name'] ?? row['ip_location'] ?? row['source']),
+          replyCount: integer(row['total_number']) ??
+              integer(row['reply_count']) ??
+              (row['comments'] is List
+                  ? (row['comments'] as List).length
+                  : null),
+          replies: tab == DetailTab.comments ? _previewReplies(row) : const [],
+          post: tab == DetailTab.reposts ? WeiboPost.fromJson(row) : null));
+    }
+    return entries;
+  }
+}
+
+/// Labels Weibo puts in comment text where a comment photo was attached.
+const commentImageLabels = ['评论配图', '查看图片'];
+const _extraCommentImageLabels = ['图片', '图片评论', '查看动图', '实况图片', '动图'];
+final _commentLabel = commentImageLabels.map(RegExp.escape).join('|');
+final _commentLabelAnchor = RegExp(
+    '<a\\b[^>]*>(?:(?!</a>)[\\s\\S])*?(?:$_commentLabel)(?:(?!</a>)[\\s\\S])*?</a>',
+    caseSensitive: false);
+final _commentLabelTail = RegExp('(?:\\s*(?:$_commentLabel))+\\s*\$');
+
+bool _isCommentImageLabel(String label) {
+  final trimmed = label.trim();
+  if (trimmed.isEmpty) return false;
+  if (commentImageLabels.contains(trimmed) ||
+      _extraCommentImageLabels.contains(trimmed)) {
+    return true;
+  }
+  return commentImageLabels.any(trimmed.startsWith);
+}
+
+bool _isCommentPhotoUrl(Uri uri) {
+  if (!isPostImageUrl(uri)) return false;
+  if (uri.host == 'h5.sinaimg.cn' &&
+      (uri.path.startsWith('/upload/') ||
+          uri.path.startsWith('/m/emoticon/'))) {
+    return false;
+  }
+  return true;
+}
+
+/// Comment text without the photo placeholder, once the photo itself is shown.
+String stripCommentImageLabel(String markup) =>
+    markup.replaceAll(_commentLabelAnchor, '');
+
+String _stripBareCommentLabel(String text) =>
+    text.replaceFirst(_commentLabelTail, '');
+
+const _singlePicInfoKeys = {
+  'thumbnail',
+  'bmiddle',
+  'large',
+  'largest',
+  'original',
+  'mw2000',
+  'orj360',
+  'orj480',
+  'wap360',
+  'wap720',
+  'mw690',
+  'pic_small',
+  'pic_middle',
+  'pic_large',
+  'pic_big',
+  'pic_ori',
+  'url',
+  'pic_url',
+  'image_url',
+  'large_url',
+  'thumb_url',
+};
+
+bool _looksLikeSinglePicInfo(Map<String, dynamic> map) {
+  for (final key in _singlePicInfoKeys) {
+    final value = map[key];
+    if (imageUrl(value) != null) return true;
+    if (value is Map && imageUrl(asMap(value)['url']) != null) return true;
+  }
+  return false;
+}
+
+final _commentImagePath = RegExp(
+  r'(?:\.(?:avif|gif|heic|jpeg|jpg|png|webp)|/[0-9a-f]{20,64}&\d+)$',
+  caseSensitive: false,
+);
+
+String? _directCommentPhotoUrl(Object? value) {
+  final url = imageUrl(value);
+  if (url == null) return null;
+  final uri = Uri.parse(url);
+  final sinaimg = uri.host == 'sinaimg.cn' || uri.host.endsWith('.sinaimg.cn');
+  return sinaimg &&
+          _commentImagePath.hasMatch(uri.path) &&
+          _isCommentPhotoUrl(uri)
+      ? url
+      : null;
+}
+
+/// Reads every comment photo shape: mobile `pic`/`pics`, desktop
+/// `pic_ids` + `pic_infos`, `url_struct` entities, `mix_media_info`,
+/// bare `pid`s and links to the photo inside the comment text.
+List<PostImage> parseCommentImages(Map<String, dynamic> row) {
+  final images = <PostImage>[];
+  final synthesizedFlags = <bool>[];
+  void add(PostImage? image, {bool synthesized = false}) {
+    if (image == null) return;
+    final normalized = image.withLargeFallback();
+    final existingIndex = images.indexWhere(normalized.matches);
+    if (existingIndex >= 0) {
+      final existing = images[existingIndex];
+      if (synthesizedFlags[existingIndex] && !synthesized) {
+        images[existingIndex] = normalized.withFallback(existing);
+        synthesizedFlags[existingIndex] = false;
+      } else {
+        images[existingIndex] = existing.withFallback(normalized);
+      }
+      return;
+    }
+    if (images.length >= 18) return;
+    images.add(normalized);
+    synthesizedFlags.add(synthesized);
+  }
+
+  void addFromInfo(String id, Object? info) {
+    final data = asMap(info);
+    if (data.isNotEmpty) {
+      final parsed = parsePostImages({
+        'pics': [
+          {'pid': id}
+        ],
+        'pic_infos': {id: data},
+      });
+      if (parsed.isNotEmpty) {
+        add(parsed.first);
+        return;
+      }
+    }
+    final fallback = _commentImageFromId(id);
+    if (fallback != null) add(fallback, synthesized: true);
+  }
+
+  void addPicInfos(Object? rawInfos) {
+    if (rawInfos is List) {
+      for (final item in rawInfos) {
+        final data = asMap(item);
+        if (data.isEmpty) continue;
+        final id = '${data['pid'] ?? data['pic_id'] ?? ''}';
+        if (id.isNotEmpty) {
+          addFromInfo(id, data);
+        } else {
+          parsePostImages({
+            'pics': [data]
+          }).forEach(add);
+        }
+      }
+      return;
+    }
+    final map = asMap(rawInfos);
+    if (map.isEmpty) return;
+    if (_looksLikeSinglePicInfo(map)) {
+      final id = '${map['pid'] ?? map['pic_id'] ?? ''}';
+      if (id.isNotEmpty) {
+        addFromInfo(id, map);
+      } else {
+        parsePostImages({
+          'pics': [map]
+        }).forEach(add);
+      }
+      return;
+    }
+    for (final entry in map.entries) {
+      final key = entry.key;
+      final value = entry.value;
+      if (value is Map) {
+        final data = asMap(value);
+        final id = '${data['pid'] ?? data['pic_id'] ?? key}';
+        addFromInfo(id, data);
+      } else if (value is String) {
+        final url = imageUrl(value);
+        if (url != null && _isCommentPhotoUrl(Uri.parse(url))) {
+          add(PostImage(thumbnailUrl: url, fullUrl: url));
+        }
+      }
+    }
+  }
+
+  Iterable<String> ids(Object? value) => value is List
+      ? value
+          .map((id) => '$id'.trim())
+          .where((id) => id.isNotEmpty && id != '0')
+      : const [];
+
+  final infos = asMap(row['pic_infos']);
+
+  void addPicValue(Object? raw, Map<String, dynamic> lookupInfos) {
+    if (raw == null) return;
+    if (raw is List) {
+      for (final item in raw) {
+        addPicValue(item, lookupInfos);
+      }
+      return;
+    }
+    if (raw is String) {
+      final url = imageUrl(raw);
+      if (url != null && _isCommentPhotoUrl(Uri.parse(url))) {
+        add(PostImage(thumbnailUrl: url, fullUrl: url));
+      } else {
+        addFromInfo(raw.trim(), lookupInfos[raw.trim()]);
+      }
+      return;
+    }
+    if (raw is Map) {
+      final pic = asMap(raw);
+      if (pic.isEmpty) return;
+      final id = '${pic['pid'] ?? pic['pic_id'] ?? ''}'.trim();
+      final hasDirectInfo = id.isNotEmpty || _looksLikeSinglePicInfo(pic);
+      if (hasDirectInfo) {
+        final merged = id.isNotEmpty && lookupInfos[id] is Map
+            ? {...asMap(lookupInfos[id]), ...pic}
+            : pic;
+        final parsed = parsePostImages({
+          'pics': [merged],
+          if (id.isNotEmpty && lookupInfos[id] != null)
+            'pic_infos': {id: lookupInfos[id]},
+        });
+        if (parsed.isNotEmpty) {
+          parsed.forEach(add);
+        } else if (id.isNotEmpty) {
+          addFromInfo(id, lookupInfos[id]);
+        }
+        return;
+      }
+      // Map keyed by pic_id or numeric index.
+      for (final entry in pic.entries) {
+        if (entry.value is Map) {
+          final nested = asMap(entry.value);
+          final nestedId = '${nested['pid'] ?? nested['pic_id'] ?? entry.key}';
+          addFromInfo(nestedId, nested);
+        } else {
+          addPicValue(entry.value, lookupInfos);
+        }
+      }
+    }
+  }
+
+  parsePostImages(row).forEach(add);
+
+  final mixItems = asMap(row['mix_media_info'])['items'];
+  if (mixItems is List) {
+    for (final raw in mixItems) {
+      final item = asMap(raw);
+      if (item['type'] != 'pic') continue;
+      final data = asMap(item['data']);
+      final id = '${data['pic_id'] ?? data['pid'] ?? item['id'] ?? ''}'.trim();
+      if (id.isNotEmpty) {
+        addFromInfo(id, data.isNotEmpty ? data : infos[id]);
+      } else if (data.isNotEmpty) {
+        addPicValue(data, infos);
+      }
+    }
+  }
+
+  addPicValue(row['pic'], infos);
+  addPicValue(row['pics'], infos);
+  addPicValue(row['comment_pic'], infos);
+  addPicValue(row['comment_pics'], infos);
+  addPicValue(row['pic_struct'], infos);
+
+  for (final id in ids(row['pic_ids'])) {
+    addFromInfo(id, infos[id]);
+  }
+  final entities = row['url_struct'];
+  if (entities is List) {
+    for (final raw in entities) {
+      final entity = asMap(raw);
+      final label =
+          plainText('${entity['url_title'] ?? entity['title'] ?? ''}');
+      final objectType = '${entity['object_type'] ?? ''}'.toLowerCase();
+      final isPhotoEntity = _isCommentImageLabel(label) ||
+          const {'pic', 'picture', 'image'}.contains(objectType);
+      // Allow untyped pic-only url_struct entries (desktop comments sometimes
+      // omit url_title/object_type and carry only pic_ids/pic_infos), but skip
+      // explicitly non-photo entities so quoted/link metadata never leaks into
+      // text-only replies.
+      final explicitlyNonPhoto =
+          !isPhotoEntity && (objectType.isNotEmpty || label.isNotEmpty);
+      if (explicitlyNonPhoto) continue;
+      final entityInfos = asMap(entity['pic_infos']);
+      final mergedInfos = {...infos, ...entityInfos};
+      final entityIds = ids(entity['pic_ids']).toList();
+      for (final id in entityIds) {
+        addFromInfo(id, entityInfos[id] ?? infos[id]);
+      }
+      addPicInfos(entity['pic_infos']);
+      addPicValue(entity['pic'], mergedInfos);
+      addPicValue(entity['pics'], mergedInfos);
+      if (isPhotoEntity) {
+        final sources = [
+          entity['long_url'],
+          entity['h5_target_url'],
+          entity['ori_url'],
+          entity['short_url'],
+        ];
+        for (final source in sources) {
+          final url = _directCommentPhotoUrl(source);
+          if (url != null) {
+            add(PostImage(thumbnailUrl: url, fullUrl: url));
+            break;
+          }
+        }
+      }
+    }
+  }
+  addPicInfos(row['pic_infos']);
+  for (final url in _commentAnchorImageUrls('${row['text'] ?? ''}')) {
+    add(PostImage(thumbnailUrl: url, fullUrl: url));
+  }
+  return List.unmodifiable(images);
+}
+
+Iterable<String> _commentAnchorImageUrls(String markup) sync* {
+  final allLabels = [...commentImageLabels, ..._extraCommentImageLabels];
+  if (!allLabels.any(markup.contains)) return;
+  for (final anchor in html.parseFragment(markup).querySelectorAll('a')) {
+    final label =
+        (anchor.querySelector('.surl-text')?.text ?? anchor.text).trim();
+    if (!_isCommentImageLabel(label)) continue;
+    for (final attr in [
+      anchor.attributes['href'],
+      anchor.attributes['data-url'],
+    ]) {
+      final url = _directCommentPhotoUrl(attr);
+      if (url != null) {
+        yield url;
+        break;
+      }
+    }
+  }
+}
+
+PostImage? _commentImageFromId(String id) {
+  if (!RegExp(r'^[A-Za-z0-9]{20,64}$').hasMatch(id)) return null;
+  final String Function(String) url;
+  final isModern =
+      id[9] == 'w' || id[9] == 'y' || !RegExp(r'^[0-9a-fA-F]+$').hasMatch(id);
+  if (isModern) {
+    // Match the desktop site's image shard and GIF selection for Weibo IDs.
+    var crc = 0xffffffff;
+    for (final value in id.codeUnits) {
+      crc ^= value;
+      for (var bit = 0; bit < 8; bit++) {
+        crc = (crc >>> 1) ^ ((crc & 1) != 0 ? 0xedb88320 : 0);
+      }
+    }
+    final shard = ((crc ^ 0xffffffff) & 3) + 1;
+    final host = id[9] == 'w' ? 'ww' : 'wx';
+    final extension = id.length > 21 && id[21] == 'g' ? 'gif' : 'jpg';
+    url = (size) => 'https://$host$shard.sinaimg.cn/$size/$id.$extension';
+  } else {
+    final suffix = int.tryParse(id.substring(id.length - 2), radix: 16);
+    if (suffix == null) return null;
+    final shard = (suffix & 15) + 1;
+    url = (size) => 'https://ss$shard.sinaimg.cn/$size/$id&690';
+  }
+  return PostImage(
+    thumbnailUrl: url('orj360'),
+    viewerUrl: url('large'),
+    fullUrl: url('mw2000'),
+    picId: id,
+  );
+}
+
+/// Orders sub-comment replies strictly chronologically (oldest -> newest) so
+/// conversations read naturally regardless of parent comment sort mode.
+List<DetailEntry> sortRepliesChronologically(Iterable<DetailEntry> replies) {
+  final list = replies.toList(growable: false);
+  if (list.length < 2) return list;
+  final keyed = [
+    for (final (index, entry) in list.indexed)
+      (
+        entry: entry,
+        index: index,
+        time: parseWeiboTime(entry.time.trim()),
+        id: BigInt.tryParse(entry.id),
+      ),
+  ];
+  keyed.sort((a, b) {
+    if (a.time != null && b.time != null) {
+      final cmp = a.time!.compareTo(b.time!);
+      if (cmp != 0) return cmp;
+    }
+    if (a.id != null && b.id != null) {
+      final cmp = a.id!.compareTo(b.id!);
+      if (cmp != 0) return cmp;
+    }
+    return a.index.compareTo(b.index);
+  });
+  return [for (final item in keyed) item.entry];
+}

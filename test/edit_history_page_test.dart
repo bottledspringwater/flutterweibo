@@ -1,0 +1,229 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'package:flutterweibo/detail/edit_history.dart';
+import 'package:flutterweibo/detail/edit_history_page.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/post_card.dart';
+import 'package:flutterweibo/feed/post_snapshot.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+
+void main() {
+  setUp(() {
+    EditHistoryStore.instance.clearForTest();
+  });
+
+  group('EditHistoryEntry & parsing', () {
+    test('parseEditHistoryResponse supports statuses, data.list, and edit_at',
+        () {
+      final fromStatuses = parseEditHistoryResponse({
+        'statuses': [
+          {
+            'idstr': '1001',
+            'text_raw': '修改后的正文',
+            'created_at': 'Mon Dec 07 10:30:00 +0800 2026',
+            'source': 'iPhone 16 Pro',
+            'region_name': '发布于 上海',
+          },
+          {
+            'idstr': '1001',
+            'text_raw': '原始正文内容',
+            'edit_at': 'Mon Dec 07 09:15:00 +0800 2026',
+            'source': 'iPhone 16 Pro',
+          },
+        ],
+      });
+      expect(fromStatuses, hasLength(2));
+      expect(fromStatuses[0].text, '修改后的正文');
+      expect(fromStatuses[0].source, 'iPhone 16 Pro');
+      expect(fromStatuses[0].region, '上海');
+      expect(fromStatuses[1].text, '原始正文内容');
+      expect(fromStatuses[1].rawTime, 'Mon Dec 07 09:15:00 +0800 2026');
+      expect(fromStatuses[1].createdAt, isNotNull);
+
+      final fromDataList = parseEditHistoryResponse({
+        'data': {
+          'list': [
+            {
+              'idstr': '2002',
+              'text_raw': '来自 data.list 的老版本',
+              'edit_at': 'Mon Dec 07 08:00:00 +0800 2026',
+            },
+          ],
+        },
+      });
+      expect(fromDataList, hasLength(1));
+      expect(fromDataList.first.text, '来自 data.list 的老版本');
+      expect(fromDataList.first.createdAt, isNotNull);
+    });
+
+    test('EditHistoryEntry JSON round-trip preserves rich PostImage & legacy',
+        () {
+      const rich = EditHistoryEntry(
+        text: '带图和表情的版本 [微笑]',
+        rawTime: 'Mon Dec 07 09:00:00 +0800 2026',
+        source: '微博网页版',
+        region: '北京',
+        emojiImages: {'[微笑]': 'https://face.t.sinajs.cn/smile.png'},
+        mentionLinks: {'@好友': '12345'},
+        superTopicLinks: {'#测试超话#': '100808abc'},
+        shortLinks: {'https://t.cn/abc': '网页链接'},
+        images: [
+          PostImage(
+            thumbnailUrl: 'https://wx1.sinaimg.cn/orj360/pic1.jpg',
+            fullUrl: 'https://wx1.sinaimg.cn/large/pic1.jpg',
+            liveVideoUrl: 'https://livephoto.us.sinaimg.cn/pic1.mov',
+            mediaType: 'livephoto',
+            width: 1200,
+            height: 900,
+            picId: 'pic1',
+          ),
+        ],
+      );
+
+      final restored = EditHistoryEntry.fromJson(rich.toJson());
+      expect(restored.text, rich.text);
+      expect(restored.source, '微博网页版');
+      expect(restored.region, '北京');
+      expect(restored.emojiImages['[微笑]'], 'https://face.t.sinajs.cn/smile.png');
+      expect(restored.mentionLinks['@好友'], '12345');
+      expect(restored.superTopicLinks['#测试超话#'], '100808abc');
+      expect(restored.shortLinks['https://t.cn/abc'], '网页链接');
+      expect(restored.images, hasLength(1));
+      expect(restored.images.first.fullUrl,
+          'https://wx1.sinaimg.cn/large/pic1.jpg');
+      expect(restored.images.first.isLivePhoto, isTrue);
+      expect(restored.images.first.width, 1200);
+      expect(restored.images.first.picId, 'pic1');
+
+      // Legacy snapshot format (only bare thumbnail strings in `images`)
+      final legacy = EditHistoryEntry.fromJson({
+        'text': '旧版缓存记录',
+        'raw_time': 'Mon Dec 07 08:30:00 +0800 2026',
+        'images': ['https://wx2.sinaimg.cn/orj360/oldpic.jpg'],
+      });
+      expect(legacy.imageUrls, ['https://wx2.sinaimg.cn/orj360/oldpic.jpg']);
+      expect(legacy.images, hasLength(1));
+      expect(
+        legacy.images.first.fullUrl,
+        'https://wx2.sinaimg.cn/large/oldpic.jpg',
+      );
+    });
+
+    test('EditHistoryEntry.toPost & post_snapshot editCount round-trip', () {
+      final base = WeiboPost(
+        id: '9001',
+        author: '测试博主',
+        authorUid: '88888',
+        text: '最新版本正文',
+        rawTime: 'Mon Dec 07 11:00:00 +0800 2026',
+        source: 'iPhone',
+        region: '广东',
+        editCount: 2,
+      );
+
+      final snapshot = postToSnapshot(base);
+      final roundTripped = postFromSnapshot(snapshot);
+      expect(roundTripped.editCount, 2);
+
+      final oldEntry = EditHistoryEntry(
+        text: '最初发布的老版本正文',
+        rawTime: 'Mon Dec 07 09:00:00 +0800 2026',
+        createdAt: DateTime(2026, 12, 7, 9, 0),
+        source: '微博客户端',
+      );
+      final restoredPost = oldEntry.toPost(base);
+      expect(restoredPost.id, base.id);
+      expect(restoredPost.author, base.author);
+      expect(restoredPost.text, '最初发布的老版本正文');
+      expect(restoredPost.source, '微博客户端');
+      expect(restoredPost.region, '广东');
+      expect(restoredPost.editCount, 0);
+    });
+  });
+
+  group('EditHistoryPage old-version restoration', () {
+    testWidgets(
+      'tapping an older version card restores full PostCard and allows version switching',
+      (tester) async {
+        final post = WeiboPost(
+          id: 'edit_post_1',
+          author: '地下偶像相关揭示板',
+          authorUid: '123456',
+          text: '修改后的当前版本内容',
+          rawTime: 'Mon Dec 07 10:30:00 +0800 2026',
+          createdAt: DateTime(2026, 12, 7, 10, 30),
+          source: 'iPhone 16',
+          region: '日本',
+          editCount: 2,
+        );
+
+        final history = [
+          EditHistoryEntry(
+            text: '修改后的当前版本内容',
+            rawTime: 'Mon Dec 07 10:30:00 +0800 2026',
+            createdAt: DateTime(2026, 12, 7, 10, 30),
+            source: 'iPhone 16',
+          ),
+          EditHistoryEntry(
+            text: '第一次编辑的中间版本',
+            rawTime: 'Mon Dec 07 09:45:00 +0800 2026',
+            createdAt: DateTime(2026, 12, 7, 9, 45),
+            source: 'iPhone 16',
+          ),
+          EditHistoryEntry(
+            text: '最早发布的原始版本正文',
+            rawTime: 'Mon Dec 07 08:20:00 +0800 2026',
+            createdAt: DateTime(2026, 12, 7, 8, 20),
+            source: 'iPhone 16',
+          ),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: const Locale('zh'),
+            localizationsDelegates: [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: EditHistoryPage(
+              post: post,
+              loadHistory: () async => history,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('编辑记录'), findsOneWidget);
+        expect(find.text('当前版本'), findsOneWidget);
+        expect(find.text('第 1 次编辑'), findsOneWidget);
+        expect(find.text('原始版本'), findsOneWidget);
+        expect(find.text('点击还原查看'), findsNWidgets(3));
+
+        // Tap the original version card to open the full restored post view.
+        await tester.tap(find.text('原始版本'));
+        await tester.pumpAndSettle();
+
+        // Restored PostCard should render the author, original text, banner,
+        // and hide the blue "已编辑" badge inside the restored snapshot.
+        final restoredCard = tester.widget<PostCard>(find.byType(PostCard));
+        expect(restoredCard.detailLayout, isTrue);
+        expect(restoredCard.showMetrics, isFalse);
+        expect(restoredCard.showEditBadge, isFalse);
+        expect(restoredCard.post.text, '最早发布的原始版本正文');
+        expect(find.text('正在还原查看 · 原始版本'), findsOneWidget);
+        expect(find.text('地下偶像相关揭示板'), findsOneWidget);
+        expect(find.text('已编辑'), findsNothing);
+
+        // Switch directly to the intermediate revision via the version pills.
+        await tester.tap(find.text('第 1 次编辑'));
+        await tester.pumpAndSettle();
+
+        final switchedCard = tester.widget<PostCard>(find.byType(PostCard));
+        expect(switchedCard.post.text, '第一次编辑的中间版本');
+        expect(find.text('正在还原查看 · 第 1 次编辑'), findsOneWidget);
+      },
+    );
+  });
+}

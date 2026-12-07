@@ -1,0 +1,141 @@
+import 'dart:io';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/diagnostics/diagnostic_log.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/messages/notifications/background_backoff.dart';
+import 'package:flutterweibo/messages/notifications/background_check_record.dart';
+import 'package:flutterweibo/messages/notifications/notification_background_runner.dart';
+import 'package:flutterweibo/messages/notifications/notification_store.dart';
+import 'package:flutterweibo/messages/notifications/notification_types.dart';
+import 'package:flutterweibo/messages/unread_counts.dart';
+
+class _Delivery implements NotificationDelivery {
+  @override
+  Future<bool> granted() async => true;
+  @override
+  Future<bool> requestPermission() async => true;
+  @override
+  Future<void> cancel(int id) async {}
+  @override
+  Future<bool> sendTestNotification() async => false;
+  @override
+  Future<void> show(NotificationNotice notice) async {}
+}
+
+void main() {
+  late Directory dir;
+  late NotificationStore store;
+  late MemoryBackgroundBackoffStore backoff;
+  var stops = 0, reads = 0;
+  var nowMs = DateTime.now().millisecondsSinceEpoch -
+      const Duration(days: 1).inMilliseconds;
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('background-backoff-');
+    store = NotificationStore(path: '${dir.path}/state.db');
+    backoff = MemoryBackgroundBackoffStore();
+    stops = 0;
+    reads = 0;
+    await store.bind(const NotificationIdentity(
+        uid: '1', fingerprint: 'secret', userAgent: 'agent'));
+    await store.setEnabled(true);
+  });
+  tearDown(() async {
+    await store.close();
+    await dir.delete(recursive: true);
+  });
+  NotificationBackgroundRunner runner(
+          Future<UnreadCounts> Function(NotificationIdentity)? load) =>
+      NotificationBackgroundRunner(
+          store: store,
+          delivery: _Delivery(),
+          diagnostics: DiagnosticLog(),
+          backoff: backoff,
+          stopSchedule: () async => stops++,
+          now: () => DateTime.fromMillisecondsSinceEpoch(nowMs),
+          load: load ??
+              (_) async {
+                reads++;
+                return const UnreadCounts(comments: 1);
+              },
+          wifiAvailable: () async => true);
+
+  test('backoff schedule keeps the first retry on cadence, then doubles to 2h',
+      () {
+    var state = BackgroundBackoffState.none;
+    final minutes = <int>[];
+    for (var i = 0; i < 6; i++) {
+      state = state.failed(0);
+      minutes.add(Duration(milliseconds: state.retryAtMs).inMinutes);
+    }
+    expect(minutes, [14, 29, 59, 119, 120, 120]);
+    expect(state.failures, 6);
+  });
+
+  test('disabled, signed-out and expired sessions cancel the periodic job',
+      () async {
+    await store.setEnabled(false);
+    await runner(null).run();
+    expect(stops, 1);
+    await store.setEnabled(true);
+    await runner((_) async =>
+        throw const FeedException('session', needsSession: true)).run();
+    expect((await store.backgroundChecks()).first.reason,
+        BackgroundCheckReason.sessionExpired);
+    expect(stops, 2);
+    await store.bind(null);
+    await runner(null).run();
+    expect((await store.backgroundChecks()).first.reason,
+        BackgroundCheckReason.signedOut);
+    expect(stops, 3);
+  });
+
+  test('healthy, foreground and network-failed checks keep the job', () async {
+    await runner(null).run();
+    await store.foreground(true);
+    await runner(null).run();
+    await store.foreground(false);
+    await runner((_) async => throw const SocketException('offline')).run();
+    expect(stops, 0);
+  });
+
+  test('consecutive network failures back off and success resets', () async {
+    Future<UnreadCounts> offline(NotificationIdentity _) async {
+      reads++;
+      throw const SocketException('offline');
+    }
+
+    await runner(offline).run();
+    expect((await backoff.read()).failures, 1);
+    // Next 15-minute run is on time and tries again.
+    nowMs += const Duration(minutes: 15).inMilliseconds;
+    await runner(offline).run();
+    expect(reads, 2);
+    expect((await backoff.read()).failures, 2);
+    // 15 minutes later the second backoff (29 min) still blocks the network.
+    nowMs += const Duration(minutes: 15).inMilliseconds;
+    await runner(offline).run();
+    expect(reads, 2);
+    expect((await store.backgroundChecks()).first.state,
+        BackgroundCheckState.skipped);
+    expect((await backoff.read()).failures, 2);
+    // After the window expires a successful check clears the backoff.
+    nowMs += const Duration(minutes: 15).inMilliseconds;
+    await runner(null).run();
+    expect(reads, 3);
+    expect((await backoff.read()).isIdle, isTrue);
+    expect(stops, 0);
+  });
+
+  test('file backed backoff round-trips and ignores corrupt data', () async {
+    final file = File('${dir.path}/backoff.json');
+    final files = FileBackgroundBackoffStore(() => file);
+    expect((await files.read()).isIdle, isTrue);
+    await files.write(const BackgroundBackoffState(failures: 3, retryAtMs: 42));
+    final read = await files.read();
+    expect((read.failures, read.retryAtMs), (3, 42));
+    await file.writeAsString('{nope');
+    expect((await files.read()).isIdle, isTrue);
+    await files.write(BackgroundBackoffState.none);
+    expect(await file.exists(), isFalse);
+  });
+}
