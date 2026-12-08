@@ -28,6 +28,9 @@ import '../feed/post_card.dart';
 import 'post_detail_api.dart';
 import 'comment_images.dart';
 import 'entry_meta_line.dart';
+import 'detail_reading.dart';
+import '../reading/reading_position.dart';
+import '../feed/feed_list.dart' show ReadingFeedButton;
 import 'post_actions.dart';
 import 'original_post_draft.dart';
 import 'post_visibility.dart';
@@ -94,11 +97,21 @@ class _EntryState {
   FeedCursor? cursor;
   int requestVersion = 0;
   double offset = 0;
+  ReadingPosition? returnPosition;
+  ReadingPosition? upwardAnchor;
+  bool returnDismissed = false;
+  double? dismissedAtPixels;
   Object? error;
 }
 
-class _PostDetailPageState extends State<PostDetailPage> {
+class _PostDetailPageState extends State<PostDetailPage>
+    with WidgetsBindingObserver {
+  static const _upwardReturnThreshold = 120.0;
+  static const _returnClearTolerance = 40.0;
+  static const _persistMinPixels = 120.0;
+
   final _scroll = ScrollController();
+  final _readingViewport = ReadingViewport();
   final _lists = {for (final tab in DetailTab.values) tab: _EntryState()};
   late DetailTab _selected = widget.focusParentCommentId != null
       ? DetailTab.comments
@@ -140,8 +153,329 @@ class _PostDetailPageState extends State<PostDetailPage> {
   bool _openingPostMenu = false;
   String? _localOwner;
   ReadingStore? _localStore;
+  DetailReading? _detailReading;
+  Map<String, DetailReadingEntry> _offeredReading = {};
+  final _resumeDismissedScopes = <String>{};
+  DetailReadingEntry? _pendingReading;
+  Timer? _readingTimer;
+  int _readingRevision = 0;
+  bool _restoringReading = false,
+      _returning = false,
+      _readingGesture = false,
+      _hasBrowsed = false,
+      _jumpingProgrammatically = false;
+  double? _lastScrollPixels;
+
   void _pinChanged() {
     if (mounted) setState(() {});
+  }
+
+  AppLocalizations _strings(BuildContext context) =>
+      AppLocalizations.of(context) ??
+      lookupAppLocalizations(
+          Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
+
+  bool _supportsReadingMemory(DetailTab tab) =>
+      tab == DetailTab.reposts || tab == DetailTab.comments;
+
+  String _entryViewportId(DetailTab tab, String id) => '${tab.name}:$id';
+
+  String? _focusedIdFor(DetailTab tab) {
+    final parentId = tab == DetailTab.comments ? widget.focusParentCommentId : null;
+    final target = parentId != null ? null : widget.notificationTarget;
+    final focused = target != null && target.tab == tab ? target : null;
+    return parentId ?? focused?.entry.id;
+  }
+
+  List<DetailEntry> _rowsFor(DetailTab tab) {
+    final state = _lists[tab]!;
+    final focusedId = _focusedIdFor(tab);
+    return focusedId == null
+        ? state.entries
+        : state.entries.where((entry) => entry.id != focusedId).toList();
+  }
+
+  List<String> _rowIdsFor(DetailTab tab) => [
+        for (final entry in _rowsFor(tab)) _entryViewportId(tab, entry.id),
+      ];
+
+  ReadingPosition? _captureCurrentReadingPosition([DetailTab? tab]) {
+    final target = tab ?? _selected;
+    if (!_supportsReadingMemory(target) || !_scroll.hasClients) return null;
+    final state = _lists[target]!;
+    if (state.entries.isEmpty) return null;
+    return _readingViewport.capture(_scroll, _rowIdsFor(target));
+  }
+
+  DetailReadingEntry? get _resumeEntry {
+    if (!_supportsReadingMemory(_selected) ||
+        _restoringReading ||
+        _returning ||
+        _lists[_selected]!.returnPosition != null ||
+        _focusedIdFor(_selected) != null) {
+      return null;
+    }
+    if (_selected == DetailTab.reposts) {
+      final entry = _offeredReading['reposts'];
+      if (entry == null || _resumeDismissedScopes.contains(entry.scope)) {
+        return null;
+      }
+      return entry;
+    }
+    final order = _lists[DetailTab.comments]!.order;
+    final currentScope = DetailReadingEntry.scopeFor(DetailTab.comments, order);
+    final preferred = _offeredReading[currentScope];
+    if (preferred != null && !_resumeDismissedScopes.contains(preferred.scope)) {
+      return preferred;
+    }
+    final altOrder =
+        order == DetailOrder.hot ? DetailOrder.time : DetailOrder.hot;
+    final altScope = DetailReadingEntry.scopeFor(DetailTab.comments, altOrder);
+    final fallback = _offeredReading[altScope];
+    if (fallback != null && !_resumeDismissedScopes.contains(fallback.scope)) {
+      return fallback;
+    }
+    return null;
+  }
+
+  Future<void> _loadDetailReading(DetailReading reading) async {
+    await reading.load();
+    if (!mounted || !identical(_detailReading, reading) || !reading.isCurrent) {
+      return;
+    }
+    final browsedScope = _hasBrowsed &&
+            _supportsReadingMemory(_selected) &&
+            _scroll.hasClients &&
+            _scroll.position.hasContentDimensions &&
+            _scroll.position.pixels > _persistMinPixels
+        ? DetailReadingEntry.scopeFor(_selected, _lists[_selected]!.order)
+        : null;
+    setState(() {
+      _offeredReading = {
+        for (final entry in reading.entries.entries)
+          if (entry.value.entries.isNotEmpty &&
+              entry.value.position.pixels > _persistMinPixels &&
+              entry.key != browsedScope &&
+              !_resumeDismissedScopes.contains(entry.key))
+            entry.key: entry.value,
+      };
+    });
+  }
+
+  void _captureReading({bool fromDispose = false}) {
+    final reading = _detailReading;
+    if (reading == null ||
+        !reading.isCurrent ||
+        !_supportsReadingMemory(_selected) ||
+        _restoringReading ||
+        _returning ||
+        _revealingNotification ||
+        _jumpingProgrammatically ||
+        (!fromDispose && ModalRoute.of(context)?.isCurrent == false)) {
+      return;
+    }
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    if (_scroll.position.pixels <= _persistMinPixels) return;
+    final state = _lists[_selected]!;
+    if (state.entries.isEmpty) return;
+    final position = _captureCurrentReadingPosition(_selected);
+    if (position == null) return;
+    _pendingReading = DetailReadingEntry.bounded(
+      scope: DetailReadingEntry.scopeFor(_selected, state.order),
+      tab: _selected,
+      order: _selected == DetailTab.comments ? state.order : null,
+      position: position,
+      entries: List<DetailEntry>.of(state.entries),
+      page: state.page,
+      hasMore: state.hasMore,
+      cursor: state.cursor,
+    );
+  }
+
+  void _commitReading() {
+    _readingTimer?.cancel();
+    final entry = _pendingReading;
+    final reading = _detailReading;
+    _pendingReading = null;
+    if (entry != null && reading != null && reading.isCurrent) {
+      unawaited(reading.remember(entry).catchError((Object _) {}));
+    }
+  }
+
+  void _dismissResume(DetailReadingEntry entry) {
+    unawaited(AppHaptics.selection(context));
+    setState(() {
+      _resumeDismissedScopes.add(entry.scope);
+      _offeredReading.remove(entry.scope);
+    });
+  }
+
+  Future<void> _resumeReading() async {
+    final entry = _resumeEntry;
+    if (entry == null || _restoringReading || _returning) return;
+    unawaited(AppHaptics.light(context));
+    _commitReading();
+    final revision = ++_readingRevision;
+    final state = _lists[entry.tab]!;
+    state.requestVersion++;
+    setState(() {
+      _selected = entry.tab;
+      _restoringReading = true;
+      if (entry.tab == DetailTab.comments && entry.order != null) {
+        state.order = entry.order!;
+      }
+      state.entries
+        ..clear()
+        ..addAll(entry.entries);
+      state.page = entry.page;
+      state.hasMore = entry.hasMore;
+      state.cursor = entry.cursor;
+      state.attempted = true;
+      state.loading = false;
+      state.error = null;
+      state.returnPosition = null;
+      state.upwardAnchor = null;
+      state.returnDismissed = false;
+      state.dismissedAtPixels = null;
+    });
+    final restored = await _readingViewport.restore(
+      entry.position,
+      _scroll,
+      _rowIdsFor(entry.tab),
+      isCurrent: () =>
+          mounted && revision == _readingRevision && _selected == entry.tab,
+    );
+    if (!mounted) return;
+    setState(() {
+      _restoringReading = false;
+      if (restored && revision == _readingRevision) {
+        _offeredReading.remove(entry.scope);
+      }
+    });
+    if (restored && revision == _readingRevision) {
+      _hasBrowsed = true;
+      if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+        state.offset = _scroll.offset;
+        _lastScrollPixels = _scroll.offset;
+        state.upwardAnchor = _captureCurrentReadingPosition(entry.tab);
+      }
+      _captureReading();
+      _commitReading();
+    }
+  }
+
+  void _dismissReturnToReading() {
+    unawaited(AppHaptics.selection(context));
+    final state = _lists[_selected]!;
+    setState(() {
+      state.returnPosition = null;
+      state.upwardAnchor = null;
+      state.returnDismissed = true;
+      state.dismissedAtPixels = _scroll.hasClients &&
+              _scroll.position.hasContentDimensions
+          ? math.max(_scroll.position.pixels, _scroll.position.minScrollExtent)
+          : null;
+    });
+  }
+
+  Future<void> _returnToReading() async {
+    final tab = _selected;
+    if (!_supportsReadingMemory(tab) || _returning || _restoringReading) return;
+    final state = _lists[tab]!;
+    final saved = state.returnPosition;
+    if (saved == null) return;
+    unawaited(AppHaptics.light(context));
+    final revision = ++_readingRevision;
+    setState(() => _returning = true);
+    final restored = await _readingViewport.restore(
+      saved,
+      _scroll,
+      _rowIdsFor(tab),
+      isCurrent: () =>
+          mounted && revision == _readingRevision && _selected == tab,
+    );
+    if (!mounted) return;
+    setState(() {
+      _returning = false;
+      if (restored && revision == _readingRevision) {
+        state.returnPosition = null;
+        state.upwardAnchor = null;
+        state.returnDismissed = false;
+        state.dismissedAtPixels = null;
+      }
+    });
+    if (restored && revision == _readingRevision) {
+      if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+        _lastScrollPixels = _scroll.position.pixels;
+        state.offset = _scroll.position.pixels;
+        state.upwardAnchor = _captureCurrentReadingPosition(tab);
+      }
+      _captureReading();
+      _commitReading();
+    }
+  }
+
+  void _updateScrollState() {
+    if (!mounted || !_scroll.hasClients || !_scroll.position.hasContentDimensions) {
+      return;
+    }
+    final position = _scroll.position;
+    final pixels = position.pixels;
+    final prev = _lastScrollPixels;
+    _lastScrollPixels = pixels;
+    final state = _lists[_selected]!;
+    if (_returning ||
+        _restoringReading ||
+        _jumpingProgrammatically ||
+        _revealingNotification ||
+        !_supportsReadingMemory(_selected) ||
+        state.entries.isEmpty) {
+      return;
+    }
+
+    final clampedPixels = math.max(pixels, position.minScrollExtent);
+    final saved = state.returnPosition;
+    if (saved != null) {
+      if (prev != null &&
+          pixels > prev &&
+          clampedPixels >= saved.pixels - _returnClearTolerance) {
+        setState(() {
+          state.returnPosition = null;
+          state.upwardAnchor = null;
+        });
+      }
+      return;
+    }
+
+    if (state.returnDismissed) {
+      final baseline = state.dismissedAtPixels;
+      if (baseline == null || clampedPixels < baseline) {
+        state.dismissedAtPixels = clampedPixels;
+      } else if (clampedPixels > baseline + 60) {
+        state.returnDismissed = false;
+        state.dismissedAtPixels = null;
+      }
+      return;
+    }
+
+    if (prev != null && pixels > prev + 1) {
+      if (state.upwardAnchor != null &&
+          clampedPixels > state.upwardAnchor!.pixels + 20) {
+        state.upwardAnchor = null;
+      }
+      return;
+    }
+
+    if (prev != null && pixels < prev) {
+      final anchor = state.upwardAnchor ??= _captureCurrentReadingPosition();
+      if (anchor != null &&
+          anchor.pixels - clampedPixels >= _upwardReturnThreshold) {
+        setState(() {
+          state.returnPosition = anchor;
+          state.upwardAnchor = null;
+        });
+      }
+    }
   }
 
   Future<void> _saveOffline(ReadingStore store, String uid) async {
@@ -227,11 +561,27 @@ class _PostDetailPageState extends State<PostDetailPage> {
         unawaited(_loadOwner(actions));
       }
     }
+    if (_localStore != null &&
+        _localOwner != null &&
+        widget.initial.id.isNotEmpty &&
+        (_detailReading == null ||
+            !identical(_detailReading!.store, _localStore) ||
+            _detailReading!.owner != _localOwner)) {
+      _detailReading?.dispose();
+      final reading =
+          DetailReading(_localStore!, _localOwner!, widget.initial.id);
+      _detailReading = reading;
+      _offeredReading = {};
+      _resumeDismissedScopes.clear();
+      unawaited(_loadDetailReading(reading));
+    }
     if (!_historyRecorded) {
       final store = ReadingScope.of(context);
       if (store?.owner.value case final uid?) {
         _historyRecorded = true;
-        unawaited(store!.record(uid, widget.initial));
+        if (widget.initial.authorUid?.trim() != uid) {
+          unawaited(store!.record(uid, widget.initial));
+        }
       }
     }
   }
@@ -239,6 +589,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _scroll.addListener(_updateScrollState);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.isCurrentOf(context) != false) {
         unawaited(AppHaptics.tap(context));
@@ -252,7 +604,23 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_hasBrowsed &&
+        (state == AppLifecycleState.inactive ||
+            state == AppLifecycleState.paused)) {
+      _captureReading();
+      _commitReading();
+    }
+  }
+
+  @override
   void dispose() {
+    _captureReading(fromDispose: true);
+    _commitReading();
+    _readingTimer?.cancel();
+    _detailReading?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _scroll.removeListener(_updateScrollState);
     _localStore?.pins.removeListener(_pinChanged);
     _notificationHighlight?.cancel();
     _userScrolls.dispose();
@@ -297,7 +665,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
         if (store?.owner.value case final uid?) {
           if (!_historyRecorded) {
             _historyRecorded = true;
-            unawaited(store!.record(uid, detail.post));
+            if (detail.post.authorUid?.trim() != uid) {
+              unawaited(store!.record(uid, detail.post));
+            } else {
+              unawaited(
+                  store!.updatePost(uid, detail.post).catchError((Object _) {}));
+            }
           } else {
             unawaited(
                 store!.updatePost(uid, detail.post).catchError((Object _) {}));
@@ -367,6 +740,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   Future<void> _refresh() async {
     if (_mutating) return;
+    final state = _lists[_selected]!;
+    state.returnPosition = null;
+    state.upwardAnchor = null;
+    state.returnDismissed = false;
+    state.dismissedAtPixels = null;
     await Future.wait([_loadPost(), _loadEntries(_selected, refresh: true)]);
   }
 
@@ -819,6 +1197,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final tab = _selected;
     final state = _lists[tab]!;
     if (state.order == order || _mutating) return;
+    _captureReading();
+    _commitReading();
+    _readingRevision++;
     setState(() {
       state.order = order;
       state.entries.clear();
@@ -826,29 +1207,52 @@ class _PostDetailPageState extends State<PostDetailPage> {
       state.page = 1;
       state.hasMore = true;
       state.offset = 0;
+      state.returnPosition = null;
+      state.upwardAnchor = null;
+      state.returnDismissed = false;
+      state.dismissedAtPixels = null;
     });
-    if (_scroll.hasClients) _scroll.jumpTo(0);
+    if (_scroll.hasClients) {
+      _jumpingProgrammatically = true;
+      _scroll.jumpTo(0);
+      if (_scroll.position.hasContentDimensions) {
+        _lastScrollPixels = _scroll.position.pixels;
+      }
+      _jumpingProgrammatically = false;
+    }
     _loadEntries(tab, refresh: true);
   }
 
   void _select(DetailTab tab) {
     if (tab == _selected) return;
     unawaited(AppHaptics.selection(context));
+    _captureReading();
+    _commitReading();
+    _readingRevision++;
     if (_scroll.hasClients) _lists[_selected]!.offset = _scroll.offset;
     setState(() => _selected = tab);
     final state = _lists[tab]!;
     if (!state.attempted && state.error == null) _loadEntries(tab);
+    final targetTab = tab;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _scroll.hasClients) {
+      if (mounted && _selected == targetTab && _scroll.hasClients) {
+        _jumpingProgrammatically = true;
         _scroll
             .jumpTo(math.min(state.offset, _scroll.position.maxScrollExtent));
+        if (_scroll.position.hasContentDimensions) {
+          _lastScrollPixels = _scroll.position.pixels;
+        }
+        _jumpingProgrammatically = false;
       }
     });
   }
 
-  void _openPost(WeiboPost post) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => PostDetailPage(initial: post, api: widget.api)));
+  void _openPost(WeiboPost post) {
+    _captureReading();
+    _commitReading();
+    Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => PostDetailPage(initial: post, api: widget.api)));
+  }
 
   int _count(DetailTab tab) => switch (tab) {
         DetailTab.reposts => _post.reposts,
@@ -947,6 +1351,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final rows = focusedId == null
         ? state.entries
         : state.entries.where((entry) => entry.id != focusedId).toList();
+    _readingViewport.retain([
+      for (final tab in const [DetailTab.reposts, DetailTab.comments])
+        for (final entry in _rowsFor(tab)) _entryViewportId(tab, entry.id),
+    ]);
 
     Widget interaction(DetailEntry entry,
             {Key? key,
@@ -1053,165 +1461,300 @@ class _PostDetailPageState extends State<PostDetailPage> {
           body: SafeArea(
               top: false,
               bottom: false,
-              child: AppRefreshIndicator(
-                  onRefresh: _refresh,
-                  child: AutoPagination(
-                      key: ValueKey(_selected),
-                      enabled: state.attempted &&
-                          state.hasMore &&
-                          !state.loading &&
-                          state.error == null &&
-                          !_mutating &&
-                          !_revealingNotification,
-                      progress: (
-                        state.entries.length,
-                        state.cursor?.parameters.toString(),
-                        state.page
-                      ),
-                      onLoadMore: () => _loadEntries(_selected),
-                      child: NotificationListener<ScrollNotification>(
-                          onNotification: _onScroll,
-                          child: CustomScrollView(
-                              controller: _scroll,
-                              physics: const AlwaysScrollableScrollPhysics(),
-                              slivers: [
-                                if (_loading)
-                                  const SliverToBoxAdapter(
-                                      child: LinearProgressIndicator()),
-                                SliverToBoxAdapter(
-                                    child: PostCard(
-                                        post: _post,
-                                        metadataFallback: widget.initial,
-                                        getJson: widget.api.getJson,
-                                        showMetrics: false,
-                                        detailLayout: true,
-                                        onOpenRetweet: (post) => Navigator.of(
-                                                context)
-                                            .push(MaterialPageRoute<void>(
-                                                builder: (_) => PostDetailPage(
-                                                    initial: post,
-                                                    api: widget.api))))),
-                                if (_detail?.canRepost == false)
-                                  SliverToBoxAdapter(
-                                    child: Container(
-                                      margin: const EdgeInsets.fromLTRB(
-                                          16, 4, 16, 8),
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 12, vertical: 8),
-                                      decoration: BoxDecoration(
-                                        color: colors.surfaceContainerLow,
-                                        borderRadius: BorderRadius.circular(
-                                            appInputRadius),
-                                      ),
-                                      child: UiText(
-                                        Copy.repostingIsUnavailableForThisPost,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodySmall
-                                            ?.copyWith(
-                                                color: colors.onSurfaceVariant),
-                                      ),
-                                    ),
-                                  ),
-                                if (_error ?? _detail?.warning
-                                    case final message?)
-                                  SliverToBoxAdapter(
-                                      child: _message(message, _loadPost)),
-                                SliverToBoxAdapter(child: _buildTabs(context)),
-                                if (focusedThread != null)
-                                  SliverToBoxAdapter(
-                                      child: KeyedSubtree(
-                                          key: _notificationKey,
-                                          child: focusedThread)),
-                                if (focused != null)
-                                  SliverToBoxAdapter(
-                                    child: AnimatedContainer(
-                                      key: _notificationKey,
-                                      duration: MediaQuery.disableAnimationsOf(
-                                              context)
-                                          ? Duration.zero
-                                          : const Duration(milliseconds: 300),
-                                      color: _highlightNotification
-                                          ? Theme.of(context)
-                                              .colorScheme
-                                              .primaryContainer
-                                          : Colors.transparent,
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          if (targetInList == null)
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                      16, 8, 16, 0),
-                                              child: Text(
-                                                (AppLocalizations.of(context) ??
-                                                        lookupAppLocalizations(
-                                                            Localizations
-                                                                .localeOf(
-                                                                    context)))
-                                                    .detailFromNotification,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .labelMedium,
-                                              ),
-                                            ),
-                                          interaction(
-                                            targetInList ?? focused.entry,
-                                            preview: targetInList == null,
+              child: Stack(
+                children: [
+                  AppRefreshIndicator(
+                      onRefresh: _refresh,
+                      child: AutoPagination(
+                          key: ValueKey(_selected),
+                          enabled: state.attempted &&
+                              state.hasMore &&
+                              !state.loading &&
+                              state.error == null &&
+                              !_mutating &&
+                              !_revealingNotification &&
+                              !_restoringReading,
+                          progress: (
+                            state.entries.length,
+                            state.cursor?.parameters.toString(),
+                            state.page
+                          ),
+                          onLoadMore: () => _loadEntries(_selected),
+                          child: NotificationListener<ScrollNotification>(
+                              onNotification: _onScroll,
+                              child: CustomScrollView(
+                                  controller: _scroll,
+                                  physics:
+                                      const AlwaysScrollableScrollPhysics(),
+                                  slivers: [
+                                    if (_loading)
+                                      const SliverToBoxAdapter(
+                                          child: LinearProgressIndicator()),
+                                    SliverToBoxAdapter(
+                                        child: PostCard(
+                                            post: _post,
+                                            metadataFallback: widget.initial,
+                                            getJson: widget.api.getJson,
+                                            showMetrics: false,
+                                            detailLayout: true,
+                                            onOpenRetweet: (post) {
+                                              _captureReading();
+                                              _commitReading();
+                                              Navigator.of(context).push(
+                                                  MaterialPageRoute<void>(
+                                                      builder: (_) =>
+                                                          PostDetailPage(
+                                                              initial: post,
+                                                              api:
+                                                                  widget.api)));
+                                            })),
+                                    if (_detail?.canRepost == false)
+                                      SliverToBoxAdapter(
+                                        child: Container(
+                                          margin: const EdgeInsets.fromLTRB(
+                                              16, 4, 16, 8),
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 12, vertical: 8),
+                                          decoration: BoxDecoration(
+                                            color: colors.surfaceContainerLow,
+                                            borderRadius: BorderRadius.circular(
+                                                appInputRadius),
                                           ),
-                                        ],
+                                          child: UiText(
+                                            Copy
+                                                .repostingIsUnavailableForThisPost,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                    color: colors
+                                                        .onSurfaceVariant),
+                                          ),
+                                        ),
                                       ),
+                                    if (_error ?? _detail?.warning
+                                        case final message?)
+                                      SliverToBoxAdapter(
+                                          child: _message(message, _loadPost)),
+                                    SliverToBoxAdapter(
+                                        child: _buildTabs(context)),
+                                    if (focusedThread != null)
+                                      SliverToBoxAdapter(
+                                          child: KeyedSubtree(
+                                              key: _notificationKey,
+                                              child: focusedThread)),
+                                    if (focused != null)
+                                      SliverToBoxAdapter(
+                                        child: AnimatedContainer(
+                                          key: _notificationKey,
+                                          duration:
+                                              MediaQuery.disableAnimationsOf(
+                                                      context)
+                                                  ? Duration.zero
+                                                  : const Duration(
+                                                      milliseconds: 300),
+                                          color: _highlightNotification
+                                              ? Theme.of(context)
+                                                  .colorScheme
+                                                  .primaryContainer
+                                              : Colors.transparent,
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              if (targetInList == null)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.fromLTRB(
+                                                          16, 8, 16, 0),
+                                                  child: Text(
+                                                    (AppLocalizations.of(
+                                                                context) ??
+                                                            lookupAppLocalizations(
+                                                                Localizations
+                                                                    .localeOf(
+                                                                        context)))
+                                                        .detailFromNotification,
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .labelMedium,
+                                                  ),
+                                                ),
+                                              interaction(
+                                                targetInList ?? focused.entry,
+                                                preview: targetInList == null,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    SliverList.builder(
+                                      itemCount: rows.length,
+                                      itemBuilder: (_, index) {
+                                        final entry = rows[index];
+                                        final child = interaction(entry);
+                                        return _supportsReadingMemory(_selected)
+                                            ? _readingViewport.item(
+                                                _entryViewportId(
+                                                    _selected, entry.id),
+                                                child,
+                                              )
+                                            : child;
+                                      },
                                     ),
-                                  ),
-                                SliverList.builder(
-                                  itemCount: rows.length,
-                                  itemBuilder: (_, index) =>
-                                      interaction(rows[index]),
-                                ),
-                                if (state.loading ||
-                                    state.error != null ||
-                                    state.hasMore ||
-                                    focusedId == null ||
-                                    rows.isNotEmpty)
-                                  SliverToBoxAdapter(
-                                      child: PaginationFooter(
-                                    loading: state.loading,
-                                    hasMore: state.hasMore,
-                                    error: state.error,
-                                    onLoadMore: () => _loadEntries(_selected),
-                                    onRetry: () => _loadEntries(_selected,
-                                        refresh: state.retryRefresh),
-                                    endLabel: state.entries.isEmpty
-                                        ? switch (_selected) {
-                                            DetailTab.reposts =>
-                                              Copy.noRepostsYet,
-                                            DetailTab.comments =>
-                                              Copy.noCommentsYet,
-                                            DetailTab.likes => Copy.noLikesYet,
-                                          }
-                                        : Copy.youReAllCaughtUp,
-                                  )),
-                                // Scaffold reports the floating bar's height as body
-                                // padding so the last row can scroll clear of it.
-                                const SliverSafeArea(
-                                  top: false,
-                                  left: false,
-                                  right: false,
-                                  sliver: SliverToBoxAdapter(),
-                                ),
-                              ]))))),
+                                    if (state.loading ||
+                                        state.error != null ||
+                                        state.hasMore ||
+                                        focusedId == null ||
+                                        rows.isNotEmpty)
+                                      SliverToBoxAdapter(
+                                          child: PaginationFooter(
+                                        loading: state.loading,
+                                        hasMore: state.hasMore,
+                                        error: state.error,
+                                        onLoadMore: () =>
+                                            _loadEntries(_selected),
+                                        onRetry: () => _loadEntries(_selected,
+                                            refresh: state.retryRefresh),
+                                        endLabel: state.entries.isEmpty
+                                            ? switch (_selected) {
+                                                DetailTab.reposts =>
+                                                  Copy.noRepostsYet,
+                                                DetailTab.comments =>
+                                                  Copy.noCommentsYet,
+                                                DetailTab.likes =>
+                                                  Copy.noLikesYet,
+                                              }
+                                            : Copy.youReAllCaughtUp,
+                                      )),
+                                    // Scaffold reports the floating bar's height as body
+                                    // padding so the last row can scroll clear of it.
+                                    const SliverSafeArea(
+                                      top: false,
+                                      left: false,
+                                      right: false,
+                                      sliver: SliverToBoxAdapter(),
+                                    ),
+                                  ])))),
+                  Builder(builder: _readingOverlay),
+                ],
+              )),
         ));
   }
 
+  Widget _readingOverlay(BuildContext context) {
+    final state = _lists[_selected]!;
+    final returnPos =
+        _supportsReadingMemory(_selected) ? state.returnPosition : null;
+    final resume = returnPos == null ? _resumeEntry : null;
+    if (returnPos == null && resume == null) {
+      return const SizedBox.shrink();
+    }
+    final strings = _strings(context);
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: 12 + MediaQuery.paddingOf(context).bottom,
+      child: ValueListenableBuilder<DetailActionBarSide>(
+        valueListenable: DetailActionBarSettings.side,
+        builder: (context, side, _) => Align(
+          alignment: side == DetailActionBarSide.left
+              ? Alignment.centerLeft
+              : Alignment.centerRight,
+          child: returnPos != null
+              ? ReadingFeedButton(
+                  buttonKey: const ValueKey('detail-return-pill'),
+                  label: strings.returnToReading,
+                  icon: Icons.arrow_downward,
+                  onPressed: _returning ? null : _returnToReading,
+                  onDismiss: _returning ? null : _dismissReturnToReading,
+                  dismissKey: const ValueKey('detail-return-dismiss'),
+                  dismissTooltip:
+                      MaterialLocalizations.of(context).closeButtonTooltip,
+                )
+              : ReadingFeedButton(
+                  buttonKey: const ValueKey('detail-resume-pill'),
+                  label: strings.profileContinueReading,
+                  icon: Icons.arrow_downward,
+                  onPressed: _restoringReading ? null : _resumeReading,
+                  onDismiss:
+                      _restoringReading ? null : () => _dismissResume(resume!),
+                  dismissKey: const ValueKey('detail-resume-dismiss'),
+                  dismissTooltip: strings.profileLastSeenDismiss,
+                ),
+        ),
+      ),
+    );
+  }
+
   bool _onScroll(ScrollNotification notification) {
-    if (notification.depth == 0 &&
-        (notification is ScrollStartNotification &&
-                notification.dragDetails != null ||
-            notification is UserScrollNotification &&
-                notification.direction != ScrollDirection.idle)) {
-      _userScrolls.value++;
+    if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
+      if ((notification is ScrollStartNotification &&
+              notification.dragDetails != null) ||
+          (notification is UserScrollNotification &&
+              notification.direction != ScrollDirection.idle)) {
+        _userScrolls.value++;
+        _readingRevision++;
+        _readingGesture = true;
+        _hasBrowsed = true;
+      }
+      final state = _lists[_selected]!;
+      if (notification is ScrollStartNotification &&
+          !_returning &&
+          !_restoringReading &&
+          !_jumpingProgrammatically &&
+          !_revealingNotification &&
+          _supportsReadingMemory(_selected) &&
+          state.returnPosition == null &&
+          !state.returnDismissed &&
+          _scroll.hasClients &&
+          _scroll.position.hasContentDimensions) {
+        final pixels =
+            math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
+        if (state.upwardAnchor == null ||
+            pixels >= state.upwardAnchor!.pixels - 20) {
+          state.upwardAnchor = _captureCurrentReadingPosition();
+        }
+      }
+      if (_readingGesture &&
+          !_restoringReading &&
+          !_returning &&
+          !_jumpingProgrammatically &&
+          !_revealingNotification) {
+        if (_supportsReadingMemory(_selected) &&
+            _scroll.hasClients &&
+            _scroll.position.hasContentDimensions &&
+            _scroll.position.pixels > _persistMinPixels) {
+          final currentScope =
+              DetailReadingEntry.scopeFor(_selected, state.order);
+          if (_offeredReading.containsKey(currentScope)) {
+            setState(() => _offeredReading.remove(currentScope));
+          }
+        }
+        _captureReading();
+        _readingTimer?.cancel();
+        _readingTimer = Timer(const Duration(milliseconds: 300), _commitReading);
+      }
+      if (notification is ScrollEndNotification) {
+        _readingGesture = false;
+        _commitReading();
+        if (!_returning &&
+            !_restoringReading &&
+            !_jumpingProgrammatically &&
+            !_revealingNotification &&
+            _supportsReadingMemory(_selected) &&
+            state.returnPosition == null &&
+            !state.returnDismissed &&
+            _scroll.hasClients &&
+            _scroll.position.hasContentDimensions) {
+          final pixels = math.max(
+              _scroll.position.pixels, _scroll.position.minScrollExtent);
+          if (state.upwardAnchor == null ||
+              pixels >= state.upwardAnchor!.pixels - 20) {
+            state.upwardAnchor = _captureCurrentReadingPosition();
+          }
+        }
+      }
     }
     return false;
   }

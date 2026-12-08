@@ -704,6 +704,25 @@ class ReadingStore {
           'posts': [postToSnapshot(post)]
         },
         authoritative: true);
+    if (_isOwnPost(uid, post)) {
+      await _enqueue(() async {
+        if (_disposed || (owner.value != null && owner.value != uid)) return;
+        final saved = await _read(uid, 'history');
+        final existing = decodePosts(saved['posts']);
+        if (!existing
+            .any((item) => item.id == post.id || _isOwnPost(uid, item))) {
+          return;
+        }
+        await _write(uid, 'history', {
+          'posts': [
+            for (final item in existing)
+              if (item.id != post.id && !_isOwnPost(uid, item))
+                postToSnapshot(item),
+          ],
+        });
+        _notifyHistoryChanged();
+      }).catchError((Object _) {});
+    }
   }
 
   void _publishPins(String uid, Map<String, bool> values, int observedAt) {
@@ -972,22 +991,29 @@ class ReadingStore {
         : posts.where(query.matches).toList();
   }
 
+  bool _isOwnPost(String uid, WeiboPost post) => post.authorUid?.trim() == uid;
+
   Future<List<WeiboPost>> _readHistory(String uid) async {
     final saved = await _read(uid, 'history');
-    return decodePosts(saved['posts']);
+    return decodePosts(saved['posts'])
+        .where((post) => !_isOwnPost(uid, post))
+        .toList();
   }
 
-  Future<void> record(String uid, WeiboPost post) => _enqueue(() async {
-        final recent = await _readHistory(uid);
-        await _write(uid, 'history', {
-          'posts': [
-            postToSnapshot(post),
-            for (final item in recent.where((p) => p.id != post.id).take(299))
-              postToSnapshot(item),
-          ],
-        });
-        _notifyHistoryChanged();
-      }).catchError((Object _) {});
+  Future<void> record(String uid, WeiboPost post) {
+    if (_isOwnPost(uid, post)) return Future.value();
+    return _enqueue(() async {
+      final recent = await _readHistory(uid);
+      await _write(uid, 'history', {
+        'posts': [
+          postToSnapshot(post),
+          for (final item in recent.where((p) => p.id != post.id).take(299))
+            postToSnapshot(item),
+        ],
+      });
+      _notifyHistoryChanged();
+    }).catchError((Object _) {});
+  }
 
   Future<void> clearHistory(String uid, {int? generation}) => _enqueue(() async {
         await _write(uid, 'history', {'posts': []}, generation: generation);
