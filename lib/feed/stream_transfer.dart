@@ -93,7 +93,11 @@ class StreamTransfer {
           final location = response.headers.value(HttpHeaders.locationHeader);
           if (location == null || redirects == 5)
             throw const HttpException('Invalid media redirect');
-          final next = current.resolve(location);
+          var next = current.resolve(location);
+          if (next.scheme == 'http' &&
+              MediaCache.allowed(next.replace(scheme: 'https'))) {
+            next = next.replace(scheme: 'https');
+          }
           validate(next);
           // Cancel rather than buffer an arbitrary redirect response body.
           await response.listen((_) {}).cancel();

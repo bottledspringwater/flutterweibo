@@ -36,7 +36,8 @@ Widget app(Widget child, {String language = 'zh'}) => MaterialApp(
 
 void main() {
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
-  testWidgets('viewer Live Photo hint remains below safe inset and toolbar',
+  testWidgets(
+      'viewer places a single Live Photo hint pill at bottom-right above safe inset',
       (tester) async {
     tester.view.padding = const FakeViewPadding(top: 54, bottom: 34);
     addTearDown(tester.view.resetPadding);
@@ -46,8 +47,18 @@ void main() {
         hintStore:
             LivePhotoHintStore(read: () async => null, write: (_) async {}))));
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(find.text('Live Photo · 长按播放')).dy,
+    final hint = find.text('Live Photo · 长按播放');
+    expect(hint, findsOneWidget);
+    expect(find.byType(LiveClipPill), findsOneWidget);
+    final pillRect = tester.getRect(find.byType(LiveClipPill));
+    final viewerRect = tester.getRect(find.byType(ImageViewer));
+    expect(pillRect.top,
         greaterThanOrEqualTo(tester.getBottomLeft(find.byType(AppBar)).dy + 8));
+    // Bottom-right corner, strictly above bottom safe inset.
+    expect(pillRect.center.dx, greaterThan(viewerRect.center.dx));
+    expect(pillRect.center.dy, greaterThan(viewerRect.center.dy));
+    expect(pillRect.right, closeTo(viewerRect.right - 16, 1));
+    expect(pillRect.bottom, lessThanOrEqualTo(viewerRect.bottom - 20));
   });
   testWidgets(
       'viewer shares both resources only for an explicitly typed Live Photo',

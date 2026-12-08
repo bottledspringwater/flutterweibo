@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.IntentFilter
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
@@ -385,9 +387,24 @@ class MainActivity : FlutterActivity() {
         require(image.isFile && image.length() > 2 && video.isFile && video.length() > 0) {
             "Both Live Photo resources are required"
         }
-        image.inputStream().use {
-            if (it.read() != 0xff || it.read() != 0xd8) {
-                throw UnsupportedMotionPhoto("Android Motion Photo requires a JPEG still image")
+        val isJpeg = image.inputStream().use { it.read() == 0xff && it.read() == 0xd8 }
+        var convertedStill: File? = null
+        val jpegStill = if (isJpeg) {
+            image
+        } else {
+            val decoded = BitmapFactory.decodeFile(image.absolutePath)
+                ?: throw UnsupportedMotionPhoto("Android Motion Photo requires a decodable still image")
+            try {
+                File.createTempFile("weibo-still-", ".jpg", cacheDir).also { temp ->
+                    convertedStill = temp
+                    temp.outputStream().buffered().use { out ->
+                        if (!decoded.compress(Bitmap.CompressFormat.JPEG, 95, out)) {
+                            throw UnsupportedMotionPhoto("Unable to encode Motion Photo JPEG still")
+                        }
+                    }
+                }
+            } finally {
+                decoded.recycle()
             }
         }
         val movie = File.createTempFile("weibo-motion-", ".mp4", cacheDir)
@@ -413,13 +430,14 @@ class MainActivity : FlutterActivity() {
                 </rdf:Description></rdf:RDF></x:xmpmeta>
             """.trimIndent().toByteArray(Charsets.UTF_8)
             DataOutputStream(motion.outputStream().buffered()).use { output ->
-                writeMotionJpeg(image, xmp, output)
+                writeMotionJpeg(jpegStill, xmp, output)
                 movie.inputStream().use { it.copyTo(output) }
             }
         } catch (error: Exception) {
             motion.delete()
             throw error
         } finally {
+            convertedStill?.delete()
             movie.delete()
         }
     }
@@ -455,13 +473,14 @@ class MainActivity : FlutterActivity() {
                 require(size >= 2) { "Invalid JPEG segment" }
                 val payload = ByteArray(size - 2)
                 input.readFully(payload)
-                if (marker == 0xe2 && payload.startsWithBytes(byteArrayOf(0x4d, 0x50, 0x46, 0))) {
-                    throw UnsupportedMotionPhoto("Multi-image or Ultra HDR JPEG requires a dedicated Motion Photo encoder")
-                }
-                // Replace prior XMP to avoid an old Motion Photo offset taking precedence.
+                // Strip MPF (HDR gain map / multi-picture directory) and prior
+                // XMP segments because everything after EOI is discarded and
+                // replaced with our Motion Photo XMP + appended MP4.
+                val priorMpf = marker == 0xe2 &&
+                    payload.startsWithBytes(byteArrayOf(0x4d, 0x50, 0x46, 0))
                 val priorXmp = marker == 0xe1 &&
                     (payload.startsWithBytes(header) || payload.startsWithBytes(extendedHeader))
-                if (!priorXmp) {
+                if (!priorMpf && !priorXmp) {
                     output.writeShort(0xff00 or marker)
                     output.writeShort(size)
                     output.write(payload)
@@ -517,9 +536,9 @@ class MainActivity : FlutterActivity() {
                     hasVideo = true
                 } else if (mime.startsWith("audio/")) {
                     if (hasAudio) continue
-                    if (mime != "audio/mp4a-latm") {
-                        throw UnsupportedMotionPhoto("Motion Photo audio codec is unsupported: $mime")
-                    }
+                    // Skip non-AAC audio tracks (e.g. QuickTime LPCM/MP3) rather
+                    // than rejecting the entire Motion Photo save.
+                    if (mime != "audio/mp4a-latm") continue
                     hasAudio = true
                 } else continue
                 extractor.selectTrack(index)

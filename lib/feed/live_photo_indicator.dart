@@ -110,6 +110,18 @@ class LivePhotoIndicator extends StatelessWidget {
 }
 
 /// Concentric rings and a dotted outer ring, matching the Live Photo motif.
+class LivePhotoSymbol extends StatelessWidget {
+  const LivePhotoSymbol({super.key, this.size = 18});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+        size: Size.square(size),
+        painter: const _LivePhotoSymbolPainter(),
+      );
+}
+
 class _LivePhotoSymbolPainter extends CustomPainter {
   const _LivePhotoSymbolPainter();
 

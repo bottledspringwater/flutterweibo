@@ -650,13 +650,8 @@ class _GalleryImageState extends State<_GalleryImage>
     final canUpgrade = widget.image.viewerUrl != widget.image.fullUrl;
     final chromeVisible = widget.active && widget.chrome.showsControls;
     final isLive = widget.image.isLivePhoto;
-    return LivePhotoIndicator(
-        image: widget.image,
-        iconOnly: false,
-        active: chromeVisible,
-        showHint: widget.showHint,
-        topInset: MediaQuery.paddingOf(context).top + kToolbarHeight + 8,
-        child: Stack(fit: StackFit.expand, children: [
+    final showingUpgrade = canUpgrade && !_higherQuality && chromeVisible;
+    return Stack(fit: StackFit.expand, children: [
           MediaViewerGestureRegion(
               controller: widget.chrome,
               child: LayoutBuilder(
@@ -757,14 +752,21 @@ class _GalleryImageState extends State<_GalleryImage>
                   ),
                 ),
               )),
-          if (isLive && widget.active && !_motionFailed)
+          if (isLive && widget.active)
             PositionedDirectional(
                 start: 16,
-                bottom: MediaQuery.paddingOf(context).bottom + 20,
-                child: LiveClipPill(
-                    loading: _motionLoading || (!_motionReady && _pressing),
-                    visible: _motionLoading ||
-                        (_motionReady && chromeVisible && !_showMotion))),
+                end: 16,
+                bottom: MediaQuery.paddingOf(context).bottom +
+                    (showingUpgrade && widget.showHint ? 68 : 20),
+                child: Align(
+                  alignment: AlignmentDirectional.bottomEnd,
+                  child: LiveClipPill(
+                      loading: !_motionFailed &&
+                          (_motionLoading || (!_motionReady && _pressing)),
+                      visible: (!_motionFailed && _motionLoading) ||
+                          (chromeVisible && !_showMotion),
+                      showHint: widget.showHint),
+                )),
           if (canUpgrade && chromeVisible)
             Positioned(
                 left: 16,
@@ -782,50 +784,70 @@ class _GalleryImageState extends State<_GalleryImage>
                           child: const UiText(Copy.viewOriginal),
                         ),
                 )),
-        ]));
+        ]);
   }
 }
 
-/// Discreet corner state for a Live Photo clip: a tiny spinner with the
-/// `LIVE` tag while it initializes, then a quiet `LIVE` tag. Never takes
-/// pointers, so it cannot block swipes, taps or the long press.
+/// Discreet bottom-right state for a Live Photo clip: shows a tiny spinner
+/// while initializing, or the Live Photo icon and optional long-press hint once
+/// ready. Never takes pointers, so it cannot block swipes, taps or long presses.
 class LiveClipPill extends StatelessWidget {
-  const LiveClipPill({super.key, required this.loading, required this.visible});
-  final bool loading, visible;
+  const LiveClipPill({
+    super.key,
+    required this.loading,
+    required this.visible,
+    this.showHint = false,
+  });
+  final bool loading, visible, showHint;
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context);
+    final baseLabel = strings?.livePhotoLabel ?? 'LIVE';
+    final label = showHint && strings != null
+        ? '$baseLabel · ${strings.livePhotoPlaybackHint}'
+        : baseLabel;
     return IgnorePointer(
       child: AnimatedOpacity(
-        opacity: !visible ? 0 : (loading ? .9 : .6),
+        opacity: !visible ? 0 : (loading || showHint ? .9 : .72),
         duration: MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
             : const Duration(milliseconds: 250),
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-              color: Colors.black45,
-              borderRadius: BorderRadius.all(Radius.circular(999))),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (loading) ...[
-                SizedBox.square(
-                    dimension: 12,
-                    child: const CircularProgressIndicator(
-                        key: ValueKey('live-clip-progress'),
-                        strokeWidth: 1.5,
-                        color: Colors.white70)),
-                const SizedBox(width: 5),
-              ],
-              const Text('LIVE',
-                  key: ValueKey('live-clip-label'),
-                  style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: .6,
-                      fontFeatures: _tabularFigures)),
-            ]),
+        child: Semantics(
+          label: label,
+          excludeSemantics: true,
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+                color: Color(0x99000000),
+                borderRadius: BorderRadius.all(Radius.circular(999))),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (loading) ...[
+                  const SizedBox.square(
+                      dimension: 12,
+                      child: CircularProgressIndicator(
+                          key: ValueKey('live-clip-progress'),
+                          strokeWidth: 1.5,
+                          color: Colors.white70)),
+                  const SizedBox(width: 6),
+                ] else ...[
+                  const LivePhotoSymbol(size: 16),
+                  const SizedBox(width: 5),
+                ],
+                Flexible(
+                  child: Text(label,
+                      key: const ValueKey('live-clip-label'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: _tabularFigures)),
+                ),
+              ]),
+            ),
           ),
         ),
       ),

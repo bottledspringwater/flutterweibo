@@ -256,11 +256,21 @@ class MediaCache {
         return await store.commitMedia(uid, url, temporary, job, generation,
             video: true, isActive: active, onCommit: retain);
       }
-      final mime = response.contentType.toLowerCase();
-      final lowerPath = (response.uri ?? uri).path.toLowerCase();
+      final mime = response.contentType.split(';').first.trim().toLowerCase();
+      final effectiveUri = response.uri ?? uri;
+      final lowerPath = effectiveUri.path.toLowerCase();
+      final hasVideoQueryHint = effectiveUri.queryParameters.values.any((v) {
+        final lower = v.toLowerCase();
+        return lower.endsWith('.mov') || lower.endsWith('.mp4');
+      });
       final videoOctet = video &&
-          (mime.isEmpty || mime == 'application/octet-stream') &&
-          (lowerPath.endsWith('.mov') || lowerPath.endsWith('.mp4'));
+          (mime.isEmpty ||
+              mime == 'application/octet-stream' ||
+              mime == 'binary/octet-stream' ||
+              mime == 'application/mp4') &&
+          (lowerPath.endsWith('.mov') ||
+              lowerPath.endsWith('.mp4') ||
+              hasVideoQueryHint);
       if (attachment
           ? mime.isEmpty ||
               const {

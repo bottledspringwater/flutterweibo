@@ -118,7 +118,7 @@ void main() {
       (tester) async {
     muxGate = Completer<void>();
     await mount(tester);
-    await tester.tap(find.byIcon(Icons.download_rounded));
+    await tester.tap(find.byIcon(Icons.save_outlined));
     await drain(tester, () {
       final indicators = find.byType(CircularProgressIndicator);
       return indicators.evaluate().isNotEmpty &&
@@ -150,11 +150,11 @@ void main() {
       (tester) async {
     segmentGate = Completer<void>();
     await mount(tester);
-    await tester.tap(find.byIcon(Icons.download_rounded));
+    await tester.tap(find.byIcon(Icons.save_outlined));
     await drain(tester, () => requests == 1);
     await tester.tap(find.byTooltip('Cancel'));
     await tester.pump();
-    expect(find.byIcon(Icons.download_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.save_outlined), findsOneWidget);
     segmentGate!.complete();
     final cacheLookup = store.media.cached('1', _url);
     var lookupDone = false;
@@ -162,7 +162,7 @@ void main() {
     await drain(tester, () => lookupDone);
     expect(saved, 0);
     expect(await cacheLookup, isNull);
-    await tester.tap(find.byIcon(Icons.download_rounded));
+    await tester.tap(find.byIcon(Icons.save_outlined));
     await drain(tester, () => saved == 1);
     expect(requests, 2);
   });
@@ -171,7 +171,7 @@ void main() {
       (tester) async {
     galleryGate = Completer<void>();
     await mount(tester);
-    await tester.tap(find.byIcon(Icons.download_rounded));
+    await tester.tap(find.byIcon(Icons.save_outlined));
     await drain(tester, () => saved == 1);
     expect(
         tester
