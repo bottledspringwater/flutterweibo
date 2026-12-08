@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/media_saver.dart';
+import 'package:flutterweibo/feed/stream_transfer.dart';
 import 'package:flutterweibo/reading/media_cache.dart';
 
 class _Headers implements HttpHeaders {
@@ -308,6 +309,73 @@ void main() {
         saver.save('https://img.test/a.jpg',
             livePhotoVideoUrl: 'https://img.test/a.mp4'),
         throwsA(isA<PlatformException>()));
+    expect(await directory.list().toList(), isEmpty);
+  });
+  test(
+      'Live Photo video with empty Content-Type or proxy URL resolves from magic bytes',
+      () async {
+    final movBytes = <int>[
+      0, 0, 0, 20, // box size
+      0x66, 0x74, 0x79, 0x70, // 'ftyp'
+      0x71, 0x74, 0x20, 0x20, // 'qt  '
+      0, 0, 0, 0, 0, 0, 0, 0,
+    ];
+    String? savedVideoPath;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'saveLivePhoto');
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      savedVideoPath = args['videoPath'] as String?;
+      expect(await File(savedVideoPath!).readAsBytes(), movBytes);
+      return 'livePhoto';
+    });
+    final streams = StreamTransfer(
+      fetch: (uri, _) async => StreamTransferResponse(
+        bytes: Stream.value(movBytes),
+        contentType: '', // Missing Content-Type from Sina CDN
+        uri: Uri.parse('https://us.sinaimg.cn/live_clip_no_ext'),
+      ),
+    );
+    final saver = MediaSaver(
+      client: () => _Client(),
+      directory: () async => directory,
+      streamTransfer: streams,
+    );
+    final result = await saver.save(
+      'https://img.test/a.jpg',
+      livePhotoVideoUrl:
+          'https://video.weibo.com/media/play?livephoto=https%3A%2F%2Fus.sinaimg.cn%2Fabc.mov',
+    );
+    expect(result, MediaSaveResult.livePhoto);
+    expect(savedVideoPath, endsWith('.mov'));
+    expect(await directory.list().toList(), isEmpty);
+  });
+  test(
+      'Live Photo video falls back to direct HttpClient when StreamTransfer rejects edge CDN redirect',
+      () async {
+    String? savedVideoPath;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'saveLivePhoto');
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      savedVideoPath = args['videoPath'] as String?;
+      return 'motionPhoto';
+    });
+    final streams = StreamTransfer(
+      fetch: (_, __) async =>
+          throw const FormatException('Unsupported stream URL'),
+    );
+    final saver = MediaSaver(
+      client: () => _Client(),
+      directory: () async => directory,
+      streamTransfer: streams,
+    );
+    final result = await saver.save(
+      'https://wx1.sinaimg.cn/large/a.jpg',
+      livePhotoVideoUrl: 'https://livephoto.us.sinaimg.cn/002clip.mp4',
+    );
+    expect(result, MediaSaveResult.motionPhoto);
+    expect(savedVideoPath, endsWith('.mp4'));
     expect(await directory.list().toList(), isEmpty);
   });
 }

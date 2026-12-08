@@ -428,14 +428,23 @@ private final class LivePhotoSaver {
 
   private func prepareImage(_ sourceURL: URL, output: URL, identifier: String) throws {
     guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
-          CGImageSourceGetCount(source) == 1 else { throw LivePhotoSaveError.invalidMedia }
+          CGImageSourceGetCount(source) >= 1 else { throw LivePhotoSaveError.invalidMedia }
     guard let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
       else { throw LivePhotoSaveError.unsupported }
     var properties = (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]) ?? [:]
     var maker = properties[kCGImagePropertyMakerAppleDictionary as String] as? [String: Any] ?? [:]
     maker["17"] = identifier
     properties[kCGImagePropertyMakerAppleDictionary as String] = maker
-    CGImageDestinationAddImageFromSource(destination, source, 0, properties as CFDictionary)
+    let sourceType = CGImageSourceGetType(source) as String?
+    if sourceType == UTType.jpeg.identifier {
+      CGImageDestinationAddImageFromSource(destination, source, 0, properties as CFDictionary)
+    } else {
+      guard let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+        throw LivePhotoSaveError.invalidMedia
+      }
+      properties[kCGImageDestinationLossyCompressionQuality as String] = 0.95
+      CGImageDestinationAddImage(destination, cgImage, properties as CFDictionary)
+    }
     guard CGImageDestinationFinalize(destination) else {
       throw LivePhotoSaveError.preparation("Unable to encode the paired still image")
     }
@@ -443,6 +452,31 @@ private final class LivePhotoSaver {
 
   private func prepareVideo(_ sourceURL: URL, output: URL, identifier: String,
                             completion: @escaping (Error?) -> Void) throws {
+    func fallbackToTranscode() {
+      try? FileManager.default.removeItem(at: output)
+      do {
+        try self.writePairedVideo(sourceURL, output: output, identifier: identifier,
+                                  transcode: true, completion: completion)
+      } catch {
+        completion(error)
+      }
+    }
+    do {
+      try writePairedVideo(sourceURL, output: output, identifier: identifier, transcode: false) { error in
+        if error != nil {
+          fallbackToTranscode()
+        } else {
+          completion(nil)
+        }
+      }
+    } catch {
+      fallbackToTranscode()
+    }
+  }
+
+  private func writePairedVideo(_ sourceURL: URL, output: URL, identifier: String,
+                                transcode: Bool,
+                                completion: @escaping (Error?) -> Void) throws {
     let asset = AVURLAsset(url: sourceURL)
     guard let videoTrack = asset.tracks(withMediaType: .video).first,
           asset.duration.isNumeric, CMTimeGetSeconds(asset.duration) > 0 else {
@@ -457,12 +491,54 @@ private final class LivePhotoSaver {
     writer.metadata = [identity]
     var transfers: [(AVAssetReaderTrackOutput, AVAssetWriterInput)] = []
     for track in [videoTrack] + asset.tracks(withMediaType: .audio).prefix(1) {
-      let source = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+      let source: AVAssetReaderTrackOutput
+      let destination: AVAssetWriterInput
+      if transcode {
+        if track.mediaType == .video {
+          source = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+          ])
+          let natural = track.naturalSize
+          let width = max(16, Int(round(abs(natural.width))) & ~1)
+          let height = max(16, Int(round(abs(natural.height))) & ~1)
+          destination = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: width,
+            AVVideoHeightKey: height,
+          ])
+          destination.transform = track.preferredTransform
+        } else {
+          source = AVAssetReaderTrackOutput(track: track, outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM
+          ])
+          var channels = 2
+          if let desc = track.formatDescriptions.first {
+            let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(desc as! CMAudioFormatDescription)
+            if let ch = asbd?.pointee.mChannelsPerFrame, ch == 1 || ch == 2 {
+              channels = Int(ch)
+            }
+          }
+          destination = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: channels,
+            AVEncoderBitRateKey: 128000,
+          ])
+        }
+      } else {
+        source = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        let format = track.formatDescriptions.first.map { $0 as! CMFormatDescription }
+        destination = AVAssetWriterInput(mediaType: track.mediaType, outputSettings: nil, sourceFormatHint: format)
+        if track.mediaType == .video { destination.transform = track.preferredTransform }
+      }
       source.alwaysCopiesSampleData = false
-      let format = track.formatDescriptions.first.map { $0 as! CMFormatDescription }
-      let destination = AVAssetWriterInput(mediaType: track.mediaType, outputSettings: nil, sourceFormatHint: format)
-      if track.mediaType == .video { destination.transform = track.preferredTransform }
-      guard reader.canAdd(source), writer.canAdd(destination) else { throw LivePhotoSaveError.unsupported }
+      if !reader.canAdd(source) || !writer.canAdd(destination) {
+        if track.mediaType == .audio && transcode {
+          // Drop an incompatible audio track rather than rejecting the Live Photo.
+          continue
+        }
+        throw LivePhotoSaveError.unsupported
+      }
       reader.add(source)
       writer.add(destination)
       transfers.append((source, destination))

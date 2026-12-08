@@ -317,7 +317,7 @@ void main() {
     expect(player.sources, hasLength(1));
     expect(player.plays, isEmpty);
     expect(find.byKey(const ValueKey('live-clip-label')), findsOneWidget);
-    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.byType(LiveClipPill), findsOneWidget);
     expect(find.byKey(const ValueKey('live-clip-progress')), findsNothing);
 
     // 250ms long press starts playback immediately on the pre-warmed controller.

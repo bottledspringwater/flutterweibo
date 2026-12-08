@@ -55,6 +55,53 @@ class MediaSaver {
     'video/quicktime': 'mov',
   };
 
+  static const _mimeAliases = {
+    'image/jpg': 'image/jpeg',
+    'image/pjpeg': 'image/jpeg',
+    'image/heif': 'image/heic',
+    'video/x-quicktime': 'video/quicktime',
+    'video/mov': 'video/quicktime',
+    'video/qt': 'video/quicktime',
+    'video/x-m4v': 'video/mp4',
+    'video/mpeg4': 'video/mp4',
+    'video/mp4v': 'video/mp4',
+    'video/mp4v-es': 'video/mp4',
+    'application/mp4': 'video/mp4',
+  };
+
+  static String? _normalizeMime(String? raw) {
+    if (raw == null) return null;
+    final base = raw.split(';').first.trim().toLowerCase();
+    if (base.isEmpty) return null;
+    return _mimeAliases[base] ?? base;
+  }
+
+  static String? _extensionMime(Uri uri) {
+    String? fromPath(String path) {
+      final dot = path.lastIndexOf('.');
+      if (dot < 0 || dot == path.length - 1) return null;
+      var ext = path.substring(dot + 1).toLowerCase();
+      if (ext == 'jpeg') ext = 'jpg';
+      if (ext == 'm4v') ext = 'mp4';
+      if (ext == 'heif') ext = 'heic';
+      for (final format in _formats.entries) {
+        if (format.value == ext) return format.key;
+      }
+      return null;
+    }
+
+    final direct = fromPath(uri.path);
+    if (direct != null) return direct;
+    // Handle Weibo redirect/proxy URLs such as
+    // https://video.weibo.com/media/play?livephoto=https%3A%2F%2F...mov
+    for (final value in uri.queryParameters.values) {
+      final nested = Uri.tryParse(value);
+      final hit = nested != null ? fromPath(nested.path) : fromPath(value);
+      if (hit != null) return hit;
+    }
+    return null;
+  }
+
   /// Android's share plugin copies to its FileProvider cache before returning;
   /// iOS completes after the activity controller releases the source file.
   Future<T> withDownloadedFile<T>(
@@ -224,7 +271,7 @@ class MediaSaver {
         } finally {
           await handle.close();
         }
-        final mime = _signatureMime(header);
+        final mime = _signatureMime(header, video: video);
         if (mime == null || !mime.startsWith(video ? 'video/' : 'image/')) {
           throw PlatformException(code: 'unsupported_format');
         }
@@ -245,12 +292,28 @@ class MediaSaver {
       return _streamDownload(directory, url, uri);
     }
     StreamTransferResponse? controlled;
-    final Stream<List<int>> body;
+    Stream<List<int>> body;
     String? mime;
     if (video && MediaCache.allowed(uri)) {
-      controlled = await _streams.fetch(uri);
-      mime = controlled.contentType;
-      body = controlled.bytes;
+      try {
+        controlled = await _streams.fetch(uri);
+        mime = controlled.contentType;
+        body = controlled.bytes;
+      } on FormatException {
+        // Direct clips (e.g. Weibo Live Photo .mov/.mp4) can 302-redirect to
+        // third-party edge CDN hosts or cleartext URLs rejected by the strict
+        // manifest allowlist. Fall back to a direct download for non-manifests.
+        final request =
+            await client.getUrl(uri).timeout(const Duration(seconds: 30));
+        request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
+        final response =
+            await request.close().timeout(const Duration(seconds: 30));
+        if (response.statusCode != HttpStatus.ok) {
+          throw const HttpException('Media download failed');
+        }
+        mime = response.headers.contentType?.mimeType;
+        body = response;
+      }
     } else {
       final request =
           await client.getUrl(uri).timeout(const Duration(seconds: 30));
@@ -285,31 +348,45 @@ class MediaSaver {
         return await _streamDownload(directory, url, controlled?.uri ?? uri,
             manifest: utf8.decode(bytes));
       }
-      if (mime == null || mime == 'application/octet-stream') {
-        final extension = uri.path.split('.').last.toLowerCase();
-        for (final format in _formats.entries) {
-          if (format.value == (extension == 'jpeg' ? 'jpg' : extension)) {
-            mime = format.key;
-            break;
-          }
+      final effectiveUri = controlled?.uri ?? uri;
+      var resolvedMime = _normalizeMime(mime);
+      final isGenericMime = resolvedMime == null ||
+          resolvedMime == 'application/octet-stream' ||
+          resolvedMime == 'binary/octet-stream';
+      if (isGenericMime || _formats[resolvedMime] == null) {
+        final hinted = _extensionMime(effectiveUri) ?? _extensionMime(uri);
+        if (hinted != null && hinted.startsWith(video ? 'video/' : 'image/')) {
+          resolvedMime = hinted;
         }
       }
-      final extension = _formats[mime];
-      if (extension == null ||
-          mime == null ||
-          !mime.startsWith(video ? 'video/' : 'image/')) {
-        throw PlatformException(code: 'unsupported_format');
+      final hasKnownMime = resolvedMime != null &&
+          _formats[resolvedMime] != null &&
+          resolvedMime.startsWith(video ? 'video/' : 'image/');
+      if (!hasKnownMime && !isGenericMime && resolvedMime != null) {
+        // Non-generic, definitely-wrong media type (e.g. text/html error page
+        // or image/* returned for a video): reject immediately.
+        if (resolvedMime.startsWith('text/') ||
+            resolvedMime == 'application/json' ||
+            resolvedMime == 'application/xhtml+xml' ||
+            resolvedMime.startsWith(video ? 'image/' : 'video/')) {
+          throw PlatformException(code: 'unsupported_format');
+        }
       }
-      final file = File(
-          '${directory.path}/weibo_${DateTime.now().microsecondsSinceEpoch}_${video ? 'motion' : 'image'}.$extension');
-      final output = file.openWrite();
+      final tempFile = File(
+          '${directory.path}/weibo_${DateTime.now().microsecondsSinceEpoch}_${video ? 'motion' : 'image'}.tmp');
+      final output = tempFile.openWrite();
       final maximum = (video ? 256 : 64) * 1024 * 1024;
+      final header = <int>[];
       var bytes = 0;
       try {
         await for (final chunk in body.timeout(const Duration(seconds: 30))) {
           _ensureCurrent();
           bytes += chunk.length;
           if (bytes > maximum) throw PlatformException(code: 'media_too_large');
+          if (header.length < 32) {
+            final need = 32 - header.length;
+            header.addAll(chunk.length <= need ? chunk : chunk.sublist(0, need));
+          }
           output.add(chunk);
         }
         await output.flush();
@@ -317,8 +394,29 @@ class MediaSaver {
         await output.close();
       }
       if (bytes == 0) throw const HttpException('Empty media');
+      final sniffed = _signatureMime(header, video: video);
+      if (sniffed != null && sniffed.startsWith(video ? 'video/' : 'image/')) {
+        // Prefer actual container magic bytes for videos so .mov vs .mp4
+        // always matches the bytes on disk, and fill in missing/generic MIME.
+        if (video || !hasKnownMime) {
+          resolvedMime = sniffed;
+        }
+      }
+      final extension = _formats[resolvedMime];
+      if (extension == null ||
+          resolvedMime == null ||
+          !resolvedMime.startsWith(video ? 'video/' : 'image/')) {
+        try {
+          await tempFile.delete();
+        } on FileSystemException {
+          /* Best-effort cleanup of unsupported temporary file. */
+        }
+        throw PlatformException(code: 'unsupported_format');
+      }
+      final file = await tempFile.rename(
+          '${directory.path}/weibo_${DateTime.now().microsecondsSinceEpoch}_${video ? 'motion' : 'image'}.$extension');
       _ensureCurrent();
-      return (file: file, mime: mime);
+      return (file: file, mime: resolvedMime);
     } finally {
       controlled?.close?.call();
     }
@@ -355,15 +453,26 @@ class MediaSaver {
       if (await lease.file.length() > 256 * 1024 * 1024) {
         throw PlatformException(code: 'media_too_large');
       }
-      final file = await lease.file.copy('${directory.path}/weibo_video.mp4');
+      final handle = await lease.file.open();
+      final List<int> header;
+      try {
+        header = await handle.read(32);
+      } finally {
+        await handle.close();
+      }
+      final sniffed = _signatureMime(header, video: true);
+      final mime =
+          sniffed == 'video/quicktime' ? 'video/quicktime' : 'video/mp4';
+      final ext = _formats[mime] ?? 'mp4';
+      final file = await lease.file.copy('${directory.path}/weibo_video.$ext');
       _ensureCurrent();
-      return (file: file, mime: 'video/mp4');
+      return (file: file, mime: mime);
     } finally {
       lease.release();
     }
   }
 
-  static String? _signatureMime(List<int> bytes) {
+  static String? _signatureMime(List<int> bytes, {bool? video}) {
     bool starts(List<int> signature, [int offset = 0]) =>
         bytes.length >= offset + signature.length &&
         List.generate(signature.length, (i) => i)
@@ -375,11 +484,21 @@ class MediaSaver {
     if (starts('RIFF'.codeUnits) && starts('WEBP'.codeUnits, 8))
       return 'image/webp';
     if (starts('ftyp'.codeUnits, 4)) {
-      if (['heic', 'heix', 'hevc', 'hevx', 'mif1']
+      if (['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1']
           .any((brand) => starts(brand.codeUnits, 8))) return 'image/heic';
       if (starts('qt  '.codeUnits, 8)) return 'video/quicktime';
-      if (['isom', 'iso2', 'mp41', 'mp42', 'avc1']
+      if (['isom', 'iso2', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ',
+            'mp4v', 'hev1', 'hvc1', '3gp4', '3gp5', 'MSNV', 'f4v ', 'dash']
           .any((brand) => starts(brand.codeUnits, 8))) return 'video/mp4';
+      if (video == true &&
+          !['avif', 'avis'].any((brand) => starts(brand.codeUnits, 8))) {
+        return 'video/mp4';
+      }
+    }
+    if (video == true &&
+        ['moov', 'mdat', 'wide', 'free']
+            .any((atom) => starts(atom.codeUnits, 4))) {
+      return 'video/quicktime';
     }
     return null;
   }

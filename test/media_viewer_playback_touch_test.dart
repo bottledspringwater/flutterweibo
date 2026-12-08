@@ -335,7 +335,7 @@ void main() {
     expect(spinner, findsOneWidget);
     expect(tester.getSize(spinner), const Size(12, 12));
     expect(tester.widget<CircularProgressIndicator>(spinner).value, isNull);
-    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-clip-label')), findsOneWidget);
     expect(find.ancestor(of: spinner, matching: find.byType(IgnorePointer)),
         findsWidgets);
     expect(player.sources.single.sourceType, DataSourceType.network);
