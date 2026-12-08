@@ -140,6 +140,130 @@ void main() {
       expect(restoredPost.region, '广东');
       expect(restoredPost.editCount, 0);
     });
+
+    test('WeiboPost.fromJson rejects sentinel edit_at values and counts real edits', () {
+      final bogusZeroString = WeiboPost.fromJson({
+        'idstr': '7001',
+        'text_raw': '最近饿得好快',
+        'created_at': 'Sat Dec 05 15:10:00 +0800 2026',
+        'edit_at': '0',
+        'user': {'idstr': '10', 'screen_name': '测试用户'},
+      });
+      expect(bogusZeroString.editCount, 0);
+
+      final bogusIntAndEmpty = WeiboPost.fromJson({
+        'idstr': '7002',
+        'text_raw': '最近饿得好快',
+        'created_at': 'Sat Dec 05 15:10:00 +0800 2026',
+        'edit_at': 0,
+        'user': {'idstr': '10', 'screen_name': '测试用户'},
+      });
+      expect(bogusIntAndEmpty.editCount, 0);
+
+      final explicitZeroWins = WeiboPost.fromJson({
+        'idstr': '7002b',
+        'text_raw': '最近饿得好快',
+        'created_at': 'Sat Dec 05 15:10:00 +0800 2026',
+        'edit_count': 0,
+        'edit_at': 'Sat Dec 05 15:20:00 +0800 2026',
+        'user': {'idstr': '10', 'screen_name': '测试用户'},
+      });
+      expect(explicitZeroWins.editCount, 0);
+
+      final validEditAt = WeiboPost.fromJson({
+        'idstr': '7003',
+        'text_raw': '已编辑正文',
+        'created_at': 'Sat Dec 05 15:10:00 +0800 2026',
+        'edit_at': 'Sat Dec 05 15:20:00 +0800 2026',
+        'user': {'idstr': '10', 'screen_name': '测试用户'},
+      });
+      expect(validEditAt.editCount, 1);
+
+      final explicitCount = WeiboPost.fromJson({
+        'idstr': '7004',
+        'text_raw': '已编辑两次',
+        'created_at': 'Sat Dec 05 15:10:00 +0800 2026',
+        'edit_count': 2,
+        'user': {'idstr': '10', 'screen_name': '测试用户'},
+      });
+      expect(explicitCount.editCount, 2);
+    });
+
+    test(
+        'EditHistoryStore ignores unedited posts, deduplicates normalized snapshots, and gates unverified archives',
+        () async {
+      final store = EditHistoryStore.instance;
+      const unedited = WeiboPost(
+        id: '7101',
+        author: '作者',
+        authorUid: '1',
+        text: '最近饿得好快\u200B',
+        rawTime: 'Sat Dec 05 15:10:00 +0800 2026',
+        images: [
+          PostImage(
+            thumbnailUrl: 'https://wx1.sinaimg.cn/orj360/samepic.jpg',
+            fullUrl: 'https://wx1.sinaimg.cn/large/samepic.jpg',
+            picId: 'samepic',
+          ),
+        ],
+      );
+
+      store.observePost(
+        unedited,
+        fetcher: (_) async => const [
+          EditHistoryEntry(
+            text: '最近饿得好快',
+            rawTime: 'Sat Dec 05 15:10:00 +0800 2026',
+            images: [
+              PostImage(
+                thumbnailUrl: 'https://wx3.sinaimg.cn/orj360/samepic.jpg',
+                fullUrl: 'https://wx3.sinaimg.cn/large/samepic.jpg',
+              ),
+            ],
+          ),
+        ],
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(store.hasLocalHistory(unedited.id), isFalse);
+      expect(store.entriesFor(unedited.id), isEmpty);
+
+      // Single unverified snapshot must not trigger 已编辑.
+      store.recordSnapshots(
+        '7102',
+        const [
+          EditHistoryEntry(
+            text: '唯一正文\r\n第二行',
+            rawTime: 'Sat Dec 05 15:10:00 +0800 2026',
+          ),
+          EditHistoryEntry(
+            text: '唯一正文\n\u200B第二行  ',
+            rawTime: 'Sat Dec 05 15:10:00 +0800 2026',
+          ),
+        ],
+        verified: false,
+      );
+      expect(store.entriesFor('7102'), hasLength(1));
+      expect(store.hasLocalHistory('7102'), isFalse);
+
+      // Two distinct versions mark the post as genuinely edited.
+      store.recordSnapshots(
+        '7103',
+        const [
+          EditHistoryEntry(
+            text: '修改后的正文',
+            rawTime: 'Sat Dec 05 15:20:00 +0800 2026',
+          ),
+          EditHistoryEntry(
+            text: '最初发布正文',
+            rawTime: 'Sat Dec 05 15:10:00 +0800 2026',
+          ),
+        ],
+        editCount: 1,
+        verified: true,
+      );
+      expect(store.hasLocalHistory('7103'), isTrue);
+      expect(store.entriesFor('7103'), hasLength(2));
+    });
   });
 
   group('EditHistoryPage old-version restoration', () {

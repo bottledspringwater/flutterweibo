@@ -20,6 +20,7 @@ import '../emoji/emoji_text.dart';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'text_translation.dart';
 import '../feed/feed_data.dart';
@@ -28,7 +29,6 @@ import '../feed/post_card.dart';
 import 'post_detail_api.dart';
 import 'comment_images.dart';
 import 'entry_meta_line.dart';
-import 'detail_reading.dart';
 import '../reading/reading_position.dart';
 import '../feed/feed_list.dart' show ReadingFeedButton;
 import 'post_actions.dart';
@@ -104,11 +104,9 @@ class _EntryState {
   Object? error;
 }
 
-class _PostDetailPageState extends State<PostDetailPage>
-    with WidgetsBindingObserver {
+class _PostDetailPageState extends State<PostDetailPage> {
   static const _upwardReturnThreshold = 120.0;
   static const _returnClearTolerance = 40.0;
-  static const _persistMinPixels = 120.0;
 
   final _scroll = ScrollController();
   final _readingViewport = ReadingViewport();
@@ -153,17 +151,8 @@ class _PostDetailPageState extends State<PostDetailPage>
   bool _openingPostMenu = false;
   String? _localOwner;
   ReadingStore? _localStore;
-  DetailReading? _detailReading;
-  Map<String, DetailReadingEntry> _offeredReading = {};
-  final _resumeDismissedScopes = <String>{};
-  DetailReadingEntry? _pendingReading;
-  Timer? _readingTimer;
   int _readingRevision = 0;
-  bool _restoringReading = false,
-      _returning = false,
-      _readingGesture = false,
-      _hasBrowsed = false,
-      _jumpingProgrammatically = false;
+  bool _returning = false, _jumpingProgrammatically = false;
   double? _lastScrollPixels;
 
   void _pinChanged() {
@@ -207,160 +196,31 @@ class _PostDetailPageState extends State<PostDetailPage>
     return _readingViewport.capture(_scroll, _rowIdsFor(target));
   }
 
-  DetailReadingEntry? get _resumeEntry {
-    if (!_supportsReadingMemory(_selected) ||
-        _restoringReading ||
-        _returning ||
-        _lists[_selected]!.returnPosition != null ||
-        _focusedIdFor(_selected) != null) {
-      return null;
-    }
-    if (_selected == DetailTab.reposts) {
-      final entry = _offeredReading['reposts'];
-      if (entry == null || _resumeDismissedScopes.contains(entry.scope)) {
-        return null;
-      }
-      return entry;
-    }
-    final order = _lists[DetailTab.comments]!.order;
-    final currentScope = DetailReadingEntry.scopeFor(DetailTab.comments, order);
-    final preferred = _offeredReading[currentScope];
-    if (preferred != null && !_resumeDismissedScopes.contains(preferred.scope)) {
-      return preferred;
-    }
-    final altOrder =
-        order == DetailOrder.hot ? DetailOrder.time : DetailOrder.hot;
-    final altScope = DetailReadingEntry.scopeFor(DetailTab.comments, altOrder);
-    final fallback = _offeredReading[altScope];
-    if (fallback != null && !_resumeDismissedScopes.contains(fallback.scope)) {
-      return fallback;
-    }
-    return null;
-  }
-
-  Future<void> _loadDetailReading(DetailReading reading) async {
-    await reading.load();
-    if (!mounted || !identical(_detailReading, reading) || !reading.isCurrent) {
-      return;
-    }
-    final browsedScope = _hasBrowsed &&
-            _supportsReadingMemory(_selected) &&
-            _scroll.hasClients &&
-            _scroll.position.hasContentDimensions &&
-            _scroll.position.pixels > _persistMinPixels
-        ? DetailReadingEntry.scopeFor(_selected, _lists[_selected]!.order)
-        : null;
-    setState(() {
-      _offeredReading = {
-        for (final entry in reading.entries.entries)
-          if (entry.value.entries.isNotEmpty &&
-              entry.value.position.pixels > _persistMinPixels &&
-              entry.key != browsedScope &&
-              !_resumeDismissedScopes.contains(entry.key))
-            entry.key: entry.value,
-      };
-    });
-  }
-
-  void _captureReading({bool fromDispose = false}) {
-    final reading = _detailReading;
-    if (reading == null ||
-        !reading.isCurrent ||
-        !_supportsReadingMemory(_selected) ||
-        _restoringReading ||
-        _returning ||
-        _revealingNotification ||
+  void _refreshUpwardAnchor(DetailTab tab, _EntryState state) {
+    if (_returning ||
         _jumpingProgrammatically ||
-        (!fromDispose && ModalRoute.of(context)?.isCurrent == false)) {
+        _revealingNotification ||
+        !_supportsReadingMemory(tab) ||
+        _selected != tab ||
+        state.returnPosition != null ||
+        state.returnDismissed ||
+        !_scroll.hasClients ||
+        !_scroll.position.hasContentDimensions) {
       return;
     }
-    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
-    if (_scroll.position.pixels <= _persistMinPixels) return;
-    final state = _lists[_selected]!;
-    if (state.entries.isEmpty) return;
-    final position = _captureCurrentReadingPosition(_selected);
-    if (position == null) return;
-    _pendingReading = DetailReadingEntry.bounded(
-      scope: DetailReadingEntry.scopeFor(_selected, state.order),
-      tab: _selected,
-      order: _selected == DetailTab.comments ? state.order : null,
-      position: position,
-      entries: List<DetailEntry>.of(state.entries),
-      page: state.page,
-      hasMore: state.hasMore,
-      cursor: state.cursor,
-    );
-  }
-
-  void _commitReading() {
-    _readingTimer?.cancel();
-    final entry = _pendingReading;
-    final reading = _detailReading;
-    _pendingReading = null;
-    if (entry != null && reading != null && reading.isCurrent) {
-      unawaited(reading.remember(entry).catchError((Object _) {}));
-    }
-  }
-
-  void _dismissResume(DetailReadingEntry entry) {
-    unawaited(AppHaptics.selection(context));
-    setState(() {
-      _resumeDismissedScopes.add(entry.scope);
-      _offeredReading.remove(entry.scope);
-    });
-  }
-
-  Future<void> _resumeReading() async {
-    final entry = _resumeEntry;
-    if (entry == null || _restoringReading || _returning) return;
-    unawaited(AppHaptics.light(context));
-    _commitReading();
-    final revision = ++_readingRevision;
-    final state = _lists[entry.tab]!;
-    state.requestVersion++;
-    setState(() {
-      _selected = entry.tab;
-      _restoringReading = true;
-      if (entry.tab == DetailTab.comments && entry.order != null) {
-        state.order = entry.order!;
+    final pixels =
+        math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
+    if (state.upwardAnchor == null ||
+        pixels >= state.upwardAnchor!.pixels - 20) {
+      final captured = _captureCurrentReadingPosition(tab);
+      if (captured != null) {
+        state.upwardAnchor = captured;
+      } else if (SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _refreshUpwardAnchor(tab, state);
+        });
       }
-      state.entries
-        ..clear()
-        ..addAll(entry.entries);
-      state.page = entry.page;
-      state.hasMore = entry.hasMore;
-      state.cursor = entry.cursor;
-      state.attempted = true;
-      state.loading = false;
-      state.error = null;
-      state.returnPosition = null;
-      state.upwardAnchor = null;
-      state.returnDismissed = false;
-      state.dismissedAtPixels = null;
-    });
-    final restored = await _readingViewport.restore(
-      entry.position,
-      _scroll,
-      _rowIdsFor(entry.tab),
-      isCurrent: () =>
-          mounted && revision == _readingRevision && _selected == entry.tab,
-    );
-    if (!mounted) return;
-    setState(() {
-      _restoringReading = false;
-      if (restored && revision == _readingRevision) {
-        _offeredReading.remove(entry.scope);
-      }
-    });
-    if (restored && revision == _readingRevision) {
-      _hasBrowsed = true;
-      if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
-        state.offset = _scroll.offset;
-        _lastScrollPixels = _scroll.offset;
-        state.upwardAnchor = _captureCurrentReadingPosition(entry.tab);
-      }
-      _captureReading();
-      _commitReading();
     }
   }
 
@@ -380,7 +240,7 @@ class _PostDetailPageState extends State<PostDetailPage>
 
   Future<void> _returnToReading() async {
     final tab = _selected;
-    if (!_supportsReadingMemory(tab) || _returning || _restoringReading) return;
+    if (!_supportsReadingMemory(tab) || _returning) return;
     final state = _lists[tab]!;
     final saved = state.returnPosition;
     if (saved == null) return;
@@ -404,14 +264,13 @@ class _PostDetailPageState extends State<PostDetailPage>
         state.dismissedAtPixels = null;
       }
     });
-    if (restored && revision == _readingRevision) {
-      if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
-        _lastScrollPixels = _scroll.position.pixels;
-        state.offset = _scroll.position.pixels;
-        state.upwardAnchor = _captureCurrentReadingPosition(tab);
-      }
-      _captureReading();
-      _commitReading();
+    if (restored &&
+        revision == _readingRevision &&
+        _scroll.hasClients &&
+        _scroll.position.hasContentDimensions) {
+      _lastScrollPixels = _scroll.position.pixels;
+      state.offset = _scroll.position.pixels;
+      state.upwardAnchor = _captureCurrentReadingPosition(tab);
     }
   }
 
@@ -425,7 +284,6 @@ class _PostDetailPageState extends State<PostDetailPage>
     _lastScrollPixels = pixels;
     final state = _lists[_selected]!;
     if (_returning ||
-        _restoringReading ||
         _jumpingProgrammatically ||
         _revealingNotification ||
         !_supportsReadingMemory(_selected) ||
@@ -561,20 +419,6 @@ class _PostDetailPageState extends State<PostDetailPage>
         unawaited(_loadOwner(actions));
       }
     }
-    if (_localStore != null &&
-        _localOwner != null &&
-        widget.initial.id.isNotEmpty &&
-        (_detailReading == null ||
-            !identical(_detailReading!.store, _localStore) ||
-            _detailReading!.owner != _localOwner)) {
-      _detailReading?.dispose();
-      final reading =
-          DetailReading(_localStore!, _localOwner!, widget.initial.id);
-      _detailReading = reading;
-      _offeredReading = {};
-      _resumeDismissedScopes.clear();
-      unawaited(_loadDetailReading(reading));
-    }
     if (!_historyRecorded) {
       final store = ReadingScope.of(context);
       if (store?.owner.value case final uid?) {
@@ -589,7 +433,6 @@ class _PostDetailPageState extends State<PostDetailPage>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_updateScrollState);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.isCurrentOf(context) != false) {
@@ -604,22 +447,7 @@ class _PostDetailPageState extends State<PostDetailPage>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_hasBrowsed &&
-        (state == AppLifecycleState.inactive ||
-            state == AppLifecycleState.paused)) {
-      _captureReading();
-      _commitReading();
-    }
-  }
-
-  @override
   void dispose() {
-    _captureReading(fromDispose: true);
-    _commitReading();
-    _readingTimer?.cancel();
-    _detailReading?.dispose();
-    WidgetsBinding.instance.removeObserver(this);
     _scroll.removeListener(_updateScrollState);
     _localStore?.pins.removeListener(_pinChanged);
     _notificationHighlight?.cancel();
@@ -1197,8 +1025,6 @@ class _PostDetailPageState extends State<PostDetailPage>
     final tab = _selected;
     final state = _lists[tab]!;
     if (state.order == order || _mutating) return;
-    _captureReading();
-    _commitReading();
     _readingRevision++;
     setState(() {
       state.order = order;
@@ -1226,8 +1052,6 @@ class _PostDetailPageState extends State<PostDetailPage>
   void _select(DetailTab tab) {
     if (tab == _selected) return;
     unawaited(AppHaptics.selection(context));
-    _captureReading();
-    _commitReading();
     _readingRevision++;
     if (_scroll.hasClients) _lists[_selected]!.offset = _scroll.offset;
     setState(() => _selected = tab);
@@ -1247,12 +1071,9 @@ class _PostDetailPageState extends State<PostDetailPage>
     });
   }
 
-  void _openPost(WeiboPost post) {
-    _captureReading();
-    _commitReading();
-    Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => PostDetailPage(initial: post, api: widget.api)));
-  }
+  void _openPost(WeiboPost post) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => PostDetailPage(initial: post, api: widget.api)));
 
   int _count(DetailTab tab) => switch (tab) {
         DetailTab.reposts => _post.reposts,
@@ -1472,8 +1293,7 @@ class _PostDetailPageState extends State<PostDetailPage>
                               !state.loading &&
                               state.error == null &&
                               !_mutating &&
-                              !_revealingNotification &&
-                              !_restoringReading,
+                              !_revealingNotification,
                           progress: (
                             state.entries.length,
                             state.cursor?.parameters.toString(),
@@ -1497,17 +1317,13 @@ class _PostDetailPageState extends State<PostDetailPage>
                                             getJson: widget.api.getJson,
                                             showMetrics: false,
                                             detailLayout: true,
-                                            onOpenRetweet: (post) {
-                                              _captureReading();
-                                              _commitReading();
-                                              Navigator.of(context).push(
-                                                  MaterialPageRoute<void>(
-                                                      builder: (_) =>
-                                                          PostDetailPage(
-                                                              initial: post,
-                                                              api:
-                                                                  widget.api)));
-                                            })),
+                                            onOpenRetweet: (post) => Navigator.of(
+                                                    context)
+                                                .push(MaterialPageRoute<void>(
+                                                    builder: (_) =>
+                                                        PostDetailPage(
+                                                            initial: post,
+                                                            api: widget.api))))),
                                     if (_detail?.canRepost == false)
                                       SliverToBoxAdapter(
                                         child: Container(
@@ -1646,8 +1462,7 @@ class _PostDetailPageState extends State<PostDetailPage>
     final state = _lists[_selected]!;
     final returnPos =
         _supportsReadingMemory(_selected) ? state.returnPosition : null;
-    final resume = returnPos == null ? _resumeEntry : null;
-    if (returnPos == null && resume == null) {
+    if (returnPos == null) {
       return const SizedBox.shrink();
     }
     final strings = _strings(context);
@@ -1661,27 +1476,18 @@ class _PostDetailPageState extends State<PostDetailPage>
           alignment: side == DetailActionBarSide.left
               ? Alignment.centerLeft
               : Alignment.centerRight,
-          child: returnPos != null
-              ? ReadingFeedButton(
-                  buttonKey: const ValueKey('detail-return-pill'),
-                  label: strings.returnToReading,
-                  icon: Icons.arrow_downward,
-                  onPressed: _returning ? null : _returnToReading,
-                  onDismiss: _returning ? null : _dismissReturnToReading,
-                  dismissKey: const ValueKey('detail-return-dismiss'),
-                  dismissTooltip:
-                      MaterialLocalizations.of(context).closeButtonTooltip,
-                )
-              : ReadingFeedButton(
-                  buttonKey: const ValueKey('detail-resume-pill'),
-                  label: strings.profileContinueReading,
-                  icon: Icons.arrow_downward,
-                  onPressed: _restoringReading ? null : _resumeReading,
-                  onDismiss:
-                      _restoringReading ? null : () => _dismissResume(resume!),
-                  dismissKey: const ValueKey('detail-resume-dismiss'),
-                  dismissTooltip: strings.profileLastSeenDismiss,
-                ),
+          child: ReadingFeedButton(
+            buttonKey: const ValueKey('detail-return-pill'),
+            label: strings.returnToReading,
+            icon: Icons.arrow_downward,
+            onPressed: _returning ? null : _returnToReading,
+            onDismiss: _returning ? null : _dismissReturnToReading,
+            dismissKey: const ValueKey('detail-return-dismiss'),
+            dismissTooltip: Localizations.of<MaterialLocalizations>(
+                      context, MaterialLocalizations)
+                  ?.closeButtonTooltip ??
+                strings.profileLastSeenDismiss,
+          ),
         ),
       ),
     );
@@ -1695,65 +1501,11 @@ class _PostDetailPageState extends State<PostDetailPage>
               notification.direction != ScrollDirection.idle)) {
         _userScrolls.value++;
         _readingRevision++;
-        _readingGesture = true;
-        _hasBrowsed = true;
       }
-      final state = _lists[_selected]!;
-      if (notification is ScrollStartNotification &&
-          !_returning &&
-          !_restoringReading &&
-          !_jumpingProgrammatically &&
-          !_revealingNotification &&
-          _supportsReadingMemory(_selected) &&
-          state.returnPosition == null &&
-          !state.returnDismissed &&
-          _scroll.hasClients &&
-          _scroll.position.hasContentDimensions) {
-        final pixels =
-            math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
-        if (state.upwardAnchor == null ||
-            pixels >= state.upwardAnchor!.pixels - 20) {
-          state.upwardAnchor = _captureCurrentReadingPosition();
-        }
-      }
-      if (_readingGesture &&
-          !_restoringReading &&
-          !_returning &&
-          !_jumpingProgrammatically &&
-          !_revealingNotification) {
-        if (_supportsReadingMemory(_selected) &&
-            _scroll.hasClients &&
-            _scroll.position.hasContentDimensions &&
-            _scroll.position.pixels > _persistMinPixels) {
-          final currentScope =
-              DetailReadingEntry.scopeFor(_selected, state.order);
-          if (_offeredReading.containsKey(currentScope)) {
-            setState(() => _offeredReading.remove(currentScope));
-          }
-        }
-        _captureReading();
-        _readingTimer?.cancel();
-        _readingTimer = Timer(const Duration(milliseconds: 300), _commitReading);
-      }
-      if (notification is ScrollEndNotification) {
-        _readingGesture = false;
-        _commitReading();
-        if (!_returning &&
-            !_restoringReading &&
-            !_jumpingProgrammatically &&
-            !_revealingNotification &&
-            _supportsReadingMemory(_selected) &&
-            state.returnPosition == null &&
-            !state.returnDismissed &&
-            _scroll.hasClients &&
-            _scroll.position.hasContentDimensions) {
-          final pixels = math.max(
-              _scroll.position.pixels, _scroll.position.minScrollExtent);
-          if (state.upwardAnchor == null ||
-              pixels >= state.upwardAnchor!.pixels - 20) {
-            state.upwardAnchor = _captureCurrentReadingPosition();
-          }
-        }
+      if (notification is ScrollStartNotification ||
+          notification is ScrollEndNotification) {
+        final tab = _selected;
+        _refreshUpwardAnchor(tab, _lists[tab]!);
       }
     }
     return false;

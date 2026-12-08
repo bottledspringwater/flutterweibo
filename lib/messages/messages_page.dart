@@ -1,5 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/scheduler.dart';
+
+import '../feed/feed_list.dart' show ReadingFeedButton;
+import '../navigation/glass_bottom_navigation.dart';
+import '../reading/reading_position.dart';
 import '../ui/app_ui.dart';
 import '../l10n/app_localizations.dart';
 import '../navigation/home_board_navigation.dart';
@@ -8,6 +15,7 @@ import '../reading/cached_image.dart';
 import '../feed/filtered_content.dart';
 import '../detail/comment_images.dart';
 import '../widgets/auto_pagination.dart';
+import '../widgets/status_bar_scroll_to_top.dart';
 import '../l10n/ui_text.dart';
 import '../emoji/emoji_text.dart';
 import 'package:material_ui/material_ui.dart';
@@ -259,8 +267,18 @@ class MessagesPage extends StatefulWidget {
   State<MessagesPage> createState() => _MessagesPageState();
 }
 
+class _MessageCategoryReadingState {
+  ReadingPosition? returnPosition;
+  ReadingPosition? upwardAnchor;
+  bool returnDismissed = false;
+  double? dismissedAtPixels;
+}
+
 class _MessagesPageState extends State<MessagesPage>
     with MessageSync<MessagesPage> {
+  static const _upwardReturnThreshold = 120.0;
+  static const _returnClearTolerance = 40.0;
+
   late int _generation = widget.sessionGeneration();
   late int _selected = widget.embeddedCategory ?? 0;
   Enum get _category => switch (widget.kind) {
@@ -272,6 +290,238 @@ class _MessagesPageState extends State<MessagesPage>
   final _loaded = <Enum>{};
   MessagesController get _controller =>
       _controllers.putIfAbsent(_category, () => _makeController(_category));
+
+  ScrollController? _ownedScroll;
+  ScrollController get _scroll =>
+      widget.scroll ?? (_ownedScroll ??= ScrollController());
+  bool get _hasAttachedScroll =>
+      _scroll.hasClients &&
+      _scroll.positions.length == 1 &&
+      _scroll.position.hasContentDimensions;
+
+  final _readingViewport = ReadingViewport();
+  final _categoryReading = <Enum, _MessageCategoryReadingState>{};
+  int _readingRevision = 0;
+  bool _returning = false, _jumpingProgrammatically = false;
+  double? _lastScrollPixels;
+
+  AppLocalizations _strings(BuildContext context) =>
+      AppLocalizations.of(context) ??
+      lookupAppLocalizations(
+          Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
+
+  bool get _supportsReadingMemory =>
+      widget.kind == MessageKind.reposts || widget.kind == MessageKind.comments;
+
+  _MessageCategoryReadingState _catState([Enum? category]) =>
+      _categoryReading.putIfAbsent(
+          category ?? _category, _MessageCategoryReadingState.new);
+
+  String _entryViewportId(Enum category, String id) => '${category.name}:$id';
+
+  List<String> _itemViewportIds([Enum? category]) {
+    final target = category ?? _category;
+    final controller = _controllers[target];
+    if (controller == null) return const [];
+    return [
+      for (final entry in controller.items) _entryViewportId(target, entry.id),
+    ];
+  }
+
+  ReadingPosition? _captureCurrentReadingPosition([Enum? category]) {
+    final target = category ?? _category;
+    if (!_supportsReadingMemory || !_hasAttachedScroll) return null;
+    final ids = _itemViewportIds(target);
+    if (ids.isEmpty) return null;
+    return _readingViewport.capture(_scroll, ids);
+  }
+
+  void _refreshUpwardAnchor(Enum category, _MessageCategoryReadingState state) {
+    if (_returning ||
+        _jumpingProgrammatically ||
+        !_supportsReadingMemory ||
+        _category != category ||
+        state.returnPosition != null ||
+        state.returnDismissed ||
+        !_hasAttachedScroll) {
+      return;
+    }
+    final pixels =
+        math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
+    if (state.upwardAnchor == null ||
+        pixels >= state.upwardAnchor!.pixels - 20) {
+      final captured = _captureCurrentReadingPosition(category);
+      if (captured != null) {
+        state.upwardAnchor = captured;
+      } else if (SchedulerBinding.instance.schedulerPhase ==
+          SchedulerPhase.persistentCallbacks) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _refreshUpwardAnchor(category, state);
+        });
+      }
+    }
+  }
+
+  void _dismissReturnToReading() {
+    unawaited(AppHaptics.selection(context));
+    final state = _catState();
+    setState(() {
+      state.returnPosition = null;
+      state.upwardAnchor = null;
+      state.returnDismissed = true;
+      state.dismissedAtPixels = _hasAttachedScroll
+          ? math.max(_scroll.position.pixels, _scroll.position.minScrollExtent)
+          : null;
+    });
+  }
+
+  Future<void> _returnToReading() async {
+    final category = _category;
+    if (!_supportsReadingMemory || _returning) return;
+    final state = _catState(category);
+    final saved = state.returnPosition;
+    if (saved == null) return;
+    unawaited(AppHaptics.light(context));
+    final revision = ++_readingRevision;
+    setState(() => _returning = true);
+    final restored = await _readingViewport.restore(
+      saved,
+      _scroll,
+      _itemViewportIds(category),
+      isCurrent: () =>
+          mounted && revision == _readingRevision && _category == category,
+    );
+    if (!mounted) return;
+    setState(() {
+      _returning = false;
+      if (restored && revision == _readingRevision) {
+        state.returnPosition = null;
+        state.upwardAnchor = null;
+        state.returnDismissed = false;
+        state.dismissedAtPixels = null;
+      }
+    });
+    if (restored && revision == _readingRevision && _hasAttachedScroll) {
+      _lastScrollPixels = _scroll.position.pixels;
+      state.upwardAnchor = _captureCurrentReadingPosition(category);
+    }
+  }
+
+  void _updateScrollState() {
+    if (!mounted || !_hasAttachedScroll) return;
+    final position = _scroll.position;
+    final pixels = position.pixels;
+    final prev = _lastScrollPixels;
+    _lastScrollPixels = pixels;
+    if (_returning ||
+        _jumpingProgrammatically ||
+        !_supportsReadingMemory ||
+        _controller.items.isEmpty) {
+      return;
+    }
+
+    final state = _catState();
+    final clampedPixels = math.max(pixels, position.minScrollExtent);
+    final saved = state.returnPosition;
+    if (saved != null) {
+      if (prev != null &&
+          pixels > prev &&
+          clampedPixels >= saved.pixels - _returnClearTolerance) {
+        setState(() {
+          state.returnPosition = null;
+          state.upwardAnchor = null;
+        });
+      }
+      return;
+    }
+
+    if (state.returnDismissed) {
+      final baseline = state.dismissedAtPixels;
+      if (baseline == null || clampedPixels < baseline) {
+        state.dismissedAtPixels = clampedPixels;
+      } else if (clampedPixels > baseline + 60) {
+        state.returnDismissed = false;
+        state.dismissedAtPixels = null;
+      }
+      return;
+    }
+
+    if (prev != null && pixels > prev + 1) {
+      if (state.upwardAnchor != null &&
+          clampedPixels > state.upwardAnchor!.pixels + 20) {
+        state.upwardAnchor = null;
+      }
+      return;
+    }
+
+    if (prev != null && pixels < prev) {
+      final anchor = state.upwardAnchor ??= _captureCurrentReadingPosition();
+      if (anchor != null &&
+          anchor.pixels - clampedPixels >= _upwardReturnThreshold) {
+        setState(() {
+          state.returnPosition = anchor;
+          state.upwardAnchor = null;
+        });
+      }
+    }
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification.depth == 0 && notification.metrics.axis == Axis.vertical) {
+      if ((notification is ScrollStartNotification &&
+              notification.dragDetails != null) ||
+          (notification is UserScrollNotification &&
+              notification.direction != ScrollDirection.idle)) {
+        _readingRevision++;
+      }
+      if (notification is ScrollStartNotification ||
+          notification is ScrollEndNotification) {
+        final category = _category;
+        _refreshUpwardAnchor(category, _catState(category));
+      }
+    }
+    return false;
+  }
+
+  double _readingBottomInset(BuildContext context) {
+    final paddingBottom = MediaQuery.paddingOf(context).bottom;
+    if (!widget.embedded) return 12 + paddingBottom;
+    return 12 +
+        math.max(
+          paddingBottom,
+          MediaQuery.viewPaddingOf(context).bottom +
+              GlassBottomNavigation.overlayClearance,
+        );
+  }
+
+  Widget _readingOverlay(BuildContext context) {
+    final returnPos =
+        _supportsReadingMemory ? _catState().returnPosition : null;
+    if (returnPos == null) {
+      return const SizedBox.shrink();
+    }
+    final strings = _strings(context);
+    return Positioned(
+      left: 16,
+      right: 16,
+      bottom: _readingBottomInset(context),
+      child: Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: ReadingFeedButton(
+          buttonKey: const ValueKey('messages-return-pill'),
+          label: strings.returnToReading,
+          icon: Icons.arrow_downward,
+          onPressed: _returning ? null : _returnToReading,
+          onDismiss: _returning ? null : _dismissReturnToReading,
+          dismissKey: const ValueKey('messages-return-dismiss'),
+          dismissTooltip: Localizations.of<MaterialLocalizations>(
+                    context, MaterialLocalizations)
+                ?.closeButtonTooltip ??
+              strings.profileLastSeenDismiss,
+        ),
+      ),
+    );
+  }
 
   MessagesController _makeController(Enum category) {
     final generation = _generation, uid = widget.cacheUid;
@@ -312,6 +562,7 @@ class _MessagesPageState extends State<MessagesPage>
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_updateScrollState);
     if (widget.cache != null) {
       startMessageSync(_sync, hasFailed: () {
         final controller = _controller;
@@ -350,6 +601,16 @@ class _MessagesPageState extends State<MessagesPage>
   @override
   void didUpdateWidget(covariant MessagesPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.scroll != widget.scroll) {
+      (oldWidget.scroll ?? _ownedScroll)?.removeListener(_updateScrollState);
+      if (widget.scroll != null) {
+        _ownedScroll?.dispose();
+        _ownedScroll = null;
+      }
+      _scroll.addListener(_updateScrollState);
+      _lastScrollPixels =
+          _hasAttachedScroll ? _scroll.position.pixels : null;
+    }
     if (oldWidget.sessionListenable != widget.sessionListenable)
       _watchSession();
     final generation = widget.sessionGeneration();
@@ -373,6 +634,8 @@ class _MessagesPageState extends State<MessagesPage>
 
   @override
   void dispose() {
+    _scroll.removeListener(_updateScrollState);
+    _ownedScroll?.dispose();
     for (final controller in _controllers.values) {
       controller.dispose();
     }
@@ -388,6 +651,9 @@ class _MessagesPageState extends State<MessagesPage>
   }
 
   void _reset() {
+    _readingRevision++;
+    _categoryReading.clear();
+    _lastScrollPixels = null;
     _loaded.clear();
     for (final controller in _controllers.values) {
       controller.dispose();
@@ -406,14 +672,29 @@ class _MessagesPageState extends State<MessagesPage>
 
   Future<void> _refresh() {
     _checkSession();
+    final state = _catState();
+    state.returnPosition = null;
+    state.upwardAnchor = null;
+    state.returnDismissed = false;
+    state.dismissedAtPixels = null;
     _loaded.add(_category);
     return _controller.refresh();
   }
 
   void _select(int index) {
     _checkSession();
+    _readingRevision++;
+    _jumpingProgrammatically = true;
     setState(() => _selected = index);
     if (_loaded.add(_category)) _controller.open();
+    final targetCategory = _category;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _category == targetCategory) {
+        _lastScrollPixels =
+            _hasAttachedScroll ? _scroll.position.pixels : null;
+      }
+      _jumpingProgrammatically = false;
+    });
   }
 
   Future<void> _open(Widget page) async {
@@ -550,120 +831,161 @@ class _MessagesPageState extends State<MessagesPage>
 
     final list = AnimatedBuilder(
         animation: _controller,
-        builder: (context, _) => AutoPagination(
-            key: ValueKey((_category, _generation)),
-            enabled: !_controller.loading &&
-                _controller.hasMore &&
-                _controller.error == null &&
-                _controller.attempted,
-            progress: (_controller.items.length, _controller.nextCursor),
-            onLoadMore: _controller.more,
-            child: AppRefreshIndicator(
-                onRefresh: _refresh,
-                child: ListView(
-                    key: PageStorageKey(
-                        (widget.cacheUid, widget.kind, _category)),
-                    controller: widget.scroll,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    children: [
-                      for (final entry in _controller.items)
-                        FilteredContent(
-                            key: ValueKey((_category, entry.id)),
-                            identity: 'notification:${entry.id}',
-                            match: (filters) =>
-                                filters.matchAccount(entry.uid) ??
-                                filters.matchText(
-                                    '${entry.text}\n${entry.reply}') ??
-                                (entry.post == null
-                                    ? null
-                                    : filters.match(entry.post!,
-                                        includeOfficial: false)),
-                            child: MessageListRow(
-                              avatar: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: senderTap(entry),
-                                  child: CachedAvatar(
-                                      url: entry.avatar,
-                                      child: entry.avatar == null
-                                          ? const Icon(Icons.person_outline)
-                                          : null)),
-                              title: GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: senderTap(entry),
-                                  child: UserName(
-                                      name: entry.author,
-                                      identity: entry.identity)),
-                              body: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    if (!widget.embedded &&
-                                        entry.time.isNotEmpty)
-                                      UiText(formatWeiboTime(entry.time),
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall),
-                                    const SizedBox(height: 8),
-                                    EmojiText(
-                                        entry.systemText
-                                            ? ui(context, entry.text)
-                                            : entry.text,
-                                        observed: entry.emojiImages,
-                                        mentions: entry.mentionLinks),
-                                    if (entry.reply.isNotEmpty)
-                                      EmojiText(
-                                          ui(context, Copy.reply0, [
-                                            entry.replyAuthor == null
-                                                ? entry.reply
-                                                : '${entry.replyAuthor}\n${entry.reply}'
-                                          ]),
-                                          observed: entry.emojiImages,
-                                          mentions: entry.replyMentionLinks,
-                                          mentionOffset: ui(
-                                              context, Copy.reply0, [
-                                            entry.replyAuthor == null
-                                                ? entry.reply
-                                                : '${entry.replyAuthor}\n${entry.reply}'
-                                          ]).lastIndexOf(entry.reply)),
-                                    if (entry.images.isNotEmpty)
-                                      CommentImages(images: entry.images),
-                                    if (_referencePost(entry) case final post?)
-                                      _postPreview(context, post),
-                                    if (entry.deleted || entry.postDeleted)
-                                      const DeletedMessageLabel()
-                                    else if (entry.post == null &&
-                                        widget.kind != MessageKind.likes)
-                                      const UiText(
-                                          Copy.originalPostUnavailable),
-                                    if (widget.embedded &&
-                                        entry.time.isNotEmpty)
-                                      UiText(formatWeiboTime(entry.time),
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall),
-                                  ]),
-                              onTap: entry.post == null ||
-                                      entry.deleted ||
-                                      entry.postDeleted
-                                  ? null
-                                  : () => _openNotification(entry),
-                            )),
-                      PaginationFooter(
-                        loading: _controller.loading,
-                        hasMore: _controller.hasMore,
-                        error: _controller.error,
-                        onLoadMore: _controller.more,
-                        onRetry: _controller.retry,
-                        endLabel: _controller.items.isEmpty
-                            ? Copy.noNotificationsYet
-                            : Copy.youReAllCaughtUp,
-                        actions: [
-                          if (widget.allowRelogin && _controller.needsSession)
-                            TextButton(
-                                onPressed: _login,
-                                child: const UiText(Copy.logInToWeibo))
-                        ],
-                      ),
-                    ]))));
+        builder: (context, _) {
+          if (_supportsReadingMemory) {
+            _readingViewport.retain(_itemViewportIds(_category));
+          }
+          return Stack(
+            children: [
+              AutoPagination(
+                  key: ValueKey((_category, _generation)),
+                  enabled: !_controller.loading &&
+                      _controller.hasMore &&
+                      _controller.error == null &&
+                      _controller.attempted,
+                  progress: (_controller.items.length, _controller.nextCursor),
+                  onLoadMore: _controller.more,
+                  child: AppRefreshIndicator(
+                      onRefresh: _refresh,
+                      child: NotificationListener<ScrollNotification>(
+                          onNotification: _onScroll,
+                          child: ListView(
+                              key: PageStorageKey(
+                                  (widget.cacheUid, widget.kind, _category)),
+                              controller: _scroll,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              children: [
+                                for (final entry in _controller.items)
+                                  (() {
+                                    final row = FilteredContent(
+                                        key: ValueKey((_category, entry.id)),
+                                        identity: 'notification:${entry.id}',
+                                        match: (filters) =>
+                                            filters.matchAccount(entry.uid) ??
+                                            filters.matchText(
+                                                '${entry.text}\n${entry.reply}') ??
+                                            (entry.post == null
+                                                ? null
+                                                : filters.match(entry.post!,
+                                                    includeOfficial: false)),
+                                        child: MessageListRow(
+                                          avatar: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: senderTap(entry),
+                                              child: CachedAvatar(
+                                                  url: entry.avatar,
+                                                  child: entry.avatar == null
+                                                      ? const Icon(
+                                                          Icons.person_outline)
+                                                      : null)),
+                                          title: GestureDetector(
+                                              behavior: HitTestBehavior.opaque,
+                                              onTap: senderTap(entry),
+                                              child: UserName(
+                                                  name: entry.author,
+                                                  identity: entry.identity)),
+                                          body: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                if (!widget.embedded &&
+                                                    entry.time.isNotEmpty)
+                                                  UiText(
+                                                      formatWeiboTime(
+                                                          entry.time),
+                                                      style: Theme.of(context)
+                                                          .textTheme
+                                                          .bodySmall),
+                                                const SizedBox(height: 8),
+                                                EmojiText(
+                                                    entry.systemText
+                                                        ? ui(
+                                                            context, entry.text)
+                                                        : entry.text,
+                                                    observed: entry.emojiImages,
+                                                    mentions:
+                                                        entry.mentionLinks),
+                                                if (entry.reply.isNotEmpty)
+                                                  EmojiText(
+                                                      ui(context, Copy.reply0, [
+                                                        entry.replyAuthor ==
+                                                                null
+                                                            ? entry.reply
+                                                            : '${entry.replyAuthor}\n${entry.reply}'
+                                                      ]),
+                                                      observed:
+                                                          entry.emojiImages,
+                                                      mentions: entry
+                                                          .replyMentionLinks,
+                                                      mentionOffset: ui(
+                                                          context,
+                                                          Copy.reply0, [
+                                                        entry.replyAuthor ==
+                                                                null
+                                                            ? entry.reply
+                                                            : '${entry.replyAuthor}\n${entry.reply}'
+                                                      ]).lastIndexOf(
+                                                          entry.reply)),
+                                                if (entry.images.isNotEmpty)
+                                                  CommentImages(
+                                                      images: entry.images),
+                                                if (_referencePost(entry)
+                                                    case final post?)
+                                                  _postPreview(context, post),
+                                                if (entry.deleted ||
+                                                    entry.postDeleted)
+                                                  const DeletedMessageLabel()
+                                                else if (entry.post == null &&
+                                                    widget.kind !=
+                                                        MessageKind.likes)
+                                                  const UiText(Copy
+                                                      .originalPostUnavailable),
+                                                if (widget.embedded &&
+                                                    entry.time.isNotEmpty)
+                                                  UiText(
+                                                      formatWeiboTime(
+                                                          entry.time),
+                                                      style: Theme.of(context)
+                                                          .textTheme
+                                                          .bodySmall),
+                                              ]),
+                                          onTap: entry.post == null ||
+                                                  entry.deleted ||
+                                                  entry.postDeleted
+                                              ? null
+                                              : () => _openNotification(entry),
+                                        ));
+                                    return _supportsReadingMemory
+                                        ? _readingViewport.item(
+                                            _entryViewportId(
+                                                _category, entry.id),
+                                            row,
+                                          )
+                                        : row;
+                                  })(),
+                                PaginationFooter(
+                                  loading: _controller.loading,
+                                  hasMore: _controller.hasMore,
+                                  error: _controller.error,
+                                  onLoadMore: _controller.more,
+                                  onRetry: _controller.retry,
+                                  endLabel: _controller.items.isEmpty
+                                      ? Copy.noNotificationsYet
+                                      : Copy.youReAllCaughtUp,
+                                  actions: [
+                                    if (widget.allowRelogin &&
+                                        _controller.needsSession)
+                                      TextButton(
+                                          onPressed: _login,
+                                          child:
+                                              const UiText(Copy.logInToWeibo))
+                                  ],
+                                ),
+                              ])))),
+              Builder(builder: _readingOverlay),
+            ],
+          );
+        });
     if (widget.embedded) {
       return Column(children: [
         if (filters != null)
@@ -675,24 +997,28 @@ class _MessagesPageState extends State<MessagesPage>
         Expanded(child: list),
       ]);
     }
-    return Scaffold(
-      appBar: AppBar(
-        title: UiText(widget.mentionsOnly ? Copy.mentions : widget.kind.label),
-        actions: [
-          if (filters != null)
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: 12),
-              child: Center(
-                  child: SizedBox(
-                      width: 130,
-                      child: Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: filters,
-                      ))),
-            ),
-        ],
+    return StatusBarScrollToTop(
+      controller: () => _scroll,
+      child: Scaffold(
+        appBar: AppBar(
+          title:
+              UiText(widget.mentionsOnly ? Copy.mentions : widget.kind.label),
+          actions: [
+            if (filters != null)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: 12),
+                child: Center(
+                    child: SizedBox(
+                        width: 130,
+                        child: Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: filters,
+                        ))),
+              ),
+          ],
+        ),
+        body: list,
       ),
-      body: list,
     );
   }
 }

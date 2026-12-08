@@ -54,7 +54,34 @@ class EditHistoryEntry {
     return _legacyImageUrls;
   }
 
-  String get _fingerprint => '$text\u0000${imageUrls.join('\u0001')}';
+  String get _fingerprint {
+    final normalizedText = text
+        .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF]'), '')
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .replaceAll(RegExp(r'[ \t]+'), ' ')
+        .trim();
+    final imgs = images;
+    final imageKeys = imgs.isNotEmpty
+        ? imgs.map((img) {
+            if (img.picId != null && img.picId!.isNotEmpty) {
+              return img.picId!;
+            }
+            final uri = Uri.tryParse(img.fullUrl);
+            if (uri != null && uri.pathSegments.isNotEmpty) {
+              return uri.pathSegments.last;
+            }
+            return img.fullUrl;
+          })
+        : imageUrls.map((url) {
+            final uri = Uri.tryParse(url);
+            if (uri != null && uri.pathSegments.isNotEmpty) {
+              return uri.pathSegments.last;
+            }
+            return url;
+          });
+    return '$normalizedText\u0000${imageKeys.join('\u0001')}';
+  }
 
   int get _richnessScore {
     var score = 0;
@@ -265,6 +292,7 @@ class EditHistoryStore extends ChangeNotifier {
   final Map<String, List<EditHistoryEntry>> _archive = {};
   final Map<String, int> _recordedEditCount = {};
   final Map<String, EditHistoryEntry> _lastSeenSnapshot = {};
+  final Set<String> _verified = {};
   final Set<String> _inFlight = {};
 
   bool _loaded = false;
@@ -285,7 +313,25 @@ class EditHistoryStore extends ChangeNotifier {
     }
   }
 
+  static List<EditHistoryEntry> _mergeEntries(
+      Iterable<EditHistoryEntry> items) {
+    final merged = <EditHistoryEntry>[];
+    final indexByFingerprint = <String, int>{};
+    for (final item in items) {
+      final fp = item._fingerprint;
+      final existingIndex = indexByFingerprint[fp];
+      if (existingIndex == null) {
+        indexByFingerprint[fp] = merged.length;
+        merged.add(item);
+      } else if (item._richnessScore > merged[existingIndex]._richnessScore) {
+        merged[existingIndex] = item;
+      }
+    }
+    return merged;
+  }
+
   Future<void> _loadFromDisk() async {
+    var dirty = false;
     try {
       final file = await _storageFile();
       if (file != null && await file.exists()) {
@@ -297,14 +343,22 @@ class EditHistoryStore extends ChangeNotifier {
             if (value is Map) {
               final rawEntries = value['entries'];
               final count = value['edit_count'];
+              final verified = value['verified'] == true;
               if (rawEntries is List) {
                 final parsed = rawEntries
                     .whereType<Map>()
                     .map((m) =>
                         EditHistoryEntry.fromJson(Map<String, dynamic>.from(m)))
                     .toList();
-                if (parsed.isNotEmpty) {
-                  _archive[id] = parsed;
+                final deduped = _mergeEntries(parsed);
+                if (!verified && deduped.length < 2) {
+                  dirty = true;
+                  continue;
+                }
+                if (deduped.isNotEmpty) {
+                  if (deduped.length != parsed.length) dirty = true;
+                  _archive[id] = deduped;
+                  if (verified) _verified.add(id);
                   if (count is int) _recordedEditCount[id] = count;
                 }
               }
@@ -316,6 +370,7 @@ class EditHistoryStore extends ChangeNotifier {
       // Ignore corrupt/missing archive file; start fresh cleanly.
     } finally {
       _loaded = true;
+      if (dirty) _scheduleSave();
       notifyListeners();
     }
   }
@@ -339,7 +394,8 @@ class EditHistoryStore extends ChangeNotifier {
       final payload = <String, dynamic>{};
       for (final entry in _archive.entries) {
         payload[entry.key] = {
-          'edit_count': _recordedEditCount[entry.key] ?? entry.value.length,
+          'edit_count': _recordedEditCount[entry.key] ?? 0,
+          'verified': _verified.contains(entry.key),
           'entries': [for (final item in entry.value) item.toJson()],
         };
       }
@@ -353,13 +409,14 @@ class EditHistoryStore extends ChangeNotifier {
       List.unmodifiable(_archive[postId] ?? const []);
 
   bool hasLocalHistory(String postId) =>
-      (_archive[postId]?.isNotEmpty ?? false);
+      _verified.contains(postId) && (_archive[postId]?.isNotEmpty ?? false);
 
   @visibleForTesting
   void clearForTest() {
     _archive.clear();
     _recordedEditCount.clear();
     _lastSeenSnapshot.clear();
+    _verified.clear();
     _inFlight.clear();
     _loaded = true;
     _loading = null;
@@ -370,22 +427,15 @@ class EditHistoryStore extends ChangeNotifier {
     String postId,
     List<EditHistoryEntry> incoming, {
     int? editCount,
+    bool verified = false,
   }) {
     if (postId.isEmpty || incoming.isEmpty) return;
-    final merged = <EditHistoryEntry>[];
-    final indexByFingerprint = <String, int>{};
-    for (final item in [...incoming, ...?_archive[postId]]) {
-      final fp = item._fingerprint;
-      final existingIndex = indexByFingerprint[fp];
-      if (existingIndex == null) {
-        indexByFingerprint[fp] = merged.length;
-        merged.add(item);
-      } else if (item._richnessScore > merged[existingIndex]._richnessScore) {
-        merged[existingIndex] = item;
-      }
-    }
+    final merged = _mergeEntries([...incoming, ...?_archive[postId]]);
     _archive.remove(postId);
     _archive[postId] = merged;
+    if (verified || (editCount != null && editCount > 0)) {
+      _verified.add(postId);
+    }
     if (editCount != null && editCount > (_recordedEditCount[postId] ?? 0)) {
       _recordedEditCount[postId] = editCount;
     }
@@ -393,6 +443,7 @@ class EditHistoryStore extends ChangeNotifier {
       final oldestKey = _archive.keys.first;
       _archive.remove(oldestKey);
       _recordedEditCount.remove(oldestKey);
+      _verified.remove(oldestKey);
     }
     notifyListeners();
     _scheduleSave();
@@ -410,17 +461,29 @@ class EditHistoryStore extends ChangeNotifier {
     final previous = _lastSeenSnapshot[post.id];
     _lastSeenSnapshot[post.id] = current;
 
+    if (post.editCount <= 0) {
+      if (_archive.containsKey(post.id) && !_verified.contains(post.id)) {
+        _archive.remove(post.id);
+        _recordedEditCount.remove(post.id);
+        _scheduleSave();
+        scheduleMicrotask(notifyListeners);
+      }
+      return;
+    }
+
     final contentChanged =
         previous != null && previous._fingerprint != current._fingerprint;
     if (contentChanged) {
-      recordSnapshots(
-        post.id,
-        [current, previous],
-        editCount: post.editCount > 0 ? post.editCount : null,
-      );
+      scheduleMicrotask(() {
+        recordSnapshots(
+          post.id,
+          [current, previous],
+          editCount: post.editCount,
+          verified: true,
+        );
+      });
     }
 
-    if (post.editCount <= 0) return;
     unawaited(_syncEditedPost(post, current, fetcher));
   }
 
@@ -436,13 +499,28 @@ class EditHistoryStore extends ChangeNotifier {
     try {
       final remote = await fetcher(post.id);
       if (remote.isNotEmpty) {
-        recordSnapshots(post.id, remote, editCount: post.editCount);
+        recordSnapshots(
+          post.id,
+          remote,
+          editCount: post.editCount,
+          verified: true,
+        );
       } else {
-        recordSnapshots(post.id, [current], editCount: post.editCount);
+        recordSnapshots(
+          post.id,
+          [current],
+          editCount: post.editCount,
+          verified: true,
+        );
       }
     } catch (_) {
       // Keep local snapshot if remote editHistory is unavailable.
-      recordSnapshots(post.id, [current]);
+      recordSnapshots(
+        post.id,
+        [current],
+        editCount: post.editCount,
+        verified: true,
+      );
     } finally {
       _inFlight.remove(key);
     }

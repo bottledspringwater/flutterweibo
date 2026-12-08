@@ -593,9 +593,7 @@ class WeiboPost {
           : DateTime.now().microsecondsSinceEpoch,
       visibilityLabel: visibilityLabel.isEmpty ? null : visibilityLabel,
       isLongText: weiboFlag(json['isLongText']) == true,
-      editCount: (integer(json['edit_count']) ?? 0) > 0
-          ? integer(json['edit_count'])!
-          : ('${json['edit_at'] ?? ''}'.trim().isNotEmpty ? 1 : 0),
+      editCount: _parseEditCount(json),
       negativeFeedback: _parseNegativeFeedback(json),
       liked: weiboFlag(json['liked']) ?? weiboFlag(json['attitudes_status']),
       favorited: weiboFlag(json['favorited']),
@@ -605,6 +603,21 @@ class WeiboPost {
           : weiboFlag(json['can_repost']),
     );
   }
+}
+
+int _parseEditCount(Map<String, dynamic> json) {
+  final count = integer(json['edit_count']);
+  if (count != null) return count > 0 ? count : 0;
+  final editAt = json['edit_at'];
+  if (editAt is String) {
+    final trimmed = editAt.trim();
+    if (trimmed.isNotEmpty &&
+        trimmed != '0' &&
+        parseWeiboTime(trimmed) != null) {
+      return 1;
+    }
+  }
+  return 0;
 }
 
 class PostVideo {

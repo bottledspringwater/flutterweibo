@@ -72,6 +72,7 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
           widget.post.id,
           remote,
           editCount: widget.post.editCount > 0 ? widget.post.editCount : null,
+          verified: widget.post.editCount > 0 || remote.length >= 2,
         );
       }
     } catch (_) {
