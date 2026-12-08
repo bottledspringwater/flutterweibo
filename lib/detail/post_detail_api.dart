@@ -304,7 +304,9 @@ class PostDetailApi {
         final json = await _readDesktopComments(
             commentId, authorUid, desktopParams);
         return _cursorEntries(json, json['data'], cursor,
-            extra: const {'_source': 'desktop'}, chronological: true);
+            extra: const {'_source': 'desktop'},
+            chronological: true,
+            subComment: true);
       } on FeedException catch (error) {
         if (error.needsSession) rethrow;
         // Fall back to mobile replies if desktop buildComments rejects.
@@ -322,13 +324,39 @@ class PostDetailApi {
         Uri.https('m.weibo.cn', '/comments/hotFlowChild', mobileParams));
     _success(json);
     return _cursorEntries(json, json['data'], cursor,
-        extra: const {'_source': 'mobile'}, chronological: true);
+        extra: const {'_source': 'mobile'},
+        chronological: true,
+        subComment: true);
   }
 
   DetailEntries _cursorEntries(
       Map<String, dynamic> data, Object? rows, FeedCursor? previous,
-      {Map<String, String> extra = const {}, bool chronological = false}) {
-    final parsed = _parseEntries(rows, DetailTab.comments);
+      {Map<String, String> extra = const {},
+      bool chronological = false,
+      bool subComment = false}) {
+    String? parentId;
+    String? parentAuthor;
+    var parentImages = const <PostImage>[];
+    if (subComment) {
+      final rawRoot = data['rootComment'];
+      final rootMap = rawRoot is List && rawRoot.isNotEmpty
+          ? asMap(rawRoot.first)
+          : asMap(rawRoot);
+      if (rootMap.isNotEmpty) {
+        parentId = '${rootMap['idstr'] ?? rootMap['id'] ?? ''}'.trim();
+        parentAuthor =
+            plainText('${asMap(rootMap['user'])['screen_name'] ?? ''}').trim();
+        parentImages = parseCommentImages(rootMap);
+      }
+    }
+    final parsed = _parseEntries(
+      rows,
+      DetailTab.comments,
+      subComment: subComment,
+      parentId: parentId,
+      parentAuthor: parentAuthor,
+      parentImages: parentImages,
+    );
     final entries =
         chronological ? sortRepliesChronologically(parsed) : parsed;
     final max = '${data['max_id_str'] ?? data['max_id'] ?? '0'}';
@@ -341,21 +369,47 @@ class PostDetailApi {
     return DetailEntries(entries, hasMore: more, cursor: more ? next : null);
   }
 
-  List<DetailEntry> _previewReplies(Map<String, dynamic> row) {
+  List<DetailEntry> _previewReplies(
+    Map<String, dynamic> row, {
+    required String parentId,
+    required String parentAuthor,
+    required List<PostImage> parentImages,
+  }) {
     final rows = row['comments'];
     if (rows is! List || rows.isEmpty) return const [];
     try {
-      return List.unmodifiable(
-          sortRepliesChronologically(_parseEntries(rows, DetailTab.comments)));
+      return List.unmodifiable(sortRepliesChronologically(_parseEntries(
+        rows,
+        DetailTab.comments,
+        subComment: true,
+        parentId: parentId,
+        parentAuthor: parentAuthor,
+        parentImages: parentImages,
+      )));
     } catch (_) {
       // A malformed preview never hides the parent comment.
       return const [];
     }
   }
 
-  List<DetailEntry> _parseEntries(Object? rows, DetailTab tab) {
+  List<DetailEntry> _parseEntries(
+    Object? rows,
+    DetailTab tab, {
+    bool subComment = false,
+    String? parentId,
+    String? parentAuthor,
+    List<PostImage> parentImages = const [],
+  }) {
     if (rows is! List)
       throw const FeedException(Copy.unableToReadTheListPleaseTry);
+    if (tab == DetailTab.comments && subComment) {
+      return _parseSubCommentEntries(
+        rows,
+        parentId: parentId,
+        parentAuthor: parentAuthor,
+        parentImages: parentImages,
+      );
+    }
     final entries = <DetailEntry>[];
     for (final raw in rows) {
       final row = asMap(raw);
@@ -375,13 +429,14 @@ class PostDetailApi {
           : stripCommentImageLabel('${row['text'] ?? ''}');
       var text = plainText(markup, emojiImages: emojiImages);
       if (images.isNotEmpty) text = _stripBareCommentLabel(text);
+      final author = '${user['screen_name'] ?? '微博用户'}';
       entries.add(DetailEntry(
           id: entryId,
           uid: RegExp(r'^[1-9]\d*$')
                   .hasMatch('${user['idstr'] ?? user['id'] ?? ''}')
               ? '${user['idstr'] ?? user['id']}'
               : null,
-          author: '${user['screen_name'] ?? '微博用户'}',
+          author: author,
           identity: UserIdentity.fromJson(user),
           avatar: imageUrl(user['profile_image_url']) ??
               imageUrl(user['avatar_hd']),
@@ -399,8 +454,149 @@ class PostDetailApi {
               (row['comments'] is List
                   ? (row['comments'] as List).length
                   : null),
-          replies: tab == DetailTab.comments ? _previewReplies(row) : const [],
+          replies: tab == DetailTab.comments
+              ? _previewReplies(
+                  row,
+                  parentId: entryId,
+                  parentAuthor: author,
+                  parentImages: images,
+                )
+              : const [],
           post: tab == DetailTab.reposts ? WeiboPost.fromJson(row) : null));
+    }
+    return entries;
+  }
+
+  List<DetailEntry> _parseSubCommentEntries(
+    List<dynamic> rows, {
+    String? parentId,
+    String? parentAuthor,
+    List<PostImage> parentImages = const [],
+  }) {
+    final normalizedParentId = parentId?.trim() ?? '';
+    final normalizedParentAuthor = parentAuthor?.trim() ?? '';
+    final staged = <({
+      Map<String, dynamic> row,
+      Map<String, dynamic> user,
+      String id,
+      String author,
+      List<PostImage> rawImages,
+      bool hasOwnPhotoText,
+      String replyTargetId,
+      String replyTargetAuthor,
+      List<PostImage> replyCommentImages,
+    })>[];
+
+    for (final raw in rows) {
+      final row = asMap(raw);
+      final user = asMap(row['user']);
+      final entryId = '${row['idstr'] ?? row['id'] ?? user['id'] ?? ''}'.trim();
+      if (entryId.isEmpty || user.isEmpty)
+        throw const FeedException(
+            Copy.theResponseIsMissingRequiredInformationTry);
+      final author = '${user['screen_name'] ?? '微博用户'}';
+      final rawImages = parseCommentImages(row, subComment: true);
+      final replyComment = asMap(row['reply_comment']);
+      final replyTargetId =
+          '${replyComment['idstr'] ?? replyComment['id'] ?? ''}'.trim();
+      final replyCommentUser = asMap(replyComment['user']);
+      final replyTargetUserName =
+          plainText('${replyCommentUser['screen_name'] ?? ''}').trim();
+      final replyTargetAuthor = replyTargetUserName.isNotEmpty
+          ? replyTargetUserName
+          : _extractReplyTargetAuthor(plainText('${row['text'] ?? ''}'));
+      final replyCommentImages = replyComment.isNotEmpty
+          ? parseCommentImages(replyComment)
+          : const <PostImage>[];
+      staged.add((
+        row: row,
+        user: user,
+        id: entryId,
+        author: author,
+        rawImages: rawImages,
+        hasOwnPhotoText: _hasOwnCommentPhotoTextSignal(row),
+        replyTargetId: replyTargetId,
+        replyTargetAuthor: replyTargetAuthor,
+        replyCommentImages: replyCommentImages,
+      ));
+    }
+
+    final entries = <DetailEntry>[];
+    for (final item in staged) {
+      var images = item.rawImages;
+      if (images.isNotEmpty && !item.hasOwnPhotoText) {
+        final targets = <List<PostImage>>[];
+        if (item.replyCommentImages.isNotEmpty) {
+          targets.add(item.replyCommentImages);
+        }
+        if (item.replyTargetId.isNotEmpty) {
+          if (item.replyTargetId == normalizedParentId &&
+              parentImages.isNotEmpty) {
+            targets.add(parentImages);
+          }
+          for (final other in staged) {
+            if (other.id != item.id &&
+                other.id == item.replyTargetId &&
+                other.rawImages.isNotEmpty) {
+              targets.add(other.rawImages);
+            }
+          }
+        }
+        if (item.replyTargetAuthor.isNotEmpty) {
+          if (item.replyTargetAuthor == normalizedParentAuthor &&
+              parentImages.isNotEmpty) {
+            targets.add(parentImages);
+          }
+          for (final other in staged) {
+            if (other.id != item.id &&
+                other.author.trim() == item.replyTargetAuthor &&
+                other.rawImages.isNotEmpty) {
+              targets.add(other.rawImages);
+            }
+          }
+        }
+        if (item.replyTargetId.isEmpty &&
+            item.replyTargetAuthor.isEmpty &&
+            parentImages.isNotEmpty) {
+          targets.add(parentImages);
+        }
+        if (targets.any((target) => _allImagesMatchTarget(images, target))) {
+          images = const <PostImage>[];
+        }
+      }
+
+      final row = item.row;
+      final user = item.user;
+      final emojiImages = <String, String>{};
+      final rawText = '${row['text'] ?? ''}';
+      final markup =
+          images.isEmpty ? rawText : stripCommentImageLabel(rawText);
+      var text = plainText(markup, emojiImages: emojiImages);
+      if (images.isNotEmpty) text = _stripBareCommentLabel(text);
+      entries.add(DetailEntry(
+          id: item.id,
+          uid: RegExp(r'^[1-9]\d*$')
+                  .hasMatch('${user['idstr'] ?? user['id'] ?? ''}')
+              ? '${user['idstr'] ?? user['id']}'
+              : null,
+          author: item.author,
+          identity: UserIdentity.fromJson(user),
+          avatar: imageUrl(user['profile_image_url']) ??
+              imageUrl(user['avatar_hd']),
+          text: text,
+          emojiImages: Map.unmodifiable(emojiImages),
+          mentionLinks: parseMentionLinks(markup),
+          images: images,
+          liked: weiboFlag(row['liked']),
+          likeCount: integer(row['like_count']) ?? integer(row['like_counts']),
+          time: '${row['created_at'] ?? ''}',
+          region: normalizeRegion(
+              row['region_name'] ?? row['ip_location'] ?? row['source']),
+          replyCount: integer(row['total_number']) ??
+              integer(row['reply_count']) ??
+              (row['comments'] is List
+                  ? (row['comments'] as List).length
+                  : null)));
     }
     return entries;
   }
@@ -492,10 +688,112 @@ String? _directCommentPhotoUrl(Object? value) {
       : null;
 }
 
+final _replyTargetPrefix = RegExp(r'^回复\s*@([^\s:：]+)\s*[:：]');
+
+String _extractReplyTargetAuthor(String text) =>
+    _replyTargetPrefix.firstMatch(text.trimLeft())?.group(1)?.trim() ?? '';
+
+bool _isPhotoUrlStructEntity(Map<String, dynamic> entity) {
+  final label = plainText('${entity['url_title'] ?? entity['title'] ?? ''}');
+  final objectType = '${entity['object_type'] ?? ''}'.toLowerCase();
+  final isPhotoEntity = _isCommentImageLabel(label) ||
+      const {'pic', 'picture', 'image'}.contains(objectType);
+  // Allow untyped pic-only url_struct entries (desktop comments sometimes
+  // omit url_title/object_type and carry only pic_ids/pic_infos), but skip
+  // explicitly non-photo entities so quoted/link metadata never leaks into
+  // text-only replies.
+  return isPhotoEntity || (objectType.isEmpty && label.isEmpty);
+}
+
+bool _urlStructShortInText(
+    Map<String, dynamic> entity, String markup, String rawText) {
+  final short = webUrl(entity['short_url']);
+  if (short == null) return false;
+  final uri = Uri.parse(short);
+  final candidates = [
+    short,
+    uri.replace(scheme: 'http').toString(),
+    uri.replace(scheme: 'https').toString(),
+  ];
+  return candidates.any((url) => markup.contains(url) || rawText.contains(url));
+}
+
+bool _urlStructHasPhotoPayload(Map<String, dynamic> entity) {
+  final picIds = entity['pic_ids'];
+  if (picIds is List &&
+      picIds.any((id) => '$id'.trim().isNotEmpty && '$id'.trim() != '0')) {
+    return true;
+  }
+  final picInfos = entity['pic_infos'];
+  if (picInfos is List && picInfos.isNotEmpty) return true;
+  if (asMap(picInfos).isNotEmpty) return true;
+  if (entity['pic'] != null || entity['pics'] != null) return true;
+  for (final source in [
+    entity['long_url'],
+    entity['h5_target_url'],
+    entity['ori_url'],
+    entity['short_url'],
+  ]) {
+    if (_directCommentPhotoUrl(source) != null) return true;
+  }
+  return false;
+}
+
+bool _hasCommentPhotoTextLabel(String markup, String rawText) {
+  final allLabels = [...commentImageLabels, ..._extraCommentImageLabels];
+  if (allLabels.any(markup.contains)) {
+    for (final anchor in html.parseFragment(markup).querySelectorAll('a')) {
+      final label =
+          (anchor.querySelector('.surl-text')?.text ?? anchor.text).trim();
+      if (!_isCommentImageLabel(label)) continue;
+      final hasRef = [
+        anchor.attributes['href'],
+        anchor.attributes['data-url'],
+        anchor.attributes['data-pid'],
+        anchor.attributes['data-pids'],
+      ].any((attr) {
+        final trimmed = (attr ?? '').trim();
+        return trimmed.isNotEmpty && trimmed != '#';
+      });
+      if (hasRef) return true;
+    }
+  }
+  return _commentLabelTail.hasMatch(plainText(markup)) ||
+      _commentLabelTail.hasMatch(rawText.trim());
+}
+
+bool _hasOwnCommentPhotoTextSignal(Map<String, dynamic> row) {
+  final markup = '${row['text'] ?? ''}';
+  final rawText = '${row['text_raw'] ?? ''}';
+  if (_hasCommentPhotoTextLabel(markup, rawText)) return true;
+  final entities = row['url_struct'];
+  if (entities is List) {
+    for (final raw in entities) {
+      final entity = asMap(raw);
+      if (!_isPhotoUrlStructEntity(entity)) continue;
+      if (_urlStructHasPhotoPayload(entity) &&
+          _urlStructShortInText(entity, markup, rawText)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool _allImagesMatchTarget(
+        List<PostImage> candidate, List<PostImage> target) =>
+    candidate.isNotEmpty &&
+    target.isNotEmpty &&
+    candidate.every((img) => target.any(img.matches));
+
 /// Reads every comment photo shape: mobile `pic`/`pics`, desktop
 /// `pic_ids` + `pic_infos`, `url_struct` entities, `mix_media_info`,
 /// bare `pid`s and links to the photo inside the comment text.
-List<PostImage> parseCommentImages(Map<String, dynamic> row) {
+List<PostImage> parseCommentImages(Map<String, dynamic> row,
+    {bool subComment = false}) {
+  final rawMarkup = '${row['text'] ?? ''}';
+  final rawText = '${row['text_raw'] ?? ''}';
+  final hasPhotoLabel = _hasCommentPhotoTextLabel(rawMarkup, rawText);
   final images = <PostImage>[];
   final synthesizedFlags = <bool>[];
   void add(PostImage? image, {bool synthesized = false}) {
@@ -674,13 +972,13 @@ List<PostImage> parseCommentImages(Map<String, dynamic> row) {
       final objectType = '${entity['object_type'] ?? ''}'.toLowerCase();
       final isPhotoEntity = _isCommentImageLabel(label) ||
           const {'pic', 'picture', 'image'}.contains(objectType);
-      // Allow untyped pic-only url_struct entries (desktop comments sometimes
-      // omit url_title/object_type and carry only pic_ids/pic_infos), but skip
-      // explicitly non-photo entities so quoted/link metadata never leaks into
-      // text-only replies.
-      final explicitlyNonPhoto =
-          !isPhotoEntity && (objectType.isNotEmpty || label.isNotEmpty);
-      if (explicitlyNonPhoto) continue;
+      if (!_isPhotoUrlStructEntity(entity)) continue;
+      if (subComment &&
+          webUrl(entity['short_url']) != null &&
+          !_urlStructShortInText(entity, rawMarkup, rawText) &&
+          !hasPhotoLabel) {
+        continue;
+      }
       final entityInfos = asMap(entity['pic_infos']);
       final mergedInfos = {...infos, ...entityInfos};
       final entityIds = ids(entity['pic_ids']).toList();
@@ -707,11 +1005,37 @@ List<PostImage> parseCommentImages(Map<String, dynamic> row) {
       }
     }
   }
-  addPicInfos(row['pic_infos']);
-  for (final url in _commentAnchorImageUrls('${row['text'] ?? ''}')) {
+  final rawPicIds = row['pic_ids'];
+  if (rawPicIds is! List || rawPicIds.isNotEmpty) {
+    addPicInfos(row['pic_infos']);
+  }
+  for (final url in _commentAnchorImageUrls(rawMarkup)) {
     add(PostImage(thumbnailUrl: url, fullUrl: url));
   }
+  for (final pid in _commentAnchorPhotoIds(rawMarkup)) {
+    addFromInfo(pid, infos[pid]);
+  }
   return List.unmodifiable(images);
+}
+
+Iterable<String> _commentAnchorPhotoIds(String markup) sync* {
+  final allLabels = [...commentImageLabels, ..._extraCommentImageLabels];
+  if (!allLabels.any(markup.contains)) return;
+  for (final anchor in html.parseFragment(markup).querySelectorAll('a')) {
+    final label =
+        (anchor.querySelector('.surl-text')?.text ?? anchor.text).trim();
+    if (!_isCommentImageLabel(label)) continue;
+    for (final attr in [
+      anchor.attributes['data-pid'],
+      anchor.attributes['data-pids'],
+    ]) {
+      if (attr == null || attr.trim().isEmpty) continue;
+      for (final rawId in attr.split(RegExp(r'[\s,]+'))) {
+        final id = rawId.trim();
+        if (id.isNotEmpty) yield id;
+      }
+    }
+  }
 }
 
 Iterable<String> _commentAnchorImageUrls(String markup) sync* {
