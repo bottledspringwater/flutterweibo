@@ -20,7 +20,6 @@ import '../emoji/emoji_text.dart';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show ScrollDirection;
-import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'text_translation.dart';
 import '../feed/feed_data.dart';
@@ -29,8 +28,6 @@ import '../feed/post_card.dart';
 import 'post_detail_api.dart';
 import 'comment_images.dart';
 import 'entry_meta_line.dart';
-import '../reading/reading_position.dart';
-import '../feed/feed_list.dart' show ReadingFeedButton;
 import 'post_actions.dart';
 import 'original_post_draft.dart';
 import 'post_visibility.dart';
@@ -97,19 +94,11 @@ class _EntryState {
   FeedCursor? cursor;
   int requestVersion = 0;
   double offset = 0;
-  ReadingPosition? returnPosition;
-  ReadingPosition? upwardAnchor;
-  bool returnDismissed = false;
-  double? dismissedAtPixels;
   Object? error;
 }
 
 class _PostDetailPageState extends State<PostDetailPage> {
-  static const _upwardReturnThreshold = 120.0;
-  static const _returnClearTolerance = 40.0;
-
   final _scroll = ScrollController();
-  final _readingViewport = ReadingViewport();
   final _lists = {for (final tab in DetailTab.values) tab: _EntryState()};
   late DetailTab _selected = widget.focusParentCommentId != null
       ? DetailTab.comments
@@ -151,189 +140,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
   bool _openingPostMenu = false;
   String? _localOwner;
   ReadingStore? _localStore;
-  int _readingRevision = 0;
-  bool _returning = false, _jumpingProgrammatically = false;
-  double? _lastScrollPixels;
 
   void _pinChanged() {
     if (mounted) setState(() {});
-  }
-
-  AppLocalizations _strings(BuildContext context) =>
-      AppLocalizations.of(context) ??
-      lookupAppLocalizations(
-          Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
-
-  bool _supportsReadingMemory(DetailTab tab) =>
-      tab == DetailTab.reposts || tab == DetailTab.comments;
-
-  String _entryViewportId(DetailTab tab, String id) => '${tab.name}:$id';
-
-  String? _focusedIdFor(DetailTab tab) {
-    final parentId = tab == DetailTab.comments ? widget.focusParentCommentId : null;
-    final target = parentId != null ? null : widget.notificationTarget;
-    final focused = target != null && target.tab == tab ? target : null;
-    return parentId ?? focused?.entry.id;
-  }
-
-  List<DetailEntry> _rowsFor(DetailTab tab) {
-    final state = _lists[tab]!;
-    final focusedId = _focusedIdFor(tab);
-    return focusedId == null
-        ? state.entries
-        : state.entries.where((entry) => entry.id != focusedId).toList();
-  }
-
-  List<String> _rowIdsFor(DetailTab tab) => [
-        for (final entry in _rowsFor(tab)) _entryViewportId(tab, entry.id),
-      ];
-
-  ReadingPosition? _captureCurrentReadingPosition([DetailTab? tab]) {
-    final target = tab ?? _selected;
-    if (!_supportsReadingMemory(target) || !_scroll.hasClients) return null;
-    final state = _lists[target]!;
-    if (state.entries.isEmpty) return null;
-    return _readingViewport.capture(_scroll, _rowIdsFor(target));
-  }
-
-  void _refreshUpwardAnchor(DetailTab tab, _EntryState state) {
-    if (_returning ||
-        _jumpingProgrammatically ||
-        _revealingNotification ||
-        !_supportsReadingMemory(tab) ||
-        _selected != tab ||
-        state.returnPosition != null ||
-        state.returnDismissed ||
-        !_scroll.hasClients ||
-        !_scroll.position.hasContentDimensions) {
-      return;
-    }
-    final pixels =
-        math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
-    if (state.upwardAnchor == null ||
-        pixels >= state.upwardAnchor!.pixels - 20) {
-      final captured = _captureCurrentReadingPosition(tab);
-      if (captured != null) {
-        state.upwardAnchor = captured;
-      } else if (SchedulerBinding.instance.schedulerPhase ==
-          SchedulerPhase.persistentCallbacks) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _refreshUpwardAnchor(tab, state);
-        });
-      }
-    }
-  }
-
-  void _dismissReturnToReading() {
-    unawaited(AppHaptics.selection(context));
-    final state = _lists[_selected]!;
-    setState(() {
-      state.returnPosition = null;
-      state.upwardAnchor = null;
-      state.returnDismissed = true;
-      state.dismissedAtPixels = _scroll.hasClients &&
-              _scroll.position.hasContentDimensions
-          ? math.max(_scroll.position.pixels, _scroll.position.minScrollExtent)
-          : null;
-    });
-  }
-
-  Future<void> _returnToReading() async {
-    final tab = _selected;
-    if (!_supportsReadingMemory(tab) || _returning) return;
-    final state = _lists[tab]!;
-    final saved = state.returnPosition;
-    if (saved == null) return;
-    unawaited(AppHaptics.light(context));
-    final revision = ++_readingRevision;
-    setState(() => _returning = true);
-    final restored = await _readingViewport.restore(
-      saved,
-      _scroll,
-      _rowIdsFor(tab),
-      isCurrent: () =>
-          mounted && revision == _readingRevision && _selected == tab,
-    );
-    if (!mounted) return;
-    setState(() {
-      _returning = false;
-      if (restored && revision == _readingRevision) {
-        state.returnPosition = null;
-        state.upwardAnchor = null;
-        state.returnDismissed = false;
-        state.dismissedAtPixels = null;
-      }
-    });
-    if (restored &&
-        revision == _readingRevision &&
-        _scroll.hasClients &&
-        _scroll.position.hasContentDimensions) {
-      _lastScrollPixels = _scroll.position.pixels;
-      state.offset = _scroll.position.pixels;
-      state.upwardAnchor = _captureCurrentReadingPosition(tab);
-    }
-  }
-
-  void _updateScrollState() {
-    if (!mounted || !_scroll.hasClients || !_scroll.position.hasContentDimensions) {
-      return;
-    }
-    final position = _scroll.position;
-    final pixels = position.pixels;
-    final prev = _lastScrollPixels;
-    _lastScrollPixels = pixels;
-    final state = _lists[_selected]!;
-    if (_returning ||
-        _jumpingProgrammatically ||
-        _revealingNotification ||
-        !_supportsReadingMemory(_selected) ||
-        state.entries.isEmpty) {
-      return;
-    }
-
-    final clampedPixels = math.max(pixels, position.minScrollExtent);
-    final saved = state.returnPosition;
-    if (saved != null) {
-      if (prev != null &&
-          pixels > prev &&
-          clampedPixels >= saved.pixels - _returnClearTolerance) {
-        setState(() {
-          state.returnPosition = null;
-          state.upwardAnchor = null;
-        });
-      }
-      return;
-    }
-
-    if (state.returnDismissed) {
-      final baseline = state.dismissedAtPixels;
-      if (baseline == null || clampedPixels < baseline) {
-        state.dismissedAtPixels = clampedPixels;
-      } else if (clampedPixels > baseline + 60) {
-        state.returnDismissed = false;
-        state.dismissedAtPixels = null;
-      }
-      return;
-    }
-
-    if (prev != null && pixels > prev + 1) {
-      if (state.upwardAnchor != null &&
-          clampedPixels > state.upwardAnchor!.pixels + 20) {
-        state.upwardAnchor = null;
-      }
-      return;
-    }
-
-    if (prev != null && pixels < prev) {
-      final anchor = state.upwardAnchor ??= _captureCurrentReadingPosition();
-      if (anchor != null &&
-          anchor.pixels - clampedPixels >= _upwardReturnThreshold) {
-        setState(() {
-          state.returnPosition = anchor;
-          state.upwardAnchor = null;
-        });
-      }
-    }
   }
 
   Future<void> _saveOffline(ReadingStore store, String uid) async {
@@ -433,7 +242,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_updateScrollState);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.isCurrentOf(context) != false) {
         unawaited(AppHaptics.tap(context));
@@ -448,7 +256,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   @override
   void dispose() {
-    _scroll.removeListener(_updateScrollState);
     _localStore?.pins.removeListener(_pinChanged);
     _notificationHighlight?.cancel();
     _userScrolls.dispose();
@@ -568,11 +375,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   Future<void> _refresh() async {
     if (_mutating) return;
-    final state = _lists[_selected]!;
-    state.returnPosition = null;
-    state.upwardAnchor = null;
-    state.returnDismissed = false;
-    state.dismissedAtPixels = null;
     await Future.wait([_loadPost(), _loadEntries(_selected, refresh: true)]);
   }
 
@@ -1025,7 +827,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final tab = _selected;
     final state = _lists[tab]!;
     if (state.order == order || _mutating) return;
-    _readingRevision++;
     setState(() {
       state.order = order;
       state.entries.clear();
@@ -1033,18 +834,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
       state.page = 1;
       state.hasMore = true;
       state.offset = 0;
-      state.returnPosition = null;
-      state.upwardAnchor = null;
-      state.returnDismissed = false;
-      state.dismissedAtPixels = null;
     });
     if (_scroll.hasClients) {
-      _jumpingProgrammatically = true;
       _scroll.jumpTo(0);
-      if (_scroll.position.hasContentDimensions) {
-        _lastScrollPixels = _scroll.position.pixels;
-      }
-      _jumpingProgrammatically = false;
     }
     _loadEntries(tab, refresh: true);
   }
@@ -1052,7 +844,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
   void _select(DetailTab tab) {
     if (tab == _selected) return;
     unawaited(AppHaptics.selection(context));
-    _readingRevision++;
     if (_scroll.hasClients) _lists[_selected]!.offset = _scroll.offset;
     setState(() => _selected = tab);
     final state = _lists[tab]!;
@@ -1060,13 +851,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final targetTab = tab;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _selected == targetTab && _scroll.hasClients) {
-        _jumpingProgrammatically = true;
         _scroll
             .jumpTo(math.min(state.offset, _scroll.position.maxScrollExtent));
-        if (_scroll.position.hasContentDimensions) {
-          _lastScrollPixels = _scroll.position.pixels;
-        }
-        _jumpingProgrammatically = false;
       }
     });
   }
@@ -1172,10 +958,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final rows = focusedId == null
         ? state.entries
         : state.entries.where((entry) => entry.id != focusedId).toList();
-    _readingViewport.retain([
-      for (final tab in const [DetailTab.reposts, DetailTab.comments])
-        for (final entry in _rowsFor(tab)) _entryViewportId(tab, entry.id),
-    ]);
 
     Widget interaction(DetailEntry entry,
             {Key? key,
@@ -1406,17 +1188,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                       ),
                                     SliverList.builder(
                                       itemCount: rows.length,
-                                      itemBuilder: (_, index) {
-                                        final entry = rows[index];
-                                        final child = interaction(entry);
-                                        return _supportsReadingMemory(_selected)
-                                            ? _readingViewport.item(
-                                                _entryViewportId(
-                                                    _selected, entry.id),
-                                                child,
-                                              )
-                                            : child;
-                                      },
+                                      itemBuilder: (_, index) =>
+                                          interaction(rows[index]),
                                     ),
                                     if (state.loading ||
                                         state.error != null ||
@@ -1452,45 +1225,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                       sliver: SliverToBoxAdapter(),
                                     ),
                                   ])))),
-                  Builder(builder: _readingOverlay),
                 ],
               )),
         ));
-  }
-
-  Widget _readingOverlay(BuildContext context) {
-    final state = _lists[_selected]!;
-    final returnPos =
-        _supportsReadingMemory(_selected) ? state.returnPosition : null;
-    if (returnPos == null) {
-      return const SizedBox.shrink();
-    }
-    final strings = _strings(context);
-    return Positioned(
-      left: 16,
-      right: 16,
-      bottom: 12 + MediaQuery.paddingOf(context).bottom,
-      child: ValueListenableBuilder<DetailActionBarSide>(
-        valueListenable: DetailActionBarSettings.side,
-        builder: (context, side, _) => Align(
-          alignment: side == DetailActionBarSide.left
-              ? Alignment.centerLeft
-              : Alignment.centerRight,
-          child: ReadingFeedButton(
-            buttonKey: const ValueKey('detail-return-pill'),
-            label: strings.returnToReading,
-            icon: Icons.arrow_downward,
-            onPressed: _returning ? null : _returnToReading,
-            onDismiss: _returning ? null : _dismissReturnToReading,
-            dismissKey: const ValueKey('detail-return-dismiss'),
-            dismissTooltip: Localizations.of<MaterialLocalizations>(
-                      context, MaterialLocalizations)
-                  ?.closeButtonTooltip ??
-                strings.profileLastSeenDismiss,
-          ),
-        ),
-      ),
-    );
   }
 
   bool _onScroll(ScrollNotification notification) {
@@ -1500,12 +1237,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
           (notification is UserScrollNotification &&
               notification.direction != ScrollDirection.idle)) {
         _userScrolls.value++;
-        _readingRevision++;
-      }
-      if (notification is ScrollStartNotification ||
-          notification is ScrollEndNotification) {
-        final tab = _selected;
-        _refreshUpwardAnchor(tab, _lists[tab]!);
       }
     }
     return false;

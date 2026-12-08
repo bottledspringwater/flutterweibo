@@ -304,7 +304,7 @@ void main() {
       await dir.delete(recursive: true);
     });
   });
-  testWidgets('continue restores the selected tab as well as its content',
+  testWidgets('continue is only offered for posts tab, ignoring saved non-post section entries',
       (tester) async {
     final dir = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('profile-tab-')))!;
@@ -369,14 +369,8 @@ void main() {
             store: store, child: ProfilePage(uid: '2', getJson: get))));
     await settleProfile(tester);
     await waitReadingReady(tester);
-    await tester.tap(find.text('继续浏览'));
-    await settleProfile(tester);
-    expect(find.text('已存音频'), findsOneWidget);
-    expect((() {
-      final tabs = find.byType(HomeStyleTabs<String>);
-      final widget = tester.widget<HomeStyleTabs<String>>(tabs);
-      return widget.labels.keys.toList().indexOf(widget.selected);
-    })(), 1);
+    expect(find.text('继续浏览'), findsNothing);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await flushProfile(tester, store);
     await tester.runAsync(() async {
@@ -527,11 +521,18 @@ void main() {
 
     await pumpRealAsync();
 
-    // Switch to 视频 while 继续浏览 from 微博 is still offered, then tap 继续浏览.
+    // Switch to 视频: 继续浏览 hides because non-post tabs do not use reading resume;
+    // switching back to 微博 shows 继续浏览 again and restores cleanly.
     final tabs = find.byType(HomeStyleTabs<String>);
+    expect(find.text('继续浏览'), findsOneWidget);
     await tester.tap(find.descendant(of: tabs, matching: find.text('视频')));
     await pumpRealAsync();
     expect(find.textContaining('视频专栏内容 #18'), findsOneWidget);
+    expect(find.text('继续浏览'), findsNothing);
+
+    await tester.tap(find.descendant(of: tabs, matching: find.text('微博')));
+    await pumpRealAsync();
+    expect(find.text('继续浏览'), findsOneWidget);
 
     await tester.tap(find.text('继续浏览'));
     for (var i = 0; i < 40; i++) {
@@ -547,8 +548,9 @@ void main() {
       lessThanOrEqualTo(1),
     );
 
-    // Scroll back to top (via pill if visible, otherwise drag), switch to 相册
-    // (which has horizontal sub-album links + grid images), scroll, and save.
+    // Scroll back to top, switch to 相册 (which has horizontal sub-album links +
+    // grid images), scroll on 相册, and verify non-post scroll does NOT save a
+    // non-feed reading position.
     final backToTopPill = find.byKey(const ValueKey('profile-back-to-top-pill'));
     if (backToTopPill.evaluate().isNotEmpty) {
       await tester.tap(backToTopPill);
@@ -561,40 +563,20 @@ void main() {
     await pumpRealAsync();
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('profile-subalbum-menu')), findsOneWidget);
+    expect(find.text('继续浏览'), findsNothing);
 
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -180));
     await pumpRealAsync();
 
-    // Reopen fresh and tap 继续浏览 while viewing 相册.
-    await tester.pumpWidget(const SizedBox.shrink());
-    await flushProfile(tester, store);
-    await tester.pumpWidget(MaterialApp(
-      locale: const Locale('zh'),
-      supportedLocales: AppLocalizations.supportedLocales,
-      localizationsDelegates: const [
-        AppLocalizations.delegate,
-        ...GlobalMaterialLocalizations.delegates,
-      ],
-      home: ReadingScope(
-        store: store,
-        child: ProfilePage(uid: '2', getJson: get),
-      ),
-    ));
+    // Switching back to 微博 after browsing 相册 still behaves cleanly without crash.
+    await tester.tap(find.descendant(of: tabs, matching: find.text('微博')));
     await pumpRealAsync();
-    await tester.tap(find.descendant(of: tabs, matching: find.text('相册')));
-    await pumpRealAsync();
-    expect(find.text('继续浏览'), findsOneWidget);
-    await tester.tap(find.text('继续浏览'));
-    for (var i = 0; i < 40; i++) {
-      await tester.pump(const Duration(milliseconds: 16));
-      await tester
-          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-    }
-    expect(find.text('继续浏览'), findsNothing);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
-    await flushProfile(tester, store);
+    final snapshot = await flushProfile(tester, store);
+    final entries = (snapshot['entries'] as List).cast<Map<String, dynamic>>();
+    expect(entries.every((e) => e['section'] == 'feed'), isTrue);
     await tester.runAsync(() async {
       store.dispose();
       await dir.delete(recursive: true);

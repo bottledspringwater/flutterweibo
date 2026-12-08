@@ -76,6 +76,7 @@ import 'messages/chat_attachment_loader.dart';
 import 'messages/chat_pages.dart';
 import 'messages/chat_draft_store.dart';
 import 'messages/unread_counts.dart';
+import 'profile/profile_tab_swipe_settings.dart';
 import 'profile/profile_page.dart';
 import 'profile/new_followers_page.dart';
 import 'profile/new_followers_api.dart';
@@ -151,6 +152,7 @@ Future<void> main() async {
           ReadingPositionSettings.load(),
           BackgroundBlurSettings.load(),
           DetailActionBarSettings.load(),
+          ProfileTabSwipeSettings.load(),
           VideoPlaybackSettings.load(),
         ]));
         MediaSystemControl.ensureInitialized();

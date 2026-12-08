@@ -4,6 +4,7 @@ import '../../feed/timeline_image_settings.dart';
 import '../../l10n/app_language.dart';
 import '../../navigation/app_theme.dart';
 import '../../navigation/home_top_bar_glass_settings.dart';
+import '../../profile/profile_tab_swipe_settings.dart';
 import '../../profile/subscription_store.dart';
 import '../../reading/reading_position_settings.dart';
 import '../../reading/reading_text_settings.dart';
@@ -87,6 +88,7 @@ class BackupSettings {
         homeGlass: HomeTopBarGlassSettings.enabled.value,
         homeHorizontalSwipe: swipe.home,
         messagesHorizontalSwipe: swipe.messages,
+        profileHorizontalSwipe: ProfileTabSwipeSettings.enabled.value,
         haptics: AppHaptics.mode.value,
         groupReposts: RepostGroupingSettings.enabled.value,
         readingHome:
@@ -160,6 +162,12 @@ class BackupSettings {
       if (value.messagesHorizontalSwipe case final enabled?) {
         await write(() => writeMessagesHorizontalSwipe(enabled),
             () => writeMessagesHorizontalSwipe(old.messagesHorizontalSwipe!));
+      }
+      if (value.profileHorizontalSwipe case final enabled?) {
+        await write(
+            () => ProfileTabSwipeSettings.setEnabled(enabled),
+            () => ProfileTabSwipeSettings.setEnabled(
+                old.profileHorizontalSwipe ?? false));
       }
       await write(() => AppHaptics.setMode(value.haptics),
           () => AppHaptics.setMode(old.haptics));

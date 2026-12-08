@@ -1568,6 +1568,7 @@
   "longPressToCompose": "Long-press to compose",
   "homeHorizontalSwipe": "Swipe between Home boards",
   "messagesHorizontalSwipe": "Swipe between Messages tabs",
+  "profileHorizontalSwipe": "Swipe between Profile tabs",
   "composeAccidentalTap": "Accidental tap? Enable long-press to compose",
   "composeGuardEnable": "Enable",
   "homeTopBarGlass": "Liquid glass top bars",

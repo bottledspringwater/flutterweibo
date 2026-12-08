@@ -1556,6 +1556,22 @@ void main() {
       expect(find.text('外观与显示'), findsOneWidget);
       expect(find.text('交互与手势'), findsOneWidget);
     });
+
+    testWidgets('profile horizontal swipe switch defaults off in settings',
+        (tester) async {
+      await openSettings(tester);
+      await tester.enterText(find.byType(TextField), '个人主页');
+      await tester.pumpAndSettle();
+      final row = find.widgetWithText(AppSwitchRow, '个人主页左右滑动切换');
+      expect(row, findsOneWidget);
+      expect(tester.widget<AppSwitchRow>(row).value, isFalse);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AppSwitchRow>(row).value, isTrue);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AppSwitchRow>(row).value, isFalse);
+    });
   });
 
   testWidgets('hot search preference reaches the search route after restart',
