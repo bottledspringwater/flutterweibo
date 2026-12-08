@@ -49,24 +49,53 @@ class _StatusBarScrollToTopState extends State<StatusBarScrollToTop>
   Widget build(BuildContext context) => widget.child;
 }
 
+final _scrollToTopHandlers = Expando<VoidCallback>('scrollToTopHandler');
+
+/// Registers a custom scroll-to-top handler for [scroll] (such as a centered
+/// timeline that re-anchors to its newest post without overscroll frames).
+void registerScrollToTopHandler(
+  ScrollController scroll,
+  VoidCallback handler,
+) {
+  _scrollToTopHandlers[scroll] = handler;
+}
+
+/// Unregisters [handler] for [scroll] if it is still the active handler.
+void unregisterScrollToTopHandler(
+  ScrollController scroll,
+  VoidCallback handler,
+) {
+  if (identical(_scrollToTopHandlers[scroll], handler)) {
+    _scrollToTopHandlers[scroll] = null;
+  }
+}
+
 void scrollControllerToTop(ScrollController? scroll) {
-  if (scroll == null || !scroll.hasClients || scroll.positions.length != 1) {
+  if (scroll == null) return;
+  final handler = _scrollToTopHandlers[scroll];
+  if (handler != null) {
+    handler();
+    return;
+  }
+  if (!scroll.hasClients || scroll.positions.length != 1) {
     return;
   }
   final position = scroll.position;
   if (!position.hasContentDimensions ||
-      position.pixels == position.minScrollExtent) {
+      (position.pixels - position.minScrollExtent).abs() < 1) {
     return;
   }
   scroll.jumpTo(position.minScrollExtent);
-  // Centered timelines (reading anchors) can refine minScrollExtent once the
-  // top slivers lay out; settle cleanly without any pull-down animation.
+  // Dynamic headers or lazy top slivers can adjust minScrollExtent right after
+  // jumping; settle without any pull-down animation unless the user drags.
   void settle(int remaining) {
     if (remaining <= 0) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!scroll.hasClients || scroll.positions.length != 1) return;
       final current = scroll.position;
-      if (!current.hasContentDimensions) return;
+      if (!current.hasContentDimensions || current.isScrollingNotifier.value) {
+        return;
+      }
       if ((current.pixels - current.minScrollExtent).abs() >= 1) {
         scroll.jumpTo(current.minScrollExtent);
         settle(remaining - 1);

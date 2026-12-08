@@ -5,6 +5,7 @@ import '../reading/reading_position.dart';
 import '../reading/reading_position_settings.dart';
 import '../ui/app_theme_data.dart' show appCapsuleRadius, appDividerThickness;
 import '../widgets/auto_pagination.dart';
+import '../widgets/status_bar_scroll_to_top.dart';
 import '../ui/app_ui.dart';
 import 'package:flutter/rendering.dart'
     show RenderAbstractViewport, ScrollDirection;
@@ -89,6 +90,7 @@ class _FeedListState extends State<FeedList>
   int _positionRevision = 0;
   bool _returning = false;
   bool _jumpingToNewest = false;
+  bool _hadNewerPosts = false;
 
   ReadingPosition? _captureCurrentReadingPosition() {
     if (!_scroll.hasClients || widget.controller.posts.isEmpty) return null;
@@ -119,10 +121,31 @@ class _FeedListState extends State<FeedList>
     });
   }
 
-  Future<void> _showNewest() async {
-    if (!_scroll.hasClients ||
-        _scroll.position.pixels - _scroll.position.minScrollExtent < 1) return;
-    unawaited(AppHaptics.light(context));
+  void _handleScrollToTop() {
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    if (widget.controller.readingOwner != null &&
+        widget.controller.posts.isNotEmpty) {
+      unawaited(_showNewest(haptic: false));
+      return;
+    }
+    final position = _scroll.position;
+    if ((position.pixels - position.minScrollExtent).abs() >= 1) {
+      _scroll.jumpTo(position.minScrollExtent);
+    }
+  }
+
+  Future<void> _showNewest({bool haptic = true}) async {
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    final position = _scroll.position;
+    final newestId = widget.controller.posts.firstOrNull?.id;
+    final needsRecenter = widget.controller.readingOwner != null &&
+        newestId != null &&
+        _centerPost != newestId;
+    if (!needsRecenter &&
+        (position.pixels - position.minScrollExtent).abs() < 1) {
+      return;
+    }
+    if (haptic) unawaited(AppHaptics.light(context));
     _returnDismissed = false;
     _dismissedAtPixels = null;
     // Preserve the initial reading anchor across repeated taps or multi-chunk
@@ -130,7 +153,9 @@ class _FeedListState extends State<FeedList>
     // scroll/refresh node.
     if (_returnPosition == null) {
       final saved = _upwardAnchor ?? _captureCurrentReadingPosition();
-      if (saved != null) {
+      if (saved != null &&
+          (saved.id != newestId ||
+              (position.pixels - position.minScrollExtent).abs() >= 1)) {
         setState(() {
           _returnPosition = saved;
           _upwardAnchor = null;
@@ -140,17 +165,37 @@ class _FeedListState extends State<FeedList>
     final revision = ++_positionRevision;
     _jumpingToNewest = true;
     try {
-      for (var pass = 0; pass < 16; pass++) {
-        if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
-          return;
-        }
-        final top = _scroll.position.minScrollExtent;
-        if (_scroll.position.pixels - top < 1) break;
-        _scroll.jumpTo(top);
-        if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
-          return;
-        }
+      if (needsRecenter) {
+        _hadNewerPosts = true;
+        // Stop any momentum at zero before re-centering so Viewport never
+        // clamps or bounces from a stale negative scroll offset.
+        _scroll.jumpTo(
+          0.0.clamp(position.minScrollExtent, position.maxScrollExtent),
+        );
+        if (!mounted || revision != _positionRevision) return;
+        setState(() => _centerPost = newestId);
+        _showNewer.value = false;
         await WidgetsBinding.instance.endOfFrame;
+        if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
+          return;
+        }
+        final settled = _scroll.position;
+        if (settled.hasContentDimensions &&
+            (settled.pixels - settled.minScrollExtent).abs() >= 0.5) {
+          _scroll.jumpTo(settled.minScrollExtent);
+        }
+      } else {
+        _scroll.jumpTo(position.minScrollExtent);
+        _showNewer.value = false;
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
+          return;
+        }
+        final settled = _scroll.position;
+        if (settled.hasContentDimensions &&
+            (settled.pixels - settled.minScrollExtent).abs() >= 1) {
+          _scroll.jumpTo(settled.minScrollExtent);
+        }
       }
     } finally {
       if (revision == _positionRevision) {
@@ -168,9 +213,29 @@ class _FeedListState extends State<FeedList>
     unawaited(AppHaptics.light(context));
     final owner = controller.readingOwner, revision = ++_positionRevision;
     final readingRevision = controller.readingRevision;
-    setState(() => _returning = true);
+    final canRecenter = owner != null &&
+        _postIndexes.containsKey(saved.id) &&
+        _centerPost != saved.id;
+    if (canRecenter &&
+        _scroll.hasClients &&
+        _scroll.position.hasContentDimensions) {
+      final pos = _scroll.position;
+      _scroll.jumpTo(0.0.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+    }
+    setState(() {
+      _returning = true;
+      if (canRecenter) _centerPost = saved.id;
+    });
+    final target = canRecenter
+        ? ReadingPosition(
+            id: saved.id,
+            leading: saved.leading,
+            pixels: 0.0,
+            neighbours: saved.neighbours,
+          )
+        : saved;
     final restored = await _readingViewport.restore(
-        saved, _scroll, controller.posts.map((p) => p.id).toList(),
+        target, _scroll, controller.posts.map((p) => p.id).toList(),
         isCurrent: () =>
             mounted &&
             revision == _positionRevision &&
@@ -291,6 +356,7 @@ class _FeedListState extends State<FeedList>
       _resetReturnTracking();
       _returning = false;
       _jumpingToNewest = false;
+      _hadNewerPosts = false;
       _centerPost =
           ReadingPositionSettings.enabled(ReadingPositionOption.home).value
               ? controller.readingAnchor
@@ -316,6 +382,7 @@ class _FeedListState extends State<FeedList>
     }
     if (!_postIndexes.containsKey(_centerPost)) _centerPost = posts.first.id;
     final center = _postIndexes[_centerPost]!;
+    if (center > 0) _hadNewerPosts = true;
     _updateRows(posts, center);
     final strings = AppLocalizations.of(context)!;
 
@@ -355,7 +422,7 @@ class _FeedListState extends State<FeedList>
           );
         }),
       ),
-      if (center > 0)
+      if (center > 0 || _hadNewerPosts)
         Positioned(
           top: widget.topContentInset + 12,
           left: 12,
@@ -504,6 +571,7 @@ class _FeedListState extends State<FeedList>
   void initState() {
     super.initState();
     _scroll.addListener(_updateScrollState);
+    registerScrollToTopHandler(_scroll, _handleScrollToTop);
   }
 
   @override
@@ -516,13 +584,52 @@ class _FeedListState extends State<FeedList>
       _resetReturnTracking();
       _returning = false;
       _jumpingToNewest = false;
+      _hadNewerPosts = false;
       _postKeys.clear();
     }
     if (oldWidget.scrollController != widget.scrollController) {
-      (oldWidget.scrollController ?? _ownedScroll)
-          ?.removeListener(_updateScrollState);
+      final oldScroll = oldWidget.scrollController ?? _ownedScroll;
+      oldScroll?.removeListener(_updateScrollState);
+      if (oldScroll != null) {
+        unregisterScrollToTopHandler(oldScroll, _handleScrollToTop);
+      }
       _scroll.addListener(_updateScrollState);
+      registerScrollToTopHandler(_scroll, _handleScrollToTop);
     }
+  }
+
+  bool _hasScrolledDownToReturnTarget(
+    ReadingPosition saved,
+    double prev,
+    double pixels,
+    double clampedPixels,
+  ) {
+    if (pixels <= prev) return false;
+    final posts = widget.controller.posts;
+    if (widget.controller.readingOwner != null &&
+        _postIndexes.containsKey(saved.id)) {
+      if (_centerPost == saved.id) {
+        return clampedPixels >= saved.pixels - _returnClearTolerance;
+      }
+      final savedIndex = _postIndexes[saved.id]!;
+      final box = _postKeys[saved.id]?.currentContext?.findRenderObject();
+      if (box != null && box.attached) {
+        final viewport = RenderAbstractViewport.maybeOf(box);
+        if (viewport != null) {
+          final start = viewport.getOffsetToReveal(box, 0).offset - pixels;
+          return start <= saved.leading + _returnClearTolerance;
+        }
+      }
+      for (final post in posts) {
+        if (!_readingViewport.isVisible(_scroll, post.id)) continue;
+        final visibleIndex = _postIndexes[post.id];
+        if (visibleIndex != null && visibleIndex > savedIndex) {
+          return true;
+        }
+      }
+      return false;
+    }
+    return clampedPixels >= saved.pixels - _returnClearTolerance;
   }
 
   void _updateScrollState() {
@@ -547,8 +654,7 @@ class _FeedListState extends State<FeedList>
     final saved = _returnPosition;
     if (saved != null) {
       if (prev != null &&
-          pixels > prev &&
-          clampedPixels >= saved.pixels - _returnClearTolerance) {
+          _hasScrolledDownToReturnTarget(saved, prev, pixels, clampedPixels)) {
         setState(() {
           _returnPosition = null;
           _upwardAnchor = null;
@@ -595,6 +701,7 @@ class _FeedListState extends State<FeedList>
   void dispose() {
     _positionRevision++;
     _scroll.removeListener(_updateScrollState);
+    unregisterScrollToTopHandler(_scroll, _handleScrollToTop);
     _ownedScroll?.dispose();
     _showNewer.dispose();
     super.dispose();

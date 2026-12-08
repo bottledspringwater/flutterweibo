@@ -243,4 +243,96 @@ void main() {
     expect(scroll.offset, closeTo(beforeJump, 8));
     expect(find.text('回到刚才'), findsNothing);
   });
+
+  testWidgets(
+      'Centered timeline scrollControllerToTop & 查看新微博 snap cleanly without overscroll bounce',
+      (tester) async {
+    final directory = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('centered-snap-')))!;
+    final store = ReadingStore(directory: () async => directory)
+      ..owner.value = '1';
+    var head = 35;
+    final controller = FeedController(
+      readingStore: store,
+      load: (_) async => FeedPage(posts: [
+        for (var id = head; id > 0; id--)
+          WeiboPost(
+            id: '$id',
+            author: 'Author',
+            text: List.filled((id % 5) + 2, 'Variable line $id').join('\n'),
+          ),
+      ]),
+    );
+    final scroll = ScrollController();
+    final overscrolls = <double>[];
+    addTearDown(() async {
+      controller.dispose();
+      scroll.dispose();
+      await tester.runAsync(() async {
+        store.dispose();
+        await directory.delete(recursive: true);
+      });
+    });
+
+    await tester.runAsync(() async {
+      await controller.restoreTimeline('1');
+      await controller.refresh();
+      controller.rememberPost('10');
+    });
+
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(platform: TargetPlatform.iOS),
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: Scaffold(
+        body: NotificationListener<OverscrollNotification>(
+          onNotification: (n) {
+            overscrolls.add(n.overscroll);
+            return false;
+          },
+          child: FeedList(
+            controller: controller,
+            storageKey: 'latest-snap',
+            hasSession: true,
+            onOpenSession: () {},
+            scrollController: scroll,
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    overscrolls.clear();
+
+    final row10 =
+        find.byWidgetPredicate((w) => w is PostCard && w.post.id == '10');
+    expect(row10, findsOneWidget);
+    final beforeDy = tester.getTopLeft(row10).dy;
+
+    // 1. scrollControllerToTop (used by bottom-nav double-tap / status-bar tap).
+    scrollControllerToTop(scroll);
+    await tester.pumpAndSettle();
+    expect(overscrolls, isEmpty);
+    expect(scroll.position.minScrollExtent, 0.0);
+    expect(scroll.offset, 0.0);
+    expect(find.text('回到刚才'), findsOneWidget);
+
+    await tester.tap(find.text('回到刚才'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(row10).dy, closeTo(beforeDy, 1));
+    overscrolls.clear();
+
+    // 2. 查看新微博 also snaps cleanly to top (0.0) without overscroll bounce.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -100));
+    await tester.pumpAndSettle();
+    overscrolls.clear();
+    await tester.tap(find.text('查看新微博'));
+    await tester.pumpAndSettle();
+    expect(overscrolls, isEmpty);
+    expect(scroll.position.minScrollExtent, 0.0);
+    expect(scroll.offset, 0.0);
+  });
 }

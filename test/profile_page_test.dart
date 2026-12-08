@@ -520,4 +520,211 @@ void _selfProfileTests() {
     final avatar = tester.getSize(find.byKey(const ValueKey('profile-avatar')));
     expect(avatar.width, 76);
   });
+
+  testWidgets(
+      'Android non-embedded profile puts back-to-top to the left of search; iOS omits it',
+      (tester) async {
+    Future<Map<String, dynamic>> longProfile(Uri uri) async {
+      if (uri.host == 'weibo.com') return {'ok': 0};
+      if (!uri.queryParameters.containsKey('containerid')) {
+        return {
+          'ok': 1,
+          'data': {
+            'userInfo': {'id': 12, 'screen_name': '作者'},
+            'tabsInfo': {
+              'tabs': [
+                {'tab_type': 'weibo', 'containerid': 'posts'},
+              ],
+            },
+          },
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'statuses': [
+            for (var i = 1; i <= 25; i++)
+              {'idstr': '$i', 'text': '列表微博 $i\n用于填充滚动高度内容'},
+          ],
+        },
+      };
+    }
+
+    Widget buildForPlatform(TargetPlatform platform) => MaterialApp(
+          theme: ThemeData(platform: platform),
+          locale: const Locale('zh'),
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: ProfilePage(uid: '12', getJson: longProfile),
+        );
+
+    // Android: shows back-to-top left of search, disabled at top, enabled on scroll, jumps to 0.
+    await tester.pumpWidget(buildForPlatform(TargetPlatform.android));
+    await tester.pumpAndSettle();
+
+    final topBtn = find.byKey(const ValueKey('profile-scroll-to-top'));
+    final searchBtn = find.byKey(const ValueKey('profile-search'));
+    expect(topBtn, findsOneWidget);
+    expect(searchBtn, findsOneWidget);
+    expect(tester.getRect(topBtn).right, lessThanOrEqualTo(tester.getRect(searchBtn).left));
+    expect(tester.widget<GlassTopAction>(topBtn).onPressed, isNull);
+
+    final scroll = find.byType(CustomScrollView);
+    final scrollable = find.descendant(of: scroll, matching: find.byType(Scrollable));
+    await tester.drag(scroll, const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(scrollable).position.pixels, greaterThan(200));
+    expect(tester.widget<GlassTopAction>(topBtn).onPressed, isNotNull);
+
+    await tester.tap(topBtn);
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
+    expect(tester.widget<GlassTopAction>(topBtn).onPressed, isNull);
+
+    // iOS: omits top-right back-to-top button.
+    await tester.pumpWidget(buildForPlatform(TargetPlatform.iOS));
+    await tester.pumpAndSettle();
+    expect(topBtn, findsNothing);
+    expect(searchBtn, findsOneWidget);
+  });
+
+  testWidgets(
+      'Me page keeps tab strip pinned below status bar when scrolling and switching tabs including short album',
+      (tester) async {
+    Future<Map<String, dynamic>> meJson(Uri uri) async {
+      if (uri.host == 'weibo.com') return {'ok': 0};
+      if (!uri.queryParameters.containsKey('containerid')) {
+        return {
+          'ok': 1,
+          'data': {
+            'userInfo': {
+              'id': 12,
+              'screen_name': '我自己',
+              'description': '经典简介',
+              'followers_count': 8,
+              'follow_count': 37,
+            },
+            'tabsInfo': {
+              'tabs': [
+                {'tab_type': 'weibo', 'containerid': 'posts'},
+              ],
+            },
+          },
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'statuses': [
+            for (var i = 1; i <= 25; i++)
+              {'idstr': '$i', 'text': '我的微博 $i\n多行内容撑开列表高度'},
+          ],
+        },
+      };
+    }
+
+    final outerScroll = ScrollController();
+    addTearDown(outerScroll.dispose);
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(400, 800),
+          padding: EdgeInsets.only(top: 44, bottom: 24),
+        ),
+        child: MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          locale: const Locale('zh'),
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: ProfilePage(
+            uid: '12',
+            getJson: meJson,
+            scrollController: outerScroll,
+            onSwitchAccount: () {},
+            onOpenSettings: () {},
+            onEditProfile: () {},
+            onFollowGroups: () {},
+            selfTabs: [
+              const ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博'),
+              ProfileSelfTab(
+                id: 'likes',
+                label: '赞',
+                builder: (_, __) => ListView.builder(
+                  itemCount: 30,
+                  itemBuilder: (_, i) => ListTile(title: Text('赞的微博 #$i')),
+                ),
+              ),
+              ProfileSelfTab(
+                id: 'favorites',
+                label: '收藏',
+                builder: (_, __) => ListView.builder(
+                  itemCount: 30,
+                  itemBuilder: (_, i) => ListTile(title: Text('收藏微博 #$i')),
+                ),
+              ),
+              const ProfileSelfTab(id: ProfileSelfTab.album, label: '相册'),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tabsFinder = find.byKey(const ValueKey('profile-tabs'));
+    final tabsWidgetFinder = find.byType(HomeStyleTabs<String>);
+    final initialTabsTop = tester.getRect(tabsFinder).top;
+    expect(initialTabsTop, greaterThan(150));
+
+    // Drag down past the profile header -> tabs pin cleanly below status bar (44.0).
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(find.text('我自己').hitTestable(), findsNothing);
+
+    // Switch through embedded tabs and empty/short Album -> tabs remain pinned at top 44.0 without re-showing ID header.
+    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('赞')));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(find.text('我自己').hitTestable(), findsNothing);
+    expect(find.text('赞的微博 #0'), findsOneWidget);
+
+    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('收藏')));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(find.text('我自己').hitTestable(), findsNothing);
+    expect(find.text('收藏微博 #0'), findsOneWidget);
+
+    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('相册')));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(find.text('我自己').hitTestable(), findsNothing);
+
+    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('微博')));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(find.text('我自己').hitTestable(), findsNothing);
+
+    // Return to top, switch to Likes, drag inside Likes list -> collapses header & stays pinned when switching to Album.
+    outerScroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabsFinder).top, closeTo(initialTabsTop, 0.5));
+
+    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('赞')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('赞的微博 #1'), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+
+    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('相册')));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(tester.takeException(), isNull);
+  });
 }

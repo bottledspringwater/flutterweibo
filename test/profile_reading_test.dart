@@ -22,8 +22,17 @@ Future<void> settleProfile(WidgetTester tester) async {
     await tester.pump(const Duration(milliseconds: 16));
     await tester
         .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
-    if (frame > 3 && find.byType(LinearProgressIndicator).evaluate().isEmpty)
+    if (frame > 3 &&
+        find
+            .byType(LinearProgressIndicator, skipOffstage: false)
+            .evaluate()
+            .isEmpty &&
+        find
+            .byType(CircularProgressIndicator, skipOffstage: false)
+            .evaluate()
+            .isEmpty) {
       break;
+    }
   }
   await tester.pumpAndSettle();
 }
@@ -368,6 +377,222 @@ void main() {
       final widget = tester.widget<HomeStyleTabs<String>>(tabs);
       return widget.labels.keys.toList().indexOf(widget.selected);
     })(), 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await flushProfile(tester, store);
+    await tester.runAsync(() async {
+      store.dispose();
+      await dir.delete(recursive: true);
+    });
+  });
+
+  testWidgets(
+      'switching to video or album with saved feed reading does not duplicate cards, corrupt posts, or crash on continue reading',
+      (tester) async {
+    final dir = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('profile-section-')))!;
+    late ReadingStore store;
+    await tester.runAsync(() async {
+      store = ReadingStore(directory: () async => dir)..owner.value = '1';
+      final saved = ProfileReading(store, '1', '2');
+      await saved.load();
+      await saved.remember(ProfileReadingEntry(
+        scope: jsonEncode({
+          'section': 'feed',
+          'filter': null,
+          'source': null,
+          'original': false,
+        }),
+        section: 'feed',
+        originalOnly: false,
+        position: const ReadingPosition(id: 'post:15', leading: 8, pixels: 400),
+        page: ProfileSectionPage(
+          posts: [
+            for (var id = 20; id >= 1; id--)
+              WeiboPost(
+                id: '$id',
+                author: '目标博主',
+                authorUid: '2',
+                text: '主页原微博 #$id 正文内容',
+              ),
+          ],
+        ),
+      ));
+      saved.dispose();
+    });
+
+    Future<Map<String, dynamic>> get(Uri uri) async {
+      if (uri.path == '/ajax/profile/info') {
+        return {
+          'ok': 1,
+          'data': {
+            'user': {'id': 2},
+            'tabList': [
+              {'name': 'feed', 'tabName': '微博'},
+              {'name': 'newVideo', 'tabName': '视频'},
+              {'name': 'album', 'tabName': '相册'},
+            ],
+          },
+        };
+      }
+      if (uri.path == '/ajax/profile/getWaterFallContent') {
+        return {
+          'ok': 1,
+          'data': {
+            'list': [
+              for (var id = 18; id >= 15; id--)
+                {
+                  'idstr': '$id',
+                  'text_raw': '视频专栏内容 #$id',
+                  'user': {'id': 2, 'screen_name': '目标博主'},
+                },
+            ],
+          },
+        };
+      }
+      if (uri.path == '/ajax/profile/getImageWall') {
+        return {
+          'ok': 1,
+          'data': {
+            'album_list': [
+              {
+                'pic_title': '精选相册A',
+                'containerid': 'album_a',
+                'pic': 'https://wx1.sinaimg.cn/orj360/cover_a.jpg',
+              },
+              {
+                'pic_title': '精选相册B',
+                'containerid': 'album_b',
+                'pic': 'https://wx1.sinaimg.cn/orj360/cover_b.jpg',
+              },
+            ],
+            'list': [
+              for (var i = 1; i <= 6; i++)
+                {
+                  'pid': 'pic_$i',
+                  'pic_middle': 'https://wx1.sinaimg.cn/orj360/pic_$i.jpg',
+                  'pic_big': 'https://wx1.sinaimg.cn/large/pic_$i.jpg',
+                },
+            ],
+          },
+        };
+      }
+      if (uri.queryParameters['containerid'] == 'posts') {
+        return {
+          'ok': 1,
+          'data': {
+            'statuses': [
+              for (var id = 20; id >= 18; id--)
+                {
+                  'idstr': '$id',
+                  'text_raw': '主页原微博 #$id 正文内容',
+                  'user': {'id': 2, 'screen_name': '目标博主'},
+                },
+            ],
+          },
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'userInfo': {'id': 2, 'screen_name': '目标博主'},
+          'tabsInfo': {
+            'tabs': [
+              {'title': '微博', 'tab_type': 'weibo', 'containerid': 'posts'},
+            ],
+          },
+        },
+      };
+    }
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: ReadingScope(
+        store: store,
+        child: ProfilePage(uid: '2', getJson: get),
+      ),
+    ));
+    Future<void> pumpRealAsync([int steps = 25]) async {
+      for (var i = 0; i < steps; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)));
+      }
+      await settleProfile(tester);
+    }
+
+    await pumpRealAsync();
+
+    // Switch to 视频 while 继续浏览 from 微博 is still offered, then tap 继续浏览.
+    final tabs = find.byType(HomeStyleTabs<String>);
+    await tester.tap(find.descendant(of: tabs, matching: find.text('视频')));
+    await pumpRealAsync();
+    expect(find.textContaining('视频专栏内容 #18'), findsOneWidget);
+
+    await tester.tap(find.text('继续浏览'));
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    }
+    expect(find.text('继续浏览'), findsNothing);
+    expect(tester.takeException(), isNull);
+    expect(find.text('主页原微博 #15 正文内容'), findsOneWidget);
+    expect(
+      find.text('主页原微博 #20 正文内容', skipOffstage: false).evaluate().length,
+      lessThanOrEqualTo(1),
+    );
+
+    // Scroll back to top (via pill if visible, otherwise drag), switch to 相册
+    // (which has horizontal sub-album links + grid images), scroll, and save.
+    final backToTopPill = find.byKey(const ValueKey('profile-back-to-top-pill'));
+    if (backToTopPill.evaluate().isNotEmpty) {
+      await tester.tap(backToTopPill);
+      await pumpRealAsync();
+    } else {
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 600));
+      await pumpRealAsync();
+    }
+    await tester.tap(find.descendant(of: tabs, matching: find.text('相册')));
+    await pumpRealAsync();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('profile-subalbum-menu')), findsOneWidget);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -180));
+    await pumpRealAsync();
+
+    // Reopen fresh and tap 继续浏览 while viewing 相册.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await flushProfile(tester, store);
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: ReadingScope(
+        store: store,
+        child: ProfilePage(uid: '2', getJson: get),
+      ),
+    ));
+    await pumpRealAsync();
+    await tester.tap(find.descendant(of: tabs, matching: find.text('相册')));
+    await pumpRealAsync();
+    expect(find.text('继续浏览'), findsOneWidget);
+    await tester.tap(find.text('继续浏览'));
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    }
+    expect(find.text('继续浏览'), findsNothing);
+    expect(tester.takeException(), isNull);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await flushProfile(tester, store);
     await tester.runAsync(() async {

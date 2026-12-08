@@ -7,17 +7,17 @@
 
 ---
 
-## 下载安装（当前最新：v1.12）
+## 下载安装（当前最新：v1.13）
 
 直接点击下方文件名即可下载，或前往 **[GitHub Releases 全部版本](https://github.com/bottledspringwater/flutterweibo/releases/latest)** 查看：
 
 | 文件名（点击直接下载） | 适用设备 | 说明 |
 | --- | --- | --- |
-| [flutterweibo-1.12-release-arm64-v8a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.12/flutterweibo-1.12-release-arm64-v8a.apk) | **绝大多数安卓手机（推荐）** | 现代 64 位 Android 手机首选，安装包体积最小（64.3 MB） |
-| [flutterweibo-1.12-release-universal.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.12/flutterweibo-1.12-release-universal.apk) | **安卓全架构通用** | 不确定设备架构或 `arm64-v8a` 无法安装时下载此包（184.7 MB） |
-| [flutterweibo-1.12-release-armeabi-v7a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.12/flutterweibo-1.12-release-armeabi-v7a.apk) | 老旧 32 位安卓设备 | 仅旧款 32 位 Android 设备需要（70.6 MB） |
-| [flutterweibo-1.12-release-x86_64.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.12/flutterweibo-1.12-release-x86_64.apk) | 安卓模拟器 / x86 平板 | 用于 x86_64 模拟器或平板设备（70.5 MB） |
-| [flutterweibo-1.12-release-unsigned.ipa](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.12/flutterweibo-1.12-release-unsigned.ipa) | **iOS（iPhone / iPad）** | 未签名包（21.2 MB），需使用 AltStore / SideStore / Sideloadly / TrollStore 自签安装 |
+| [flutterweibo-1.13-release-arm64-v8a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.13/flutterweibo-1.13-release-arm64-v8a.apk) | **绝大多数安卓手机（推荐）** | 现代 64 位 Android 手机首选，安装包体积最小（64.3 MB） |
+| [flutterweibo-1.13-release-universal.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.13/flutterweibo-1.13-release-universal.apk) | **安卓全架构通用** | 不确定设备架构或 `arm64-v8a` 无法安装时下载此包（184.7 MB） |
+| [flutterweibo-1.13-release-armeabi-v7a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.13/flutterweibo-1.13-release-armeabi-v7a.apk) | 老旧 32 位安卓设备 | 仅旧款 32 位 Android 设备需要（70.6 MB） |
+| [flutterweibo-1.13-release-x86_64.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.13/flutterweibo-1.13-release-x86_64.apk) | 安卓模拟器 / x86 平板 | 用于 x86_64 模拟器或平板设备（70.5 MB） |
+| [flutterweibo-1.13-release-unsigned.ipa](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.13/flutterweibo-1.13-release-unsigned.ipa) | **iOS（iPhone / iPad）** | 未签名包（21.2 MB），需使用 AltStore / SideStore / Sideloadly / TrollStore 自签安装 |
 
 - **Android 官方发布签名指纹（SHA-256）**：`6F:FC:43:72:CE:67:C7:37:27:26:BF:89:75:AB:C3:F1:B6:12:D5:FB:45:84:9A:E3:D0:4D:9B:9F:30:7C:73:E9`
 - 后续官方版本均使用同一正式密钥签名，可直接覆盖升级。
@@ -34,7 +34,7 @@
 
 ### 时间线、个人主页与阅读体验
 - **灵活的首页板块管理**：自由开关与拖拽排序首页信息流板块，支持默认启动板块设置与精准的「回到刚才」阅读位置锚点。
-- **经典个人主页**：统一 Twitter 风格主页布局，动态发现用户栏目（精选 / 微博 / 视频 / 相册等），支持全部 / 原创快速筛选、多图头图轮播与「继续浏览」断点续读。
+- **经典的个人主页与我的页面**：统一 Twitter 风格主页布局，动态发现用户栏目（精选 / 微博 / 视频 / 相册等），Android 个人主页顶部提供快速回到顶部按钮、「我的」页面子标签滚动至状态栏下方自动吸顶且切换保持吸顶状态；支持各栏目独立「继续浏览」断点续读与多图头图轮播。
 - **本地订阅流**：不改动官方关注与特别关注关系，在本地聚合指定博主的独立时间线。
 - **浏览历史、稍后读与离线保存**：本地保存浏览记录（支持图文筛选、搜索与批量管理）、稍后读队列及离线媒体库；设置页统一管理缓存占用与配额。
 - **已编辑微博历史还原**：自动本地归档已编辑微博的修订记录，点击蓝色「已编辑」进入编辑记录页后，点击任意历史版本即可完整还原当时排版（支持多版本即时切换与生成长图）。
@@ -87,13 +87,13 @@ flutter run -d <device_id>
 
 ```bash
 # Android 分架构 Release APK
-flutter build apk --release --split-per-abi --build-name=1.12 --build-number=15
+flutter build apk --release --split-per-abi --build-name=1.13 --build-number=16
 
 # Android 全架构通用 Release APK
-flutter build apk --release --build-name=1.12 --build-number=15
+flutter build apk --release --build-name=1.13 --build-number=16
 
 # iOS 未签名 Release 构建（需在 macOS 上执行）
-flutter build ios --release --no-codesign --build-name=1.12 --build-number=15
+flutter build ios --release --no-codesign --build-name=1.13 --build-number=16
 ```
 
 > iOS 真机安装可在 Xcode 中配置个人签名，或将构建产物打包为未签名 IPA 后通过 AltStore / Sideloadly / TrollStore 安装。

@@ -161,7 +161,8 @@ List<Widget> profileSectionSlivers(BuildContext context,
     required ProfileSectionController state,
     required ProfileJson getJson,
     required ProfileSection section,
-    ReadingViewport? reading}) {
+    ReadingViewport? reading,
+    String keyPrefix = ''}) {
   final strings = AppLocalizations.of(context) ??
       lookupAppLocalizations(Localizations.localeOf(context));
   return [
@@ -198,9 +199,10 @@ List<Widget> profileSectionSlivers(BuildContext context,
                                     .textTheme
                                     .labelLarge
                                     ?.copyWith(color: scheme.onSurface))));
-                    return reading?.item('link:${link.url}', pill) ?? pill;
+                    return pill;
                   }))),
     SliverList.builder(
+        key: ValueKey('profile-section-posts-$keyPrefix'),
         itemCount: state.data.posts.length,
         itemBuilder: (context, index) {
           final post = state.data.posts[index];
@@ -209,16 +211,20 @@ List<Widget> profileSectionSlivers(BuildContext context,
                   builder: (_) => PostDetailPage(
                       initial: p, api: PostDetailApi(getJson: getJson))));
           final card = PostCard(
+              key: ValueKey(post.id),
               post: post,
               getJson: getJson,
               onOpen: () => open(post),
               onOpenRetweet: open);
-          return reading?.item('post:${post.id}', card) ?? card;
+          return post.id.isNotEmpty
+              ? (reading?.item('post:${post.id}', card) ?? card)
+              : card;
         }),
     if (state.data.images.isNotEmpty)
       SliverPadding(
           padding: const EdgeInsets.all(12),
           sliver: SliverGrid.builder(
+              key: ValueKey('profile-section-grid-$keyPrefix'),
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 180,
                   mainAxisSpacing: 6,
@@ -243,7 +249,9 @@ List<Widget> profileSectionSlivers(BuildContext context,
                                 cacheWidth: 360,
                                 errorBuilder: (_, __, ___) =>
                                     const Icon(Icons.broken_image_outlined)))));
-                return reading?.item('image:${image.fullUrl}', tile) ?? tile;
+                return image.fullUrl.isNotEmpty
+                    ? (reading?.item('image:${image.fullUrl}', tile) ?? tile)
+                    : tile;
               })),
     SliverToBoxAdapter(
         child: PaginationFooter(
