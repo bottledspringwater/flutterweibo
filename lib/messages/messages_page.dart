@@ -248,11 +248,13 @@ class MessagesPage extends StatefulWidget {
       this.verifyIdentity,
       this.sessionListenable,
       this.isSessionVerified,
-      this.allowRelogin = true});
+      this.allowRelogin = true,
+      this.enableReturnToReading = true});
   final bool mentionsOnly;
   final bool embedded;
   final int? embeddedCategory;
   final bool allowRelogin;
+  final bool enableReturnToReading;
   final ScrollController? scroll;
   final MessageCache? cache;
   final String? cacheUid;
@@ -311,7 +313,8 @@ class _MessagesPageState extends State<MessagesPage>
           Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
 
   bool get _supportsReadingMemory =>
-      widget.kind == MessageKind.reposts || widget.kind == MessageKind.comments;
+      widget.enableReturnToReading &&
+      (widget.kind == MessageKind.reposts || widget.kind == MessageKind.comments);
 
   _MessageCategoryReadingState _catState([Enum? category]) =>
       _categoryReading.putIfAbsent(
@@ -613,6 +616,11 @@ class _MessagesPageState extends State<MessagesPage>
     }
     if (oldWidget.sessionListenable != widget.sessionListenable)
       _watchSession();
+    if (oldWidget.enableReturnToReading != widget.enableReturnToReading &&
+        !widget.enableReturnToReading) {
+      _readingRevision++;
+      _categoryReading.clear();
+    }
     final generation = widget.sessionGeneration();
     final sessionChanged = _generation != generation ||
         oldWidget.cacheUid != widget.cacheUid ||

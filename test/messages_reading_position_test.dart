@@ -12,6 +12,7 @@ import 'package:flutterweibo/navigation/client_shell.dart';
 import 'package:flutterweibo/navigation/glass_bottom_navigation.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
+import 'package:flutterweibo/widgets/status_bar_scroll_to_top.dart';
 
 Future<void> _until(WidgetTester tester, bool Function() ready) async {
   for (var i = 0; i < 120 && !ready(); i++) {
@@ -364,6 +365,76 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(returnPill, findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  });
+
+  testWidgets(
+      'MessagesPage with enableReturnToReading: false never shows 回到刚才 (e.g. embedded in Me tab)',
+      (tester) async {
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('weibo-msg-disabled-');
+      final store = ReadingStore(directory: () async => dir)..owner.value = '1';
+      final cache = MessageCache(directory: () async => dir, reading: store);
+      addTearDown(() async {
+        await store.close();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+
+      final outerScroll = ScrollController();
+      addTearDown(outerScroll.dispose);
+
+      await tester.pumpWidget(
+        ReadingScope(
+          store: store,
+          child: MaterialApp(
+            theme: ThemeData(platform: TargetPlatform.iOS),
+            locale: const Locale('zh'),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            home: StatusBarScrollToTop(
+              controller: () => outerScroll,
+              child: Scaffold(
+                body: MessagesPage(
+                  kind: MessageKind.comments,
+                  embedded: true,
+                  embeddedCategory: CommentCategory.sent.index,
+                  enableReturnToReading: false,
+                  scroll: outerScroll,
+                  cache: cache,
+                  cacheUid: '1',
+                  onLogin: () async {},
+                  sessionGeneration: () => 0,
+                  api: _api(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await _until(
+        tester,
+        () => find.textContaining('发出评论 #1000').evaluate().isNotEmpty,
+      );
+
+      final listView = find.descendant(
+        of: find.byType(MessagesPage),
+        matching: find.byType(ListView),
+      );
+      await tester.drag(listView.first, const Offset(0, -640));
+      await tester.pumpAndSettle();
+      await tester.drag(listView.first, const Offset(0, 260));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('messages-return-pill')), findsNothing);
+
+      await _statusBarTap(tester);
+      expect(outerScroll.offset, 0);
+      expect(find.byKey(const ValueKey('messages-return-pill')), findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
     });

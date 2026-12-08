@@ -362,6 +362,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
         controller: _range(tab).feed,
         scrollController: _range(tab).scroll,
         storageKey: 'account-library-${widget.uid}-${tab.name}-$tag',
+        enableReturnToReading: false,
         hasSession: true,
         emptyTitle: tab == AccountLibraryTab.likes
             ? Copy.noLikedPostsYet

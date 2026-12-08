@@ -2028,11 +2028,12 @@ class _FeedProbePageState extends State<FeedProbePage>
         ProfileSelfTab(
             id: 'comments',
             label: strings.meTabComments,
-            builder: (context, _) => _buildNotificationFeed(
+            builder: (context, _) => _notificationFeed(
                 context,
                 MessageKind.comments,
                 _myCommentsScroll,
-                CommentCategory.sent.index)),
+                CommentCategory.sent.index,
+                enableReturnToReading: false)),
         ProfileSelfTab(
             id: 'likes',
             label: strings.meTabLikes,
@@ -2844,14 +2845,24 @@ class _FeedProbePageState extends State<FeedProbePage>
     MessageKind kind,
     ScrollController scroll,
     int category,
-  ) {
+  ) =>
+      _notificationFeed(context, kind, scroll, category);
+
+  Widget _notificationFeed(
+    BuildContext context,
+    MessageKind kind,
+    ScrollController scroll,
+    int category, {
+    bool enableReturnToReading = true,
+  }) {
     if (_messageUid == null && (_restoring || _changingSession)) {
       return const Center(child: CircularProgressIndicator());
     }
     return _notificationPage(kind,
         mentions: kind == MessageKind.reposts,
         scroll: scroll,
-        category: category);
+        category: category,
+        enableReturnToReading: enableReturnToReading);
   }
 
   bool _isMessageSessionVerified() => _account.isLoggedIn;
@@ -2876,7 +2887,10 @@ class _FeedProbePageState extends State<FeedProbePage>
   }
 
   Widget _notificationPage(MessageKind kind,
-      {required bool mentions, ScrollController? scroll, int? category}) {
+      {required bool mentions,
+      ScrollController? scroll,
+      int? category,
+      bool enableReturnToReading = true}) {
     final uid = _messageUid;
     return MessagesPage(
       key: ValueKey(
@@ -2884,6 +2898,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       kind: kind,
       mentionsOnly: mentions,
       embeddedCategory: category,
+      enableReturnToReading: enableReturnToReading,
       api: _messagesApi,
       allowRelogin: !_changingSession &&
           (_account.status == AccountStatus.guest ||
