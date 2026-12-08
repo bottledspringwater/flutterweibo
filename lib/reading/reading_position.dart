@@ -1,5 +1,6 @@
 import '../feed/feed_data.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Identity and viewport-relative position; pixels are only a lazy-layout hint.
@@ -92,7 +93,13 @@ class ReadingViewport {
   }
 
   ({RenderBox box, RenderAbstractViewport viewport})? _row(String id) {
-    final box = keys[id]?.currentContext?.findRenderObject();
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      return null;
+    }
+    final context = keys[id]?.currentContext;
+    if (context == null || !context.mounted) return null;
+    final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
     final viewport = RenderAbstractViewport.maybeOf(box);
     return viewport == null ? null : (box: box, viewport: viewport);

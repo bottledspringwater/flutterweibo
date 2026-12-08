@@ -6,15 +6,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/detail/detail_action_bar_settings.dart';
-import 'package:flutterweibo/detail/detail_reading.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
-import 'package:flutterweibo/identity/user_identity.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
-import 'package:flutterweibo/reading/reading_position.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
 import 'package:flutterweibo/reading/offline_database.dart';
 
@@ -277,104 +274,11 @@ void main() {
     });
   });
 
-  test('DetailReading persists entries across instances and enforces bounds',
-      () async {
-    final dir = await Directory.systemTemp.createTemp('weibo-detail-reading-');
-    final store = ReadingStore(directory: () async => dir)..owner.value = '1';
-    addTearDown(() async {
-      await store.close();
-      if (dir.existsSync()) dir.deleteSync(recursive: true);
-    });
-
-    final first = DetailReading(store, '1', '5001');
-    await first.load();
-    expect(first.loaded, isTrue);
-
-    final bigEntries = [
-      for (var i = 0; i < 340; i++)
-        DetailEntry(
-          id: 'c$i',
-          author: 'User $i',
-          text: 'Comment $i',
-          replyCount: 1,
-          liked: i == 50,
-          likeCount: i,
-          identity: const UserIdentity(verification: Verification.personal),
-          replies: const [
-            DetailEntry(id: 'sub1', author: 'Sub', text: 'Sub reply'),
-          ],
-          images: const [
-            PostImage(
-              thumbnailUrl: 'https://wx1.sinaimg.cn/orj360/a.jpg',
-              fullUrl: 'https://wx1.sinaimg.cn/large/a.jpg',
-              picId: 'pic1',
-            ),
-          ],
-        ),
-    ];
-
-    final tailBounded = DetailReadingEntry.bounded(
-      scope: DetailReadingEntry.scopeFor(DetailTab.comments, DetailOrder.time),
-      tab: DetailTab.comments,
-      order: DetailOrder.time,
-      position: const ReadingPosition(
-        id: 'comments:c50',
-        leading: 16,
-        pixels: 640,
-        neighbours: ['comments:c51'],
-      ),
-      entries: bigEntries,
-      page: 17,
-      hasMore: true,
-      cursor: const FeedCursor({'max_id': '999'}),
-    );
-    expect(tailBounded.entries, hasLength(DetailReadingEntry.maxEntries));
-    expect(tailBounded.entries.any((e) => e.id == 'c50'), isTrue);
-    expect(tailBounded.hasMore, isTrue);
-
-    final headBounded = DetailReadingEntry.bounded(
-      scope: DetailReadingEntry.scopeFor(DetailTab.comments, DetailOrder.time),
-      tab: DetailTab.comments,
-      order: DetailOrder.time,
-      position: const ReadingPosition(
-        id: 'comments:c10',
-        leading: 16,
-        pixels: 320,
-        neighbours: ['comments:c11'],
-      ),
-      entries: bigEntries,
-      page: 17,
-      hasMore: true,
-      cursor: const FeedCursor({'max_id': '999'}),
-    );
-    expect(headBounded.entries, hasLength(DetailReadingEntry.maxEntries));
-    expect(headBounded.entries.any((e) => e.id == 'c10'), isTrue);
-    expect(headBounded.hasMore, isFalse);
-
-    await first.remember(tailBounded);
-    first.dispose();
-
-    final reopened = DetailReading(store, '1', '5001');
-    await reopened.load();
-    final saved = reopened.entries['comments:time'];
-    expect(saved, isNotNull);
-    expect(saved!.tab, DetailTab.comments);
-    expect(saved.order, DetailOrder.time);
-    expect(saved.position.id, 'comments:c50');
-    expect(saved.position.pixels, 640);
-    expect(saved.entries.firstWhere((e) => e.id == 'c50').replies, hasLength(1));
-    expect(saved.entries.firstWhere((e) => e.id == 'c50').images, hasLength(1));
-
-    store.owner.value = '2';
-    expect(reopened.isCurrent, isFalse);
-    reopened.dispose();
-  });
-
   testWidgets(
-      'PostDetailPage saves and restores reading positions for comments and reposts across visits',
+      'PostDetailPage uses in-session 回到刚才 for comments & reposts without cross-visit persistence',
       (tester) async {
     await tester.runAsync(() async {
-      final dir = await Directory.systemTemp.createTemp('weibo-detail-resume-');
+      final dir = await Directory.systemTemp.createTemp('weibo-detail-session-');
       final store = ReadingStore(directory: () async => dir)..owner.value = '1';
       addTearDown(() async {
         await store.close();
@@ -390,7 +294,6 @@ void main() {
         comments: 40,
       );
 
-      // 1. Browse comments, scroll down, switch to reposts, scroll down, exit.
       await tester.pumpWidget(
         _harness(store: store, api: _detailApi(), initial: initial),
       );
@@ -402,66 +305,69 @@ void main() {
       final scrollable = find.byWidgetPredicate(
         (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
       );
-      await tester.drag(scrollable, const Offset(0, -450));
-      await tester.pumpAndSettle();
-      final commentScrollOffset =
-          tester.state<ScrollableState>(scrollable).position.pixels;
-      expect(commentScrollOffset, greaterThan(250));
+      final returnPill = find.byKey(const ValueKey('detail-return-pill'));
 
-      // Switch to Reposts tab and scroll down.
-      await tester.drag(scrollable, const Offset(0, 450));
+      // 1. Comments tab: scroll down, then scroll up to trigger in-session 回到刚才.
+      await tester.drag(scrollable, const Offset(0, -520));
+      await tester.pumpAndSettle();
+      final commentAnchor =
+          tester.state<ScrollableState>(scrollable).position.pixels;
+      expect(commentAnchor, greaterThan(300));
+      await tester.drag(scrollable, const Offset(0, 220));
+      await tester.pumpAndSettle();
+      expect(returnPill, findsOneWidget);
+      await tester.tap(returnPill);
+      await tester.pumpAndSettle();
+      expect(
+        tester.state<ScrollableState>(scrollable).position.pixels,
+        closeTo(commentAnchor, 25),
+      );
+
+      // 2. Switch to Reposts tab and test in-session 回到刚才 there too.
+      await tester.drag(scrollable, const Offset(0, 600));
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('转发 40'));
       await _until(
         tester,
         () => find.textContaining('转发内容 #0').evaluate().isNotEmpty,
       );
-      await tester.drag(scrollable, const Offset(0, -420));
+      await tester.drag(scrollable, const Offset(0, -500));
       await tester.pumpAndSettle();
-      final repostScrollOffset =
+      final repostAnchor =
           tester.state<ScrollableState>(scrollable).position.pixels;
-      expect(repostScrollOffset, greaterThan(220));
+      expect(repostAnchor, greaterThan(280));
+      await tester.drag(scrollable, const Offset(0, 220));
+      await tester.pumpAndSettle();
+      expect(returnPill, findsOneWidget);
+      await tester.tap(returnPill);
+      await tester.pumpAndSettle();
+      expect(
+        tester.state<ScrollableState>(scrollable).position.pixels,
+        closeTo(repostAnchor, 25),
+      );
 
-      // Unmount triggers final commit.
+      // 3. Likes tab never shows return or resume pill.
+      await tester.drag(scrollable, const Offset(0, 600));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('赞 0'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('detail-resume-pill')), findsNothing);
+      expect(returnPill, findsNothing);
+
+      // 4. Reopening same post always starts at the top with no cross-visit 继续浏览 pill.
       await tester.pumpWidget(const SizedBox.shrink());
-      await Future<void>.delayed(const Duration(milliseconds: 120));
-
-      // 2. Reopen same post and restore both Comments and Reposts via 继续浏览.
+      await Future<void>.delayed(const Duration(milliseconds: 50));
       await tester.pumpWidget(
         _harness(store: store, api: _detailApi(), initial: initial),
       );
       await _until(
         tester,
-        () => find.byKey(const ValueKey('detail-resume-pill')).evaluate().isNotEmpty,
+        () => find.textContaining('热度评论 #0').evaluate().isNotEmpty,
       );
-      await tester.tap(find.byKey(const ValueKey('detail-resume-pill')));
       await tester.pumpAndSettle();
-      expect(
-        tester.state<ScrollableState>(scrollable).position.pixels,
-        greaterThan(120),
-      );
+      expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
       expect(find.byKey(const ValueKey('detail-resume-pill')), findsNothing);
-
-      // Likes tab must never show resume or return pill.
-      await tester.drag(scrollable, const Offset(0, 450));
-      await tester.pumpAndSettle();
-      await tester.tap(find.textContaining('赞 0'));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('detail-resume-pill')), findsNothing);
-      expect(find.byKey(const ValueKey('detail-return-pill')), findsNothing);
-
-      // Reposts tab offers 继续浏览 and restores saved repost offset.
-      await tester.tap(find.textContaining('转发 40'));
-      await _until(
-        tester,
-        () => find.byKey(const ValueKey('detail-resume-pill')).evaluate().isNotEmpty,
-      );
-      await tester.tap(find.byKey(const ValueKey('detail-resume-pill')));
-      await tester.pumpAndSettle();
-      expect(
-        tester.state<ScrollableState>(scrollable).position.pixels,
-        closeTo(repostScrollOffset, 30),
-      );
+      expect(returnPill, findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
     });
