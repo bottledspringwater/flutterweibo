@@ -39,10 +39,13 @@ final class NativeDiagnostics: NSObject, MXMetricManagerSubscriber {
     }
     // The subscriber API remains available on iOS 15. Its replacement requires
     // newer OS versions. Never serialize an entire payload into our local store.
-    MXMetricManager.shared.add(self)
-    // Previously delivered reports may outlive the diagnosed process. The
-    // same mapper/identity is used for cached and newly delivered reports.
-    didReceive(MXMetricManager.shared.pastDiagnosticPayloads)
+    queue.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+      guard let self = self else { return }
+      MXMetricManager.shared.add(self)
+      // Previously delivered reports may outlive the diagnosed process. The
+      // same mapper/identity is used for cached and newly delivered reports.
+      self.didReceive(MXMetricManager.shared.pastDiagnosticPayloads)
+    }
     let center = NotificationCenter.default
     for name in [UIApplication.didBecomeActiveNotification, UIScene.didActivateNotification] {
       observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in

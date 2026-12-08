@@ -52,6 +52,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart' as secure;
@@ -119,37 +121,49 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   registerStreamMuxerLicenses();
-  unawaited(RuntimeDiagnostics.app.start());
-  // WebView callback URLs can contain session tokens, even in debug builds.
-  PlatformInAppWebViewController.debugLoggingSettings.enabled = false;
-  DiagnosticLog.app.record(DiagnosticEvent.startup, DiagnosticOutcome.started);
   final shellPreferences = ClientShellPreferences.load();
   await Future.wait([
-    _initializeGlass(),
     AppLanguage.instance.restore(),
     AppTheme.instance.restore(),
-    IdentityDisplaySettings.instance.restore(),
-    AppHaptics.load(),
-    RepostGroupingSettings.load(),
-    FeedActionsSettings.load(),
-    IpLocationSettings.load(),
-    ReadingPositionSettings.load(),
     HomeTopBarGlassSettings.load(),
-    BackgroundBlurSettings.load(),
-    DetailActionBarSettings.load(),
-    VideoPlaybackSettings.load(),
   ]);
-  MediaSystemControl.ensureInitialized();
   final notifications = NotificationRuntime();
   runApp(WeiboProbeApp(
       notifications: notifications, shellPreferences: await shellPreferences));
-  unawaited(notifications.initialize().catchError((Object _) {
-    DiagnosticLog.app.record(
-        DiagnosticEvent.notificationCheck, DiagnosticOutcome.unavailable,
-        target: DiagnosticTarget.coldStart);
-  }));
-  unawaited(_openDiagnosticCache());
-  unawaited(openNativeDiagnosticArchive());
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    scheduleStartupTask(
+      defaultTargetPlatform == TargetPlatform.iOS
+          ? const Duration(milliseconds: 420)
+          : Duration.zero,
+      () {
+        unawaited(RuntimeDiagnostics.app.start());
+        // WebView callback URLs can contain session tokens, even in debug builds.
+        PlatformInAppWebViewController.debugLoggingSettings.enabled = false;
+        DiagnosticLog.app
+            .record(DiagnosticEvent.startup, DiagnosticOutcome.started);
+        unawaited(_initializeGlass());
+        unawaited(Future.wait([
+          IdentityDisplaySettings.instance.restore(),
+          AppHaptics.load(),
+          RepostGroupingSettings.load(),
+          FeedActionsSettings.load(),
+          IpLocationSettings.load(),
+          ReadingPositionSettings.load(),
+          BackgroundBlurSettings.load(),
+          DetailActionBarSettings.load(),
+          VideoPlaybackSettings.load(),
+        ]));
+        MediaSystemControl.ensureInitialized();
+        unawaited(notifications.initialize().catchError((Object _) {
+          DiagnosticLog.app.record(
+              DiagnosticEvent.notificationCheck, DiagnosticOutcome.unavailable,
+              target: DiagnosticTarget.coldStart);
+        }));
+        unawaited(_openDiagnosticCache());
+        unawaited(openNativeDiagnosticArchive());
+      },
+    );
+  });
 }
 
 Future<void> _initializeGlass() async {
@@ -211,16 +225,25 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
       getJson: _blockTransport.getJson);
 
   Timer? _storageStartup;
+  Timer? _deferredServices;
 
   @override
   void initState() {
     super.initState();
     AppLanguage.instance.addListener(_notificationLanguageChanged);
     _notificationLanguageChanged();
-    _timelineImages.start();
-    unawaited(_readingText.initialize());
-    unawaited(_keywordFilters.initialize());
-    unawaited(_emojiStore.initialize());
+    _deferredServices = scheduleStartupTask(
+      defaultTargetPlatform == TargetPlatform.iOS
+          ? const Duration(milliseconds: 450)
+          : Duration.zero,
+      () {
+        if (!mounted) return;
+        _timelineImages.start();
+        unawaited(_readingText.initialize());
+        unawaited(_keywordFilters.initialize());
+        unawaited(_emojiStore.initialize());
+      },
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _storageStartup =
@@ -256,6 +279,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
       generation: () => _mobileSession.generation);
   @override
   void dispose() {
+    _deferredServices?.cancel();
     _storageStartup?.cancel();
     _draftsBox.dispose();
     AppLanguage.instance.removeListener(_notificationLanguageChanged);
@@ -1409,10 +1433,21 @@ class _FeedProbePageState extends State<FeedProbePage>
           source: DiagnosticSource.desktop);
     };
     _timelinePageLimit.addListener(_saveTimelineLimit);
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (widget.reading != null) await _restoreTimelineLimit();
-      if (mounted) await _restore();
-      if (mounted) unawaited(_maybeShowWelcome());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Future<void> startRestore() async {
+        if (widget.reading != null) await _restoreTimelineLimit();
+        if (mounted) await _restore();
+        if (mounted) unawaited(_maybeShowWelcome());
+      }
+
+      if (defaultTargetPlatform == TargetPlatform.iOS && useBackgroundWork) {
+        _startupTimers.add(Timer(const Duration(milliseconds: 380), () {
+          if (mounted) unawaited(startRestore());
+        }));
+      } else {
+        unawaited(startRestore());
+      }
     });
   }
 

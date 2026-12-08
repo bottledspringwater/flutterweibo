@@ -92,7 +92,10 @@ class ReadingViewport {
     keys.removeWhere((id, _) => !retained.contains(id));
   }
 
-  ({RenderBox box, RenderAbstractViewport viewport})? _row(String id) {
+  ({RenderBox box, RenderAbstractViewport viewport})? _row(
+    String id, {
+    Axis? axis,
+  }) {
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       return null;
@@ -102,16 +105,22 @@ class ReadingViewport {
     final box = context.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return null;
     final viewport = RenderAbstractViewport.maybeOf(box);
-    return viewport == null ? null : (box: box, viewport: viewport);
+    if (viewport == null) return null;
+    if (axis != null &&
+        viewport is RenderViewportBase &&
+        viewport.axis != axis) {
+      return null;
+    }
+    return (box: box, viewport: viewport);
   }
 
   bool isVisible(ScrollController scroll, String id) {
     if (!scroll.hasClients || !scroll.position.hasContentDimensions) {
       return false;
     }
-    final row = _row(id);
-    if (row == null) return false;
     final position = scroll.position;
+    final row = _row(id, axis: position.axis);
+    if (row == null) return false;
     final start =
         row.viewport.getOffsetToReveal(row.box, 0).offset - position.pixels;
     return start < position.viewportDimension &&
@@ -125,7 +134,7 @@ class ReadingViewport {
     String? first;
     var leading = double.infinity;
     for (final id in ids) {
-      final row = _row(id);
+      final row = _row(id, axis: position.axis);
       if (row == null) continue;
       final start =
           row.viewport.getOffsetToReveal(row.box, 0).offset - position.pixels;
@@ -171,7 +180,10 @@ class ReadingViewport {
           !scroll.hasClients ||
           !scroll.position.hasContentDimensions) return false;
       final position = scroll.position;
-      final row = _row(target);
+      final row = _row(target, axis: position.axis);
+      if (position.maxScrollExtent <= position.minScrollExtent) {
+        return row != null;
+      }
       double desired;
       if (row != null) {
         desired =
@@ -190,11 +202,12 @@ class ReadingViewport {
         // contain several grid tiles and lazy row heights can change.
         int? first, last;
         for (var i = 0; i < ids.length; i++) {
-          if (_row(ids[i]) == null) continue;
+          if (_row(ids[i], axis: position.axis) == null) continue;
           first ??= i;
           last = i;
         }
         if (first == null || last == null) return false;
+        if (index >= first && index <= last) return false;
         if (index < first) upper = position.pixels;
         if (index > last) lower = position.pixels;
         final lo = (lower ?? position.minScrollExtent)
