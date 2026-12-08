@@ -39,10 +39,12 @@ class FeedList extends StatefulWidget {
       this.bottomOverlayClearance,
       this.detailApi,
       this.showFullTextLink = false,
+      this.enableReturnToReading = true,
       this.emptyTitle = Copy.noPostsYet});
   final Object emptyTitle;
   final PostDetailApi? detailApi;
   final bool showFullTextLink;
+  final bool enableReturnToReading;
   final FeedController controller;
   final ScrollController? scrollController;
   final String storageKey;
@@ -90,7 +92,41 @@ class _FeedListState extends State<FeedList>
   int _positionRevision = 0;
   bool _returning = false;
   bool _jumpingToNewest = false;
-  bool _hadNewerPosts = false;
+  int _lastCenter = 0;
+  late int _renderedStandardRefreshRevision =
+      widget.controller.standardRefreshRevision;
+
+  bool get _homeReadingEnabled =>
+      ReadingPositionSettings.enabled(ReadingPositionOption.home).value;
+  bool get _returnToReadingEnabled =>
+      widget.enableReturnToReading && _homeReadingEnabled;
+
+  bool _hasReturnTarget() {
+    final saved = _returnPosition;
+    if (saved == null) return false;
+    if (_postIndexes.containsKey(saved.id)) return true;
+    return saved.neighbours.any(_postIndexes.containsKey);
+  }
+
+  void _onHomeReadingSettingChanged() {
+    if (!mounted || _homeReadingEnabled) return;
+    _positionRevision++;
+    _resetReturnTracking();
+    _returning = false;
+    _jumpingToNewest = false;
+    _lastCenter = 0;
+    _showNewer.value = false;
+    if (widget.controller.readingOwner != null &&
+        widget.controller.posts.isNotEmpty &&
+        _centerPost != widget.controller.posts.first.id) {
+      if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+        final pos = _scroll.position;
+        _scroll.jumpTo(0.0.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+      }
+      _centerPost = widget.controller.posts.first.id;
+    }
+    setState(() {});
+  }
 
   ReadingPosition? _captureCurrentReadingPosition() {
     if (!_scroll.hasClients || widget.controller.posts.isEmpty) return null;
@@ -125,10 +161,17 @@ class _FeedListState extends State<FeedList>
     if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
     if (widget.controller.readingOwner != null &&
         widget.controller.posts.isNotEmpty) {
-      unawaited(_showNewest(haptic: false));
-      return;
+      if (_homeReadingEnabled) {
+        unawaited(_showNewest(haptic: false));
+        return;
+      }
     }
     final position = _scroll.position;
+    if (_returnToReadingEnabled &&
+        position.pixels - position.minScrollExtent >= _upwardReturnThreshold) {
+      _returnDismissed = false;
+      _dismissedAtPixels = null;
+    }
     if ((position.pixels - position.minScrollExtent).abs() >= 1) {
       _scroll.jumpTo(position.minScrollExtent);
     }
@@ -151,7 +194,7 @@ class _FeedListState extends State<FeedList>
     // Preserve the initial reading anchor across repeated taps or multi-chunk
     // jumps; never overwrite an existing return position with an intermediate
     // scroll/refresh node.
-    if (_returnPosition == null) {
+    if (_returnToReadingEnabled && _returnPosition == null) {
       final saved = _upwardAnchor ?? _captureCurrentReadingPosition();
       if (saved != null &&
           (saved.id != newestId ||
@@ -166,14 +209,16 @@ class _FeedListState extends State<FeedList>
     _jumpingToNewest = true;
     try {
       if (needsRecenter) {
-        _hadNewerPosts = true;
         // Stop any momentum at zero before re-centering so Viewport never
         // clamps or bounces from a stale negative scroll offset.
         _scroll.jumpTo(
           0.0.clamp(position.minScrollExtent, position.maxScrollExtent),
         );
         if (!mounted || revision != _positionRevision) return;
-        setState(() => _centerPost = newestId);
+        setState(() {
+          _centerPost = newestId;
+          _lastCenter = 0;
+        });
         _showNewer.value = false;
         await WidgetsBinding.instance.endOfFrame;
         if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
@@ -270,6 +315,7 @@ class _FeedListState extends State<FeedList>
       _positionRevision++;
     }
     if (notification is ScrollStartNotification &&
+        _returnToReadingEnabled &&
         !_returning &&
         !_jumpingToNewest &&
         _returnPosition == null &&
@@ -286,7 +332,8 @@ class _FeedListState extends State<FeedList>
         !_jumpingToNewest &&
         !_returning) {
       _saveReadingPosition();
-      if (_returnPosition == null &&
+      if (_returnToReadingEnabled &&
+          _returnPosition == null &&
           !_returnDismissed &&
           _scroll.hasClients &&
           _scroll.position.hasContentDimensions) {
@@ -356,20 +403,21 @@ class _FeedListState extends State<FeedList>
       _resetReturnTracking();
       _returning = false;
       _jumpingToNewest = false;
-      _hadNewerPosts = false;
-      _centerPost =
-          ReadingPositionSettings.enabled(ReadingPositionOption.home).value
-              ? controller.readingAnchor
-              : null;
+      _lastCenter = 0;
+      _renderedStandardRefreshRevision = controller.standardRefreshRevision;
+      _centerPost = _homeReadingEnabled ? controller.readingAnchor : null;
       _postKeys.clear();
       // This build also rebuilds the overlay. Publish the reset afterwards
       // so its previous builder is never marked dirty during the list build.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _showNewer.value = true;
+        _showNewer.value =
+            _homeReadingEnabled && (_postIndexes[_centerPost] ?? 0) > 0;
         if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
           _lastScrollPixels = _scroll.position.pixels;
-          _upwardAnchor ??= _captureCurrentReadingPosition();
+          if (_returnToReadingEnabled) {
+            _upwardAnchor ??= _captureCurrentReadingPosition();
+          }
         }
       });
     }
@@ -380,9 +428,42 @@ class _FeedListState extends State<FeedList>
       };
       _postKeys.removeWhere((id, _) => !_postIndexes.containsKey(id));
     }
-    if (!_postIndexes.containsKey(_centerPost)) _centerPost = posts.first.id;
+    if (!_homeReadingEnabled || !_postIndexes.containsKey(_centerPost)) {
+      _centerPost = posts.first.id;
+    }
     final center = _postIndexes[_centerPost]!;
-    if (center > 0) _hadNewerPosts = true;
+    final becameBehind = _homeReadingEnabled && center > _lastCenter;
+    _lastCenter = center;
+    if (becameBehind) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !_homeReadingEnabled ||
+            widget.controller.readingOwner == null) {
+          return;
+        }
+        final currentCenter = _postIndexes[_centerPost] ?? 0;
+        if (currentCenter <= 0) {
+          _showNewer.value = false;
+          return;
+        }
+        if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
+          final pos = _scroll.position;
+          _showNewer.value = pos.pixels - pos.minScrollExtent > 120 ||
+              (pos.pixels >= 0 && pos.minScrollExtent < 0);
+        } else {
+          _showNewer.value = true;
+        }
+      });
+    } else if (center == 0 && _showNewer.value) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && (_postIndexes[_centerPost] ?? 0) == 0) {
+          _showNewer.value = false;
+        }
+      });
+    }
+    if (!_returnToReadingEnabled || !_hasReturnTarget()) {
+      _returnPosition = null;
+    }
     _updateRows(posts, center);
     final strings = AppLocalizations.of(context)!;
 
@@ -422,7 +503,7 @@ class _FeedListState extends State<FeedList>
           );
         }),
       ),
-      if (center > 0 || _hadNewerPosts)
+      if (_homeReadingEnabled && center > 0)
         Positioned(
           top: widget.topContentInset + 12,
           left: 12,
@@ -441,7 +522,8 @@ class _FeedListState extends State<FeedList>
                   ),
           ),
         ),
-      if (_returnPosition != null) _returnOverlay(context),
+      if (_returnToReadingEnabled && _returnPosition != null)
+        _returnOverlay(context),
     ]);
   }
 
@@ -571,6 +653,8 @@ class _FeedListState extends State<FeedList>
   void initState() {
     super.initState();
     _scroll.addListener(_updateScrollState);
+    ReadingPositionSettings.enabled(ReadingPositionOption.home)
+        .addListener(_onHomeReadingSettingChanged);
     registerScrollToTopHandler(_scroll, _handleScrollToTop);
   }
 
@@ -584,8 +668,13 @@ class _FeedListState extends State<FeedList>
       _resetReturnTracking();
       _returning = false;
       _jumpingToNewest = false;
-      _hadNewerPosts = false;
+      _lastCenter = 0;
+      _renderedStandardRefreshRevision = widget.controller.standardRefreshRevision;
       _postKeys.clear();
+    } else if (oldWidget.enableReturnToReading != widget.enableReturnToReading &&
+        !widget.enableReturnToReading) {
+      _resetReturnTracking();
+      _returning = false;
     }
     if (oldWidget.scrollController != widget.scrollController) {
       final oldScroll = oldWidget.scrollController ?? _ownedScroll;
@@ -639,13 +728,19 @@ class _FeedListState extends State<FeedList>
     final pixels = position.pixels;
 
     if (widget.controller.readingOwner != null) {
-      final show = pixels - position.minScrollExtent > 120;
+      final center = _postIndexes[_centerPost] ?? 0;
+      final show = _homeReadingEnabled &&
+          center > 0 &&
+          pixels - position.minScrollExtent > 120;
       _showNewer.value = show;
     }
 
     final prev = _lastScrollPixels;
     _lastScrollPixels = pixels;
-    if (_returning || _jumpingToNewest || widget.controller.posts.isEmpty) {
+    if (!_returnToReadingEnabled ||
+        _returning ||
+        _jumpingToNewest ||
+        widget.controller.posts.isEmpty) {
       return;
     }
 
@@ -700,6 +795,8 @@ class _FeedListState extends State<FeedList>
   @override
   void dispose() {
     _positionRevision++;
+    ReadingPositionSettings.enabled(ReadingPositionOption.home)
+        .removeListener(_onHomeReadingSettingChanged);
     _scroll.removeListener(_updateScrollState);
     unregisterScrollToTopHandler(_scroll, _handleScrollToTop);
     _ownedScroll?.dispose();
@@ -716,6 +813,12 @@ class _FeedListState extends State<FeedList>
         !identical(controller, widget.controller) ||
         widget.sessionPending ||
         controller.refreshing) return;
+    if (controller.readingOwner == null &&
+        (_returnPosition != null ||
+            _upwardAnchor != null ||
+            _returnDismissed)) {
+      setState(_resetReturnTracking);
+    }
     await controller.refresh();
   }
 
@@ -723,8 +826,11 @@ class _FeedListState extends State<FeedList>
   Widget build(BuildContext context) {
     super.build(context);
     return AnimatedBuilder(
-        animation: Listenable.merge(
-            [widget.controller, RepostGroupingSettings.enabled]),
+        animation: Listenable.merge([
+          widget.controller,
+          RepostGroupingSettings.enabled,
+          ReadingPositionSettings.enabled(ReadingPositionOption.home),
+        ]),
         builder: (context, _) {
           final controller = widget.controller;
           final posts = controller.posts;
@@ -748,12 +854,23 @@ class _FeedListState extends State<FeedList>
                   child: _timeline(context, posts),
                 ));
           }
+          if (_renderedStandardRefreshRevision !=
+              controller.standardRefreshRevision) {
+            _renderedStandardRefreshRevision =
+                controller.standardRefreshRevision;
+            _positionRevision++;
+            _resetReturnTracking();
+            _returning = false;
+          }
           if (!identical(_indexedPosts, posts)) {
             _indexedPosts = posts;
             _postIndexes = {
               for (final (index, post) in posts.indexed) post.id: index
             };
             _postKeys.removeWhere((id, _) => !_postIndexes.containsKey(id));
+          }
+          if (!_returnToReadingEnabled || !_hasReturnTarget()) {
+            _returnPosition = null;
           }
           _updateRows(posts, 0);
           return AutoPagination(
@@ -796,7 +913,8 @@ class _FeedListState extends State<FeedList>
                         ],
                       ),
                     ),
-                    if (_returnPosition != null) _returnOverlay(context),
+                    if (_returnToReadingEnabled && _returnPosition != null)
+                      _returnOverlay(context),
                   ])));
         });
   }

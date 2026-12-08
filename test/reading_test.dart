@@ -314,7 +314,9 @@ void main() {
     });
     // Simulate a fresh startup reload anchored on Post 5 with newer posts above.
     final reopened = FeedController(
-      load: (_) async => batch(List.generate(24, (i) => 24 - i)),
+      load: (_) async => batch(
+        List.generate(phase == 0 ? 24 : 36, (i) => (phase == 0 ? 24 : 36) - i),
+      ),
       readingStore: store,
     );
     await tester.runAsync(() async {
@@ -347,10 +349,15 @@ void main() {
     expect(find.text('Post 24'), findsOneWidget);
     expect(find.text('回到刚才'), findsOneWidget);
 
-    // Even if more newer posts arrive via refresh and user taps 查看新微博
+    // Scrolling down without genuinely newer posts must NOT resurrect 查看新微博.
+    scroll.jumpTo(scroll.position.minScrollExtent + 300);
+    await tester.pumpAndSettle();
+    expect(find.text('查看新微博'), findsNothing);
+
+    // When genuinely newer posts arrive via refresh and user taps 查看新微博
     // again from an intermediate position, 回到刚才 still goes back to Post 5.
     phase = 1;
-    scroll.jumpTo(scroll.position.minScrollExtent + 300);
+    await tester.runAsync(reopened.refresh);
     await tester.pumpAndSettle();
     expect(find.text('查看新微博'), findsOneWidget);
     await tester.tap(find.text('查看新微博'));

@@ -97,6 +97,8 @@ class FeedController extends ChangeNotifier {
   int loadedPages = 0;
   DateTime? lastRefreshedAt;
   int _generation = 0;
+  int _standardRefreshRevision = 0;
+  int get standardRefreshRevision => _standardRefreshRevision;
   bool _disposed = false;
   bool _lastWasRefresh = true;
 
@@ -210,6 +212,7 @@ class FeedController extends ChangeNotifier {
       }
       final hasNewPosts = refresh || byId.length > _posts.length;
       _posts = List.unmodifiable(byId.values);
+      if (refresh) _standardRefreshRevision++;
       _next = (hasNewPosts || keepCursorOnOverlap) &&
               result.next != null &&
               !result.next!.sameAs(cursor)
@@ -261,6 +264,7 @@ class FeedController extends ChangeNotifier {
     if (_disposed) return;
     _generation++;
     _restoreRevision++;
+    _standardRefreshRevision++;
     _owner = null;
     _timeline.restore({});
     _lastGap = null;
