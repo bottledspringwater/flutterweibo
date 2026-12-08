@@ -8,6 +8,7 @@ import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
+import 'package:flutterweibo/feed/live_photo_indicator.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
 import 'package:flutterweibo/reading/media_cache.dart';
@@ -119,12 +120,15 @@ void main() {
     Navigator.of(tester.element(find.byType(ImageViewer))).pop();
     await tester.pumpAndSettle();
 
+    final verticalScroll = find.byWidgetPredicate(
+      (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+    );
     final expand = find.text('查看 1 条回复');
-    await tester.scrollUntilVisible(expand, 160);
+    await tester.scrollUntilVisible(expand, 160, scrollable: verticalScroll);
     await tester.tap(expand);
     await tester.pumpAndSettle();
     final collapse = find.text('收起回复');
-    await tester.scrollUntilVisible(collapse, 160);
+    await tester.scrollUntilVisible(collapse, 160, scrollable: verticalScroll);
     expect(images, findsNWidgets(2));
     expect(find.byType(PostDetailPage), findsOneWidget);
   });
@@ -831,6 +835,395 @@ void main() {
       expect(client.requests, hasLength(2));
       expect(decoded, findsOneWidget);
       expect(reload, findsNothing);
+    });
+  });
+
+  group('preview sub-comment image leak prevention', () {
+    const p1 = '006abcDEly1hxyz123456j30u0140001';
+    const p2 = '006abcDEly1hxyz123456j30u0140002';
+    const p3 = '006abcDEly1hxyz123456j30u0140003';
+    const dogPid = '006abcDEly1hxyz123456j30u0140dog';
+    const ownPid = '006abcDEly1hxyz123456j30u0140own';
+
+    Map<String, dynamic> infoFor(String pid) => {
+          'bmiddle': {'url': 'https://wx1.sinaimg.cn/bmiddle/$pid.jpg'},
+          'large': {'url': 'https://wx1.sinaimg.cn/large/$pid.jpg'},
+        };
+
+    test(
+        'direct text-only preview reply never inherits parent multi-image attachments across payload shapes',
+        () async {
+      final leakedShapes = <String, Map<String, dynamic>>{
+        'url_struct': {
+          'url_struct': [
+            {
+              'url_title': '评论配图',
+              'pic_ids': [p1, p2, p3],
+              'pic_infos': {p1: infoFor(p1), p2: infoFor(p2), p3: infoFor(p3)},
+            },
+          ],
+        },
+        'pic_ids_and_infos': {
+          'pic_ids': [p1, p2, p3],
+          'pic_infos': {p1: infoFor(p1), p2: infoFor(p2), p3: infoFor(p3)},
+        },
+        'pics': {
+          'pics': [
+            for (final pid in [p1, p2, p3])
+              {'pid': pid, 'url': 'https://wx1.sinaimg.cn/orj360/$pid.jpg'},
+          ],
+        },
+      };
+
+      for (final entry in leakedShapes.entries) {
+        final api = PostDetailApi(
+          canReadDesktopMedia: () => true,
+          getJson: (uri) async {
+            if (uri.path == '/ajax/statuses/buildComments') {
+              return {
+                'ok': 1,
+                'data': [
+                  {
+                    'idstr': '100',
+                    'created_at': 'Mon Dec 07 13:01:00 +0800 2026',
+                    'text': 'gemini也太厉害了 这段话可以作为ai图灵测试',
+                    'user': {'idstr': '10', 'screen_name': '北极煎饼摊'},
+                    'total_number': 3,
+                    'pic_ids': [p1, p2, p3],
+                    'pic_infos': {
+                      p1: infoFor(p1),
+                      p2: infoFor(p2),
+                      p3: infoFor(p3),
+                    },
+                    'comments': [
+                      {
+                        'idstr': '101',
+                        'created_at': 'Mon Dec 07 13:11:00 +0800 2026',
+                        'text': '问问Gemini',
+                        'user': {'idstr': '11', 'screen_name': '拉面摊子Mk3'},
+                        ...entry.value,
+                      },
+                      {
+                        'idstr': '102',
+                        'created_at': 'Mon Dec 07 15:17:00 +0800 2026',
+                        'text': '回复@拉面摊子Mk3:只有gemini看懂了 能连通谷歌地图还是太op了',
+                        'user': {'idstr': '10', 'screen_name': '北极煎饼摊'},
+                      },
+                    ],
+                  },
+                ],
+              };
+            }
+            return {'ok': 1, 'data': {}};
+          },
+        );
+
+        final result = await api.fetchEntries(
+          '900',
+          DetailTab.comments,
+          order: DetailOrder.hot,
+          authorUid: '1',
+        );
+        final parent = result.entries.single;
+        expect(parent.images, hasLength(3), reason: entry.key);
+        expect(parent.replies, hasLength(2), reason: entry.key);
+        expect(parent.replies[0].author, '拉面摊子Mk3', reason: entry.key);
+        expect(parent.replies[0].images, isEmpty, reason: entry.key);
+        expect(parent.replies[1].author, '北极煎饼摊', reason: entry.key);
+        expect(parent.replies[1].images, isEmpty, reason: entry.key);
+      }
+    });
+
+    test(
+        'text-only reply-to-sibling strips leaked sibling photo in both raw JSON orders',
+        () async {
+      final kaede = {
+        'idstr': '201',
+        'created_at': 'Sun Nov 23 20:43:00 +0800 2026',
+        'text': '车座子狙击你',
+        'user': {'idstr': '21', 'screen_name': 'KAEDE_AetherLurk'},
+        'pics': [
+          {'pid': dogPid, 'url': 'https://wx1.sinaimg.cn/orj360/$dogPid.jpg'},
+        ],
+      };
+      final textReply = {
+        'idstr': '202',
+        'created_at': 'Sun Nov 23 20:49:00 +0800 2026',
+        'text': '回复@KAEDE_AetherLurk:好长的bokki',
+        'user': {'idstr': '20', 'screen_name': '御纺Lem'},
+        'url_struct': [
+          {'url_title': '评论配图', 'pic_ids': [dogPid]},
+        ],
+      };
+
+      for (final orderedRows in [
+        [kaede, textReply],
+        [textReply, kaede],
+      ]) {
+        final api = PostDetailApi(
+          canReadDesktopMedia: () => true,
+          getJson: (uri) async => {
+            'ok': 1,
+            'data': [
+              {
+                'idstr': '200',
+                'created_at': 'Sun Nov 23 20:41:00 +0800 2026',
+                'text': '可爱捏',
+                'user': {'idstr': '20', 'screen_name': '御纺Lem'},
+                'total_number': 2,
+                'comments': orderedRows,
+              },
+            ],
+          },
+        );
+        final parent = (await api.fetchEntries(
+          '901',
+          DetailTab.comments,
+          order: DetailOrder.hot,
+          authorUid: '1',
+        ))
+            .entries
+            .single;
+        expect(parent.replies[0].author, 'KAEDE_AetherLurk');
+        expect(parent.replies[0].images.single.picId, dogPid);
+        expect(parent.replies[1].author, '御纺Lem');
+        expect(parent.replies[1].images, isEmpty);
+      }
+    });
+
+    test(
+        'strips leaked reply_comment photo, unreferenced short_url entity, and explicit empty pic_ids',
+        () async {
+      final api = PostDetailApi(
+        canReadDesktopMedia: () => true,
+        getJson: (uri) async => {
+          'ok': 1,
+          'data': [
+            {
+              'idstr': '300',
+              'created_at': 'Mon Dec 07 10:00:00 +0800 2026',
+              'text': '主评论',
+              'user': {'idstr': '30', 'screen_name': '楼主'},
+              'total_number': 2,
+              'comments': [
+                {
+                  'idstr': '301',
+                  'created_at': 'Mon Dec 07 10:01:00 +0800 2026',
+                  'text': '纯文字引用回复',
+                  'user': {'idstr': '31', 'screen_name': '路人甲'},
+                  'reply_comment': {
+                    'idstr': '299',
+                    'user': {'idstr': '32', 'screen_name': '前一条'},
+                    'pic_ids': [dogPid],
+                    'pic_infos': {dogPid: infoFor(dogPid)},
+                  },
+                  'pic_ids': [dogPid],
+                  'pic_infos': {dogPid: infoFor(dogPid)},
+                },
+                {
+                  'idstr': '302',
+                  'created_at': 'Mon Dec 07 10:02:00 +0800 2026',
+                  'text': '正文里没有这个短链',
+                  'user': {'idstr': '33', 'screen_name': '路人乙'},
+                  'url_struct': [
+                    {
+                      'url_title': '评论配图',
+                      'short_url': 'https://t.cn/unreferenced123',
+                      'pic_ids': [p1],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      );
+      final parent = (await api.fetchEntries(
+        '902',
+        DetailTab.comments,
+        order: DetailOrder.hot,
+        authorUid: '1',
+      ))
+          .entries
+          .single;
+      expect(parent.replies[0].images, isEmpty);
+      expect(parent.replies[1].images, isEmpty);
+
+      expect(
+        parseCommentImages({
+          'pic_ids': <String>[],
+          'pic_infos': {p1: infoFor(p1)},
+        }),
+        isEmpty,
+      );
+    });
+
+    test('preserves genuine sub-comment images and data-pid anchor images',
+        () async {
+      final api = PostDetailApi(
+        canReadDesktopMedia: () => true,
+        getJson: (uri) async => {
+          'ok': 1,
+          'data': [
+            {
+              'idstr': '400',
+              'created_at': 'Mon Dec 07 10:00:00 +0800 2026',
+              'text': '主评论三图',
+              'user': {'idstr': '40', 'screen_name': '楼主'},
+              'pic_ids': [p1],
+              'pic_infos': {p1: infoFor(p1)},
+              'total_number': 2,
+              'comments': [
+                {
+                  'idstr': '401',
+                  'created_at': 'Mon Dec 07 10:01:00 +0800 2026',
+                  'text': '我发自己的新图',
+                  'user': {'idstr': '41', 'screen_name': '朋友甲'},
+                  'pic_ids': [ownPid],
+                  'pic_infos': {ownPid: infoFor(ownPid)},
+                },
+                {
+                  'idstr': '402',
+                  'created_at': 'Mon Dec 07 10:02:00 +0800 2026',
+                  'text': '我确实也发了这张<a data-pid="$p1">评论配图</a>',
+                  'user': {'idstr': '42', 'screen_name': '朋友乙'},
+                  'pic_infos': {p1: infoFor(p1)},
+                },
+              ],
+            },
+          ],
+        },
+      );
+      final parent = (await api.fetchEntries(
+        '903',
+        DetailTab.comments,
+        order: DetailOrder.hot,
+        authorUid: '1',
+      ))
+          .entries
+          .single;
+      expect(parent.images.single.picId, p1);
+      expect(parent.replies[0].images.single.picId, ownPid);
+      expect(parent.replies[1].images.single.picId, p1);
+      expect(parent.replies[1].text, '我确实也发了这张');
+    });
+
+    testWidgets(
+        'PostDetailPage hides leaked parent images in collapsed preview and keeps them hidden on expand',
+        (tester) async {
+      final api = PostDetailApi(
+        canReadDesktopMedia: () => true,
+        getJson: (uri) async {
+          if (uri.path == '/statuses/show') {
+            return {
+              'ok': 1,
+              'data': {'idstr': '950', 'text': '原帖', 'user': {'idstr': '1'}},
+            };
+          }
+          if (uri.path == '/ajax/statuses/buildComments' &&
+              uri.queryParameters['fetch_level'] == '1') {
+            return {
+              'ok': 1,
+              'data': [
+                {
+                  'idstr': '501',
+                  'created_at': 'Mon Dec 07 13:11:00 +0800 2026',
+                  'text': '问问Gemini',
+                  'user': {'idstr': '11', 'screen_name': '拉面摊子Mk3'},
+                },
+                {
+                  'idstr': '502',
+                  'created_at': 'Mon Dec 07 15:17:00 +0800 2026',
+                  'text': '回复@拉面摊子Mk3:只有gemini看懂了',
+                  'user': {'idstr': '10', 'screen_name': '北极煎饼摊'},
+                },
+                {
+                  'idstr': '503',
+                  'created_at': 'Mon Dec 07 15:18:00 +0800 2026',
+                  'text': '回复@北极煎饼摊:听说gemini搜索也很猛',
+                  'user': {'idstr': '11', 'screen_name': '拉面摊子Mk3'},
+                },
+              ],
+            };
+          }
+          return {
+            'ok': 1,
+            'data': [
+              {
+                'idstr': '500',
+                'created_at': 'Mon Dec 07 13:01:00 +0800 2026',
+                'text': 'gemini也太厉害了 这段话可以作为ai图灵测试',
+                'user': {'idstr': '10', 'screen_name': '北极煎饼摊'},
+                'total_number': 3,
+                'pic_ids': [p1, p2, p3],
+                'pic_infos': {p1: infoFor(p1), p2: infoFor(p2), p3: infoFor(p3)},
+                'comments': [
+                  {
+                    'idstr': '501',
+                    'created_at': 'Mon Dec 07 13:11:00 +0800 2026',
+                    'text': '问问Gemini',
+                    'user': {'idstr': '11', 'screen_name': '拉面摊子Mk3'},
+                    'url_struct': [
+                      {
+                        'url_title': '评论配图',
+                        'pic_ids': [p1, p2, p3],
+                        'pic_infos': {
+                          p1: infoFor(p1),
+                          p2: infoFor(p2),
+                          p3: infoFor(p3),
+                        },
+                      },
+                    ],
+                  },
+                  {
+                    'idstr': '502',
+                    'created_at': 'Mon Dec 07 15:17:00 +0800 2026',
+                    'text': '回复@拉面摊子Mk3:只有gemini看懂了',
+                    'user': {'idstr': '10', 'screen_name': '北极煎饼摊'},
+                  },
+                ],
+              },
+            ],
+          };
+        },
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: PostDetailPage(
+          initial: const WeiboPost(
+              id: '950', author: '博主', authorUid: '1', text: '原帖'),
+          api: api,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Collapsed preview: only the parent comment has CommentImages (3 tiles).
+      expect(find.text('问问Gemini'), findsOneWidget);
+      expect(find.byType(CommentImages), findsOneWidget);
+      expect(
+        find.descendant(
+            of: find.byType(CommentImages),
+            matching: find.byType(LivePhotoIndicator)),
+        findsNWidgets(3),
+      );
+
+      // Expand replies: still only the parent comment has CommentImages.
+      final expand = find.text('查看 3 条回复');
+      await tester.ensureVisible(expand);
+      await tester.tap(expand);
+      await tester.pumpAndSettle();
+
+      expect(find.text('收起回复'), findsOneWidget);
+      expect(find.byType(CommentImages), findsOneWidget);
+      expect(
+        find.descendant(
+            of: find.byType(CommentImages),
+            matching: find.byType(LivePhotoIndicator)),
+        findsNWidgets(3),
+      );
     });
   });
 }

@@ -151,8 +151,8 @@ void main() {
   testWidgets('app theme falls back to colour emoji fonts', (tester) async {
     for (final b in Brightness.values) {
       final fallback = buildAppTheme(b).textTheme.bodyMedium?.fontFamilyFallback;
-      expect(fallback, containsAll(['Noto Color Emoji', 'Apple Color Emoji']));
       expect(fallback, contains(appEmojiFontFamily));
+      expect(fallback, isNot(contains('Apple Color Emoji')));
     }
     // The bundled font asset is actually registered and loadable.
     final data = await rootBundle.load('assets/fonts/NotoColorEmojiNew.ttf');
