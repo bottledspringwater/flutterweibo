@@ -1117,6 +1117,7 @@
   "longPressToCompose": "长按才打开新微博",
   "homeHorizontalSwipe": "首页左右滑动切换",
   "messagesHorizontalSwipe": "消息页左右滑动切换",
+  "profileHorizontalSwipe": "个人主页左右滑动切换",
   "composeAccidentalTap": "误点了新微博？可开启“长按才打开新微博”",
   "composeGuardEnable": "开启",
   "homeTopBarGlass": "顶栏液态玻璃",

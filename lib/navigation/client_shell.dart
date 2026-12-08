@@ -19,6 +19,7 @@ import '../settings/official_blocking.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../reading/reading_text_settings.dart';
 import '../feed/keyword_filters.dart';
+import '../profile/profile_tab_swipe_settings.dart';
 import '../profile/subscription_store.dart';
 import '../settings/backup/backup_payload.dart';
 import '../settings/backup/backup_restore_page.dart';
@@ -1704,6 +1705,16 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                           [
                             _navigationSwitch(
                                 _NavigationOption.messagesHorizontalSwipe)
+                          ]
+                        ),
+                        (
+                          '${strings.profileHorizontalSwipe} profile horizontal swipe tab 横滑 个人主页 我的 主页 滑动 切换',
+                          [
+                            _deviceSwitch(
+                              strings.profileHorizontalSwipe,
+                              ProfileTabSwipeSettings.enabled,
+                              ProfileTabSwipeSettings.setEnabled,
+                            )
                           ]
                         ),
                         (

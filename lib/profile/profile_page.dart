@@ -48,7 +48,7 @@ import 'profile_api.dart';
 import 'profile_people_page.dart';
 import '../ui/app_theme_data.dart' show appCapsuleRadius, appDividerThickness;
 import '../ui/app_ui.dart';
-import '../navigation/home_board_navigation.dart' show HomeStyleTabs;
+import 'profile_chrome.dart';
 
 /// A tab on the signed-in user's own profile (the 「我的」 destination).
 ///
@@ -231,6 +231,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   ProfileReadingEntry? get _resumeEntry {
     final state = _reading;
     if (state == null ||
+        !_showPosts ||
         !state.loaded ||
         !state.isCurrent ||
         !state.show ||
@@ -242,8 +243,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     if (entry == null) return null;
     final section = canonicalProfileSection(entry.section);
     final primary = _sections.where((s) => s.id == section).firstOrNull;
-    if (primary == null && !(_sections.isEmpty && entry.section == 'feed'))
+    if (primary == null && !(_sections.isEmpty && entry.section == 'feed')) {
       return null;
+    }
+    if (primary != null && !primary.isPosts) return null;
+    if (primary == null && section != 'feed') return null;
     final filter = canonicalProfileFilter(section, entry.filter);
     if (filter != null && primary?.filters.any((f) => f.id == filter) != true)
       return null;
@@ -400,12 +404,43 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         );
   }
 
-  Future<void> _scrollToTop() async {
+  void _handleScrollToTop() {
+    unawaited(_scrollToTop(haptic: false));
+  }
+
+  Future<void> _scrollToTop({bool haptic = true}) async {
     if (!_scroll.hasClients) return;
-    unawaited(AppHaptics.light(context));
+    if (haptic) unawaited(AppHaptics.light(context));
+    if (_selfTab != null) {
+      final inner = _selfTabPositions[_selfTab];
+      if (inner != null &&
+          inner.hasPixels &&
+          inner.hasContentDimensions &&
+          (inner.pixels - inner.minScrollExtent).abs() >= 1) {
+        inner.jumpTo(inner.minScrollExtent);
+      }
+    }
     _showBackToTop.value = false;
     _canScrollToTop.value = false;
-    scrollControllerToTop(_scroll);
+    final position = _scroll.position;
+    if (position.hasContentDimensions &&
+        (position.pixels - position.minScrollExtent).abs() >= 1) {
+      _scroll.jumpTo(position.minScrollExtent);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scroll.hasClients || _scroll.positions.length != 1) {
+          return;
+        }
+        final current = _scroll.position;
+        if (current.hasContentDimensions &&
+            !current.isScrollingNotifier.value &&
+            (current.pixels - current.minScrollExtent).abs() >= 1) {
+          _scroll.jumpTo(current.minScrollExtent);
+        }
+        _selfScrollChanged();
+      });
+    } else {
+      _selfScrollChanged();
+    }
   }
 
   Widget _lastSeenBanner(BuildContext context, LatestSeenPost saved) {
@@ -512,6 +547,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   void _captureReading() {
     final state = _reading;
     if (state == null ||
+        !_showPosts ||
         !state.loaded ||
         !state.isCurrent ||
         !state.recording ||
@@ -587,7 +623,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
 
   Future<void> _resumeReading() async {
     final entry = _resumeEntry, state = _reading;
-    if (entry == null || state == null || _loading || _restoringReading) return;
+    if (entry == null ||
+        state == null ||
+        !_showPosts ||
+        _loading ||
+        _restoringReading) return;
     _commitReading();
     final revision = ++_readingRevision;
     final oldOriginalOnly = _originalOnly;
@@ -658,9 +698,10 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       widget.scrollController ?? ScrollController();
   final _activeCover = ValueNotifier<String?>(null);
 
-  /// The embedded self tab currently shown, or null for posts and album.
+  /// Embedded self tabs stay alive while hidden so switching keeps state.
   String? _selfTab;
   final _visitedSelfTabs = <String>[];
+  final _selfTabPositions = <String, ScrollPosition>{};
 
   ProfileSection? get _albumSection => _sections
       .where((s) => s.id == 'album' || s.desktopName == 'album')
@@ -720,6 +761,14 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     if (notification.metrics.axis != Axis.vertical || !_scroll.hasClients) {
       return false;
     }
+    if (_selfTab case final tabId?) {
+      if (notification.context case final ctx?) {
+        final pos = Scrollable.maybeOf(ctx, axis: Axis.vertical)?.position;
+        if (pos != null && !identical(pos, _scroll.position)) {
+          _selfTabPositions[tabId] = pos;
+        }
+      }
+    }
     final outer = _scroll.position;
     if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta ?? 0;
@@ -740,6 +789,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             .clamp(0, outer.maxScrollExtent));
       }
     }
+    _refreshCanScrollToTop();
     return false;
   }
 
@@ -761,6 +811,21 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   final _canScrollToTop = ValueNotifier<bool>(false);
   final _showBackToTop = ValueNotifier<bool>(false);
 
+  bool get _isInnerSelfTabScrolled {
+    final tabId = _selfTab;
+    if (tabId == null) return false;
+    final pos = _selfTabPositions[tabId];
+    return pos != null &&
+        pos.hasPixels &&
+        pos.hasContentDimensions &&
+        pos.pixels > pos.minScrollExtent + 1;
+  }
+
+  void _refreshCanScrollToTop() {
+    final outerScrolled = _scroll.positions.length == 1 && _scroll.offset > 1;
+    _canScrollToTop.value = outerScrolled || _isInnerSelfTabScrolled;
+  }
+
   double _selfTabsCollapseOffset(BuildContext context) {
     final ro = _pinnedTabsKey.currentContext?.findRenderObject();
     if (ro is RenderSliver && ro.geometry != null) {
@@ -776,7 +841,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   void _selfScrollChanged() {
     if (_scroll.positions.length != 1) return;
     final offset = _scroll.offset;
-    _canScrollToTop.value = offset > 1;
+    _refreshCanScrollToTop();
     if (widget.embedded && mounted) {
       _selfChromeOpacity.value = (1 - offset / 72).clamp(0.0, 1.0);
       final collapse = _selfTabsCollapseOffset(context);
@@ -788,7 +853,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         _selfTabsPinned.value = 0;
       }
     }
-    if (_showBackToTop.value && offset <= 120) {
+    if (_showBackToTop.value && (offset <= 120 || !_showPosts)) {
       _showBackToTop.value = false;
     }
   }
@@ -883,6 +948,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       _sectionId = id;
       if (filter != null) _filters[id] = filter;
     });
+    if (!_showPosts) _showBackToTop.value = false;
     final state = _sectionState;
     if (state != null && !state.attempted) unawaited(state.refresh());
     final saved = _sectionOffsets[_selectedSection == null
@@ -913,55 +979,24 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
-  Widget _tabStrip(BuildContext context, Map<String, String> labels,
-      String selected, ValueChanged<String> onSelected,
-      {Widget? trailing}) {
-    final theme = Theme.of(context);
-    return Material(
-      key: const ValueKey('profile-tabs'),
-      color: theme.scaffoldBackgroundColor,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: HomeStyleTabs<String>(
-                id: 'profile',
-                labels: labels,
-                selected: selected,
-                onSelected: onSelected,
-                compact: true,
-              ),
-            ),
-            if (trailing != null)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 6, end: 12),
-                child: trailing,
-              ),
-          ],
-        ),
-        Divider(
-            height: 1, thickness: 1, color: theme.colorScheme.outlineVariant),
-      ]),
-    );
-  }
-
-  Widget _sectionTabs(BuildContext context) => _tabStrip(
-        context,
-        {for (final section in _sections) section.id: section.label},
-        _sectionId,
-        (id) => _selectSection(id),
+  Widget _sectionTabs(BuildContext context) => ProfileTabStrip(
+        labels: {for (final section in _sections) section.id: section.label},
+        selected: _sectionId,
+        onSelected: (id) => _selectSection(id),
         trailing: _showPosts ? _postFilter(context, compact: true) : null,
       );
 
-  Widget _selfTabs(BuildContext context) => _tabStrip(
-        context,
-        {for (final tab in widget.selfTabs) tab.id: tab.label},
-        _selfSelected,
-        _selectSelfTab,
+  Widget _selfTabs(BuildContext context) => ProfileTabStrip(
+        labels: {for (final tab in widget.selfTabs) tab.id: tab.label},
+        selected: _selfSelected,
+        onSelected: _selectSelfTab,
         trailing: _selfTab == null && _showPosts
             ? _postFilter(context, compact: true)
             : null,
+        pinnedProgress: _selfTabsPinned,
+        canScroll: _canScrollToTop,
+        backToTopTooltip: _strings(context).profileBackToTop,
+        onBackToTop: _scrollToTop,
       );
 
   /// Embedded self tabs stay alive while hidden so switching keeps state.
@@ -1460,6 +1495,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _feed.addListener(_persistFeed);
     _scroll.addListener(_selfScrollChanged);
+    registerScrollToTopHandler(_scroll, _handleScrollToTop);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) unawaited(_load());
     });
@@ -1585,6 +1621,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     _reading?.removeListener(_readingChanged);
     _reading?.dispose();
     _scroll.removeListener(_selfScrollChanged);
+    unregisterScrollToTopHandler(_scroll, _handleScrollToTop);
     if (widget.scrollController == null) _scroll.dispose();
     _selfChromeOpacity.dispose();
     _selfTabsPinned.dispose();
@@ -1754,7 +1791,23 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                                 .toString()
                                           ),
                                 onLoadMore: _moreSection,
-                                child: CustomScrollView(
+                                child: ProfileTabSwipeDetector(
+                                  tabIds: widget.embedded
+                                      ? [
+                                          for (final tab in widget.selfTabs)
+                                            tab.id
+                                        ]
+                                      : [
+                                          for (final section in _sections)
+                                            section.id
+                                        ],
+                                  selected: widget.embedded
+                                      ? _selfSelected
+                                      : _sectionId,
+                                  onSelect: widget.embedded
+                                      ? _selectSelfTab
+                                      : (id) => _selectSection(id),
+                                  child: CustomScrollView(
                                     controller: _scroll,
                                     physics:
                                         const AlwaysScrollableScrollPhysics(),
@@ -1886,7 +1939,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                                         context)
                                                     .bottom),
                                           ),
-                                    ])));
+                                    ]))));
                       })),
               if (widget.embedded)
                 ValueListenableBuilder<double>(
@@ -1942,14 +1995,10 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                   end: 8,
                   child: GlassActionGroup(actions: [
                     if (Theme.of(context).platform == TargetPlatform.android)
-                      ValueListenableBuilder<bool>(
-                        valueListenable: _canScrollToTop,
-                        builder: (context, canScroll, _) => GlassTopAction(
-                          key: const ValueKey('profile-scroll-to-top'),
-                          tooltip: _strings(context).profileBackToTop,
-                          onPressed: canScroll ? _scrollToTop : null,
-                          icon: const Icon(Icons.vertical_align_top_rounded),
-                        ),
+                      ProfileBackToTopAction(
+                        canScroll: _canScrollToTop,
+                        tooltip: _strings(context).profileBackToTop,
+                        onPressed: _scrollToTop,
                       ),
                     GlassTopAction(
                       key: const ValueKey('profile-search'),
@@ -1980,7 +2029,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         right: 12,
         child: ValueListenableBuilder<bool>(
           valueListenable: _showBackToTop,
-          builder: (context, show, _) => !show
+          builder: (context, show, _) => !show || !_showPosts
               ? const SizedBox.shrink()
               : Align(
                   alignment: Alignment.topCenter,
@@ -2063,6 +2112,12 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             const SizedBox(width: 8),
           ],
           GlassActionGroup(actions: [
+            if (Theme.of(context).platform == TargetPlatform.android)
+              ProfileBackToTopAction(
+                canScroll: _canScrollToTop,
+                tooltip: strings.profileBackToTop,
+                onPressed: _scrollToTop,
+              ),
             GlassTopAction(
               key: const ValueKey('profile-search'),
               tooltip: ui(context, Copy.searchProfilePosts),

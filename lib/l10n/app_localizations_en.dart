@@ -3533,6 +3533,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messagesHorizontalSwipe => 'Swipe between Messages tabs';
 
   @override
+  String get profileHorizontalSwipe => 'Swipe between Profile tabs';
+
+  @override
   String get composeAccidentalTap =>
       'Accidental tap? Enable long-press to compose';
 

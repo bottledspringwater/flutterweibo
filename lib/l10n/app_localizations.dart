@@ -6405,6 +6405,12 @@ abstract class AppLocalizations {
   /// **'Swipe between Messages tabs'**
   String get messagesHorizontalSwipe;
 
+  /// No description provided for @profileHorizontalSwipe.
+  ///
+  /// In en, this message translates to:
+  /// **'Swipe between Profile tabs'**
+  String get profileHorizontalSwipe;
+
   /// No description provided for @composeAccidentalTap.
   ///
   /// In en, this message translates to:

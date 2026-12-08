@@ -1,10 +1,12 @@
 import 'dart:async';
-import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
+import 'package:flutterweibo/profile/profile_tab_swipe_settings.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/navigation/home_board_navigation.dart';
 
@@ -726,5 +728,276 @@ void _selfProfileTests() {
     await tester.pumpAndSettle();
     expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'Android Me page back-to-top resets both inner tab and outer profile; iOS omits it',
+      (tester) async {
+    Future<Map<String, dynamic>> meJson(Uri uri) async {
+      if (uri.host == 'weibo.com') return {'ok': 0};
+      if (!uri.queryParameters.containsKey('containerid')) {
+        return {
+          'ok': 1,
+          'data': {
+            'userInfo': {'id': 12, 'screen_name': '我自己'},
+            'tabsInfo': {
+              'tabs': [
+                {'tab_type': 'weibo', 'containerid': 'posts'},
+              ],
+            },
+          },
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'statuses': [
+            for (var i = 1; i <= 25; i++)
+              {'idstr': '$i', 'text': '我的第 $i 条微博'},
+          ],
+        },
+      };
+    }
+
+    Widget buildMe(TargetPlatform platform, ScrollController outerScroll) =>
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(400, 800),
+            padding: EdgeInsets.only(top: 44, bottom: 24),
+          ),
+          child: MaterialApp(
+            theme: ThemeData(platform: platform),
+            locale: const Locale('zh'),
+            supportedLocales: const [Locale('zh'), Locale('en')],
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            home: ProfilePage(
+              uid: '12',
+              getJson: meJson,
+              scrollController: outerScroll,
+              onSwitchAccount: () {},
+              onOpenSettings: () {},
+              onEditProfile: () {},
+              onFollowGroups: () {},
+              selfTabs: [
+                const ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博'),
+                ProfileSelfTab(
+                  id: 'likes',
+                  label: '赞',
+                  builder: (_, __) => ListView.builder(
+                    itemCount: 40,
+                    itemBuilder: (_, i) => ListTile(title: Text('赞的微博 #$i')),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+
+    final androidScroll = ScrollController();
+    addTearDown(androidScroll.dispose);
+    await tester.pumpWidget(buildMe(TargetPlatform.android, androidScroll));
+    await tester.pumpAndSettle();
+
+    final expandedTop = find.byKey(const ValueKey('profile-scroll-to-top'));
+    expect(expandedTop, findsOneWidget);
+    expect(tester.widget<GlassTopAction>(expandedTop).onPressed, isNull);
+    expect(
+      find.byKey(const ValueKey('profile-pinned-scroll-to-top')),
+      findsNothing,
+    );
+
+    await tester.tap(find.descendant(
+        of: find.byType(HomeStyleTabs<String>), matching: find.text('赞')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('赞的微博 #1'), const Offset(0, -650));
+    await tester.pumpAndSettle();
+    expect(androidScroll.offset, greaterThan(100));
+    expect(find.text('赞的微博 #0'), findsNothing);
+
+    final pinnedTop =
+        find.byKey(const ValueKey('profile-pinned-scroll-to-top'));
+    expect(pinnedTop, findsOneWidget);
+
+    await tester.tap(pinnedTop);
+    await tester.pumpAndSettle();
+    expect(androidScroll.offset, 0);
+    expect(find.text('赞的微博 #0'), findsOneWidget);
+    expect(pinnedTop, findsNothing);
+
+    final iosScroll = ScrollController();
+    addTearDown(iosScroll.dispose);
+    await tester.pumpWidget(buildMe(TargetPlatform.iOS, iosScroll));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('profile-scroll-to-top')), findsNothing);
+    expect(
+      find.byKey(const ValueKey('profile-pinned-scroll-to-top')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('non-embedded other-user profile tabs scroll with the page',
+      (tester) async {
+    Future<Map<String, dynamic>> otherJson(Uri uri) async {
+      if (uri.host == 'weibo.com') {
+        if (uri.path == '/ajax/profile/info') {
+          return {
+            'ok': 1,
+            'data': {
+              'user': {'id': 2},
+              'tabList': [
+                {'name': 'feed', 'tabName': '微博'},
+                {'name': 'newVideo', 'tabName': '视频'},
+              ],
+            },
+          };
+        }
+        return {'ok': 0};
+      }
+      if (!uri.queryParameters.containsKey('containerid')) {
+        return {
+          'ok': 1,
+          'data': {
+            'userInfo': {'id': 2, 'screen_name': '他人'},
+            'tabsInfo': {
+              'tabs': [
+                {'tab_type': 'weibo', 'containerid': 'posts'},
+              ],
+            },
+          },
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'statuses': [
+            for (var i = 1; i <= 30; i++)
+              {'idstr': '$i', 'text': '他人微博 #$i 正文内容'},
+          ],
+        },
+      };
+    }
+
+    await tester.pumpWidget(MediaQuery(
+      data: const MediaQueryData(
+        size: Size(400, 800),
+        padding: EdgeInsets.only(top: 44, bottom: 24),
+      ),
+      child: MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: ProfilePage(uid: '2', getJson: otherJson),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final tabsFinder = find.byKey(const ValueKey('profile-tabs'));
+    expect(tabsFinder, findsOneWidget);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -650));
+    await tester.pumpAndSettle();
+    expect(tabsFinder, findsNothing);
+  });
+
+  testWidgets(
+      'profile horizontal swipe setting defaults off and ignores sub-album horizontal drags',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await ProfileTabSwipeSettings.load();
+    addTearDown(() async {
+      await ProfileTabSwipeSettings.setEnabled(false);
+    });
+    expect(ProfileTabSwipeSettings.enabled.value, isFalse);
+
+    Future<Map<String, dynamic>> otherJson(Uri uri) async {
+      if (uri.host == 'weibo.com') {
+        if (uri.path == '/ajax/profile/info') {
+          return {
+            'ok': 1,
+            'data': {
+              'user': {'id': 2},
+              'tabList': [
+                {'name': 'feed', 'tabName': '微博'},
+                {'name': 'album', 'tabName': '相册'},
+                {'name': 'newVideo', 'tabName': '视频'},
+              ],
+            },
+          };
+        }
+        if (uri.path == '/ajax/profile/getImageWall') {
+          return {
+            'ok': 1,
+            'data': {
+              'album_list': [
+                for (var i = 1; i <= 8; i++)
+                  {
+                    'pic_title': '横向分类相册_$i',
+                    'containerid': 'album_$i',
+                  },
+              ],
+              'list': [],
+            },
+          };
+        }
+        return {'ok': 1, 'data': {'list': []}};
+      }
+      if (!uri.queryParameters.containsKey('containerid')) {
+        return {
+          'ok': 1,
+          'data': {
+            'userInfo': {'id': 2, 'screen_name': '他人'},
+            'tabsInfo': {
+              'tabs': [
+                {'tab_type': 'weibo', 'containerid': 'posts'},
+              ],
+            },
+          },
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'statuses': [
+            for (var i = 1; i <= 10; i++)
+              {'idstr': '$i', 'text': '他人动态 #$i'},
+          ],
+        },
+      };
+    }
+
+    await tester.pumpWidget(_localized(ProfilePage(uid: '2', getJson: otherJson)));
+    await tester.pumpAndSettle();
+
+    final tabs = find.byType(HomeStyleTabs<String>);
+    expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'feed');
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(-220, 0));
+    await tester.pumpAndSettle();
+    expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'feed');
+
+    await ProfileTabSwipeSettings.setEnabled(true);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(CustomScrollView), const Offset(-220, 0));
+    await tester.pumpAndSettle();
+    expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'album');
+
+    await tester.drag(
+      find.descendant(
+        of: find.byKey(const ValueKey('profile-subalbum-menu')),
+        matching: find.byType(ListView),
+      ),
+      const Offset(-220, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'album');
+
+    await tester.dragFrom(const Offset(400, 500), const Offset(-220, 0));
+    await tester.pumpAndSettle();
+    expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'newVideo');
   });
 }

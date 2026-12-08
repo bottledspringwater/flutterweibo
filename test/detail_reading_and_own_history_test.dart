@@ -1,11 +1,7 @@
 import 'dart:io';
-import 'dart:ui' as ui;
-
 import 'package:flutter/services.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutterweibo/detail/detail_action_bar_settings.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
@@ -275,10 +271,10 @@ void main() {
   });
 
   testWidgets(
-      'PostDetailPage uses in-session 回到刚才 for comments & reposts without cross-visit persistence',
+      'PostDetailPage does not show 回到刚才 or 继续浏览 pills across comments, reposts, likes, or iOS status-bar tap',
       (tester) async {
     await tester.runAsync(() async {
-      final dir = await Directory.systemTemp.createTemp('weibo-detail-session-');
+      final dir = await Directory.systemTemp.createTemp('weibo-detail-no-return-');
       final store = ReadingStore(directory: () async => dir)..owner.value = '1';
       addTearDown(() async {
         await store.close();
@@ -295,7 +291,12 @@ void main() {
       );
 
       await tester.pumpWidget(
-        _harness(store: store, api: _detailApi(), initial: initial),
+        _harness(
+          store: store,
+          api: _detailApi(),
+          platform: TargetPlatform.iOS,
+          initial: initial,
+        ),
       );
       await _until(
         tester,
@@ -306,26 +307,26 @@ void main() {
         (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
       );
       final returnPill = find.byKey(const ValueKey('detail-return-pill'));
+      final resumePill = find.byKey(const ValueKey('detail-resume-pill'));
 
-      // 1. Comments tab: scroll down, then scroll up to trigger in-session 回到刚才.
+      // 1. Comments tab: scroll down & back up — no 回到刚才 or 继续浏览 pill, action bar visible.
       await tester.drag(scrollable, const Offset(0, -520));
       await tester.pumpAndSettle();
-      final commentAnchor =
-          tester.state<ScrollableState>(scrollable).position.pixels;
-      expect(commentAnchor, greaterThan(300));
+      expect(tester.state<ScrollableState>(scrollable).position.pixels,
+          greaterThan(300));
       await tester.drag(scrollable, const Offset(0, 220));
       await tester.pumpAndSettle();
-      expect(returnPill, findsOneWidget);
-      await tester.tap(returnPill);
-      await tester.pumpAndSettle();
-      expect(
-        tester.state<ScrollableState>(scrollable).position.pixels,
-        closeTo(commentAnchor, 25),
-      );
+      expect(returnPill, findsNothing);
+      expect(resumePill, findsNothing);
+      expect(find.byKey(const ValueKey('detail-action-bar')), findsOneWidget);
 
-      // 2. Switch to Reposts tab and test in-session 回到刚才 there too.
-      await tester.drag(scrollable, const Offset(0, 600));
-      await tester.pumpAndSettle();
+      // 2. iOS status-bar tap scrolls cleanly to 0 without showing 回到刚才.
+      await _statusBarTap(tester);
+      expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
+      expect(returnPill, findsNothing);
+      expect(resumePill, findsNothing);
+
+      // 3. Reposts tab: scroll down & up — no 回到刚才 or 继续浏览 pill.
       await tester.tap(find.textContaining('转发 40'));
       await _until(
         tester,
@@ -333,28 +334,20 @@ void main() {
       );
       await tester.drag(scrollable, const Offset(0, -500));
       await tester.pumpAndSettle();
-      final repostAnchor =
-          tester.state<ScrollableState>(scrollable).position.pixels;
-      expect(repostAnchor, greaterThan(280));
       await tester.drag(scrollable, const Offset(0, 220));
       await tester.pumpAndSettle();
-      expect(returnPill, findsOneWidget);
-      await tester.tap(returnPill);
-      await tester.pumpAndSettle();
-      expect(
-        tester.state<ScrollableState>(scrollable).position.pixels,
-        closeTo(repostAnchor, 25),
-      );
+      expect(returnPill, findsNothing);
+      expect(resumePill, findsNothing);
 
-      // 3. Likes tab never shows return or resume pill.
+      // 4. Likes tab never shows return or resume pill.
       await tester.drag(scrollable, const Offset(0, 600));
       await tester.pumpAndSettle();
       await tester.tap(find.textContaining('赞 0'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('detail-resume-pill')), findsNothing);
       expect(returnPill, findsNothing);
+      expect(resumePill, findsNothing);
 
-      // 4. Reopening same post always starts at the top with no cross-visit 继续浏览 pill.
+      // 5. Reopening starts at top with no pills.
       await tester.pumpWidget(const SizedBox.shrink());
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await tester.pumpWidget(
@@ -366,127 +359,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
-      expect(find.byKey(const ValueKey('detail-resume-pill')), findsNothing);
       expect(returnPill, findsNothing);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-    });
-  });
-
-  testWidgets(
-      'in-session upward scroll and iOS status-bar tap show 回到刚才 and avoid action bar',
-      (tester) async {
-    FlutterSecureStorage.setMockInitialValues({});
-    tester.view.physicalSize = const ui.Size(1170, 2532);
-    tester.view.devicePixelRatio = 3.0;
-    tester.view.viewPadding =
-        const FakeViewPadding(top: 141, bottom: 102);
-    tester.view.padding =
-        const FakeViewPadding(top: 141, bottom: 102);
-    addTearDown(() async {
-      await DetailActionBarSettings.setSide(DetailActionBarSide.right);
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-      tester.view.resetViewPadding();
-      tester.view.resetPadding();
-    });
-
-    await tester.runAsync(() async {
-      final dir = await Directory.systemTemp.createTemp('weibo-detail-return-');
-      final store = ReadingStore(directory: () async => dir)..owner.value = '1';
-      addTearDown(() async {
-        await store.close();
-        if (dir.existsSync()) dir.deleteSync(recursive: true);
-      });
-
-      await tester.pumpWidget(_harness(
-        store: store,
-        api: _detailApi(),
-        platform: TargetPlatform.iOS,
-        initial: const WeiboPost(
-          id: '5001',
-          author: '发帖作者',
-          authorUid: '999',
-          text: '主帖正文内容',
-          reposts: 40,
-          comments: 40,
-        ),
-      ));
-      await _until(
-        tester,
-        () => find.textContaining('热度评论 #0').evaluate().isNotEmpty,
-      );
-
-      final scrollable = find.byWidgetPredicate(
-        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
-      );
-      await tester.drag(scrollable, const Offset(0, -600));
-      await tester.pumpAndSettle();
-      final anchorPixels =
-          tester.state<ScrollableState>(scrollable).position.pixels;
-      expect(anchorPixels, greaterThan(400));
-
-      // Upward scroll > 120pt reveals 回到刚才 above _DetailActionBar.
-      await tester.drag(scrollable, const Offset(0, 220));
-      await tester.pumpAndSettle();
-      final returnPill = find.byKey(const ValueKey('detail-return-pill'));
-      expect(returnPill, findsOneWidget);
-
-      // Verify clearance on both right and left action bar placements.
-      final barFinder = find.byKey(const ValueKey('detail-action-bar'));
-      expect(barFinder, findsOneWidget);
-      expect(
-        tester.getRect(returnPill).bottom,
-        lessThanOrEqualTo(tester.getRect(barFinder).top - 11.5),
-      );
-      await DetailActionBarSettings.setSide(DetailActionBarSide.left);
-      await tester.pumpAndSettle();
-      expect(
-        tester.getRect(returnPill).bottom,
-        lessThanOrEqualTo(tester.getRect(barFinder).top - 11.5),
-      );
-
-      // Tap 回到刚才 returns near anchorPixels and hides pill.
-      await tester.tap(returnPill);
-      await tester.pumpAndSettle();
-      expect(
-        tester.state<ScrollableState>(scrollable).position.pixels,
-        closeTo(anchorPixels, 25),
-      );
-      expect(returnPill, findsNothing);
-
-      // Bring tabs back on screen and test status bar tap + tab switching.
-      await tester.drag(scrollable, const Offset(0, -100));
-      await tester.pumpAndSettle();
-      await tester.drag(scrollable, const Offset(0, 600));
-      await tester.pumpAndSettle();
-      expect(returnPill, findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('detail-return-dismiss')));
-      await tester.pumpAndSettle();
-      expect(returnPill, findsNothing);
-
-      // Switching to reposts must not falsely trigger 回到刚才.
-      await tester.tap(find.textContaining('转发 40'));
-      await _until(
-        tester,
-        () => find.textContaining('转发内容 #0').evaluate().isNotEmpty,
-      );
-      await tester.pumpAndSettle();
-      expect(returnPill, findsNothing);
-
-      // Scroll down on comments and test iOS status-bar tap triggers 回到刚才.
-      await tester.tap(find.textContaining('评论 40'));
-      await tester.pumpAndSettle();
-      await tester.drag(scrollable, const Offset(0, -600));
-      await tester.pumpAndSettle();
-      await _statusBarTap(tester);
-      expect(returnPill, findsOneWidget);
-      expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
-
-      // Dismiss works and hides pill.
-      await tester.tap(find.byKey(const ValueKey('detail-return-dismiss')));
-      await tester.pumpAndSettle();
-      expect(returnPill, findsNothing);
+      expect(resumePill, findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
     });

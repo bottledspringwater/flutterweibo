@@ -3333,6 +3333,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get messagesHorizontalSwipe => '消息页左右滑动切换';
 
   @override
+  String get profileHorizontalSwipe => '个人主页左右滑动切换';
+
+  @override
   String get composeAccidentalTap => '误点了新微博？可开启“长按才打开新微博”';
 
   @override

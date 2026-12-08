@@ -35,6 +35,7 @@ typedef BackupPreferences = ({
   bool homeGlass,
   bool? homeHorizontalSwipe,
   bool? messagesHorizontalSwipe,
+  bool? profileHorizontalSwipe,
   AppHapticMode haptics,
   bool groupReposts,
   bool readingHome,
@@ -159,7 +160,8 @@ class BackupPayload {
       'timelinePages',
     }, optional: const {
       'homeHorizontalSwipe',
-      'messagesHorizontalSwipe'
+      'messagesHorizontalSwipe',
+      'profileHorizontalSwipe'
     });
     final language = p['language'], pages = p['timelinePages'];
     if (language is! String ||
@@ -179,6 +181,9 @@ class BackupPayload {
           : null,
       messagesHorizontalSwipe: p.containsKey('messagesHorizontalSwipe')
           ? _boolean(p['messagesHorizontalSwipe'])
+          : null,
+      profileHorizontalSwipe: p.containsKey('profileHorizontalSwipe')
+          ? _boolean(p['profileHorizontalSwipe'])
           : null,
       haptics: _enum(p['haptics'], AppHapticMode.values),
       groupReposts: _boolean(p['groupReposts']),
@@ -254,6 +259,8 @@ class BackupPayload {
           'homeHorizontalSwipe': value,
         if (p.messagesHorizontalSwipe case final value?)
           'messagesHorizontalSwipe': value,
+        if (p.profileHorizontalSwipe case final value?)
+          'profileHorizontalSwipe': value,
         'haptics': p.haptics.name,
         'groupReposts': p.groupReposts,
         'readingHome': p.readingHome,

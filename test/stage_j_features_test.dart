@@ -25,6 +25,7 @@ import 'package:flutterweibo/messages/chat_media_bubbles.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
 import 'package:flutterweibo/navigation/app_theme.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
+import 'package:flutterweibo/profile/profile_tab_swipe_settings.dart';
 import 'package:flutterweibo/profile/subscription_store.dart';
 import 'package:flutterweibo/reading/media_cache.dart';
 import 'package:flutterweibo/reading/reading_text_settings.dart';
@@ -250,6 +251,10 @@ void main() {
       theme: theme,
       language: language,
     );
+    await ProfileTabSwipeSettings.setEnabled(false);
+    addTearDown(() async {
+      await ProfileTabSwipeSettings.setEnabled(false);
+    });
     final captured = await service.capture();
     expect(captured.encode(), isNot(contains('SECRET')));
     final legacy = backupFixture(word: 'imported');
@@ -259,6 +264,7 @@ void main() {
         ...legacy['preferences'] as Map,
         'homeHorizontalSwipe': false,
         'messagesHorizontalSwipe': false,
+        'profileHorizontalSwipe': true,
       },
     });
     failNextLimit = true;
@@ -275,9 +281,11 @@ void main() {
     expect(reading.value, ReadingTextSize.large);
     expect(language.selection, 'zh');
     expect((homeSwipe, messagesSwipe), (false, false));
+    expect(ProfileTabSwipeSettings.enabled.value, isTrue);
     await service.restore(
         BackupPayload.fromJson(legacy), BackupRestoreMode.merge);
     expect((homeSwipe, messagesSwipe), (false, false));
+    expect(ProfileTabSwipeSettings.enabled.value, isTrue);
     await service.restore(incoming, BackupRestoreMode.overwrite);
     expect((await service.capture()).toJson(), incoming.toJson());
     expect(await storage.read(key: 'weibo.session.cookies'), 'SUB=SECRET');
