@@ -73,6 +73,7 @@ class MessageEntry {
       this.emojiImages = const {},
       this.mentionLinks = const {},
       this.replyMentionLinks = const {},
+      this.webLinks = const {},
       this.urlObjects = const [],
       this.hasDesktopCommentContext = false,
       this.deleted = false,
@@ -80,7 +81,10 @@ class MessageEntry {
       this.systemText = false});
   final String id, author, text, time, reply;
   final UserIdentity identity;
-  final Map<String, String> emojiImages, mentionLinks, replyMentionLinks;
+  final Map<String, String> emojiImages,
+      mentionLinks,
+      replyMentionLinks,
+      webLinks;
   final List<Map<String, dynamic>> urlObjects;
   final bool hasDesktopCommentContext;
   final String? uid, avatar, targetEntryId, rootCommentId, replyId, replyAuthor;
@@ -163,6 +167,7 @@ class MessageEntry {
       emojiImages: content.emojiImages,
       mentionLinks: content.mentionLinks,
       replyMentionLinks: content.replyMentionLinks,
+      webLinks: content.webLinks,
       urlObjects: content.urlObjects,
       hasDesktopCommentContext: content.hasDesktopCommentContext,
       post: removedPost || removed
@@ -259,6 +264,11 @@ class MessageEntry {
           : text == other.text
               ? Map.unmodifiable({...other.mentionLinks, ...mentionLinks})
               : mentionLinks,
+      webLinks: systemText && !other.systemText
+          ? other.webLinks
+          : text == other.text
+              ? Map.unmodifiable({...other.webLinks, ...webLinks})
+              : webLinks,
       deleted: deleted || other.deleted,
       postDeleted: postDeleted || other.postDeleted,
     );
@@ -294,6 +304,7 @@ class MessageEntry {
         'emoji': emojiImages,
         'mentions': mentionLinks,
         'replyMentions': replyMentionLinks,
+        if (webLinks.isNotEmpty) 'webLinks': webLinks,
         if (urlObjects.isNotEmpty) 'urlObjects': urlObjects,
         if (hasDesktopCommentContext) 'hasDesktopCommentContext': true,
         'deleted': deleted,
@@ -331,6 +342,7 @@ class MessageEntry {
         mentionLinks: Map<String, String>.from(asMap(row['mentions'])),
         replyMentionLinks:
             Map<String, String>.from(asMap(row['replyMentions'])),
+        webLinks: Map<String, String>.from(asMap(row['webLinks'])),
         urlObjects: _commentUrlObjects(row['urlObjects']),
         hasDesktopCommentContext: row['hasDesktopCommentContext'] == true,
         deleted: row['deleted'] == true,
@@ -1066,7 +1078,20 @@ class MessagesApi {
       final targetId =
           '${target['idstr'] ?? target['id'] ?? target['mid'] ?? ''}';
       final emojiImages = <String, String>{};
-      final text = plainText('${row['text'] ?? ''}', emojiImages: emojiImages);
+      final imageAnchors = <(int, int), String>{};
+      final webAnchors = <(int, int), String>{};
+      final rawBody = '${row['text'] ?? ''}';
+      final text = plainText(
+        rawBody,
+        emojiImages: emojiImages,
+        imageAnchors: imageAnchors,
+        webAnchors: webAnchors,
+      );
+      final webLinks = combineTextLinks(
+        text,
+        imageAnchors: imageAnchors,
+        webAnchors: webAnchors,
+      );
       final replyTarget =
           likedComment.isNotEmpty ? likedComment : asMap(row['reply_comment']);
       final reply =
@@ -1119,6 +1144,7 @@ class MessagesApi {
         emojiImages: Map.unmodifiable(emojiImages),
         mentionLinks: parseMentionLinks('${row['text'] ?? ''}'),
         replyMentionLinks: parseMentionLinks('${replyTarget['text'] ?? ''}'),
+        webLinks: webLinks,
         urlObjects:
             targetsComment ? _commentUrlObjects(row['url_objects']) : const [],
         hasDesktopCommentContext: targetsComment && desktop,

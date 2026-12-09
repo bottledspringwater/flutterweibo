@@ -1,5 +1,6 @@
 import 'navigation/home_top_bar_glass_settings.dart';
 import 'onboarding/welcome_page.dart';
+import 'settings/app_preferences_store.dart';
 import 'settings/background_blur_settings.dart';
 import 'ui/background_blur_shield.dart';
 import 'detail/detail_action_bar_settings.dart';
@@ -11,9 +12,15 @@ import 'feed/feed_actions_settings.dart';
 import 'feed/ip_location_settings.dart';
 import 'feed/floating_video_overlay.dart';
 import 'feed/media_system_control.dart';
+import 'feed/media_viewer_surface.dart';
 import 'feed/video_playback_settings.dart';
+import 'feed/video_viewer.dart';
+import 'feed/weibo_live_api.dart';
 import 'supertopics/followed_supertopics_strip.dart';
 import 'feed/post_embed_cards.dart';
+import 'detail/article_reader_page.dart';
+import 'detail/post_detail_page.dart';
+import 'messages/chat_links.dart' show sharedWeiboPostId, sharedWeiboProfileId;
 import 'session/content_web_page.dart';
 import 'settings/official_preferences_settings.dart';
 import 'settings/official_blocking.dart';
@@ -34,7 +41,9 @@ import 'supertopics/super_topics_page.dart';
 import 'supertopics/supertopic_api.dart';
 import 'supertopics/supertopic_actions.dart';
 import 'supertopics/supertopic_cache.dart';
-import 'supertopics/supertopic_link.dart' show SuperTopicLinkScope;
+import 'supertopics/supertopic_link.dart'
+    show SuperTopicLinkScope, superTopicContainerId;
+import 'text/topic_links.dart' show TopicLinkScope, weiboTopicQueryFromUri;
 import 'supertopics/device_timezone.dart';
 import 'detail/original_post_draft.dart';
 import 'session/account_switcher.dart';
@@ -119,14 +128,30 @@ import 'identity/identity_display_settings.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show LiquidGlassWidgets;
 
+Future<void> _loadSecondaryPreferences() => Future.wait([
+      IdentityDisplaySettings.instance.restore(),
+      AppHaptics.load(),
+      RepostGroupingSettings.load(),
+      FeedActionsSettings.load(),
+      IpLocationSettings.load(),
+      ReadingPositionSettings.load(),
+      BackgroundBlurSettings.load(),
+      DetailActionBarSettings.load(),
+      ProfileTabSwipeSettings.load(),
+      VideoPlaybackSettings.load(),
+    ]);
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   registerStreamMuxerLicenses();
+  await AppPreferencesStore.instance.preload();
+  final loadedSecondaryEarly = AppPreferencesStore.instance.hasPersistedFile;
   final shellPreferences = ClientShellPreferences.load();
   await Future.wait([
     AppLanguage.instance.restore(),
     AppTheme.instance.restore(),
     HomeTopBarGlassSettings.load(),
+    if (loadedSecondaryEarly) _loadSecondaryPreferences(),
   ]);
   final notifications = NotificationRuntime();
   runApp(WeiboProbeApp(
@@ -143,18 +168,10 @@ Future<void> main() async {
         DiagnosticLog.app
             .record(DiagnosticEvent.startup, DiagnosticOutcome.started);
         unawaited(_initializeGlass());
-        unawaited(Future.wait([
-          IdentityDisplaySettings.instance.restore(),
-          AppHaptics.load(),
-          RepostGroupingSettings.load(),
-          FeedActionsSettings.load(),
-          IpLocationSettings.load(),
-          ReadingPositionSettings.load(),
-          BackgroundBlurSettings.load(),
-          DetailActionBarSettings.load(),
-          ProfileTabSwipeSettings.load(),
-          VideoPlaybackSettings.load(),
-        ]));
+        if (!loadedSecondaryEarly) {
+          unawaited(_loadSecondaryPreferences().whenComplete(() =>
+              unawaited(AppPreferencesStore.instance.flushLegacyChecks())));
+        }
         MediaSystemControl.ensureInitialized();
         unawaited(notifications.initialize().catchError((Object _) {
           DiagnosticLog.app.record(
@@ -191,6 +208,76 @@ Future<void> _openDiagnosticCache() async {
   }
 }
 
+Future<T?> runWithCancelableLoading<T>(
+  BuildContext context,
+  Future<T> Function() work, {
+  String? message,
+}) async {
+  final nav = Navigator.of(context);
+  var cancelled = false;
+  var dismissedByCaller = false;
+  var dialogOpen = true;
+  final dialogFuture = showDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (dialogContext) => PopScope(
+      canPop: true,
+      child: Center(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: .78),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox.square(
+                  dimension: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    color: Colors.white,
+                  ),
+                ),
+                if (message != null && message.isNotEmpty) ...[
+                  const SizedBox(width: 12),
+                  Text(
+                    message,
+                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  ).then((_) {
+    dialogOpen = false;
+    if (!dismissedByCaller) cancelled = true;
+  });
+  try {
+    final result = await work();
+    if (dialogOpen && nav.mounted) {
+      dismissedByCaller = true;
+      dialogOpen = false;
+      nav.pop();
+    }
+    await dialogFuture;
+    if (!context.mounted || cancelled) return null;
+    return result;
+  } catch (_) {
+    if (dialogOpen && nav.mounted) {
+      dismissedByCaller = true;
+      dialogOpen = false;
+      nav.pop();
+    }
+    await dialogFuture;
+    return null;
+  }
+}
+
 class WeiboProbeApp extends StatefulWidget {
   const WeiboProbeApp({super.key, this.notifications, this.shellPreferences});
   final ClientShellPreferences? shellPreferences;
@@ -212,6 +299,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
   final _keywordFilters = KeywordFilters();
   final _desktopSession = WebSession(site: WeiboSite.desktop);
   late final _blockTransport = WeiboTransport(_desktopSession);
+  late final _liveApi = WeiboLiveApi(getDesktopJson: _blockTransport.getJson);
   late final ChatAttachmentLoader _chatAttachments = ChatAttachmentLoader(
       session: _desktopSession,
       verifyWebIm: (uid) async {
@@ -307,22 +395,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
   int _embedGeneration() =>
       _mobileSession.generation + _desktopSession.generation;
 
-  Future<void> _openPostEmbedWeb(BuildContext context, Uri target) async {
-    if (webUrl(target.toString()) == null) return;
-    if (!isWeiboContentUri(target)) {
-      try {
-        if (await launchUrl(target, mode: LaunchMode.externalApplication)) {
-          return;
-        }
-      } catch (_) {
-        // A failed handoff uses the standard link-opening feedback.
-      }
-      if (context.mounted) {
-        showAppToast(context, ui(context, Copy.unableToOpenTheWeiboWebsite),
-            tone: AppToastTone.error);
-      }
-      return;
-    }
+  Future<void> _openContentWeb(BuildContext context, Uri target) async {
     final generation = _embedGeneration();
     final WebSession session;
     if (target.host == 'weibo.cn' || target.host.endsWith('.weibo.cn')) {
@@ -347,6 +420,159 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
         sessionChanges: _embedSessions,
       ),
     ));
+  }
+
+  Future<T?> _runWithCancelableLoading<T>(
+    BuildContext context,
+    Future<T> Function() work, {
+    String? message,
+  }) =>
+      runWithCancelableLoading(context, work, message: message);
+
+  Future<void> _openWeiboLive(
+    BuildContext context,
+    String liveId, {
+    required Uri fallbackUri,
+  }) async {
+    final generation = _embedGeneration();
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('zh'));
+    final room = await _runWithCancelableLoading<WeiboLiveRoom>(
+      context,
+      () => _liveApi.fetchRoom(liveId, originalUri: fallbackUri),
+      message: strings.liveLoading,
+    );
+    if (room == null || !context.mounted || generation != _embedGeneration()) {
+      return;
+    }
+    if (room.canPlayNatively) {
+      await Navigator.of(context).push<void>(
+        MediaViewerRoute<void>(
+          builder: (_) => VideoViewer(
+            video: room.toPostVideo(),
+            refresh: () async {
+              final fresh = await _liveApi.fetchRoom(
+                liveId,
+                originalUri: fallbackUri,
+              );
+              return fresh.canPlayNatively ? fresh.toPostVideo() : null;
+            },
+            onOpenWebFallback: (viewerContext) async {
+              await _openContentWeb(viewerContext, fallbackUri);
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    showAppToast(context, strings.liveFallbackWebToast);
+    if (isWeiboContentUri(fallbackUri)) {
+      await _openContentWeb(context, fallbackUri);
+    } else {
+      try {
+        await launchUrl(fallbackUri, mode: LaunchMode.externalApplication);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _openPostEmbedWeb(BuildContext context, Uri target) async {
+    if (webUrl(target.toString()) == null) return;
+    final generation = _embedGeneration();
+    var resolved = target;
+    if (resolved.host == 't.cn') {
+      final expanded = await _runWithCancelableLoading<Uri?>(
+        context,
+        () => _liveApi.resolveShortLinkRedirect(resolved),
+      );
+      if (!context.mounted || generation != _embedGeneration()) return;
+      if (expanded != null) {
+        resolved = expanded;
+      }
+    }
+    if (weiboLiveIdFromUri(resolved) case final liveId?) {
+      await _openWeiboLive(context, liveId, fallbackUri: resolved);
+      return;
+    }
+    if (sharedWeiboPostId(resolved.toString()) case final postId?) {
+      final feed = _feedPageKey.currentState;
+      if (feed != null) {
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => PostDetailPage(
+              initial: WeiboPost(
+                id: postId,
+                author: ui(context, Copy.weiboUser),
+                text: '',
+              ),
+              api: feed._detailApi,
+            ),
+          ),
+        );
+        return;
+      }
+    }
+    if (sharedWeiboProfileId(resolved.toString()) case final uid?) {
+      final feed = _feedPageKey.currentState;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ProfilePage(
+            uid: uid,
+            getJson: feed?._getJson ?? _actionTransport.getJson,
+          ),
+        ),
+      );
+      return;
+    }
+    if (superTopicContainerId(resolved.toString()) case final cid?) {
+      final feed = _feedPageKey.currentState;
+      if (feed != null) {
+        await feed._openSuperTopics(containerId: cid);
+        return;
+      }
+    }
+    if (articleIdFromUrl(resolved) case final articleId?) {
+      final strings = AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('zh'));
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (readerContext) => ArticleReaderPage(
+            article: PostArticle(
+              title: strings.articleCardLabel,
+              id: articleId,
+              url: resolved.toString(),
+            ),
+            loadArticle: _blockTransport.getArticleHtml,
+            sessionGeneration: _embedGeneration,
+            openedGeneration: generation,
+            sessionChanges: _embedSessions,
+            onOpenWeb: (uri) => _openPostEmbedWeb(readerContext, uri),
+          ),
+        ),
+      );
+      return;
+    }
+    if (weiboTopicQueryFromUri(resolved) case final topicQuery?) {
+      final feed = _feedPageKey.currentState;
+      if (feed != null) {
+        feed._openSearch(topicQuery, false);
+        return;
+      }
+    }
+    if (!isWeiboContentUri(resolved)) {
+      try {
+        if (await launchUrl(resolved, mode: LaunchMode.externalApplication)) {
+          return;
+        }
+      } catch (_) {
+        // A failed handoff uses the standard link-opening feedback.
+      }
+      if (context.mounted) {
+        showAppToast(context, ui(context, Copy.unableToOpenTheWeiboWebsite),
+            tone: AppToastTone.error);
+      }
+      return;
+    }
+    await _openContentWeb(context, resolved);
   }
 
   final _presentation =
@@ -380,6 +606,11 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
     content = SuperTopicLinkScope(
       onOpen: (id) =>
           _feedPageKey.currentState?._openSuperTopics(containerId: id),
+      child: content,
+    );
+    content = TopicLinkScope(
+      onOpen: (topic) =>
+          _feedPageKey.currentState?._openSearch(topic, false),
       child: content,
     );
     content = MentionLinkScope(
@@ -1159,8 +1390,9 @@ class _FeedProbePageState extends State<FeedProbePage>
 
   Future<void> _restoreTimelineLimit() async {
     try {
-      final value =
-          int.tryParse(await _draftStorage.read(key: _pageLimitKey) ?? '');
+      final value = int.tryParse(await AppPreferencesStore.instance
+              .read(_pageLimitKey, legacy: _draftStorage) ??
+          '');
       if (mounted &&
           value != null &&
           const [1, 3, 5].contains(value) &&
@@ -1181,13 +1413,15 @@ class _FeedProbePageState extends State<FeedProbePage>
     final value = _timelinePageLimit.value;
     _applyTimelinePageLimit(value);
     _limitWrite = _limitWrite
-        .then((_) => _draftStorage.write(key: _pageLimitKey, value: '$value'))
+        .then((_) => AppPreferencesStore.instance
+            .write(_pageLimitKey, '$value', legacy: _draftStorage))
         .catchError((Object _) {});
   }
 
   Future<void> _restoreBackupPageLimit(int value) async {
     final write = _limitWrite.then(
-      (_) => _draftStorage.write(key: _pageLimitKey, value: '$value'),
+      (_) => AppPreferencesStore.instance
+          .write(_pageLimitKey, '$value', legacy: _draftStorage),
     );
     _limitWrite = write.catchError((Object _) {});
     await write;
@@ -2890,6 +3124,8 @@ class _FeedProbePageState extends State<FeedProbePage>
       {required bool mentions,
       ScrollController? scroll,
       int? category,
+      int? initialCategory,
+      ValueChanged<int>? onCategoryChanged,
       bool enableReturnToReading = true}) {
     final uid = _messageUid;
     return MessagesPage(
@@ -2898,6 +3134,8 @@ class _FeedProbePageState extends State<FeedProbePage>
       kind: kind,
       mentionsOnly: mentions,
       embeddedCategory: category,
+      initialCategory: initialCategory,
+      onCategoryChanged: onCategoryChanged,
       enableReturnToReading: enableReturnToReading,
       api: _messagesApi,
       allowRelogin: !_changingSession &&
@@ -2929,6 +3167,9 @@ class _FeedProbePageState extends State<FeedProbePage>
   }
 
   Future<void> _openMessages(MessageKind kind, {bool mentions = false}) async {
+    final savedCategory =
+        await ClientShellPreferences.readNotificationCategory(kind);
+    if (!mounted) return;
     await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => ListenableBuilder(
             listenable: _account,
@@ -2941,7 +3182,14 @@ class _FeedProbePageState extends State<FeedProbePage>
                   body: const Center(child: CircularProgressIndicator()),
                 );
               }
-              return _notificationPage(kind, mentions: mentions);
+              return _notificationPage(
+                kind,
+                mentions: mentions,
+                initialCategory: savedCategory,
+                onCategoryChanged: (value) => unawaited(
+                    ClientShellPreferences.writeNotificationCategory(
+                        kind, value)),
+              );
             })));
     await _refreshUnread();
   }

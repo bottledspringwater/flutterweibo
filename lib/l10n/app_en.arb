@@ -1814,5 +1814,16 @@
   "videoLoopOn": "Disable loop",
   "videoLoopOff": "Enable loop",
   "videoLoopEnabledToast": "Loop playback enabled",
-  "videoLoopDisabledToast": "Loop playback disabled"
+  "videoLoopDisabledToast": "Loop playback disabled",
+  "liveCardLabel": "Weibo Live",
+  "liveStatusLive": "LIVE",
+  "liveStatusReplay": "Replay",
+  "liveOpenWebRoom": "Open live room",
+  "liveLoading": "Loading live stream…",
+  "liveFallbackWebToast": "Opening this live room in web view",
+  "videoAudioOnly": "Audio-only mode",
+  "videoShowVideo": "Show video",
+  "videoAudioOnlyBanner": "Audio-only · Continues playing in background or when locked",
+  "videoAudioOnlyEnabledToast": "Audio-only background playback on",
+  "videoAudioOnlyDisabledToast": "Switched back to video"
 }

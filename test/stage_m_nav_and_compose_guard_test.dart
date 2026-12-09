@@ -194,13 +194,18 @@ void main() {
       if (!remount) await tester.tapAt(tester.getCenter(_bottomTab('首页')));
       await tester.pumpAndSettle();
       final homeTabs = find.byType(HomeStyleTabs<String>);
-      expect(tester.widget<HomeStyleTabs<String>>(homeTabs).selected, 'latest');
-      await _swipePage(tester, _homePages, next: true);
-      expect(tester.widget<HomeStyleTabs<String>>(homeTabs).selected, 'latest');
-      await tester.tap(find.text('全部关注').hitTestable());
+      final initialBoard = remount ? 'following' : 'latest';
+      final tapLabel = remount ? '最新微博' : '全部关注';
+      final targetBoard = remount ? 'latest' : 'following';
+      expect(tester.widget<HomeStyleTabs<String>>(homeTabs).selected,
+          initialBoard);
+      await _swipePage(tester, _homePages, next: !remount);
+      expect(tester.widget<HomeStyleTabs<String>>(homeTabs).selected,
+          initialBoard);
+      await tester.tap(find.text(tapLabel).hitTestable());
       await tester.pumpAndSettle();
-      expect(
-          tester.widget<HomeStyleTabs<String>>(homeTabs).selected, 'following');
+      expect(tester.widget<HomeStyleTabs<String>>(homeTabs).selected,
+          targetBoard);
 
       await tester.tap(_bottomTab('消息'));
       await tester.pumpAndSettle();

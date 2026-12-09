@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
+
 enum ReadingPositionOption { home, profileRecording, profilePrompt }
 
 abstract final class ReadingPositionSettings {
@@ -22,8 +24,9 @@ abstract final class ReadingPositionSettings {
   static Future<void> load() async {
     await Future.wait(_values.entries.map((entry) async {
       try {
-        entry.value.value =
-            await _storage.read(key: _key(entry.key)) != 'false';
+        entry.value.value = await AppPreferencesStore.instance
+                .read(_key(entry.key), legacy: _storage) !=
+            'false';
       } catch (_) {
         entry.value.value = true;
       }
@@ -32,7 +35,8 @@ abstract final class ReadingPositionSettings {
 
   static Future<void> setEnabled(
       ReadingPositionOption option, bool enabled) async {
-    await _storage.write(key: _key(option), value: '$enabled');
+    await AppPreferencesStore.instance
+        .write(_key(option), '$enabled', legacy: _storage);
     _values[option]!.value = enabled;
   }
 }

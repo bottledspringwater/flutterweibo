@@ -106,6 +106,8 @@ bool isWeiboApiUri(Uri uri, {WeiboSite site = WeiboSite.mobile}) =>
             '/ajax_proxy/chaohua/page/extend',
             '/ajax_proxy/chaohua/pcmain/objs',
             '/ajax/config/get_config',
+            '/l/!/2/wblive/room/show_pc_live.json',
+            '/l/pc/anchor/live',
           }.contains(uri.path));
 
 DiagnosticTarget? _diagnosticTarget(String path) => switch (path) {

@@ -4170,4 +4170,38 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get videoLoopDisabledToast => 'Loop playback disabled';
+
+  @override
+  String get liveCardLabel => 'Weibo Live';
+
+  @override
+  String get liveStatusLive => 'LIVE';
+
+  @override
+  String get liveStatusReplay => 'Replay';
+
+  @override
+  String get liveOpenWebRoom => 'Open live room';
+
+  @override
+  String get liveLoading => 'Loading live stream…';
+
+  @override
+  String get liveFallbackWebToast => 'Opening this live room in web view';
+
+  @override
+  String get videoAudioOnly => 'Audio-only mode';
+
+  @override
+  String get videoShowVideo => 'Show video';
+
+  @override
+  String get videoAudioOnlyBanner =>
+      'Audio-only · Continues playing in background or when locked';
+
+  @override
+  String get videoAudioOnlyEnabledToast => 'Audio-only background playback on';
+
+  @override
+  String get videoAudioOnlyDisabledToast => 'Switched back to video';
 }

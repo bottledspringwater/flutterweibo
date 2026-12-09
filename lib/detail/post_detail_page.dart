@@ -25,6 +25,7 @@ import 'text_translation.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_snapshot.dart';
 import '../feed/post_card.dart';
+import '../feed/post_embed_cards.dart';
 import 'post_detail_api.dart';
 import 'comment_images.dart';
 import 'entry_meta_line.dart';
@@ -1605,10 +1606,27 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                             enableTranslation: true,
                             child: GestureDetector(
                               onTap: onTap,
-                              child: EmojiText(reply.text,
-                                  mentions: reply.mentionLinks,
-                                  observed: reply.emojiImages,
-                                  style: theme.textTheme.bodyMedium),
+                              child: Builder(builder: (linkContext) {
+                                final scope = reply.webLinks.isEmpty
+                                    ? null
+                                    : PostEmbedScope.of(linkContext);
+                                return EmojiText(reply.text,
+                                    mentions: reply.mentionLinks,
+                                    observed: reply.emojiImages,
+                                    webLinks: reply.webLinks,
+                                    onOpenWeb: scope == null
+                                        ? null
+                                        : (uri) =>
+                                            scope.onOpenWeb(linkContext, uri),
+                                    imageLinkAction: (label, uri) =>
+                                        label == postImageLinkLabel &&
+                                                isPostImageLink(uri)
+                                            ? () => unawaited(
+                                                openInlineImageLink(
+                                                    linkContext, uri))
+                                            : null,
+                                    style: theme.textTheme.bodyMedium);
+                              }),
                             ),
                           ),
                         ),
@@ -1675,6 +1693,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
       text: incoming.text,
       emojiImages: incoming.emojiImages,
       mentionLinks: incoming.mentionLinks,
+      webLinks: incoming.webLinks,
       images: List.unmodifiable(merged),
       liked: incoming.liked ?? preview.liked,
       likeCount: incoming.likeCount ?? preview.likeCount,
@@ -1825,11 +1844,28 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                             enableTranslation: true,
                             child: GestureDetector(
                               onTap: onTap,
-                              child: EmojiText(entry.text,
-                                  mentions: entry.mentionLinks,
-                                  observed: entry.emojiImages,
-                                  style: theme.textTheme.bodyMedium
-                                      ?.copyWith(height: 1.45)),
+                              child: Builder(builder: (linkContext) {
+                                final scope = entry.webLinks.isEmpty
+                                    ? null
+                                    : PostEmbedScope.of(linkContext);
+                                return EmojiText(entry.text,
+                                    mentions: entry.mentionLinks,
+                                    observed: entry.emojiImages,
+                                    webLinks: entry.webLinks,
+                                    onOpenWeb: scope == null
+                                        ? null
+                                        : (uri) =>
+                                            scope.onOpenWeb(linkContext, uri),
+                                    imageLinkAction: (label, uri) =>
+                                        label == postImageLinkLabel &&
+                                                isPostImageLink(uri)
+                                            ? () => unawaited(
+                                                openInlineImageLink(
+                                                    linkContext, uri))
+                                            : null,
+                                    style: theme.textTheme.bodyMedium
+                                        ?.copyWith(height: 1.45));
+                              }),
                             ),
                           ),
                         ),

@@ -1,3 +1,4 @@
+import '../settings/app_preferences_store.dart';
 import '../settings/background_blur_settings.dart';
 import 'package:clock/clock.dart';
 import 'home_top_bar_glass_settings.dart';
@@ -241,6 +242,8 @@ class ClientShellPreferences {
   static const _boardOrderPreference = 'weibo.appearance.home_board_order';
   static const _defaultBoardPreference = 'weibo.appearance.home_default_boards';
   static const _lastBoardPreference = 'weibo.appearance.home_last_boards';
+  static const _notificationCategoriesPreference =
+      'weibo.appearance.notification_categories';
   static const _longPressToComposeKey =
       'weibo.appearance.long_press_to_compose';
 
@@ -254,10 +257,12 @@ class ClientShellPreferences {
       _boardOrderPreference,
       _defaultBoardPreference,
       _lastBoardPreference,
+      _notificationCategoriesPreference,
     ];
     final entries = await Future.wait(keys.map((key) async {
       try {
-        return MapEntry(key, await _storage.read(key: key));
+        return MapEntry(
+            key, await AppPreferencesStore.instance.read(key, legacy: _storage));
       } catch (_) {
         return MapEntry<String, String?>(key, null);
       }
@@ -320,6 +325,68 @@ class ClientShellPreferences {
 
   Map<String, String> get _lastHomeBoards =>
       _readOwnerBoards(_lastBoardPreference);
+
+  static int? _validNotificationCategory(MessageKind kind, Object? raw) {
+    if (raw is! int || raw < 0) return null;
+    return switch (kind) {
+      MessageKind.reposts => raw < MentionCategory.values.length ? raw : null,
+      MessageKind.comments => raw < CommentCategory.values.length ? raw : null,
+      MessageKind.likes => null,
+    };
+  }
+
+  static Map<MessageKind, int> _parseNotificationCategories(String? raw) {
+    if (raw == null || raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final parsed = <MessageKind, int>{};
+        for (final kind in const [MessageKind.reposts, MessageKind.comments]) {
+          final valid = _validNotificationCategory(kind, decoded[kind.name]);
+          if (valid != null) parsed[kind] = valid;
+        }
+        return parsed;
+      }
+    } on FormatException {
+      // Ignore malformed stored filter state and fall back to defaults.
+    }
+    return {};
+  }
+
+  Map<MessageKind, int> get _notificationCategories =>
+      _parseNotificationCategories(_values[_notificationCategoriesPreference]);
+
+  static Future<int> readNotificationCategory(MessageKind kind) async {
+    if (kind == MessageKind.likes) return 0;
+    try {
+      final raw = await AppPreferencesStore.instance
+          .read(_notificationCategoriesPreference, legacy: _storage);
+      return _parseNotificationCategories(raw)[kind] ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static Future<void> writeNotificationCategory(
+      MessageKind kind, int category) async {
+    if (_validNotificationCategory(kind, category) == null) return;
+    try {
+      final raw = await AppPreferencesStore.instance
+          .read(_notificationCategoriesPreference, legacy: _storage);
+      final map = _parseNotificationCategories(raw);
+      map[kind] = category;
+      final encoded = jsonEncode({
+        for (final entry in map.entries) entry.key.name: entry.value,
+      });
+      await AppPreferencesStore.instance.write(
+        _notificationCategoriesPreference,
+        encoded,
+        legacy: _storage,
+      );
+    } catch (_) {
+      // Non-critical persistence failure should not disrupt reading.
+    }
+  }
 
   bool needsHomeBoardCatalog(String owner) {
     final key = _lastHomeBoards[owner] ?? _defaultHomeBoards[owner];
@@ -469,8 +536,11 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         encoded;
     _pendingPreferenceWrite = _pendingPreferenceWrite.then((_) async {
       try {
-        await ClientShellPreferences._storage.write(
-            key: ClientShellPreferences._lastBoardPreference, value: encoded);
+        await AppPreferencesStore.instance.write(
+          ClientShellPreferences._lastBoardPreference,
+          encoded,
+          legacy: ClientShellPreferences._storage,
+        );
       } catch (_) {
         // Non-critical persistence failure should not disrupt reading.
       }
@@ -635,6 +705,11 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       _storedPins = preferences._boards;
       _defaultHomeBoards = preferences._defaultHomeBoards;
       _lastHomeBoards = preferences._lastHomeBoards;
+      for (final entry in preferences._notificationCategories.entries) {
+        if (!_editedNotificationCategories.contains(entry.key)) {
+          _notificationCategories[entry.key] = entry.value;
+        }
+      }
       _visitedFeeds.clear();
       _resetHomeLanding();
     });
@@ -669,7 +744,11 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     widget.preferences?._values[key] = value;
     _pendingPreferenceWrite = _pendingPreferenceWrite.then((_) async {
       try {
-        await ClientShellPreferences._storage.write(key: key, value: value);
+        await AppPreferencesStore.instance.write(
+          key,
+          value,
+          legacy: ClientShellPreferences._storage,
+        );
       } catch (_) {
         if (mounted && isCurrent()) {
           showAppToast(
@@ -793,7 +872,11 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     _preferences?._values[key] = value;
     _pendingPreferenceWrite = _pendingPreferenceWrite.then((_) async {
       try {
-        await ClientShellPreferences._storage.write(key: key, value: value);
+        await AppPreferencesStore.instance.write(
+          key,
+          value,
+          legacy: ClientShellPreferences._storage,
+        );
       } catch (_) {
         if (mounted) {
           showAppToast(
@@ -1455,8 +1538,11 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         ClientShellPreferences._defaultBoardPreference: jsonEncode(defaults),
       };
       for (final setting in values.entries) {
-        await ClientShellPreferences._storage
-            .write(key: setting.key, value: setting.value);
+        await AppPreferencesStore.instance.write(
+          setting.key,
+          setting.value,
+          legacy: ClientShellPreferences._storage,
+        );
       }
       provided?._values.addAll(values);
       _preferences?._values.addAll(values);
@@ -2265,7 +2351,38 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     );
   }
 
-  final _notificationCategories = <MessageKind, int>{};
+  late final Map<MessageKind, int> _notificationCategories = {
+    ...?_preferences?._notificationCategories,
+  };
+  final _editedNotificationCategories = <MessageKind>{};
+
+  void _setNotificationCategory(MessageKind kind, int value) {
+    if (ClientShellPreferences._validNotificationCategory(kind, value) ==
+        null) {
+      return;
+    }
+    _editedNotificationCategories.add(kind);
+    setState(() => _notificationCategories[kind] = value);
+    final encoded = jsonEncode({
+      for (final entry in _notificationCategories.entries)
+        entry.key.name: entry.value,
+    });
+    widget.preferences?._values[
+        ClientShellPreferences._notificationCategoriesPreference] = encoded;
+    _preferences?._values[
+        ClientShellPreferences._notificationCategoriesPreference] = encoded;
+    _pendingPreferenceWrite = _pendingPreferenceWrite.then((_) async {
+      try {
+        await AppPreferencesStore.instance.write(
+          ClientShellPreferences._notificationCategoriesPreference,
+          encoded,
+          legacy: ClientShellPreferences._storage,
+        );
+      } catch (_) {
+        // Non-critical persistence failure should not disrupt reading.
+      }
+    });
+  }
 
   bool _markingNotificationsRead = false;
 
@@ -2312,8 +2429,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       category: _notificationCategories[kind] ?? 0,
       labelBuilder: (kind, label) =>
           kind == null ? _chatBadge(label) : _notificationBadge(kind, label),
-      onCategoryChanged: (value) =>
-          setState(() => _notificationCategories[kind] = value),
+      onCategoryChanged: (value) => _setNotificationCategory(kind, value),
       onSelected: _selectMessageTab,
     );
   }
@@ -2496,8 +2612,9 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       _NavigationOption option, bool enabled) async {
     final key = option.storageKey;
     final value = '$enabled';
-    final write = _pendingPreferenceWrite.then(
-        (_) => ClientShellPreferences._storage.write(key: key, value: value));
+    final write = _pendingPreferenceWrite.then((_) => AppPreferencesStore
+        .instance
+        .write(key, value, legacy: ClientShellPreferences._storage));
     _pendingPreferenceWrite =
         write.then<void>((_) {}, onError: (Object _, StackTrace __) {});
     await write;

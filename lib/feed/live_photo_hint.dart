@@ -1,5 +1,7 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
+
 /// This onboarding hint is device-wide, independent of the signed-in account.
 class LivePhotoHintStore {
   LivePhotoHintStore(
@@ -13,8 +15,9 @@ class LivePhotoHintStore {
           AndroidOptions(resetOnError: false, storageNamespace: 'weibo_ui'),
       iOptions: IOSOptions(accountName: 'weibo_ui'));
   static final shared = LivePhotoHintStore(
-      read: () => _storage.read(key: _key),
-      write: (value) => _storage.write(key: _key, value: value));
+      read: () => AppPreferencesStore.instance.read(_key, legacy: _storage),
+      write: (value) =>
+          AppPreferencesStore.instance.write(_key, value, legacy: _storage));
   final Future<String?> Function() _read;
   final Future<void> Function(String) _write;
   Future<void> _pending = Future.value();

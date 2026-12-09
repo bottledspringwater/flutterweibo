@@ -161,6 +161,7 @@ abstract final class MediaSystemControl {
     required Duration duration,
     double speed = 1.0,
     bool backgroundAllowed = false,
+    bool isLive = false,
   }) async {
     ensureInitialized();
     try {
@@ -172,6 +173,7 @@ abstract final class MediaSystemControl {
         'durationMs': duration.inMilliseconds,
         'speed': speed,
         'backgroundAllowed': backgroundAllowed,
+        'isLive': isLive,
       });
     } catch (_) {}
   }
@@ -187,6 +189,7 @@ abstract final class MediaSystemControl {
     required bool enabled,
     int aspectWidth = 16,
     int aspectHeight = 9,
+    bool isLive = false,
   }) async {
     ensureInitialized();
     try {
@@ -194,6 +197,7 @@ abstract final class MediaSystemControl {
         'enabled': enabled,
         'aspectWidth': aspectWidth,
         'aspectHeight': aspectHeight,
+        'isLive': isLive,
       });
     } catch (_) {}
   }
@@ -208,6 +212,7 @@ abstract final class MediaSystemControl {
     bool isPlaying = true,
     int aspectWidth = 16,
     int aspectHeight = 9,
+    bool isLive = false,
   }) async {
     ensureInitialized();
     try {
@@ -221,6 +226,7 @@ abstract final class MediaSystemControl {
         'isPlaying': isPlaying,
         'aspectWidth': aspectWidth,
         'aspectHeight': aspectHeight,
+        'isLive': isLive,
       });
       return result ?? false;
     } catch (_) {

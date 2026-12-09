@@ -22,8 +22,10 @@ class FloatingVideoSession {
     required this.controller,
     this.localLease,
     this.refresh,
+    this.onOpenWebFallback,
     this.speed = 1.0,
     this.muted = false,
+    this.audioOnly = false,
     this.mediaOwner,
     this.mediaGeneration,
   });
@@ -32,8 +34,10 @@ class FloatingVideoSession {
   final VideoPlayerController controller;
   final MediaFileLease? localLease;
   final Future<PostVideo?> Function()? refresh;
+  final Future<void> Function(BuildContext)? onOpenWebFallback;
   double speed;
   bool muted;
+  bool audioOnly;
   final String? mediaOwner;
   final int? mediaGeneration;
 }
@@ -53,7 +57,9 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
 
   void _syncLooping() {
     final s = _session;
-    if (s == null || !s.controller.value.isInitialized) return;
+    if (s == null || !s.controller.value.isInitialized || s.video.isLive) {
+      return;
+    }
     unawaited(
         s.controller.setLooping(VideoPlaybackSettings.loopVideo.value));
   }
@@ -154,9 +160,25 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  Future<void> seekRelative(Duration delta) async {
+  Future<void> toggleAudioOnly() async {
     final s = _session;
     if (s == null) return;
+    s.audioOnly = !s.audioOnly;
+    if (s.audioOnly && s.muted) {
+      s.muted = false;
+      try {
+        await s.controller.setVolume(1.0);
+      } catch (_) {}
+      unawaited(MediaSystemControl.setAudioMixWithOthers(false));
+    }
+    _syncAutoPip();
+    _syncNowPlaying(force: true);
+    notifyListeners();
+  }
+
+  Future<void> seekRelative(Duration delta) async {
+    final s = _session;
+    if (s == null || s.video.isLive) return;
     final value = s.controller.value;
     if (!value.isInitialized) return;
     final micros = (value.position + delta)
@@ -181,13 +203,16 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final ok = await MediaSystemControl.enterPictureInPicture(
       streamUrl: streamUrl,
       filePath: filePath,
-      headers: const {'Referer': 'https://m.weibo.cn/'},
+      headers: {
+        'Referer': s.video.isLive ? 'https://weibo.com/' : 'https://m.weibo.cn/',
+      },
       positionMs: value.position.inMilliseconds,
       speed: s.speed,
       muted: s.muted,
       isPlaying: wasPlaying,
       aspectWidth: aspectW,
       aspectHeight: aspectH,
+      isLive: s.video.isLive,
     );
     if (ok && Platform.isIOS && wasPlaying) {
       _pausedForNativePip = true;
@@ -212,9 +237,10 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     if (s == null) return;
     final size = s.controller.value.size;
     unawaited(MediaSystemControl.setAutoPip(
-      enabled: VideoPlaybackSettings.autoPipOnBackground.value,
+      enabled: !s.audioOnly && VideoPlaybackSettings.autoPipOnBackground.value,
       aspectWidth: size.width > 0 ? size.width.round() : 16,
       aspectHeight: size.height > 0 ? size.height.round() : 9,
+      isLive: s.video.isLive,
     ));
   }
 
@@ -230,8 +256,10 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
       isPlaying: value.isPlaying,
       position: value.position,
       duration: value.duration,
-      speed: s.speed,
-      backgroundAllowed: VideoPlaybackSettings.backgroundPlayback.value,
+      speed: s.video.isLive ? 1.0 : s.speed,
+      backgroundAllowed:
+          VideoPlaybackSettings.backgroundPlayback.value || s.audioOnly,
+      isLive: s.video.isLive,
     ));
   }
 
@@ -250,16 +278,22 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
       case MediaRemoteAction.togglePlayPause:
         unawaited(togglePlayPause());
       case MediaRemoteAction.seekForward:
-        unawaited(seekRelative(const Duration(seconds: 10)));
+        if (!s.video.isLive) {
+          unawaited(seekRelative(const Duration(seconds: 10)));
+        }
       case MediaRemoteAction.seekBackward:
-        unawaited(seekRelative(const Duration(seconds: -10)));
+        if (!s.video.isLive) {
+          unawaited(seekRelative(const Duration(seconds: -10)));
+        }
       case MediaRemoteAction.stop:
         close();
       case MediaRemoteAction.pipRestored:
         if (_pausedForNativePip) {
           _pausedForNativePip = false;
-          if (command.positionMs case final ms? when ms >= 0) {
-            unawaited(s.controller.seekTo(Duration(milliseconds: ms)));
+          if (!s.video.isLive) {
+            if (command.positionMs case final ms? when ms >= 0) {
+              unawaited(s.controller.seekTo(Duration(milliseconds: ms)));
+            }
           }
           if (command.isPlaying == true) {
             unawaited(s.controller.play());
@@ -275,8 +309,9 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       final keepPlaying = VideoPlaybackSettings.backgroundPlayback.value ||
+          s.audioOnly ||
           MediaSystemControl.isInPictureInPicture.value ||
-          VideoPlaybackSettings.autoPipOnBackground.value;
+          (!s.audioOnly && VideoPlaybackSettings.autoPipOnBackground.value);
       if (!keepPlaying && s.controller.value.isPlaying) {
         unawaited(s.controller.pause());
       }
@@ -359,6 +394,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
         builder: (_) => VideoViewer(
           video: session.video,
           refresh: session.refresh,
+          onOpenWebFallback: session.onOpenWebFallback,
           initialSession: session,
         ),
       ),
@@ -403,10 +439,14 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
     final aspect = session.controller.value.aspectRatio > 0
         ? session.controller.value.aspectRatio
         : 16 / 9;
-    final cardHeight = (_cardWidth / aspect).clamp(116.0, 220.0);
+    final cardWidth = session.audioOnly ? 228.0 : _cardWidth;
+    final cardHeight = session.audioOnly
+        ? 58.0
+        : (_cardWidth / aspect).clamp(116.0, 220.0);
 
     final minX = _edgeMargin;
-    final maxX = (size.width - _cardWidth - _edgeMargin).clamp(minX, double.infinity);
+    final maxX =
+        (size.width - cardWidth - _edgeMargin).clamp(minX, double.infinity);
     final minY = pad.top + 56;
     final maxY = (size.height - pad.bottom - cardHeight - 76)
         .clamp(minY, double.infinity);
@@ -419,13 +459,135 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
 
+    if (session.audioOnly) {
+      return Stack(
+        children: [
+          widget.child,
+          Positioned(
+            left: pos.dx,
+            top: pos.dy,
+            width: cardWidth,
+            height: cardHeight,
+            child: GestureDetector(
+              key: const ValueKey('floating-video-window'),
+              onTap: _expandFullscreen,
+              onPanUpdate: (details) {
+                setState(() {
+                  _position = Offset(
+                    (pos.dx + details.delta.dx).clamp(minX, maxX),
+                    (pos.dy + details.delta.dy).clamp(minY, maxY),
+                  );
+                });
+              },
+              onPanEnd: (_) {
+                final snapLeft = pos.dx + cardWidth / 2 < size.width / 2;
+                setState(() {
+                  _position = Offset(snapLeft ? minX : maxX, pos.dy);
+                });
+              },
+              child: Material(
+                color: Colors.transparent,
+                child: DecoratedBox(
+                  key: const ValueKey('floating-audio-pill'),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: .88),
+                    borderRadius: BorderRadius.circular(29),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: .22),
+                      width: .8,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: .42),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+                  ),
+                  child: ValueListenableBuilder<VideoPlayerValue>(
+                    valueListenable: session.controller,
+                    builder: (context, value, _) => Stack(
+                      children: [
+                        Positioned.fill(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.headphones_rounded,
+                                  color: session.video.isLive
+                                      ? Colors.redAccent
+                                      : Colors.white,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    session.video.title.isNotEmpty
+                                        ? session.video.title
+                                        : strings.videoAudioOnly,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                _MiniIconButton(
+                                  tooltip: ui(
+                                    context,
+                                    value.isPlaying ? Copy.pause : Copy.play,
+                                  ),
+                                  icon: value.isPlaying
+                                      ? Icons.pause_rounded
+                                      : Icons.play_arrow_rounded,
+                                  onPressed: () => unawaited(
+                                    FloatingVideoManager.instance
+                                        .togglePlayPause(),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                _MiniIconButton(
+                                  tooltip: strings.videoShowVideo,
+                                  icon: Icons.videocam_outlined,
+                                  onPressed: () => unawaited(
+                                    FloatingVideoManager.instance
+                                        .toggleAudioOnly(),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                _MiniIconButton(
+                                  tooltip: strings.videoCloseFloating,
+                                  icon: Icons.close_rounded,
+                                  onPressed:
+                                      FloatingVideoManager.instance.close,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        // Keep the native player attached silently inside the tree.
+                        const SizedBox.square(dimension: 0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     return Stack(
       children: [
         widget.child,
         Positioned(
           left: pos.dx,
           top: pos.dy,
-          width: _cardWidth,
+          width: cardWidth,
           height: cardHeight,
           child: GestureDetector(
             key: const ValueKey('floating-video-window'),
@@ -439,7 +601,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
               });
             },
             onPanEnd: (_) {
-              final snapLeft = pos.dx + _cardWidth / 2 < size.width / 2;
+              final snapLeft = pos.dx + cardWidth / 2 < size.width / 2;
               setState(() {
                 _position = Offset(snapLeft ? minX : maxX, pos.dy);
               });
@@ -474,6 +636,31 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
                           child: VideoPlayer(session.controller),
                         ),
                       ),
+                      if (session.video.isLive)
+                        Positioned(
+                          top: 6,
+                          left: 6,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: Colors.redAccent.withValues(alpha: .88),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                child: Text(
+                                  strings.liveStatusLive,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (_showControls)
                         DecoratedBox(
                           decoration: BoxDecoration(
@@ -507,6 +694,15 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
                                     Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
+                                        _MiniIconButton(
+                                          tooltip: strings.videoAudioOnly,
+                                          icon: Icons.headphones_rounded,
+                                          onPressed: () => unawaited(
+                                            FloatingVideoManager.instance
+                                                .toggleAudioOnly(),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
                                         _MiniIconButton(
                                           tooltip:
                                               strings.videoFloatingExternal,
@@ -569,22 +765,23 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
                             ],
                           ),
                         ),
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        child: LinearProgressIndicator(
-                          minHeight: 2.5,
-                          value: value.duration.inMilliseconds > 0
-                              ? (value.position.inMilliseconds /
-                                      value.duration.inMilliseconds)
-                                  .clamp(0.0, 1.0)
-                              : null,
-                          backgroundColor: Colors.white24,
-                          valueColor:
-                              const AlwaysStoppedAnimation<Color>(Colors.white),
+                      if (!session.video.isLive)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: LinearProgressIndicator(
+                            minHeight: 2.5,
+                            value: value.duration.inMilliseconds > 0
+                                ? (value.position.inMilliseconds /
+                                        value.duration.inMilliseconds)
+                                    .clamp(0.0, 1.0)
+                                : null,
+                            backgroundColor: Colors.white24,
+                            valueColor: const AlwaysStoppedAnimation<Color>(
+                                Colors.white),
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),

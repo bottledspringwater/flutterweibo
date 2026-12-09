@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
+
 class NewFollowersSeenState {
   const NewFollowersSeenState({
     required this.seenUnreadCount,
@@ -17,15 +19,14 @@ class NewFollowersSeenState {
 /// One durable record per verified account. Writes and logout deletion run in
 /// order so a delayed write cannot recreate the deleted record.
 class NewFollowersSeenStore {
-  NewFollowersSeenStore(
-      {FlutterSecureStorage storage = const FlutterSecureStorage(
-        aOptions: AndroidOptions(
-            resetOnError: false, storageNamespace: 'weibo_new_followers_seen'),
-        iOptions: IOSOptions(accountName: 'weibo_new_followers_seen'),
-      )})
-      : _storage = storage;
+  NewFollowersSeenStore({FlutterSecureStorage? storage}) : _storage = storage;
 
-  final FlutterSecureStorage _storage;
+  static const _defaultStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(
+        resetOnError: false, storageNamespace: 'weibo_new_followers_seen'),
+    iOptions: IOSOptions(accountName: 'weibo_new_followers_seen'),
+  );
+  final FlutterSecureStorage? _storage;
   Future<void> _pending = Future.value();
 
   static String _key(String uid) {
@@ -38,7 +39,9 @@ class NewFollowersSeenStore {
   Future<NewFollowersSeenState?> read(String uid) {
     final key = _key(uid);
     return _serial(() async {
-      final raw = await _storage.read(key: key);
+      final raw = await (_storage != null
+          ? _storage.read(key: key)
+          : AppPreferencesStore.instance.read(key, legacy: _defaultStorage));
       if (raw == null) return null;
       try {
         final json = jsonDecode(raw);
@@ -68,19 +71,25 @@ class NewFollowersSeenStore {
     final key = _key(uid);
     return _serial(() async {
       if (!isCurrent()) return;
-      await _storage.write(
-          key: key,
-          value: jsonEncode({
-            'seenUnreadCount': state.seenUnreadCount,
-            'latestSeenFollowerIds': state.latestSeenFollowerIds,
-            'updatedAt': state.updatedAt.toIso8601String(),
-          }));
+      final encoded = jsonEncode({
+        'seenUnreadCount': state.seenUnreadCount,
+        'latestSeenFollowerIds': state.latestSeenFollowerIds,
+        'updatedAt': state.updatedAt.toIso8601String(),
+      });
+      if (_storage != null) {
+        await _storage.write(key: key, value: encoded);
+      } else {
+        await AppPreferencesStore.instance
+            .write(key, encoded, legacy: _defaultStorage);
+      }
     });
   }
 
   Future<void> clear(String uid) {
     final key = _key(uid);
-    return _serial(() => _storage.delete(key: key));
+    return _serial(() => _storage != null
+        ? _storage.delete(key: key)
+        : AppPreferencesStore.instance.delete(key, legacy: _defaultStorage));
   }
 
   Future<T> _serial<T>(Future<T> Function() action) {

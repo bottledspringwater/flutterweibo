@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
+import '../settings/app_preferences_store.dart';
 import 'weibo_official_settings.dart';
 
 String? _displayText(Object? raw) {
@@ -145,11 +146,15 @@ class WeiboOfficialFilters extends ChangeNotifier {
     Future<void> Function(String uid, String value)? writeCache,
     Future<void> Function(String uid)? deleteCache,
   })  : now = now ?? DateTime.now,
-        _readCache = readCache ?? ((uid) => _storage.read(key: _key(uid))),
+        _readCache = readCache ??
+            ((uid) => AppPreferencesStore.instance
+                .read(_key(uid), legacy: _storage)),
         _writeCache = writeCache ??
-            ((uid, value) => _storage.write(key: _key(uid), value: value)),
-        _deleteCache =
-            deleteCache ?? ((uid) => _storage.delete(key: _key(uid)));
+            ((uid, value) => AppPreferencesStore.instance
+                .write(_key(uid), value, legacy: _storage)),
+        _deleteCache = deleteCache ??
+            ((uid) => AppPreferencesStore.instance
+                .delete(_key(uid), legacy: _storage));
 
   static const _storage = FlutterSecureStorage();
   static String _key(String uid) => 'settings.official_filters.v1.$uid';

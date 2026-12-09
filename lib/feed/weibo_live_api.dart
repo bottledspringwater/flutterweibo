@@ -1,0 +1,348 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'feed_data.dart';
+
+enum WeiboLiveState { live, replay, restricted, ended, unavailable }
+
+class WeiboLiveRoom {
+  const WeiboLiveRoom({
+    required this.liveId,
+    required this.state,
+    this.title = '微博直播',
+    this.author,
+    this.coverUrl,
+    this.pageUrl,
+    this.streamUrl,
+    this.width,
+    this.height,
+    this.watchLimit = 0,
+    this.payLiveStatus = 0,
+  });
+
+  final String liveId;
+  final WeiboLiveState state;
+  final String title;
+  final String? author;
+  final String? coverUrl;
+  final String? pageUrl;
+  final String? streamUrl;
+  final int? width;
+  final int? height;
+  final int watchLimit;
+  final int payLiveStatus;
+
+  bool get canPlayNatively =>
+      streamUrl != null &&
+      (state == WeiboLiveState.live || state == WeiboLiveState.replay);
+
+  PostVideo toPostVideo() {
+    final normalizedTitle =
+        title.trim().isNotEmpty ? title.trim() : (author != null ? '$author的微博直播' : '微博直播');
+    return PostVideo(
+      title: normalizedTitle,
+      pageUrl: pageUrl ?? 'https://weibo.com/l/wblive/p/show/$liveId',
+      streamUrl: streamUrl,
+      coverUrl: coverUrl,
+      objectId: liveId,
+      isLive: state == WeiboLiveState.live,
+      liveId: liveId,
+    );
+  }
+}
+
+/// Resolves Weibo Live room metadata and native `.m3u8` / replay streams, and
+/// expands `t.cn` short links safely to their destination URI.
+class WeiboLiveApi {
+  WeiboLiveApi({
+    this.getDesktopJson,
+    HttpClient Function()? clientFactory,
+  }) : _clientFactory = clientFactory ?? (() => HttpClient()..connectionTimeout = _timeout);
+
+  static const _timeout = Duration(seconds: 8);
+  static const _defaultUserAgent =
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15';
+
+  final Future<Map<String, dynamic>> Function(Uri)? getDesktopJson;
+  final HttpClient Function() _clientFactory;
+
+  Future<WeiboLiveRoom> fetchRoom(String liveId, {Uri? originalUri}) async {
+    final trimmed = liveId.trim();
+    final fallbackPageUrl =
+        originalUri?.toString() ?? 'https://weibo.com/l/wblive/p/show/$trimmed';
+    if (trimmed.isEmpty) {
+      return WeiboLiveRoom(
+        liveId: trimmed,
+        state: WeiboLiveState.unavailable,
+        pageUrl: fallbackPageUrl,
+      );
+    }
+
+    final pcUri = Uri.https(
+      'weibo.com',
+      '/l/!/2/wblive/room/show_pc_live.json',
+      {'live_id': trimmed},
+    );
+    final pcJson = await _fetchLiveJson(pcUri, referer: fallbackPageUrl);
+    final parsedPc = pcJson == null
+        ? null
+        : _parsePcLive(trimmed, pcJson, fallbackPageUrl: fallbackPageUrl);
+    if (parsedPc != null &&
+        (parsedPc.canPlayNatively ||
+            parsedPc.state == WeiboLiveState.restricted)) {
+      return parsedPc;
+    }
+
+    final anchorUri = Uri.https(
+      'weibo.com',
+      '/l/pc/anchor/live',
+      {'live_id': trimmed},
+    );
+    final anchorJson =
+        await _fetchLiveJson(anchorUri, referer: fallbackPageUrl);
+    final parsedAnchor = anchorJson == null
+        ? null
+        : _parseAnchorLive(trimmed, anchorJson,
+            fallbackPageUrl: fallbackPageUrl);
+    if (parsedAnchor != null &&
+        (parsedAnchor.canPlayNatively ||
+            parsedAnchor.state == WeiboLiveState.restricted ||
+            parsedPc == null)) {
+      return parsedAnchor;
+    }
+
+    return parsedPc ??
+        WeiboLiveRoom(
+          liveId: trimmed,
+          state: WeiboLiveState.unavailable,
+          pageUrl: fallbackPageUrl,
+        );
+  }
+
+  Future<Map<String, dynamic>?> _fetchLiveJson(
+    Uri uri, {
+    required String referer,
+  }) async {
+    if (getDesktopJson case final readDesktop?) {
+      try {
+        final json = await readDesktop(uri).timeout(_timeout);
+        if (json.isNotEmpty) return json;
+      } catch (_) {
+        // Fall back to direct unauthenticated fetch for public live rooms.
+      }
+    }
+    final client = _clientFactory();
+    try {
+      final request = await client.getUrl(uri).timeout(_timeout);
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers.set(HttpHeaders.userAgentHeader, _defaultUserAgent);
+      request.headers.set('Referer', referer);
+      request.headers.set('X-Requested-With', 'XMLHttpRequest');
+      final response = await request.close().timeout(_timeout);
+      if (response.statusCode != HttpStatus.ok) {
+        await response.listen((_) {}).cancel();
+        return null;
+      }
+      final body = await utf8.decodeStream(response).timeout(_timeout);
+      final decoded = jsonDecode(body);
+      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  WeiboLiveRoom? _parsePcLive(
+    String liveId,
+    Map<String, dynamic> json, {
+    required String fallbackPageUrl,
+  }) {
+    final data = asMap(json['data']);
+    if (data.isEmpty) return null;
+    final status = integer(data['status']);
+    final user = asMap(data['user']);
+    final author = _cleanText(user['screenName'] ?? user['screen_name']);
+    final title = _cleanText(data['title']) ??
+        (author != null ? '$author的微博直播' : '微博直播');
+    final cover = imageUrl(data['cover']);
+    final width = integer(data['width']);
+    final height = integer(data['height']);
+    final watchLimit = integer(data['watch_limit']) ?? 0;
+    final payLiveStatus = integer(data['pay_live_status']) ?? 0;
+
+    final streamInfo = asMap(data['stream_info']);
+    final pull = asMap(streamInfo['pull']);
+    final liveUrl = mediaUrl(data['live_origin_hls_url']) ??
+        mediaUrl(data['live_hls_url']) ??
+        mediaUrl(pull['live_origin_hls_url']) ??
+        mediaUrl(pull['live_hls_url']) ??
+        mediaUrl(data['live_flv_url']);
+    final replayUrl = mediaUrl(data['replay_origin_url']) ??
+        mediaUrl(data['replay_url']) ??
+        mediaUrl(data['replay_hd_url']);
+
+    return _buildRoom(
+      liveId: liveId,
+      status: status,
+      title: title,
+      author: author,
+      coverUrl: cover,
+      pageUrl: fallbackPageUrl,
+      liveUrl: liveUrl,
+      replayUrl: replayUrl,
+      width: width,
+      height: height,
+      watchLimit: watchLimit,
+      payLiveStatus: payLiveStatus,
+    );
+  }
+
+  WeiboLiveRoom? _parseAnchorLive(
+    String liveId,
+    Map<String, dynamic> json, {
+    required String fallbackPageUrl,
+  }) {
+    final data = asMap(json['data']);
+    final item = asMap(data['item']);
+    if (item.isEmpty) return null;
+    final userInfo = asMap(data['user_info']);
+    final status = integer(item['status']);
+    final author = _cleanText(
+        userInfo['screen_name'] ?? userInfo['screenName'] ?? item['author']);
+    final title = _cleanText(item['desc'] ?? item['title']) ??
+        (author != null ? '$author的微博直播' : '微博直播');
+    final cover = imageUrl(item['cover']);
+    final watchLimitInfo = asMap(item['watch_limit_info']);
+    final watchLimit = integer(
+            watchLimitInfo['watch_limit'] ?? item['watch_limit']) ??
+        0;
+    final payLiveStatus = integer(
+            watchLimitInfo['pay_live_status'] ?? item['pay_live_status']) ??
+        0;
+    final pull = asMap(asMap(item['stream_info'])['pull']);
+    final liveUrl = mediaUrl(pull['live_origin_hls_url']) ??
+        mediaUrl(pull['live_hls_url']) ??
+        mediaUrl(item['live_origin_hls_url']);
+    final replayUrl = mediaUrl(item['replay_origin_url']) ??
+        mediaUrl(item['replay_url']);
+
+    return _buildRoom(
+      liveId: liveId,
+      status: status,
+      title: title,
+      author: author,
+      coverUrl: cover,
+      pageUrl: fallbackPageUrl,
+      liveUrl: liveUrl,
+      replayUrl: replayUrl,
+      width: integer(item['width']),
+      height: integer(item['height']),
+      watchLimit: watchLimit,
+      payLiveStatus: payLiveStatus,
+    );
+  }
+
+  WeiboLiveRoom _buildRoom({
+    required String liveId,
+    required int? status,
+    required String title,
+    required String? author,
+    required String? coverUrl,
+    required String pageUrl,
+    required String? liveUrl,
+    required String? replayUrl,
+    required int? width,
+    required int? height,
+    required int watchLimit,
+    required int payLiveStatus,
+  }) {
+    final isLive = status == 1 && liveUrl != null;
+    final isReplay = (status == 3 || status == 2) && replayUrl != null;
+    final stream = isLive
+        ? liveUrl
+        : isReplay
+            ? replayUrl
+            : (liveUrl ?? replayUrl);
+    final WeiboLiveState state;
+    if (watchLimit != 0 && payLiveStatus != 1 && stream == null) {
+      state = WeiboLiveState.restricted;
+    } else if (isLive || (status == null && liveUrl != null)) {
+      state = WeiboLiveState.live;
+    } else if (isReplay || replayUrl != null) {
+      state = WeiboLiveState.replay;
+    } else if (watchLimit != 0) {
+      state = WeiboLiveState.restricted;
+    } else if (status != null) {
+      state = WeiboLiveState.ended;
+    } else {
+      state = WeiboLiveState.unavailable;
+    }
+    return WeiboLiveRoom(
+      liveId: liveId,
+      state: state,
+      title: title,
+      author: author,
+      coverUrl: coverUrl,
+      pageUrl: pageUrl,
+      streamUrl: stream,
+      width: width,
+      height: height,
+      watchLimit: watchLimit,
+      payLiveStatus: payLiveStatus,
+    );
+  }
+
+  /// Resolves a `t.cn` short URL (max 5 redirect hops) without executing HTML/JS.
+  Future<Uri?> resolveShortLinkRedirect(Uri uri) async {
+    if (uri.host != 't.cn') return uri;
+    final client = _clientFactory();
+    try {
+      var current = uri.replace(scheme: 'https');
+      final seen = <Uri>{};
+      for (var hop = 0; hop < 5; hop++) {
+        if (!seen.add(current)) return null;
+        final request = await client.getUrl(current).timeout(_timeout);
+        request.followRedirects = false;
+        request.headers.set(HttpHeaders.userAgentHeader, _defaultUserAgent);
+        final response = await request.close().timeout(_timeout);
+        const redirects = {301, 302, 303, 307, 308};
+        final location = response.headers.value(HttpHeaders.locationHeader);
+        await response.listen((_) {}).cancel();
+        if (!redirects.contains(response.statusCode) || location == null) {
+          return current.host == 't.cn' ? null : current;
+        }
+        final next = current.resolve(location);
+        if (webUrl(next.toString()) == null || _isBlockedHost(next.host)) {
+          return null;
+        }
+        current = next.scheme == 'http' ? next.replace(scheme: 'https') : next;
+        if (current.host != 't.cn') {
+          return current;
+        }
+      }
+      return null;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static bool _isBlockedHost(String host) {
+    final lower = host.toLowerCase();
+    return lower == 'localhost' ||
+        lower == '127.0.0.1' ||
+        lower == '::1' ||
+        lower == '0.0.0.0' ||
+        lower.endsWith('.local');
+  }
+
+  static String? _cleanText(Object? value) {
+    if (value is! String) return null;
+    final text = plainText(value).trim();
+    return text.isEmpty ? null : text;
+  }
+}

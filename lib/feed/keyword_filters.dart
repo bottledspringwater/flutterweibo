@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../settings/app_preferences_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
@@ -158,14 +159,17 @@ class KeywordFilters extends ValueNotifier<List<String>> {
 
   Future<void> _restore() async {
     try {
-      final saved = await _storage.read(key: _key);
+      final saved =
+          await AppPreferencesStore.instance.read(_key, legacy: _storage);
       final decoded = saved == null ? null : jsonDecode(saved);
       if (saved != null && decoded is! Map<String, dynamic>) {
         throw const FormatException('Invalid filter preferences');
       }
       final json = decoded as Map<String, dynamic>?;
       final words = json?['words'] ??
-          jsonDecode(await _storage.read(key: _legacyKey) ?? '[]');
+          jsonDecode(await AppPreferencesStore.instance
+                  .read(_legacyKey, legacy: _storage) ??
+              '[]');
       if (words is! List ||
           (json?['accounts'] != null && json!['accounts'] is! Map) ||
           (json?['types'] != null && json!['types'] is! List)) {
@@ -276,14 +280,16 @@ class KeywordFilters extends ValueNotifier<List<String>> {
       if (_restoreError != null) throw _restoreError!;
       final next = update(_settings);
       if (identical(next, _settings)) return;
-      await _storage.write(
-          key: _key,
-          value: jsonEncode({
-            'words': next.words,
-            'accounts': next.accounts,
-            'types': [for (final type in next.types) type.name],
-            'showPlaceholder': next.showPlaceholder,
-          }));
+      await AppPreferencesStore.instance.write(
+        _key,
+        jsonEncode({
+          'words': next.words,
+          'accounts': next.accounts,
+          'types': [for (final type in next.types) type.name],
+          'showPlaceholder': next.showPlaceholder,
+        }),
+        legacy: _storage,
+      );
       if (!_disposed) _apply(next);
     });
     _pending = write.catchError((Object _) {});

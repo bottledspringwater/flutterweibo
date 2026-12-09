@@ -22,6 +22,8 @@ import 'package:material_ui/material_ui.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
 import '../feed/feed_data.dart';
+import '../feed/post_card.dart';
+import '../feed/post_embed_cards.dart';
 import '../profile/profile_page.dart';
 import 'messages_api.dart';
 import 'message_list_row.dart';
@@ -242,6 +244,8 @@ class MessagesPage extends StatefulWidget {
       this.mentionsOnly = false,
       this.embedded = false,
       this.embeddedCategory,
+      this.initialCategory,
+      this.onCategoryChanged,
       this.scroll,
       this.cache,
       this.cacheUid,
@@ -253,6 +257,8 @@ class MessagesPage extends StatefulWidget {
   final bool mentionsOnly;
   final bool embedded;
   final int? embeddedCategory;
+  final int? initialCategory;
+  final ValueChanged<int>? onCategoryChanged;
   final bool allowRelogin;
   final bool enableReturnToReading;
   final ScrollController? scroll;
@@ -282,7 +288,7 @@ class _MessagesPageState extends State<MessagesPage>
   static const _returnClearTolerance = 40.0;
 
   late int _generation = widget.sessionGeneration();
-  late int _selected = widget.embeddedCategory ?? 0;
+  late int _selected = widget.embeddedCategory ?? widget.initialCategory ?? 0;
   Enum get _category => switch (widget.kind) {
         MessageKind.comments => CommentCategory.values[_selected],
         MessageKind.reposts => MentionCategory.values[_selected],
@@ -630,7 +636,10 @@ class _MessagesPageState extends State<MessagesPage>
     final category = widget.embeddedCategory;
     if (sessionChanged) {
       _generation = generation;
-      _selected = category ?? (oldWidget.kind == widget.kind ? _selected : 0);
+      _selected = category ??
+          (oldWidget.kind == widget.kind
+              ? _selected
+              : (widget.initialCategory ?? 0));
       _reset();
       if (TickerMode.valuesOf(context).enabled && _loaded.add(_category)) {
         unawaited(_controller.open());
@@ -694,6 +703,7 @@ class _MessagesPageState extends State<MessagesPage>
     _readingRevision++;
     _jumpingProgrammatically = true;
     setState(() => _selected = index);
+    if (widget.embeddedCategory == null) widget.onCategoryChanged?.call(index);
     if (_loaded.add(_category)) _controller.open();
     final targetCategory = _category;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -720,11 +730,20 @@ class _MessagesPageState extends State<MessagesPage>
           : entry.post;
 
   Widget _postPreview(BuildContext context, WeiboPost post) {
+    final embed = post.shortLinks.isEmpty ? null : PostEmbedScope.of(context);
     final text = EmojiText(
       '${post.author}：${post.text}',
       observed: post.emojiImages,
       mentions: post.mentionLinks,
+      webLinks: post.shortLinks,
+      superTopicLinks: post.superTopicLinks,
+      onOpenWeb: embed == null ? null : (uri) => embed.onOpenWeb(context, uri),
+      imageLinkAction: (label, uri) =>
+          label == postImageLinkLabel && isPostImageLink(uri)
+              ? () => unawaited(openInlineImageLink(context, uri))
+              : null,
       mentionOffset: post.author.length + 1,
+      linkOffset: post.author.length + 1,
       maxLines: 3,
       overflow: TextOverflow.ellipsis,
     );
@@ -905,14 +924,42 @@ class _MessagesPageState extends State<MessagesPage>
                                                           .textTheme
                                                           .bodySmall),
                                                 const SizedBox(height: 8),
-                                                EmojiText(
-                                                    entry.systemText
-                                                        ? ui(
-                                                            context, entry.text)
-                                                        : entry.text,
-                                                    observed: entry.emojiImages,
-                                                    mentions:
-                                                        entry.mentionLinks),
+                                                Builder(builder: (linkContext) {
+                                                  final scope = !entry.systemText &&
+                                                          entry.webLinks
+                                                              .isNotEmpty
+                                                      ? PostEmbedScope.of(
+                                                          linkContext)
+                                                      : null;
+                                                  return EmojiText(
+                                                      entry.systemText
+                                                          ? ui(context,
+                                                              entry.text)
+                                                          : entry.text,
+                                                      observed:
+                                                          entry.emojiImages,
+                                                      mentions:
+                                                          entry.mentionLinks,
+                                                      webLinks: entry.systemText
+                                                          ? const {}
+                                                          : entry.webLinks,
+                                                      onOpenWeb: scope == null
+                                                          ? null
+                                                          : (uri) =>
+                                                              scope.onOpenWeb(
+                                                                  linkContext,
+                                                                  uri),
+                                                      imageLinkAction: (label,
+                                                              uri) =>
+                                                          label == postImageLinkLabel &&
+                                                                  isPostImageLink(
+                                                                      uri)
+                                                              ? () => unawaited(
+                                                                  openInlineImageLink(
+                                                                      linkContext,
+                                                                      uri))
+                                                              : null);
+                                                }),
                                                 if (entry.reply.isNotEmpty)
                                                   EmojiText(
                                                       ui(context, Copy.reply0, [

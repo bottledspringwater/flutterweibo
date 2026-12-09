@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
+
 enum AppHapticMode { tiered, all, minimal, off }
 
 abstract final class AppHaptics {
@@ -27,7 +29,8 @@ abstract final class AppHaptics {
   static Future<void> load() async {
     try {
       await _pendingWrite?.catchError((Object _) {});
-      final saved = await _storage.read(key: _key);
+      final saved =
+          await AppPreferencesStore.instance.read(_key, legacy: _storage);
       _apply(saved == 'false'
           ? AppHapticMode.off
           : AppHapticMode.values.asNameMap()[saved] ?? AppHapticMode.tiered);
@@ -41,7 +44,8 @@ abstract final class AppHaptics {
 
   static Future<void> setMode(AppHapticMode value) {
     Future<void> write() async {
-      await _storage.write(key: _key, value: value.name);
+      await AppPreferencesStore.instance
+          .write(_key, value.name, legacy: _storage);
       _apply(value);
     }
 

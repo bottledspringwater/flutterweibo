@@ -250,6 +250,12 @@ class OfflineDatabase {
               if (previous.containsKey(field)) row[field] = previous[field];
             }
             row['shortLinks'] = previous['shortLinks'] ?? <String, String>{};
+          } else if (row['text'] == previous['text'] &&
+              (row['shortLinks'] is! Map ||
+                  (row['shortLinks'] as Map).isEmpty) &&
+              previous['shortLinks'] is Map &&
+              (previous['shortLinks'] as Map).isNotEmpty) {
+            row['shortLinks'] = previous['shortLinks'];
           }
           const mediaFields = [
             'images',

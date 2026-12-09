@@ -49,10 +49,11 @@ class DetailEntry {
       this.likeCount,
       this.emojiImages = const {},
       this.mentionLinks = const {},
+      this.webLinks = const {},
       this.images = const [],
       this.replies = const [],
       this.post});
-  final Map<String, String> emojiImages, mentionLinks;
+  final Map<String, String> emojiImages, mentionLinks, webLinks;
   final List<PostImage> images;
 
   /// Preview sub-comments (楼中楼) embedded in the comment row, if any.
@@ -427,8 +428,20 @@ class PostDetailApi {
       final markup = images.isEmpty
           ? '${row['text'] ?? ''}'
           : stripCommentImageLabel('${row['text'] ?? ''}');
-      var text = plainText(markup, emojiImages: emojiImages);
+      final imageAnchors = <(int, int), String>{};
+      final webAnchors = <(int, int), String>{};
+      var text = plainText(
+        markup,
+        emojiImages: emojiImages,
+        imageAnchors: imageAnchors,
+        webAnchors: webAnchors,
+      );
       if (images.isNotEmpty) text = _stripBareCommentLabel(text);
+      final webLinks = combineTextLinks(
+        text,
+        imageAnchors: imageAnchors,
+        webAnchors: webAnchors,
+      );
       final author = '${user['screen_name'] ?? '微博用户'}';
       entries.add(DetailEntry(
           id: entryId,
@@ -443,6 +456,7 @@ class PostDetailApi {
           text: text,
           emojiImages: Map.unmodifiable(emojiImages),
           mentionLinks: parseMentionLinks(markup),
+          webLinks: webLinks,
           images: images,
           liked: weiboFlag(row['liked']),
           likeCount: integer(row['like_count']) ?? integer(row['like_counts']),
@@ -571,8 +585,20 @@ class PostDetailApi {
       final rawText = '${row['text'] ?? ''}';
       final markup =
           images.isEmpty ? rawText : stripCommentImageLabel(rawText);
-      var text = plainText(markup, emojiImages: emojiImages);
+      final imageAnchors = <(int, int), String>{};
+      final webAnchors = <(int, int), String>{};
+      var text = plainText(
+        markup,
+        emojiImages: emojiImages,
+        imageAnchors: imageAnchors,
+        webAnchors: webAnchors,
+      );
       if (images.isNotEmpty) text = _stripBareCommentLabel(text);
+      final webLinks = combineTextLinks(
+        text,
+        imageAnchors: imageAnchors,
+        webAnchors: webAnchors,
+      );
       entries.add(DetailEntry(
           id: item.id,
           uid: RegExp(r'^[1-9]\d*$')
@@ -586,6 +612,7 @@ class PostDetailApi {
           text: text,
           emojiImages: Map.unmodifiable(emojiImages),
           mentionLinks: parseMentionLinks(markup),
+          webLinks: webLinks,
           images: images,
           liked: weiboFlag(row['liked']),
           likeCount: integer(row['like_count']) ?? integer(row['like_counts']),

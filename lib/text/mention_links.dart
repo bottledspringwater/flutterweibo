@@ -18,6 +18,11 @@ class MentionLinkScope extends InheritedWidget {
   bool updateShouldNotify(MentionLinkScope old) => old.onOpen != onOpen;
 }
 
+/// Whether [href] points to a Weibo user profile / mention target rather than
+/// a general web or live link.
+bool isMentionAnchorHref(String? href) =>
+    href != null && href.isNotEmpty && _uid(href) != null;
+
 String? _uid(String href) {
   try {
     return _decodeUid(href);

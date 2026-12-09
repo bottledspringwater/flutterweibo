@@ -1,12 +1,17 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../settings/app_preferences_store.dart';
+
 /// A device preference; account identity and membership permissions stay intact.
 class IdentityDisplaySettings extends ChangeNotifier {
   IdentityDisplaySettings(
       {Future<String?> Function()? read, Future<void> Function(String)? write})
-      : _read = read ?? (() => _storage.read(key: _key)),
-        _write = write ?? ((value) => _storage.write(key: _key, value: value));
+      : _read = read ??
+            (() => AppPreferencesStore.instance.read(_key, legacy: _storage)),
+        _write = write ??
+            ((value) => AppPreferencesStore.instance
+                .write(_key, value, legacy: _storage));
 
   static final instance = IdentityDisplaySettings();
   static const _key = 'weibo.appearance.show_membership';

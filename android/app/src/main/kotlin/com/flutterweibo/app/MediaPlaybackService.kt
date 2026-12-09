@@ -28,6 +28,7 @@ class MediaPlaybackService : Service() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_SUBTITLE = "subtitle"
         const val EXTRA_IS_PLAYING = "isPlaying"
+        const val EXTRA_IS_LIVE = "isLive"
 
         @Volatile
         var sessionToken: MediaSession.Token? = null
@@ -45,9 +46,10 @@ class MediaPlaybackService : Service() {
         val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "FlutterWeibo"
         val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE) ?: ""
         val isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
+        val isLive = intent?.getBooleanExtra(EXTRA_IS_LIVE, false) ?: false
 
         ensureChannel()
-        val notification = buildNotification(title, subtitle, isPlaying)
+        val notification = buildNotification(title, subtitle, isPlaying, isLive)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -85,7 +87,12 @@ class MediaPlaybackService : Service() {
         )
     }
 
-    private fun buildNotification(title: String, subtitle: String, isPlaying: Boolean): Notification {
+    private fun buildNotification(
+        title: String,
+        subtitle: String,
+        isPlaying: Boolean,
+        isLive: Boolean,
+    ): Notification {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -123,10 +130,14 @@ class MediaPlaybackService : Service() {
         ).build()
 
         val style = Notification.MediaStyle()
-            .setShowActionsInCompactView(0, 1, 2)
+        if (isLive) {
+            style.setShowActionsInCompactView(0, 1)
+        } else {
+            style.setShowActionsInCompactView(0, 1, 2)
+        }
         sessionToken?.let { style.setMediaSession(it) }
 
-        return Notification.Builder(this, CHANNEL_ID)
+        val builder = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(applicationInfo.icon)
             .setContentTitle(title)
             .setContentText(subtitle)
@@ -134,12 +145,16 @@ class MediaPlaybackService : Service() {
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(rewindAction)
-            .addAction(playPauseAction)
-            .addAction(forwardAction)
-            .addAction(stopAction)
+        if (!isLive) {
+            builder.addAction(rewindAction)
+        }
+        builder.addAction(playPauseAction)
+        if (!isLive) {
+            builder.addAction(forwardAction)
+        }
+        builder.addAction(stopAction)
             .setStyle(style)
-            .build()
+        return builder.build()
     }
 
     override fun onDestroy() {

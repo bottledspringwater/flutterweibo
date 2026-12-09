@@ -11,9 +11,51 @@ import '../feed/live_photo_indicator.dart';
 import '../feed/post_videos.dart';
 import '../identity/user_name.dart';
 import '../l10n/app_localizations.dart';
+import '../reading/cached_image.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
 import '../ui/app_theme_data.dart' show appDividerThickness;
+
+/// Upgrades known Weibo CDN thumbnail/mid-size variants to `/large/`.
+String? upgradeWeiboImageToLarge(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      !uri.host.endsWith('.sinaimg.cn') ||
+      uri.pathSegments.length < 2 ||
+      !const {
+        'thumb150',
+        'thumb180',
+        'thumbnail',
+        'small',
+        'square',
+        'orj360',
+        'orj480',
+        'bmiddle',
+        'mw690',
+        'wap360',
+        'wap720',
+      }.contains(uri.pathSegments.first)) {
+    return null;
+  }
+  return url.replaceFirst('/${uri.pathSegments.first}/', '/large/');
+}
+
+/// Ordered candidate URLs for share posters, strictly preferring the highest
+/// available / `/large/` variant before falling back to lower resolutions.
+List<String> posterImageCandidates(PostImage image) {
+  final resolved = image.withLargeFallback();
+  final raw = [
+    if (upgradeWeiboImageToLarge(resolved.fullUrl) case final upgraded?)
+      upgraded,
+    resolved.fullUrl,
+    resolved.viewerUrl,
+    resolved.thumbnailUrl,
+  ];
+  return {
+    for (final url in raw)
+      if (webUrl(url) case final valid?) valid,
+  }.toList();
+}
 
 const posterLogicalWidth = 390.0;
 const posterBasePixelRatio = 3.0;
@@ -491,9 +533,12 @@ class PostSharePoster extends StatelessWidget {
             ? null
             : width / ratio;
     final media = _networkImage(
-      [image.fullUrl, image.viewerUrl, image.thumbnailUrl],
+      posterImageCandidates(image),
       width,
       height: height,
+      cacheWidth: square && ratio != null && ratio > 1.0
+          ? (width * exportPixelRatio * ratio.clamp(1.0, 3.0)).ceil()
+          : null,
       alignment: Alignment.topCenter,
       cropLong: !natural && !square && ratio == null,
       fallback: _imagePlaceholder(width, height),
@@ -529,7 +574,14 @@ class PostSharePoster extends StatelessWidget {
           compact: square,
           cover: video.coverUrl == null
               ? null
-              : _networkImage([video.coverUrl!], width,
+              : _networkImage(
+                  [
+                    if (upgradeWeiboImageToLarge(video.coverUrl!)
+                        case final upgraded?)
+                      upgraded,
+                    video.coverUrl!,
+                  ],
+                  width,
                   height: height,
                   fallback: _imagePlaceholder(width, height, icon: false)),
         ),
@@ -553,6 +605,7 @@ class PostSharePoster extends StatelessWidget {
     List<String> urls,
     double width, {
     double? height,
+    int? cacheWidth,
     Alignment alignment = Alignment.center,
     bool cropLong = false,
     required Widget fallback,
@@ -561,7 +614,7 @@ class PostSharePoster extends StatelessWidget {
         urls: urls,
         width: width,
         height: height,
-        cacheWidth: (width * exportPixelRatio).ceil(),
+        cacheWidth: cacheWidth ?? (width * exportPixelRatio).ceil(),
         alignment: alignment,
         cropLong: cropLong,
         store: store,
@@ -622,6 +675,7 @@ class _PosterImage extends StatefulWidget {
 
 class _PosterImageState extends State<_PosterImage> {
   ImageProvider? _image;
+  String? _loadedUrl;
   double? _naturalHeight;
   Future<void> ready = Future.value();
   int _revision = 0;
@@ -640,6 +694,7 @@ class _PosterImageState extends State<_PosterImage> {
         oldWidget.store != widget.store;
     if (sourceChanged) {
       _image = null;
+      _loadedUrl = null;
       _naturalHeight = null;
     }
     if (sourceChanged || oldWidget.cacheWidth != widget.cacheWidth) _load();
@@ -660,7 +715,7 @@ class _PosterImageState extends State<_PosterImage> {
     bool active() =>
         mounted && _revision == revision && spec.isActive?.call() != false;
 
-    Future<bool> use(ImageProvider source) async {
+    Future<bool> use(ImageProvider source, {String? url}) async {
       if (!active()) return false;
       final provider =
           ResizeImage.resizeIfNeeded(spec.cacheWidth, null, source);
@@ -677,13 +732,14 @@ class _PosterImageState extends State<_PosterImage> {
       stream.addListener(listener);
       try {
         final height = await loaded.future
-            .timeout(const Duration(seconds: 10), onTimeout: () => null);
+            .timeout(const Duration(seconds: 20), onTimeout: () => null);
         if (height == null || !active()) return false;
         setState(() {
           _image = provider;
-          // Keep the layout stable when a new resolution rounds the decoded
-          // image dimensions differently.
-          _naturalHeight ??= height;
+          if (url != _loadedUrl || _naturalHeight == null) {
+            _naturalHeight = height;
+            _loadedUrl = url;
+          }
         });
         // Keep the first frame alive until Image subscribes during the rebuild.
         await WidgetsBinding.instance.endOfFrame;
@@ -701,14 +757,19 @@ class _PosterImageState extends State<_PosterImage> {
       }
       final store = spec.store;
       final owner = store?.owner.value;
-      final urls = spec.urls.map(webUrl).whereType<String>().toSet();
-      for (final url in urls) {
+      final candidates =
+          spec.urls.map(webUrl).whereType<String>().toSet().toList();
+      if (candidates.isEmpty) return;
+
+      Future<bool> tryCache(String url) async {
         final uri = Uri.parse(url);
         if (store != null && owner != null && MediaCache.allowed(uri)) {
           try {
             final lease = await store.media.cachedLease(owner, url);
             try {
-              if (lease != null && await use(FileImage(lease.file))) return;
+              if (lease != null && await use(FileImage(lease.file), url: url)) {
+                return true;
+              }
             } finally {
               lease?.release();
             }
@@ -716,12 +777,36 @@ class _PosterImageState extends State<_PosterImage> {
             // A stale or missing cache entry can still have a network source.
           }
         }
+        return false;
       }
-      for (final url in urls) {
+
+      Future<bool> tryNetwork(String url) => use(
+            NetworkImage(url, headers: cachedImageHeaders(url)),
+            url: url,
+          );
+
+      // Fast path: if the highest-priority (original) URL is already cached, use it.
+      if (await tryCache(candidates.first)) return;
+
+      // Show a cached lower-resolution preview immediately if available, while
+      // still downloading the higher-resolution original in the background.
+      String? fallbackLoadedUrl;
+      if (_image == null && candidates.length > 1) {
+        for (final fallbackUrl in candidates.skip(1)) {
+          if (!active()) return;
+          if (await tryCache(fallbackUrl)) {
+            fallbackLoadedUrl = fallbackUrl;
+            break;
+          }
+        }
+      }
+
+      for (final url in candidates) {
         if (!active()) return;
-        if (await use(NetworkImage(url, headers: const {
-          'Referer': 'https://m.weibo.cn/',
-        }))) return;
+        if (url == fallbackLoadedUrl) return;
+        if (url != candidates.first && await tryCache(url)) return;
+        if (!active()) return;
+        if (await tryNetwork(url)) return;
       }
     });
   }

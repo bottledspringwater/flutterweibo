@@ -1,6 +1,8 @@
 import '../reading/cached_image.dart';
 import '../reading/reading_text_settings.dart';
+import '../supertopics/supertopic_link.dart';
 import '../text/mention_links.dart';
+import '../text/topic_links.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -23,10 +25,12 @@ class EmojiText extends StatefulWidget {
       this.observed = const {},
       this.mentions = const {},
       this.webLinks = const {},
+      this.superTopicLinks = const {},
       this.onOpenWeb,
       this.imageLinkAction,
       this.trailingAction,
       this.mentionOffset = 0,
+      this.linkOffset = 0,
       this.style,
       this.maxLines,
       this.overflow,
@@ -38,10 +42,12 @@ class EmojiText extends StatefulWidget {
   final String text;
   final Map<String, String> observed, mentions;
   final Map<String, String> webLinks;
+  final Map<String, String> superTopicLinks;
   final ValueChanged<Uri>? onOpenWeb;
   final VoidCallback? Function(String label, Uri uri)? imageLinkAction;
   final ({int start, int end, VoidCallback? onTap})? trailingAction;
   final int mentionOffset;
+  final int linkOffset;
   final TextStyle? style;
   final int? maxLines;
   final TextOverflow? overflow;
@@ -94,6 +100,12 @@ class _EmojiTextState extends State<EmojiText> {
     _clearRecognizers();
     final onOpen =
         widget.highlightReferences ? null : MentionLinkScope.of(context);
+    final onOpenTopic = widget.highlightReferences || !widget.reading
+        ? null
+        : TopicLinkScope.maybeOf(context);
+    final onOpenSuperTopic = widget.highlightReferences || !widget.reading
+        ? null
+        : SuperTopicLinkScope.maybeOf(context);
     final trailing = widget.trailingAction;
     final bodyEnd = trailing?.start ?? text.length;
     final links = <({int start, int end, VoidCallback onTap, bool image})>[];
@@ -101,8 +113,10 @@ class _EmojiTextState extends State<EmojiText> {
       for (final entry in widget.webLinks.entries) {
         final bounds = entry.key.split(':');
         if (bounds.length != 2) continue;
-        final start = int.tryParse(bounds.first);
-        final end = int.tryParse(bounds.last);
+        final rawStart = int.tryParse(bounds.first);
+        final rawEnd = int.tryParse(bounds.last);
+        final start = rawStart == null ? null : rawStart + widget.linkOffset;
+        final end = rawEnd == null ? null : rawEnd + widget.linkOffset;
         final uri = Uri.tryParse(entry.value);
         if (start != null &&
             end != null &&
@@ -134,6 +148,7 @@ class _EmojiTextState extends State<EmojiText> {
     if (!widget.highlightReferences &&
         trailing == null &&
         links.isEmpty &&
+        !(onOpenTopic != null && _topics.hasMatch(text)) &&
         !mentions(text, 0).any((s) => s.target != null) &&
         !segments.any((part) => part.emoji != null)) {
       return Text(text,
@@ -154,6 +169,20 @@ class _EmojiTextState extends State<EmojiText> {
       final recognizer = TapGestureRecognizer()..onTap = onTap;
       _recognizers.add(recognizer);
       return recognizer;
+    }
+
+    String? superTopicIdFor(String topic) {
+      if (widget.superTopicLinks.isEmpty) return null;
+      if (widget.superTopicLinks[topic] case final id?) return id;
+      final inner = topic.length >= 2 && topic.startsWith('#') && topic.endsWith('#')
+          ? topic.substring(1, topic.length - 1).trim()
+          : topic;
+      if (widget.superTopicLinks[inner] case final id?) return id;
+      if (inner.endsWith('[超话]')) {
+        final name = inner.substring(0, inner.length - 4).trim();
+        if (widget.superTopicLinks[name] case final id?) return id;
+      }
+      return null;
     }
 
     void appendText(int start, int end) {
@@ -177,19 +206,29 @@ class _EmojiTextState extends State<EmojiText> {
                   alignment: PlaceholderAlignment.middle,
                   child: widget.emojiBuilder?.call(part.text, emoji, size) ??
                       _icon(part.text, emoji, size)));
-            } else if (widget.highlightReferences) {
-              var end = 0;
+            } else if (widget.highlightReferences || onOpenTopic != null) {
+              var cursorPos = 0;
               for (final topic in _topics.allMatches(part.text)) {
-                spans
-                    .add(TextSpan(text: part.text.substring(end, topic.start)));
+                spans.add(
+                    TextSpan(text: part.text.substring(cursorPos, topic.start)));
+                final topicText = topic[0]!;
+                TapGestureRecognizer? recognizer;
+                if (!widget.highlightReferences) {
+                  final superId = superTopicIdFor(topicText);
+                  if (superId != null && onOpenSuperTopic != null) {
+                    recognizer = recognize(() => onOpenSuperTopic(superId));
+                  } else if (onOpenTopic != null) {
+                    recognizer = recognize(() => onOpenTopic(topicText));
+                  }
+                }
                 spans.add(TextSpan(
-                  text: topic[0],
-                  style:
-                      TextStyle(color: Theme.of(context).colorScheme.primary),
+                  text: topicText,
+                  style: TextStyle(color: accent),
+                  recognizer: recognizer,
                 ));
-                end = topic.end;
+                cursorPos = topic.end;
               }
-              spans.add(TextSpan(text: part.text.substring(end)));
+              spans.add(TextSpan(text: part.text.substring(cursorPos)));
             } else {
               spans.add(TextSpan(text: part.text));
             }

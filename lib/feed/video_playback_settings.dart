@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
+
 /// Persisted preferences for video and Live Photo playback behavior.
 abstract final class VideoPlaybackSettings {
   static const _storage = FlutterSecureStorage(
@@ -32,7 +34,8 @@ abstract final class VideoPlaybackSettings {
   static Future<void> load() async {
     Future<bool> readBool(String key, {required bool fallback}) async {
       try {
-        final raw = await _storage.read(key: key);
+        final raw =
+            await AppPreferencesStore.instance.read(key, legacy: _storage);
         if (raw == null) return fallback;
         return raw == 'true';
       } catch (_) {
@@ -57,32 +60,38 @@ abstract final class VideoPlaybackSettings {
   }
 
   static Future<void> setMuteVideo(bool value) async {
-    await _storage.write(key: _muteVideoKey, value: '$value');
+    await AppPreferencesStore.instance
+        .write(_muteVideoKey, '$value', legacy: _storage);
     _muteVideo.value = value;
   }
 
   static Future<void> setMuteLivePhoto(bool value) async {
-    await _storage.write(key: _muteLivePhotoKey, value: '$value');
+    await AppPreferencesStore.instance
+        .write(_muteLivePhotoKey, '$value', legacy: _storage);
     _muteLivePhoto.value = value;
   }
 
   static Future<void> setLoopVideo(bool value) async {
-    await _storage.write(key: _loopVideoKey, value: '$value');
+    await AppPreferencesStore.instance
+        .write(_loopVideoKey, '$value', legacy: _storage);
     _loopVideo.value = value;
   }
 
   static Future<void> setGesturesEnabled(bool value) async {
-    await _storage.write(key: _gesturesEnabledKey, value: '$value');
+    await AppPreferencesStore.instance
+        .write(_gesturesEnabledKey, '$value', legacy: _storage);
     _gesturesEnabled.value = value;
   }
 
   static Future<void> setBackgroundPlayback(bool value) async {
-    await _storage.write(key: _backgroundPlaybackKey, value: '$value');
+    await AppPreferencesStore.instance
+        .write(_backgroundPlaybackKey, '$value', legacy: _storage);
     _backgroundPlayback.value = value;
   }
 
   static Future<void> setAutoPipOnBackground(bool value) async {
-    await _storage.write(key: _autoPipKey, value: '$value');
+    await AppPreferencesStore.instance
+        .write(_autoPipKey, '$value', legacy: _storage);
     _autoPipOnBackground.value = value;
   }
 
