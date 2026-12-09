@@ -1067,9 +1067,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     _markingNotificationsRead = true;
     setState(() => _unread = previous.withNotificationsRead());
     try {
-      if (!await _verifyDesktopOwner(uid)) {
-        throw const FeedException(Copy.theWebSessionsBelongToDifferentAccounts);
-      }
+      final desktopReady =
+          await _verifyDesktopOwner(uid).catchError((Object _) => false);
       if (!current()) return null;
       void checkWriteOwner() {
         if (!current() || _desktopSession.generation != desktop) {
@@ -1077,12 +1076,33 @@ class _FeedProbePageState extends State<FeedProbePage>
         }
       }
 
-      checkWriteOwner();
-      await _messagesApi.clearNotificationReminders((uri, fields) =>
-          _desktopTransport.postJson(uri, fields, beforeSend: checkWriteOwner));
+      if (desktopReady) {
+        checkWriteOwner();
+        await _messagesApi.clearNotificationReminders((uri, fields) =>
+            _desktopTransport.postJson(uri, fields,
+                beforeSend: checkWriteOwner));
+        if (!current()) return null;
+      }
+      var confirmed = await UnreadCounts.fetch(_getJson, uid);
       if (!current()) return null;
-      final confirmed = await UnreadCounts.fetch(_getJson, uid);
-      if (!current()) return null;
+      if (!confirmed.notificationsRead) {
+        await _messagesApi.clearUnreadCategories(
+          confirmed,
+          getMobile: _getJson,
+          getDesktop: desktopReady ? _desktopTransport.getJson : null,
+        );
+        if (!current()) return null;
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        if (!current()) return null;
+        confirmed = await UnreadCounts.fetch(_getJson, uid);
+        if (!current()) return null;
+        if (!confirmed.notificationsRead) {
+          await Future<void>.delayed(const Duration(milliseconds: 600));
+          if (!current()) return null;
+          confirmed = await UnreadCounts.fetch(_getJson, uid);
+          if (!current()) return null;
+        }
+      }
       final seen = _followerSeenFor(uid, mobile);
       await seen.ready;
       if (!current()) return null;
@@ -1092,16 +1112,20 @@ class _FeedProbePageState extends State<FeedProbePage>
       });
       _newFollowersUnread.value = seen.visibleCount;
       try {
-        await widget.notifications?.observeForeground(confirmed,
-            uid: uid,
-            fingerprint: fingerprint,
-            afterMarkRead: true,
-            isCurrent: current);
+        final notifications = widget.notifications;
+        if (notifications != null) {
+          await notifications
+              .observeForeground(confirmed,
+                  uid: uid,
+                  fingerprint: fingerprint,
+                  afterMarkRead: true,
+                  isCurrent: current)
+              .timeout(const Duration(seconds: 3));
+        }
       } catch (_) {
         DiagnosticLog.app.record(
             DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
             target: DiagnosticTarget.foreground);
-        return current() ? false : null;
       }
       return current() ? confirmed.notificationsRead : null;
     } catch (_) {

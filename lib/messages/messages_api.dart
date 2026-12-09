@@ -7,6 +7,7 @@ import '../l10n/copy.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'message_sync.dart';
+import 'unread_counts.dart';
 import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 
@@ -521,6 +522,7 @@ class MessagesApi {
     const reminders = {
       'mention_status': DiagnosticTarget.mentionedPosts,
       'all_mention_cmt': DiagnosticTarget.mentionedComments,
+      'mention_cmt': DiagnosticTarget.mentionedComments,
       'cmt': DiagnosticTarget.receivedComments,
       'attitude': DiagnosticTarget.likes,
     };
@@ -542,6 +544,106 @@ class MessagesApi {
         _finishFailure(span, error);
       }
     }));
+    _ensureCurrent(identity);
+  }
+
+  /// Visits page 1 of any remaining unread inbox category so Weibo's server
+  /// clears categories not reset by `/ajax/message/remind` (or when desktop
+  /// write sessions are unavailable).
+  Future<void> clearUnreadCategories(
+    UnreadCounts current, {
+    Future<Map<String, dynamic>> Function(Uri)? getDesktop,
+    Future<Map<String, dynamic>> Function(Uri)? getMobile,
+  }) async {
+    final identity = _identity;
+    final needMentionPosts = !current.completeMentions ||
+        (current.mentionPosts ?? current.mentions ?? 1) > 0;
+    final needMentionComments = !current.completeMentions ||
+        (current.mentionComments ?? current.mentions ?? 1) > 0;
+    final needComments = (current.comments ?? 1) > 0;
+    final needLikes = (current.likes ?? 1) > 0;
+
+    final tasks = <Future<void>>[];
+    void enqueue(
+      Future<Map<String, dynamic>> Function(Uri)? read,
+      Uri uri,
+      DiagnosticTarget target,
+      DiagnosticSource source,
+    ) {
+      if (read == null) return;
+      tasks.add(() async {
+        final span = diagnostics?.begin(DiagnosticEvent.messages,
+            target: target, source: source);
+        try {
+          final json = await read(uri);
+          requireSuccess(json);
+          span?.finish(DiagnosticOutcome.succeeded, source: source);
+        } catch (error) {
+          _finishFailure(span, error);
+        }
+      }());
+    }
+
+    if (needMentionPosts) {
+      enqueue(
+        getMobile,
+        Uri.https('m.weibo.cn', '/message/mentionsAt', {'page': '1'}),
+        DiagnosticTarget.mentionedPosts,
+        DiagnosticSource.mobile,
+      );
+      enqueue(
+        getDesktop,
+        Uri.https('weibo.com', '/ajax/statuses/mentions'),
+        DiagnosticTarget.mentionedPosts,
+        DiagnosticSource.desktop,
+      );
+    }
+    if (needMentionComments) {
+      enqueue(
+        getMobile,
+        Uri.https('m.weibo.cn', '/message/mentionsCmt', {'page': '1'}),
+        DiagnosticTarget.mentionedComments,
+        DiagnosticSource.mobile,
+      );
+      enqueue(
+        getDesktop,
+        Uri.https('weibo.com', '/ajax/comments/mentions'),
+        DiagnosticTarget.mentionedComments,
+        DiagnosticSource.desktop,
+      );
+    }
+    if (needComments) {
+      enqueue(
+        getMobile,
+        Uri.https('m.weibo.cn', '/message/cmt', {'page': '1'}),
+        DiagnosticTarget.receivedComments,
+        DiagnosticSource.mobile,
+      );
+      enqueue(
+        getDesktop,
+        Uri.https('weibo.com', '/ajax/message/cmt'),
+        DiagnosticTarget.receivedComments,
+        DiagnosticSource.desktop,
+      );
+    }
+    if (needLikes) {
+      enqueue(
+        getMobile,
+        Uri.https('m.weibo.cn', '/message/attitude', {'page': '1'}),
+        DiagnosticTarget.likes,
+        DiagnosticSource.mobile,
+      );
+      enqueue(
+        getDesktop,
+        Uri.https('weibo.com', '/ajax/message/attitudes'),
+        DiagnosticTarget.likes,
+        DiagnosticSource.desktop,
+      );
+    }
+
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks);
+    }
     _ensureCurrent(identity);
   }
 

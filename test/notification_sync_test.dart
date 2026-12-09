@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/messages/unread_counts.dart';
+import 'package:flutterweibo/messages/notifications/background_check_record.dart';
 import 'package:flutterweibo/messages/notifications/notification_types.dart';
 import 'package:flutterweibo/messages/notifications/notification_store.dart';
 import 'package:flutterweibo/messages/notifications/notification_sync.dart';
@@ -256,5 +257,32 @@ void main() {
     expect(counts.groups, isNull);
     expect(counts.notificationCounters[NotificationKind.mentions], isNull);
     expect(seen.single.path, '/api/remind/unread');
+  });
+
+  test(
+      'concurrent NotificationStore connections tolerate interleaved writes without database locked failures',
+      () async {
+    final second = NotificationStore(path: '${dir.path}/notifications.db');
+    addTearDown(second.close);
+    await store.setEnabled(true);
+    await Future.wait([
+      store.foreground(true),
+      second.pendingCancellations(),
+      (() async {
+        final handle = await second.beginBackgroundCheck(
+            version: '1.17', build: '20');
+        await second.finishBackgroundCheck(
+            handle,
+            BackgroundCheckState.checked,
+            BackgroundCheckReason.none,
+            const BackgroundCheckProgress(readSucceeded: true, persisted: true));
+      })(),
+      store.bind(const NotificationIdentity(
+          uid: '1', fingerprint: 'fingerprint1', userAgent: 'agent')),
+      second.backgroundChecks(),
+      store.read(),
+    ]);
+    expect((await store.read()).enabled, isTrue);
+    expect((await second.backgroundChecks()), isNotEmpty);
   });
 }

@@ -207,4 +207,47 @@ void main() {
       expect(await directory.list().toList(), isEmpty);
     }
   });
+
+  test(
+      'recordHistoryPost incrementally updates history, preserves retweets and rich metadata, and GCs evicted posts',
+      () async {
+    final p1 = postToSnapshot(WeiboPost(
+      id: '100',
+      author: 'A',
+      text: 'Long rich post https://t.cn/abc',
+      shortLinks: const {'15:31': 'https://example.com/rich'},
+      retweet: const WeiboPost(id: '101', author: 'R', text: 'Quoted body'),
+    ));
+    expect(await database.recordHistoryPost('1', p1, maxEntries: 2), isFalse);
+
+    await database.write('1', 'history', {'posts': [p1]}, protect: true);
+    final p2 = postToSnapshot(
+        const WeiboPost(id: '200', author: 'B', text: 'Second post'));
+    expect(await database.recordHistoryPost('1', p2, maxEntries: 2), isTrue);
+
+    final p3 = postToSnapshot(
+        const WeiboPost(id: '300', author: 'C', text: 'Third post'));
+    // Re-recording p1 as a shorter version preserves its rich shortLinks & retweet,
+    // then p3 evicts the oldest entry (which becomes p2 after p1 moves to front).
+    final p1Short = postToSnapshot(const WeiboPost(
+      id: '100',
+      author: 'A',
+      text: 'Long rich',
+    ));
+    expect(
+        await database.recordHistoryPost('1', p1Short, maxEntries: 2), isTrue);
+    expect(await database.recordHistoryPost('1', p3, maxEntries: 2), isTrue);
+
+    final doc = await database.read('1', 'history');
+    final posts =
+        (doc!['posts'] as List).map((e) => postFromSnapshot(asMap(e))).toList();
+    expect(posts.map((p) => p.id), ['300', '100']);
+    expect(posts[1].shortLinks, {'15:31': 'https://example.com/rich'});
+    expect(posts[1].retweet?.id, '101');
+
+    final raw = await database.database;
+    final remaining = await raw.query('posts',
+        columns: ['id'], where: 'owner=?', whereArgs: ['1']);
+    expect(remaining.map((r) => r['id']), unorderedEquals(['300', '100', '101']));
+  });
 }

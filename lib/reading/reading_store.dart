@@ -16,6 +16,9 @@ import 'offline_library.dart';
 import 'reading_query.dart';
 import 'package:flutter/services.dart';
 
+int _encodedJsonByteLength(Map<String, dynamic> value) =>
+    utf8.encode(jsonEncode(value)).length;
+
 class ReadingStore {
   ReadingStore(
       {Future<Directory> Function()? directory,
@@ -516,10 +519,19 @@ class ReadingStore {
         large: source.length >= largeJsonThreshold));
   }
 
+  static bool _isLargeSnapshot(Map<String, dynamic> value) {
+    final posts = value['posts'];
+    if (posts is List && posts.length >= 8) return true;
+    final rows = value['rows'];
+    if (rows is List && rows.length >= 16) return true;
+    return value.length >= 16;
+  }
+
   Future<void> _write(String uid, String name, Map<String, dynamic> value,
       {int? generation}) async {
-    final encoded = utf8.encode(jsonEncode(value));
-    if (encoded.length > _maxBytes) return;
+    final size = await decodeInBackground(value, _encodedJsonByteLength,
+        large: _isLargeSnapshot(value));
+    if (size > _maxBytes) return;
     await _indexFiles();
     final db = await _database;
     if (generation != null && !isCurrent(uid, generation)) {
@@ -1003,14 +1015,25 @@ class ReadingStore {
   Future<void> record(String uid, WeiboPost post) {
     if (_isOwnPost(uid, post)) return Future.value();
     return _enqueue(() async {
-      final recent = await _readHistory(uid);
-      await _write(uid, 'history', {
-        'posts': [
-          postToSnapshot(post),
-          for (final item in recent.where((p) => p.id != post.id).take(299))
-            postToSnapshot(item),
-        ],
-      });
+      await _indexFiles();
+      final db = await _database;
+      final updated = await db.recordHistoryPost(
+        uid,
+        postToSnapshot(post),
+        maxEntries: 300,
+      );
+      if (updated) {
+        await _trim();
+      } else {
+        final recent = await _readHistory(uid);
+        await _write(uid, 'history', {
+          'posts': [
+            postToSnapshot(post),
+            for (final item in recent.where((p) => p.id != post.id).take(299))
+              postToSnapshot(item),
+          ],
+        });
+      }
       _notifyHistoryChanged();
     }).catchError((Object _) {});
   }
