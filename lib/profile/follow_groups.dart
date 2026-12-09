@@ -7,6 +7,7 @@ import '../feed/feed_data.dart';
 import '../feed/home_boards.dart';
 import '../identity/user_identity.dart';
 import '../l10n/copy.dart';
+import '../settings/app_preferences_store.dart';
 
 typedef FollowGroupsOwner = (String uid, int mobile, int desktop);
 
@@ -34,14 +35,15 @@ class FollowGroups extends ChangeNotifier {
     required FollowGroupsOwner? Function() owner,
     required this.hasDesktopCredential,
     required this.getJson,
-    FlutterSecureStorage storage = const FlutterSecureStorage(),
+    FlutterSecureStorage? storage,
   })  : _owner = owner,
         _storage = storage;
 
+  static const _defaultStorage = FlutterSecureStorage();
   final FollowGroupsOwner? Function() _owner;
   final bool Function() hasDesktopCredential;
   final Future<Map<String, dynamic>> Function(Uri) getJson;
-  final FlutterSecureStorage _storage;
+  final FlutterSecureStorage? _storage;
 
   FollowGroupsOwner? _boundOwner;
   List<FollowGroup>? _groups;
@@ -79,7 +81,11 @@ class FollowGroups extends ChangeNotifier {
       _loading = _failed = false;
       notifyListeners();
     }
-    return _withCache(() => _storage.delete(key: _key(uid)),
+    return _withCache(
+        () => _storage != null
+            ? _storage.delete(key: _key(uid))
+            : AppPreferencesStore.instance
+                .delete(_key(uid), legacy: _defaultStorage),
         ignoreFailure: false);
   }
 
@@ -116,7 +122,11 @@ class FollowGroups extends ChangeNotifier {
       if (_groups == null) {
         await _withCache(() async {
           if (!current()) return;
-          final saved = await _storage.read(key: _key(opened.$1));
+          final key = _key(opened.$1);
+          final saved = await (_storage != null
+              ? _storage.read(key: key)
+              : AppPreferencesStore.instance
+                  .read(key, legacy: _defaultStorage));
           if (saved == null || !current()) return;
           final cache = asMap(jsonDecode(saved));
           if (cache['uid'] != opened.$1 || cache['groups'] is! List) return;
@@ -149,22 +159,26 @@ class FollowGroups extends ChangeNotifier {
       _groups = List.unmodifiable(unique.values);
       await _withCache(() async {
         if (!current()) return;
-        await _storage.write(
-          key: _key(opened.$1),
-          value: jsonEncode({
-            'uid': opened.$1,
-            'groups': [
-              for (final group in unique.values)
-                {
-                  'gid': group.board.target,
-                  'name': group.board.label,
-                  'desktop': group.board.usesDesktop,
-                  'default': group.isDefault,
-                  'memberId': group.memberId,
-                },
-            ],
-          }),
-        );
+        final key = _key(opened.$1);
+        final encoded = jsonEncode({
+          'uid': opened.$1,
+          'groups': [
+            for (final group in unique.values)
+              {
+                'gid': group.board.target,
+                'name': group.board.label,
+                'desktop': group.board.usesDesktop,
+                'default': group.isDefault,
+                'memberId': group.memberId,
+              },
+          ],
+        });
+        if (_storage != null) {
+          await _storage.write(key: key, value: encoded);
+        } else {
+          await AppPreferencesStore.instance
+              .write(key, encoded, legacy: _defaultStorage);
+        }
       });
     } catch (_) {
       if (current()) _failed = true;

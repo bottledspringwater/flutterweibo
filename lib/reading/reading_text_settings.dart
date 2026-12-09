@@ -2,6 +2,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
+import '../settings/app_preferences_store.dart';
 
 enum ReadingTextSize {
   system(null),
@@ -41,7 +42,8 @@ class ReadingTextSettings extends ValueNotifier<ReadingTextSize> {
 
   Future<void> _restore() async {
     try {
-      final stored = await _storage.read(key: _key);
+      final stored =
+          await AppPreferencesStore.instance.read(_key, legacy: _storage);
       if (!_disposed && !_edited) {
         value = ReadingTextSize.values
                 .where((size) => size.name == stored)
@@ -57,8 +59,8 @@ class ReadingTextSettings extends ValueNotifier<ReadingTextSize> {
     if (_disposed) return Future.value();
     _edited = true;
     value = size;
-    final write =
-        _writes.then((_) => _storage.write(key: _key, value: size.name));
+    final write = _writes.then((_) => AppPreferencesStore.instance
+        .write(_key, size.name, legacy: _storage));
     _writes = write.catchError((Object _) {});
     return write;
   }

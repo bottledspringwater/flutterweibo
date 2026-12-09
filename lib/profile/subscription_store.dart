@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../feed/feed_data.dart';
 import '../identity/user_identity.dart';
+import '../settings/app_preferences_store.dart';
 import 'subscriptions_api.dart';
 
 /// Device-local selections, isolated by the login owner. No server relations
@@ -14,9 +15,11 @@ class SubscriptionStore extends ChangeNotifier {
     required this.uid,
     Future<String?> Function(String key)? read,
     Future<void> Function(String key, String value)? write,
-  })  : _read = read ?? ((key) => _storage.read(key: key)),
-        _write =
-            write ?? ((key, value) => _storage.write(key: key, value: value)) {
+  })  : _read = read ??
+            ((key) => AppPreferencesStore.instance.read(key, legacy: _storage)),
+        _write = write ??
+            ((key, value) => AppPreferencesStore.instance
+                .write(key, value, legacy: _storage)) {
     if (!_validId(uid)) throw ArgumentError.value(uid, 'uid');
   }
 

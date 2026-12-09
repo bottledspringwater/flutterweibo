@@ -18,6 +18,29 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private var remoteCommandsRegistered = false
   private var backgroundPlaybackAllowed = false
   private var mixWithOthers = false
+  private var lastIsPlaying = false
+  private var lastIsLive = false
+  private var lastSpeed: Float = 1.0
+  private var interruptedWhilePlaying = false
+  private var observersRegistered = false
+
+  private final class DetachedPlayerLayer {
+    weak var layer: AVPlayerLayer?
+    weak var player: AVPlayer?
+    init(layer: AVPlayerLayer, player: AVPlayer) {
+      self.layer = layer
+      self.player = player
+    }
+  }
+
+  private var detachedLayers: [DetachedPlayerLayer] = []
+  private var isPipActive: Bool {
+    pipController?.isPictureInPictureActive == true || pipAutoStartPending
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
 
   // Native iOS PiP host state
   private var pipHostView: UIView?
@@ -31,8 +54,136 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   func register(messenger: FlutterBinaryMessenger) {
     let ch = FlutterMethodChannel(name: Self.channelName, binaryMessenger: messenger)
     channel = ch
+    registerLifecycleAndAudioObservers()
     ch.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
+    }
+  }
+
+  private func registerLifecycleAndAudioObservers() {
+    guard !observersRegistered else { return }
+    observersRegistered = true
+    let center = NotificationCenter.default
+    center.addObserver(
+      self,
+      selector: #selector(handleDidEnterBackground),
+      name: UIApplication.didEnterBackgroundNotification,
+      object: nil
+    )
+    center.addObserver(
+      self,
+      selector: #selector(handleWillEnterForeground),
+      name: UIApplication.willEnterForegroundNotification,
+      object: nil
+    )
+    center.addObserver(
+      self,
+      selector: #selector(handleAudioInterruption(_:)),
+      name: AVAudioSession.interruptionNotification,
+      object: nil
+    )
+    center.addObserver(
+      self,
+      selector: #selector(handleAudioRouteChange(_:)),
+      name: AVAudioSession.routeChangeNotification,
+      object: nil
+    )
+  }
+
+  @objc private func handleDidEnterBackground() {
+    guard backgroundPlaybackAllowed && !mixWithOthers && !isPipActive else { return }
+    configureAudioSession(active: true)
+    detachFlutterPlayerLayersForBackground()
+  }
+
+  @objc private func handleWillEnterForeground() {
+    restoreDetachedPlayerLayers()
+  }
+
+  private func detachFlutterPlayerLayersForBackground() {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    var roots: [CALayer] = []
+    for scene in scenes {
+      for window in scene.windows {
+        roots.append(window.layer)
+        if let rootLayer = window.rootViewController?.viewIfLoaded?.layer,
+           !roots.contains(where: { $0 === rootLayer }) {
+          roots.append(rootLayer)
+        }
+      }
+    }
+    var visited = Set<ObjectIdentifier>()
+    func collect(_ layer: CALayer, depth: Int) {
+      guard depth <= 6 else { return }
+      let oid = ObjectIdentifier(layer)
+      guard visited.insert(oid).inserted else { return }
+      if let avLayer = layer as? AVPlayerLayer,
+         avLayer !== pipPlayerLayer,
+         avLayer.superlayer !== pipHostView?.layer,
+         let player = avLayer.player {
+        if !detachedLayers.contains(where: { $0.layer === avLayer }) {
+          detachedLayers.append(DetachedPlayerLayer(layer: avLayer, player: player))
+        }
+        avLayer.player = nil
+        if lastIsPlaying && player.rate == 0 {
+          if lastIsLive {
+            player.play()
+          } else {
+            player.playImmediately(atRate: max(0.5, lastSpeed))
+          }
+        }
+      }
+      if let sublayers = layer.sublayers {
+        for sub in sublayers {
+          collect(sub, depth: depth + 1)
+        }
+      }
+    }
+    for root in roots {
+      collect(root, depth: 0)
+    }
+  }
+
+  private func restoreDetachedPlayerLayers() {
+    guard !detachedLayers.isEmpty else { return }
+    for entry in detachedLayers {
+      if let layer = entry.layer, let player = entry.player, layer.player == nil {
+        layer.player = player
+      }
+    }
+    detachedLayers.removeAll()
+  }
+
+  @objc private func handleAudioInterruption(_ notification: Notification) {
+    guard let info = notification.userInfo,
+          let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+          let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+    switch type {
+    case .began:
+      interruptedWhilePlaying = lastIsPlaying
+      if lastIsPlaying {
+        sendRemoteCommand("pause")
+      }
+    case .ended:
+      let rawOptions = (info[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+      let options = AVAudioSession.InterruptionOptions(rawValue: rawOptions)
+      let shouldResume = options.contains(.shouldResume) && interruptedWhilePlaying
+      interruptedWhilePlaying = false
+      if shouldResume && backgroundPlaybackAllowed && !mixWithOthers {
+        configureAudioSession(active: true)
+        sendRemoteCommand("play")
+      }
+    @unknown default:
+      break
+    }
+  }
+
+  @objc private func handleAudioRouteChange(_ notification: Notification) {
+    guard let info = notification.userInfo,
+          let rawReason = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
+          let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) else { return }
+    if reason == .oldDeviceUnavailable && lastIsPlaying {
+      sendRemoteCommand("pause")
     }
   }
 
@@ -110,23 +261,35 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
         let durationMs = (args["durationMs"] as? NSNumber)?.doubleValue ?? 0
         let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
         let bgAllowed = (args["backgroundAllowed"] as? Bool) ?? false
+        let isLive = (args["isLive"] as? Bool) ?? false
         backgroundPlaybackAllowed = bgAllowed
+        lastIsPlaying = isPlaying
+        lastIsLive = isLive
+        lastSpeed = Float(speed)
         if bgAllowed {
-          configureAudioSession(active: true)
+          configureAudioSession(active: !mixWithOthers)
           registerRemoteCommandsIfNeeded()
         }
+        let center = MPRemoteCommandCenter.shared()
+        center.skipForwardCommand.isEnabled = !isLive
+        center.skipBackwardCommand.isEnabled = !isLive
         updateNowPlayingInfo(
           title: title,
           subtitle: subtitle,
           isPlaying: isPlaying,
           positionSec: positionMs / 1000.0,
           durationSec: durationMs / 1000.0,
-          speed: speed
+          speed: speed,
+          isLive: isLive
         )
       }
       result(nil)
 
     case "clearNowPlaying":
+      lastIsPlaying = false
+      lastIsLive = false
+      interruptedWhilePlaying = false
+      restoreDetachedPlayerLayers()
       MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
       unregisterRemoteCommands()
       result(nil)
@@ -237,10 +400,15 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       self?.sendRemoteCommand("seekForward")
       return .success
     }
-    center.skipBackwardCommand.isEnabled = true
+    center.skipBackwardCommand.isEnabled = !lastIsLive
     center.skipBackwardCommand.preferredIntervals = [10]
     center.skipBackwardCommand.addTarget { [weak self] _ in
       self?.sendRemoteCommand("seekBackward")
+      return .success
+    }
+    center.stopCommand.isEnabled = true
+    center.stopCommand.addTarget { [weak self] _ in
+      self?.sendRemoteCommand("stop")
       return .success
     }
   }
@@ -254,6 +422,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     center.togglePlayPauseCommand.removeTarget(nil)
     center.skipForwardCommand.removeTarget(nil)
     center.skipBackwardCommand.removeTarget(nil)
+    center.stopCommand.removeTarget(nil)
   }
 
   private func updateNowPlayingInfo(
@@ -262,17 +431,19 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     isPlaying: Bool,
     positionSec: Double,
     durationSec: Double,
-    speed: Double
+    speed: Double,
+    isLive: Bool
   ) {
     var info: [String: Any] = [
       MPMediaItemPropertyTitle: title,
-      MPNowPlayingInfoPropertyElapsedPlaybackTime: max(0, positionSec),
-      MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? speed : 0.0,
+      MPNowPlayingInfoPropertyElapsedPlaybackTime: isLive ? 0.0 : max(0, positionSec),
+      MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? (isLive ? 1.0 : speed) : 0.0,
+      MPNowPlayingInfoPropertyIsLiveStream: isLive,
     ]
     if !subtitle.isEmpty {
       info[MPMediaItemPropertyArtist] = subtitle
     }
-    if durationSec > 0 {
+    if !isLive && durationSec > 0 {
       info[MPMediaItemPropertyPlaybackDuration] = durationSec
     }
     MPNowPlayingInfoCenter.default().nowPlayingInfo = info
@@ -303,11 +474,12 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     let speed = (args["speed"] as? NSNumber)?.floatValue ?? 1.0
     let muted = (args["muted"] as? Bool) ?? false
     let isPlaying = (args["isPlaying"] as? Bool) ?? true
+    let isLive = (args["isLive"] as? Bool) ?? false
 
     let item = AVPlayerItem(asset: asset)
     let player = AVPlayer(playerItem: item)
     player.isMuted = muted
-    if positionMs > 0 {
+    if !isLive && positionMs > 0 {
       let time = CMTime(seconds: positionMs / 1000.0, preferredTimescale: 600)
       player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }

@@ -5,13 +5,17 @@ import 'package:material_ui/material_ui.dart';
 import '../emoji/emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_card.dart';
+import '../feed/post_embed_cards.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
+import '../reading/reading_history.dart';
 import '../sharing/post_share_page.dart';
 import '../sharing/post_share_poster.dart';
+import '../sharing/share_menu.dart';
 import '../ui/app_ui.dart';
 import 'edit_history.dart';
+import 'post_actions.dart';
 
 String _versionLabel(AppLocalizations strings, int index, int total) {
   if (index == 0) return strings.editHistoryCurrent;
@@ -198,13 +202,24 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
                           ),
                           if (entry.text.isNotEmpty) ...[
                             const SizedBox(height: 10),
-                            EmojiText(
-                              entry.text,
-                              observed: mergedEmojis,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                height: 1.5,
-                              ),
-                            ),
+                            Builder(builder: (linkContext) {
+                              final scope = entry.shortLinks.isEmpty
+                                  ? null
+                                  : PostEmbedScope.of(linkContext);
+                              return EmojiText(
+                                entry.text,
+                                observed: mergedEmojis,
+                                webLinks: entry.shortLinks,
+                                superTopicLinks: entry.superTopicLinks,
+                                onOpenWeb: scope == null
+                                    ? null
+                                    : (uri) =>
+                                        scope.onOpenWeb(linkContext, uri),
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  height: 1.5,
+                                ),
+                              );
+                            }),
                           ],
                           if (entry.imageUrls.isNotEmpty) ...[
                             const SizedBox(height: 10),
@@ -279,9 +294,18 @@ class _RestoredPostVersionPageState extends State<_RestoredPostVersionPage> {
       widget.initialIndex.clamp(0, widget.entries.length - 1);
 
   void _sharePoster(WeiboPost restored) {
+    final session = PosterSession(
+      ReadingScope.of(context),
+      PostActions.maybeOf(context)?.generation,
+    );
+    final systemShare = ShareScope.of(context)?.systemShare;
     Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => PostSharePage(initial: restored),
+        builder: (_) => PostSharePage(
+          initial: restored,
+          session: session,
+          systemShare: systemShare,
+        ),
       ),
     );
   }

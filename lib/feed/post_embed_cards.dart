@@ -108,6 +108,120 @@ class PostArticleCard extends StatelessWidget {
   }
 }
 
+class PostLiveCard extends StatelessWidget {
+  const PostLiveCard({super.key, required this.live});
+
+  final PostLive live;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final strings = _strings(context);
+    final scope = PostEmbedScope.of(context);
+    final url = webUrl(live.pageUrl) ??
+        'https://weibo.com/l/wblive/p/show/${live.liveId}';
+    final uri = Uri.tryParse(url);
+    final isLive = live.isLive == true || live.status == 1;
+    final isReplay = live.status == 3;
+    final statusLabel = isLive
+        ? strings.liveStatusLive
+        : isReplay
+            ? strings.liveStatusReplay
+            : strings.liveCardLabel;
+    return _EmbedSurface(
+      onPressed: scope != null && uri != null
+          ? () => scope.onOpenWeb(context, uri)
+          : null,
+      child: Row(
+        children: [
+          if (live.coverUrl case final cover?) ...[
+            ClipRRect(
+              borderRadius: const BorderRadius.all(Radius.circular(8)),
+              child: CachedImage(
+                cover,
+                width: 70,
+                height: 70,
+                fit: BoxFit.cover,
+                cacheWidth: 240,
+                errorBuilder: (_, __, ___) => SizedBox.square(
+                  dimension: 70,
+                  child: Icon(Icons.live_tv_rounded,
+                      color: colors.onSurfaceVariant),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+          ] else ...[
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerHigh,
+                borderRadius: const BorderRadius.all(Radius.circular(8)),
+              ),
+              child: SizedBox.square(
+                dimension: 52,
+                child: Icon(Icons.live_tv_rounded,
+                    color: isLive ? colors.error : colors.primary),
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: isLive
+                        ? colors.errorContainer
+                        : colors.secondaryContainer,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    child: Text(
+                      statusLabel,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: isLive
+                            ? colors.onErrorContainer
+                            : colors.onSecondaryContainer,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  live.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                if (live.author case final author?
+                    when author.isNotEmpty && !live.title.contains(author))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: colors.onSurfaceVariant),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Icon(Icons.play_circle_outline_rounded, color: colors.primary),
+        ],
+      ),
+    );
+  }
+}
+
 class PostPollCard extends StatelessWidget {
   const PostPollCard({super.key, required this.poll});
   final PostPoll poll;

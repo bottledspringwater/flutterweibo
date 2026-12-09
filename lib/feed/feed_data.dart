@@ -1,6 +1,7 @@
 import '../identity/user_identity.dart';
 import '../supertopics/supertopic_link.dart';
 import '../text/mention_links.dart';
+import '../text/topic_links.dart';
 import 'package:flutter/widgets.dart' show Locale;
 
 import '../l10n/app_localizations.dart';
@@ -452,6 +453,7 @@ class WeiboPost {
     this.shortLinks = const {},
     this.article,
     this.poll,
+    this.live,
     this.retweet,
     this.comments = 0,
     this.reposts = 0,
@@ -519,6 +521,7 @@ class WeiboPost {
           _mediaItems.whereType<PostMediaVideo>().map((item) => item.video));
   final PostArticle? article;
   final PostPoll? poll;
+  final PostLive? live;
   final WeiboPost? retweet;
   final int comments;
   final int reposts;
@@ -537,17 +540,35 @@ class WeiboPost {
     final media = _parsePostMedia(json);
     final emojiImages = <String, String>{};
     final imageAnchors = <(int, int), String>{};
+    final webAnchors = <(int, int), String>{};
     final raw = json['text_raw'];
     final body = '${json['text'] ?? ''}';
     final parsed = raw is! String ||
             body.toLowerCase().contains(RegExp('<img|<a\\s'))
-        ? plainText(body, emojiImages: emojiImages, imageAnchors: imageAnchors)
+        ? plainText(body,
+            emojiImages: emojiImages,
+            imageAnchors: imageAnchors,
+            webAnchors: webAnchors)
         : '';
     final text = _labelShortLinks(raw is String ? raw : parsed, body, json,
         parsed: parsed,
         imageAnchors: imageAnchors,
+        webAnchors: webAnchors,
         standaloneVideo:
             media.items.length == 1 && media.items.single is PostMediaVideo);
+    final superTopicLinks = <String, String>{...parseSuperTopicLinks(body)};
+    if (json['url_struct'] is List) {
+      for (final entity in (json['url_struct'] as List).map(asMap)) {
+        final label =
+            plainText('${entity['url_title'] ?? entity['title'] ?? ''}').trim();
+        if (label.isEmpty) continue;
+        final cid = superTopicContainerId(entity['long_url']) ??
+            superTopicContainerId(entity['h5_target_url']);
+        if (cid != null) {
+          superTopicLinks.putIfAbsent(label, () => cid);
+        }
+      }
+    }
     final retweet = asMap(json['retweeted_status']);
     final time = '${json['created_at'] ?? ''}';
     final visible = asMap(json['visible']);
@@ -564,7 +585,7 @@ class WeiboPost {
       text: text.value,
       shortLinks: text.links,
       emojiImages: Map.unmodifiable(emojiImages),
-      superTopicLinks: parseSuperTopicLinks(body),
+      superTopicLinks: Map.unmodifiable(superTopicLinks),
       mentionLinks: parseMentionLinks(body, text: text.value),
       avatarUrl:
           imageUrl(user['profile_image_url']) ?? imageUrl(user['avatar_hd']),
@@ -578,6 +599,7 @@ class WeiboPost {
       article: PostArticle.fromPage(page, status: json),
       poll: PostPoll.fromPage(page,
           postId: '${json['idstr'] ?? json['id'] ?? ''}'),
+      live: PostLive.fromPage(page, status: json),
       retweet: includeRetweet && retweet.isNotEmpty
           ? WeiboPost.fromJson(retweet, includeRetweet: false)
           : null,
@@ -629,6 +651,8 @@ class PostVideo {
     this.duration,
     this.objectId,
     this.coverPicId,
+    this.isLive = false,
+    this.liveId,
   });
 
   final String title;
@@ -638,6 +662,8 @@ class PostVideo {
   final Duration? duration;
   final String? objectId;
   final String? coverPicId;
+  final bool isLive;
+  final String? liveId;
 
   bool get hasSource =>
       pageUrl != null ||
@@ -671,6 +697,8 @@ class PostVideo {
         duration: duration ?? other.duration,
         objectId: objectId ?? other.objectId,
         coverPicId: coverPicId ?? other.coverPicId,
+        isLive: isLive || other.isLive,
+        liveId: liveId ?? other.liveId,
       );
 }
 
@@ -863,13 +891,11 @@ bool isPostImageLink(Uri uri) => uri.host == 't.cn' || isPostImageUrl(uri);
     String text, String markup, Map<String, dynamic> json,
     {required String parsed,
     required Map<(int, int), String> imageAnchors,
+    required Map<(int, int), String> webAnchors,
     required bool standaloneVideo}) {
   const shortPattern = r'https?://t\.cn/[A-Za-z0-9_-]+';
   final shortLink = RegExp(shortPattern, caseSensitive: false);
   final entities = json['url_struct'];
-  if (imageAnchors.isEmpty && entities is! List && !shortLink.hasMatch(text)) {
-    return (value: text, links: const {});
-  }
   String linkKey(String url) {
     final uri = Uri.parse(url);
     return uri.host == 't.cn' ? uri.path : url;
@@ -897,26 +923,39 @@ bool isPostImageLink(Uri uri) => uri.host == 't.cn' || isPostImageUrl(uri);
         for (final source in sources) {
           targets[linkKey(source)] = (label: label, url: url, video: false);
         }
-      } else if (short != null && Uri.parse(short).host == 't.cn') {
-        final url = long ?? h5 ?? short;
-        targets[linkKey(short)] = (
-          label: label,
-          url: url,
-          video: entity['object_type'] == 'video' ||
-              _isVideoPage(url) ||
-              label.contains('微博视频'),
-        );
+      } else {
+        final sources = [short, long, h5].whereType<String>().toList();
+        if (sources.isEmpty) continue;
+        final url = long ?? h5 ?? short!;
+        final video = entity['object_type'] == 'video' ||
+            _isVideoPage(url) ||
+            label.contains('微博视频');
+        for (final source in sources) {
+          targets.putIfAbsent(
+            linkKey(source),
+            () => (label: label, url: url, video: video),
+          );
+        }
       }
     }
   }
-  for (final anchor in html.parseFragment(markup).querySelectorAll('a[href]')) {
-    final url = webUrl(anchor.attributes['href']);
+  for (final anchor in html.parseFragment(markup).querySelectorAll('a')) {
+    final hrefAttr = anchor.attributes['href'];
+    final dataUrlAttr = anchor.attributes['data-url'];
+    final url = webUrl(hrefAttr) ?? webUrl(dataUrlAttr);
     if (url == null) continue;
     final image = _postImageAnchor(anchor);
+    if (image == null &&
+        (isMentionAnchorHref(hrefAttr) ||
+            isMentionAnchorHref(dataUrlAttr) ||
+            superTopicContainerId(hrefAttr) != null ||
+            superTopicContainerId(dataUrlAttr) != null ||
+            superTopicContainerId(url) != null)) {
+      continue;
+    }
     final label =
-        image == null ? plainText(anchor.innerHtml) : postImageLinkLabel;
-    if (Uri.parse(url).host != 't.cn') {
-      if (image == null) continue;
+        image == null ? plainText(anchor.innerHtml).trim() : postImageLinkLabel;
+    if (image != null && Uri.parse(url).host != 't.cn') {
       directImages.add(url);
     }
     if (label.isEmpty || shortLink.hasMatch(label)) continue;
@@ -949,20 +988,34 @@ bool isPostImageLink(Uri uri) => uri.host == 't.cn' || isPostImageUrl(uri);
   }
   output.write(text.substring(cursor));
   final value = output.toString();
-  for (final MapEntry(key: (start, end), value: url) in imageAnchors.entries) {
-    // HTML offsets can only be reused where the rendered prefix agrees.
-    if (value.startsWith(parsed.substring(0, end))) {
-      final target = targets[linkKey(url)];
-      links.putIfAbsent('$start:$end',
-          () => target?.label == postImageLinkLabel ? target!.url : url);
+  void mergeAnchorMap(Map<(int, int), String> anchors, {bool imageOnly = false}) {
+    for (final MapEntry(key: (start, end), value: url) in anchors.entries) {
+      // HTML offsets can only be reused where the rendered prefix agrees.
+      if (end <= value.length &&
+          end <= parsed.length &&
+          value.startsWith(parsed.substring(0, end))) {
+        final target = targets[linkKey(url)];
+        final resolved = imageOnly
+            ? (target?.label == postImageLinkLabel ? target!.url : url)
+            : (Uri.parse(url).host == 't.cn' && target != null
+                ? target.url
+                : url);
+        links.putIfAbsent('$start:$end', () => resolved);
+      }
     }
   }
+
+  mergeAnchorMap(imageAnchors, imageOnly: true);
+  mergeAnchorMap(webAnchors);
   if (links.isEmpty && entityImages.length == 1) {
     final start = value.indexOf(postImageLinkLabel);
     if (start >= 0 && start == value.lastIndexOf(postImageLinkLabel)) {
       links['$start:${start + postImageLinkLabel.length}'] =
           entityImages.single;
     }
+  }
+  for (final entry in extractBareWebLinks(value, existing: links).entries) {
+    links.putIfAbsent(entry.key, () => entry.value);
   }
   return (value: value, links: Map.unmodifiable(links));
 }
@@ -1127,14 +1180,18 @@ String? imageUrl(Object? value) {
 String? _postImageAnchor(dom.Element anchor) {
   final label = anchor.querySelector('.surl-text')?.text ?? anchor.text;
   if (label.trim() != postImageLinkLabel) return null;
-  final url = webUrl(anchor.attributes['href']);
+  final url =
+      webUrl(anchor.attributes['href']) ?? webUrl(anchor.attributes['data-url']);
   return url != null && isPostImageLink(Uri.parse(url)) ? url : null;
 }
 
 String plainText(String value,
-    {Map<String, String>? emojiImages, Map<(int, int), String>? imageAnchors}) {
+    {Map<String, String>? emojiImages,
+    Map<(int, int), String>? imageAnchors,
+    Map<(int, int), String>? webAnchors}) {
   final output = StringBuffer();
   final anchors = <int, String>{};
+  final rawWebAnchors = <(int, int, String)>[];
   void visit(dom.Node node) {
     if (node is dom.Text) {
       output.write(node.data);
@@ -1146,6 +1203,32 @@ String plainText(String value,
       if (url != null) {
         anchors[output.length] = url;
         output.write(postImageLinkLabel);
+      } else if (node.localName == 'a' && webAnchors != null) {
+        final rawStart = output.length;
+        for (final child in node.nodes) {
+          visit(child);
+        }
+        final rawEnd = output.length;
+        final hrefAttr = node.attributes['href'];
+        final dataUrlAttr = node.attributes['data-url'];
+        final resolvedUrl = webUrl(hrefAttr) ?? webUrl(dataUrlAttr);
+        if (resolvedUrl != null &&
+            !isMentionAnchorHref(hrefAttr) &&
+            !isMentionAnchorHref(dataUrlAttr) &&
+            superTopicContainerId(hrefAttr) == null &&
+            superTopicContainerId(dataUrlAttr) == null &&
+            superTopicContainerId(resolvedUrl) == null) {
+          final visible = output.toString().substring(rawStart, rawEnd).trim();
+          final uri = Uri.tryParse(resolvedUrl);
+          final isFullTextLink = const {'全文', '查看全文', '展开全文'}.contains(visible) &&
+              uri != null &&
+              RegExp(r'^/(?:status|detail)/').hasMatch(uri.path);
+          final isTopicSearch = RegExp(r'^#[^#\n]+#$').hasMatch(visible) &&
+              isWeiboTopicSearchUri(uri);
+          if (visible.isNotEmpty && !isFullTextLink && !isTopicSearch) {
+            rawWebAnchors.add((rawStart, rawEnd, resolvedUrl));
+          }
+        }
       } else if (node.localName == 'img') {
         final alt = node.attributes['alt'] ?? '';
         output.write(alt);
@@ -1175,11 +1258,30 @@ String plainText(String value,
   String normalize(String text) => text.replaceAll(newlines, '\n\n');
   final normalized = normalize(raw);
   final trimmed = normalized.trim();
-  if (anchors.isNotEmpty) {
+  if (anchors.isNotEmpty || rawWebAnchors.isNotEmpty) {
     final leading = normalized.length - normalized.trimLeft().length;
     for (final entry in anchors.entries) {
       final start = normalize(raw.substring(0, entry.key)).length - leading;
-      imageAnchors![(start, start + postImageLinkLabel.length)] = entry.value;
+      if (start >= 0 && start + postImageLinkLabel.length <= trimmed.length) {
+        imageAnchors![(start, start + postImageLinkLabel.length)] = entry.value;
+      }
+    }
+    for (final (rawStart, rawEnd, linkUrl) in rawWebAnchors) {
+      final segment = raw.substring(rawStart, rawEnd);
+      final leadTrim = segment.length - segment.trimLeft().length;
+      final trailTrim = segment.length - segment.trimRight().length;
+      final adjustedStart = rawStart + leadTrim;
+      final adjustedEnd = rawEnd - trailTrim;
+      if (adjustedStart >= adjustedEnd) continue;
+      final start =
+          normalize(raw.substring(0, adjustedStart)).length - leading;
+      final end = normalize(raw.substring(0, adjustedEnd)).length - leading;
+      if (start >= 0 &&
+          start < end &&
+          end <= trimmed.length &&
+          !(imageAnchors?.containsKey((start, end)) ?? false)) {
+        webAnchors![(start, end)] = linkUrl;
+      }
     }
   }
   return trimmed;
@@ -1414,4 +1516,202 @@ String normalizeRegion(Object? value) {
   var text = plainText('${value ?? ''}').trim();
   text = text.replaceFirst(RegExp(r'^(发布于|来自)\s*'), '').trim();
   return text;
+}
+
+final _bareUrlPattern = RegExp(
+  r'''https?://[^\s<>"'，。！？、；：）】《》「」]+''',
+  caseSensitive: false,
+);
+final _bareUrlTrailingPunct = RegExp(r'[.,!?;:)\]]+$');
+
+/// Scans [text] for bare `http(s)://...` URLs that do not overlap [existing]
+/// `start:end` ranges, returning `start:end -> validatedUrl`.
+Map<String, String> extractBareWebLinks(
+  String text, {
+  Map<String, String> existing = const {},
+}) {
+  if (!text.contains('http://') &&
+      !text.contains('https://') &&
+      !text.contains('HTTP://') &&
+      !text.contains('HTTPS://')) {
+    return const {};
+  }
+  final occupied = <(int, int)>[];
+  for (final key in existing.keys) {
+    final parts = key.split(':');
+    if (parts.length != 2) continue;
+    final a = int.tryParse(parts.first);
+    final b = int.tryParse(parts.last);
+    if (a != null && b != null && a < b) occupied.add((a, b));
+  }
+  final result = <String, String>{};
+  for (final match in _bareUrlPattern.allMatches(text)) {
+    final raw = match[0]!.replaceFirst(_bareUrlTrailingPunct, '');
+    if (raw.isEmpty) continue;
+    final start = match.start;
+    final end = start + raw.length;
+    if (occupied.any((range) => start < range.$2 && end > range.$1)) continue;
+    final url = webUrl(raw);
+    if (url == null) continue;
+    result['$start:$end'] = url;
+    occupied.add((start, end));
+  }
+  return result.isEmpty ? const {} : Map.unmodifiable(result);
+}
+
+/// Combines parsed HTML image/web anchors with bare URLs inside [text],
+/// filtering out any anchor ranges truncated past `text.length`.
+Map<String, String> combineTextLinks(
+  String text, {
+  Map<(int, int), String> imageAnchors = const {},
+  Map<(int, int), String> webAnchors = const {},
+}) {
+  final links = <String, String>{
+    for (final entry in imageAnchors.entries)
+      if (entry.key.$1 >= 0 &&
+          entry.key.$1 < entry.key.$2 &&
+          entry.key.$2 <= text.length)
+        '${entry.key.$1}:${entry.key.$2}': entry.value,
+    for (final entry in webAnchors.entries)
+      if (entry.key.$1 >= 0 &&
+          entry.key.$1 < entry.key.$2 &&
+          entry.key.$2 <= text.length)
+        '${entry.key.$1}:${entry.key.$2}': entry.value,
+  };
+  for (final entry in extractBareWebLinks(text, existing: links).entries) {
+    links.putIfAbsent(entry.key, () => entry.value);
+  }
+  return links.isEmpty ? const {} : Map.unmodifiable(links);
+}
+
+const _liveIdPattern = r'[0-9A-Za-z:_-]+';
+
+/// Extracts the Weibo Live room ID (`live_id`, e.g. `1022:2321325373960371437702`)
+/// from any recognized Weibo Live URL.
+String? weiboLiveIdFromUrl(String? raw) {
+  final normalized = webUrl(raw);
+  if (normalized != null) {
+    return weiboLiveIdFromUri(Uri.tryParse(normalized));
+  }
+  if (raw == null || RegExp(r'[\x00-\x20\\]').hasMatch(raw)) return null;
+  final uri = Uri.tryParse(raw.trim());
+  return weiboLiveIdFromUri(uri);
+}
+
+String? weiboLiveIdFromUri(Uri? uri) {
+  if (uri == null || uri.userInfo.isNotEmpty) return null;
+  String? candidate;
+  if (uri.scheme == 'sinaweibo' && uri.host == 'wblive') {
+    candidate = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
+  } else if (const {'http', 'https'}.contains(uri.scheme) &&
+      (!uri.hasPort || uri.port == (uri.scheme == 'https' ? 443 : 80)) &&
+      const {
+        'weibo.com',
+        'www.weibo.com',
+        'm.weibo.cn',
+        'live.weibo.com',
+      }.contains(uri.host.toLowerCase())) {
+    final path = uri.path;
+    final showMatch = RegExp(
+      '^/l/wblive/(?:[pm]/)?show/($_liveIdPattern)/?\$',
+    ).firstMatch(path);
+    if (showMatch != null) {
+      candidate = showMatch[1];
+    } else if (path.startsWith('/l/wblive') || path == '/l/pc/anchor/live') {
+      candidate = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
+    } else if (uri.host.toLowerCase() == 'live.weibo.com') {
+      candidate = uri.queryParameters['live_id'] ??
+          uri.queryParameters['id'] ??
+          (uri.pathSegments.length == 1 ? uri.pathSegments.first : null);
+    }
+  }
+  if (candidate == null) return null;
+  final trimmed = candidate.trim();
+  return RegExp('^$_liveIdPattern\$').hasMatch(trimmed) && trimmed.length >= 6
+      ? trimmed
+      : null;
+}
+
+class PostLive {
+  const PostLive({
+    required this.liveId,
+    required this.title,
+    this.author,
+    this.coverUrl,
+    this.pageUrl,
+    this.status,
+    this.isLive,
+  });
+
+  final String liveId;
+  final String title;
+  final String? author;
+  final String? coverUrl;
+  final String? pageUrl;
+  final int? status;
+  final bool? isLive;
+
+  static PostLive? fromPage(
+    Map<String, dynamic> page, {
+    Map<String, dynamic> status = const {},
+  }) {
+    if (page.isEmpty) return null;
+    final type = '${page['type'] ?? ''}'.trim().toLowerCase();
+    final objectType = '${page['object_type'] ?? ''}'.trim().toLowerCase();
+    final pageUrl = webUrl(page['page_url']);
+    var liveId = weiboLiveIdFromUrl(pageUrl);
+    final isLivePage =
+        type == 'live' || objectType == 'live' || liveId != null;
+    if (!isLivePage) return null;
+    if (liveId == null) {
+      for (final raw in [page['object_id'], page['page_id']]) {
+        final value = '${raw ?? ''}'.trim();
+        if (RegExp(r'^\d+:\d+$').hasMatch(value)) {
+          liveId = value;
+          break;
+        }
+      }
+    }
+    var resolvedPageUrl = pageUrl;
+    if (liveId == null && status['url_struct'] is List) {
+      for (final entity in (status['url_struct'] as List).map(asMap)) {
+        final longUrl =
+            webUrl(entity['long_url']) ?? webUrl(entity['h5_target_url']);
+        final id = weiboLiveIdFromUrl(longUrl);
+        if (id != null) {
+          liveId = id;
+          resolvedPageUrl ??= longUrl;
+          break;
+        }
+      }
+    }
+    if (liveId == null) return null;
+    final media = asMap(page['media_info']);
+    final user = asMap(page['user']);
+    final statusUser = asMap(status['user']);
+    final pic = page['page_pic'];
+    final author = _embedText(media['author_name']) ??
+        _embedText(user['screen_name']) ??
+        _embedText(statusUser['screen_name']);
+    final title = _embedText(media['live_title']) ??
+        _embedText(page['content1']) ??
+        _embedText(page['page_title']) ??
+        _embedText(page['title']) ??
+        (author != null ? '$author的微博直播' : '微博直播');
+    final liveStatus = integer(
+      media['live_status'] ?? page['live_status'] ?? media['status'],
+    );
+    final cover = imageUrl(pic is String ? pic : asMap(pic)['url']) ??
+        imageUrl(media['cover']) ??
+        imageUrl(page['cover']);
+    return PostLive(
+      liveId: liveId,
+      title: title,
+      author: author,
+      coverUrl: cover,
+      pageUrl: resolvedPageUrl ?? 'https://weibo.com/l/wblive/p/show/$liveId',
+      status: liveStatus,
+      isLive: liveStatus == null ? null : liveStatus == 1,
+    );
+  }
 }

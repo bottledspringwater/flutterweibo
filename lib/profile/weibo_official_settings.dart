@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
+import '../settings/app_preferences_store.dart';
 
 typedef OfficialSettingsOwner = (String uid, int mobile, int desktop);
 
@@ -234,10 +235,12 @@ class WeiboOfficialSettings extends ChangeNotifier {
 
   static const _storage = FlutterSecureStorage();
   static String _key(String uid) => 'settings.official.v1.$uid';
-  static Future<String?> _read(String uid) => _storage.read(key: _key(uid));
+  static Future<String?> _read(String uid) =>
+      AppPreferencesStore.instance.read(_key(uid), legacy: _storage);
   static Future<void> _write(String uid, String value) =>
-      _storage.write(key: _key(uid), value: value);
-  static Future<void> _delete(String uid) => _storage.delete(key: _key(uid));
+      AppPreferencesStore.instance.write(_key(uid), value, legacy: _storage);
+  static Future<void> _delete(String uid) =>
+      AppPreferencesStore.instance.delete(_key(uid), legacy: _storage);
 
   final OfficialSettingsOwner? Function() owner;
   final bool Function() hasDesktopCredential;

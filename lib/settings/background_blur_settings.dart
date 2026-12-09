@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'app_preferences_store.dart';
+
 abstract final class BackgroundBlurSettings {
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(resetOnError: false, storageNamespace: 'weibo_ui'),
@@ -38,7 +40,9 @@ abstract final class BackgroundBlurSettings {
   static Future<void> load() async {
     ensurePlatformListener();
     try {
-      _enabled.value = await _storage.read(key: _key) == 'true';
+      _enabled.value =
+          await AppPreferencesStore.instance.read(_key, legacy: _storage) ==
+              'true';
     } catch (_) {
       _enabled.value = false;
     }
@@ -46,7 +50,7 @@ abstract final class BackgroundBlurSettings {
   }
 
   static Future<void> setEnabled(bool enabled) async {
-    await _storage.write(key: _key, value: '$enabled');
+    await AppPreferencesStore.instance.write(_key, '$enabled', legacy: _storage);
     _enabled.value = enabled;
     await _updateRecentsPrivacy();
   }

@@ -1,6 +1,8 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../settings/app_preferences_store.dart';
+
 /// Device-wide appearance preferences, independent of account login and logout.
 class AppTheme extends ChangeNotifier {
   AppTheme({
@@ -8,13 +10,17 @@ class AppTheme extends ChangeNotifier {
     Future<void> Function(String)? write,
     Future<String?> Function()? readPureBlack,
     Future<void> Function(String)? writePureBlack,
-  })  : _read = read ?? (() => _storage.read(key: _modeKey)),
-        _write =
-            write ?? ((value) => _storage.write(key: _modeKey, value: value)),
-        _readPureBlack =
-            readPureBlack ?? (() => _storage.read(key: _pureBlackKey)),
+  })  : _read = read ??
+            (() => AppPreferencesStore.instance.read(_modeKey, legacy: _storage)),
+        _write = write ??
+            ((value) => AppPreferencesStore.instance
+                .write(_modeKey, value, legacy: _storage)),
+        _readPureBlack = readPureBlack ??
+            (() => AppPreferencesStore.instance
+                .read(_pureBlackKey, legacy: _storage)),
         _writePureBlack = writePureBlack ??
-            ((value) => _storage.write(key: _pureBlackKey, value: value));
+            ((value) => AppPreferencesStore.instance
+                .write(_pureBlackKey, value, legacy: _storage));
 
   static final instance = AppTheme();
   static const _modeKey = 'weibo.appearance.theme_mode';

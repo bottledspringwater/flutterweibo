@@ -1363,5 +1363,16 @@
   "videoLoopOn": "关闭循环播放",
   "videoLoopOff": "开启循环播放",
   "videoLoopEnabledToast": "已开启循环播放",
-  "videoLoopDisabledToast": "已关闭循环播放"
+  "videoLoopDisabledToast": "已关闭循环播放",
+  "liveCardLabel": "微博直播",
+  "liveStatusLive": "直播中",
+  "liveStatusReplay": "直播回放",
+  "liveOpenWebRoom": "网页直播间",
+  "liveLoading": "正在加载直播流…",
+  "liveFallbackWebToast": "当前直播暂不支持原生播放，已切换网页打开",
+  "videoAudioOnly": "仅音频后台听",
+  "videoShowVideo": "切回画面",
+  "videoAudioOnlyBanner": "仅音频播放中 · 锁屏或切出应用仍可继续收听",
+  "videoAudioOnlyEnabledToast": "已开启仅音频后台播放",
+  "videoAudioOnlyDisabledToast": "已切回视频画面"
 }

@@ -4,6 +4,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
 import 'feed_data.dart';
 
 enum TimelineImageNetwork { wifi, mobile }
@@ -18,6 +19,7 @@ class TimelineImageSettings extends ChangeNotifier with WidgetsBindingObserver {
   );
 
   static const _squareSingleImageKey = 'squareSingleImage';
+  static String _prefKey(String key) => 'weibo.timeline_images.$key';
 
   final _connectivity = Connectivity();
   final _enabled = <TimelineImageNetwork>{};
@@ -85,7 +87,11 @@ class TimelineImageSettings extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _restorePreferences() async {
     try {
-      final square = await _storage.read(key: _squareSingleImageKey);
+      final square = await AppPreferencesStore.instance.read(
+        _prefKey(_squareSingleImageKey),
+        legacy: _storage,
+        legacyKey: _squareSingleImageKey,
+      );
       if (!_disposed && !_squareImageEdited && square == 'true') {
         _squareSingleImage = true;
         notifyListeners();
@@ -96,7 +102,11 @@ class TimelineImageSettings extends ChangeNotifier with WidgetsBindingObserver {
 
     for (final network in TimelineImageNetwork.values) {
       try {
-        final saved = await _storage.read(key: network.name);
+        final saved = await AppPreferencesStore.instance.read(
+          _prefKey(network.name),
+          legacy: _storage,
+          legacyKey: network.name,
+        );
         if (_disposed) return;
         if (saved == 'true' && !_edited.contains(network)) {
           _enabled.add(network);
@@ -147,8 +157,12 @@ class TimelineImageSettings extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> _savePreference(String key, bool value) {
-    final write =
-        _writes.then((_) => _storage.write(key: key, value: value.toString()));
+    final write = _writes.then((_) => AppPreferencesStore.instance.write(
+          _prefKey(key),
+          value.toString(),
+          legacy: _storage,
+          legacyKey: key,
+        ));
     _writes = write.catchError((Object _) {});
     return write;
   }

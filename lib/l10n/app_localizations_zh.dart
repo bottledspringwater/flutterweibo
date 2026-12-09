@@ -3918,4 +3918,37 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get videoLoopDisabledToast => '已关闭循环播放';
+
+  @override
+  String get liveCardLabel => '微博直播';
+
+  @override
+  String get liveStatusLive => '直播中';
+
+  @override
+  String get liveStatusReplay => '直播回放';
+
+  @override
+  String get liveOpenWebRoom => '网页直播间';
+
+  @override
+  String get liveLoading => '正在加载直播流…';
+
+  @override
+  String get liveFallbackWebToast => '当前直播暂不支持原生播放，已切换网页打开';
+
+  @override
+  String get videoAudioOnly => '仅音频后台听';
+
+  @override
+  String get videoShowVideo => '切回画面';
+
+  @override
+  String get videoAudioOnlyBanner => '仅音频播放中 · 锁屏或切出应用仍可继续收听';
+
+  @override
+  String get videoAudioOnlyEnabledToast => '已开启仅音频后台播放';
+
+  @override
+  String get videoAudioOnlyDisabledToast => '已切回视频画面';
 }

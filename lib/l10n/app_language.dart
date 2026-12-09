@@ -1,12 +1,17 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
+
 /// UI preferences are separate from account credentials and survive logout.
 class AppLanguage extends ChangeNotifier {
   AppLanguage(
       {Future<String?> Function()? read, Future<void> Function(String)? write})
-      : _read = read ?? (() => _storage.read(key: _key)),
-        _write = write ?? ((value) => _storage.write(key: _key, value: value));
+      : _read = read ??
+            (() => AppPreferencesStore.instance.read(_key, legacy: _storage)),
+        _write = write ??
+            ((value) => AppPreferencesStore.instance
+                .write(_key, value, legacy: _storage));
   static final instance = AppLanguage();
   static const _key = 'weibo.appearance.language';
   static const _storage = FlutterSecureStorage(

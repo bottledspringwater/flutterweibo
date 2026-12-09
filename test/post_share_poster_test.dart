@@ -80,14 +80,19 @@ Finder toggle(String label) => find.ancestor(
     );
 
 class _CachedReadingStore extends ReadingStore {
-  _CachedReadingStore({this.cachedImage, this.cachedHistory});
+  _CachedReadingStore({
+    this.cachedImage,
+    this.cachedByUrl = const {},
+    this.cachedHistory,
+  });
   final File? cachedImage;
+  final Map<String, File> cachedByUrl;
   final Future<List<WeiboPost>>? cachedHistory;
 
   @override
   Future<File?> cachedMedia(String uid, String url,
       {void Function(File)? onFound}) async {
-    final file = cachedImage;
+    final file = cachedByUrl[url] ?? cachedImage;
     if (file != null) onFound?.call(file);
     return file;
   }
@@ -95,6 +100,85 @@ class _CachedReadingStore extends ReadingStore {
   @override
   Future<List<WeiboPost>> history(String uid) async =>
       cachedHistory ?? const [];
+}
+
+class _FakeHttpHeaders extends Fake implements HttpHeaders {
+  final values = <String, String>{};
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {
+    values[name] = value.toString();
+  }
+
+  @override
+  String? value(String name) => values[name];
+
+  @override
+  void add(String name, Object value, {bool preserveHeaderCase = false}) {
+    values[name] = value.toString();
+  }
+}
+
+class _FakeHttpResponse extends Fake implements HttpClientResponse {
+  _FakeHttpResponse(this.statusCode, this.bytes);
+  @override
+  final int statusCode;
+  final List<int> bytes;
+
+  @override
+  int get contentLength => bytes.length;
+
+  @override
+  HttpClientResponseCompressionState get compressionState =>
+      HttpClientResponseCompressionState.notCompressed;
+
+  @override
+  final HttpHeaders headers = _FakeHttpHeaders();
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    final controller = StreamController<List<int>>();
+    scheduleMicrotask(() {
+      if (bytes.isNotEmpty) controller.add(bytes);
+      controller.close();
+    });
+    return controller.stream.listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
+}
+
+class _FakeHttpRequest extends Fake implements HttpClientRequest {
+  _FakeHttpRequest(this._handler);
+  final Future<HttpClientResponse> Function(_FakeHttpRequest) _handler;
+  @override
+  final _FakeHttpHeaders headers = _FakeHttpHeaders();
+
+  @override
+  Future<HttpClientResponse> close() => _handler(this);
+}
+
+class _FakeHttpClient extends Fake implements HttpClient {
+  _FakeHttpClient(this._onRequest);
+  final Future<HttpClientResponse> Function(Uri uri, Map<String, String> headers)
+      _onRequest;
+  @override
+  bool autoUncompress = true;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async =>
+      _FakeHttpRequest((req) => _onRequest(url, req.headers.values));
+
+  @override
+  void close({bool force = false}) {}
 }
 
 Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
@@ -653,5 +737,221 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('2026-11-23 20:41'), findsOneWidget);
     expect(find.textContaining('5分钟前'), findsNothing);
+  });
+
+  test('posterImageCandidates upgrades thumbnail/mid-size variants to /large/',
+      () {
+    expect(
+      upgradeWeiboImageToLarge('https://wx1.sinaimg.cn/orj360/sample.jpg'),
+      'https://wx1.sinaimg.cn/large/sample.jpg',
+    );
+    expect(
+      upgradeWeiboImageToLarge('https://wx1.sinaimg.cn/mw690/sample.jpg'),
+      'https://wx1.sinaimg.cn/large/sample.jpg',
+    );
+    expect(
+      upgradeWeiboImageToLarge('https://wx1.sinaimg.cn/mw2000/sample.jpg'),
+      isNull,
+    );
+
+    const midOnly = PostImage(
+      thumbnailUrl: 'https://wx1.sinaimg.cn/orj360/mid.jpg',
+      viewerUrl: 'https://wx1.sinaimg.cn/mw690/mid.jpg',
+      fullUrl: 'https://wx1.sinaimg.cn/mw690/mid.jpg',
+    );
+    expect(posterImageCandidates(midOnly), [
+      'https://wx1.sinaimg.cn/large/mid.jpg',
+      'https://wx1.sinaimg.cn/mw690/mid.jpg',
+      'https://wx1.sinaimg.cn/orj360/mid.jpg',
+    ]);
+
+    const hasOriginal = PostImage(
+      thumbnailUrl: 'https://wx1.sinaimg.cn/orj360/ori.jpg',
+      viewerUrl: 'https://wx1.sinaimg.cn/large/ori.jpg',
+      fullUrl: 'https://wx1.sinaimg.cn/mw2000/ori.jpg',
+    );
+    expect(posterImageCandidates(hasOriginal), [
+      'https://wx1.sinaimg.cn/mw2000/ori.jpg',
+      'https://wx1.sinaimg.cn/large/ori.jpg',
+      'https://wx1.sinaimg.cn/orj360/ori.jpg',
+    ]);
+  });
+
+  testWidgets(
+      'poster fetches /large/ original from network even when thumbnail is cached',
+      (tester) async {
+    PaintingBinding.instance.imageCache.clear();
+    addTearDown(PaintingBinding.instance.imageCache.clear);
+    final temp = Directory.systemTemp.createTempSync('poster-original-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+
+    const thumbUrl = 'https://wx1.sinaimg.cn/orj360/sample.png';
+    const largeUrl = 'https://wx1.sinaimg.cn/large/sample.png';
+    final thumbFile = File('${temp.path}/thumb.png')
+      ..writeAsBytesSync(base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEElEQVR4nGNgaPj/H4xhDABS0gn5PEa22gAAAABJRU5ErkJggg=='));
+    final largeBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAGCAYAAADkOT91AAAAEUlEQVR4nGNgaPj/HwXTQgAAwas70SyyQUEAAAAASUVORK5CYII=');
+
+    final store = _CachedReadingStore(cachedByUrl: {thumbUrl: thumbFile})
+      ..owner.value = 'one';
+    addTearDown(store.dispose);
+
+    final requests = <(String url, String? referer)>[];
+    final canvasKey = GlobalKey();
+
+    debugNetworkImageHttpClientProvider = () => _FakeHttpClient((uri, headers) async {
+          requests.add((uri.toString(), headers['Referer']));
+          if (uri.toString() == largeUrl) {
+            return _FakeHttpResponse(200, largeBytes);
+          }
+          return _FakeHttpResponse(404, const []);
+        });
+    addTearDown(() => debugNetworkImageHttpClientProvider = null);
+
+    await tester.pumpWidget(app(Scaffold(
+      body: SingleChildScrollView(
+        child: PostSharePoster(
+          key: canvasKey,
+          store: store,
+          post: const WeiboPost(
+            id: '501',
+            author: 'Author',
+            text: 'Original photo check',
+            images: [
+              PostImage(
+                thumbnailUrl: thumbUrl,
+                fullUrl: thumbUrl,
+              ),
+            ],
+          ),
+        ),
+      ),
+    )));
+    var preloaded = false;
+    unawaited(PostSharePoster.preload(canvasKey.currentContext!)
+        .whenComplete(() => preloaded = true));
+    await pumpUntil(tester, () => preloaded);
+    await tester.pumpAndSettle();
+
+    expect(
+      requests,
+      contains((largeUrl, 'https://m.weibo.cn/')),
+    );
+    expect(find.byType(Image), findsOneWidget);
+    final imageWidget = tester.widget<Image>(find.byType(Image));
+    final inner = (imageWidget.image as ResizeImage).imageProvider;
+    expect(inner, isA<NetworkImage>());
+    expect((inner as NetworkImage).url, largeUrl);
+    // 4x6 original at 358 logical width -> naturalHeight = 537 (NOT 2x2 thumb = 358).
+    expect(tester.getSize(find.byType(Image)).height, closeTo(537, 1));
+  });
+
+  testWidgets(
+      'poster falls back to cached thumbnail when original network fetch fails',
+      (tester) async {
+    PaintingBinding.instance.imageCache.clear();
+    addTearDown(PaintingBinding.instance.imageCache.clear);
+    final temp = Directory.systemTemp.createTempSync('poster-fallback-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+
+    const thumbUrl = 'https://wx1.sinaimg.cn/orj360/fallback.png';
+    const largeUrl = 'https://wx1.sinaimg.cn/large/fallback.png';
+    final thumbFile = File('${temp.path}/thumb.png')
+      ..writeAsBytesSync(base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEElEQVR4nGNgaPj/H4xhDABS0gn5PEa22gAAAABJRU5ErkJggg=='));
+
+    final store = _CachedReadingStore(cachedByUrl: {thumbUrl: thumbFile})
+      ..owner.value = 'one';
+    addTearDown(store.dispose);
+
+    final requests = <String>[];
+    final canvasKey = GlobalKey();
+
+    debugNetworkImageHttpClientProvider = () => _FakeHttpClient((uri, _) async {
+          requests.add(uri.toString());
+          return _FakeHttpResponse(500, const []);
+        });
+    addTearDown(() => debugNetworkImageHttpClientProvider = null);
+
+    await tester.pumpWidget(app(Scaffold(
+      body: SingleChildScrollView(
+        child: PostSharePoster(
+          key: canvasKey,
+          store: store,
+          post: const WeiboPost(
+            id: '502',
+            author: 'Author',
+            text: 'Fallback photo check',
+            images: [
+              PostImage(
+                thumbnailUrl: thumbUrl,
+                fullUrl: largeUrl,
+              ),
+            ],
+          ),
+        ),
+      ),
+    )));
+    var preloaded = false;
+    unawaited(PostSharePoster.preload(canvasKey.currentContext!)
+        .whenComplete(() => preloaded = true));
+    await pumpUntil(tester, () => preloaded);
+    await tester.pumpAndSettle();
+
+    expect(requests, contains(largeUrl));
+    expect(find.byType(Image), findsOneWidget);
+    final imageWidget = tester.widget<Image>(find.byType(Image));
+    final inner = (imageWidget.image as ResizeImage).imageProvider;
+    expect(inner, isA<FileImage>());
+    expect((inner as FileImage).file.path, thumbFile.path);
+  });
+
+  testWidgets(
+      'square grid scales cacheWidth by aspect ratio for wide landscape originals',
+      (tester) async {
+    PaintingBinding.instance.imageCache.clear();
+    addTearDown(PaintingBinding.instance.imageCache.clear);
+    final temp = Directory.systemTemp.createTempSync('poster-wide-');
+    addTearDown(() => temp.deleteSync(recursive: true));
+
+    final imageFile = File('${temp.path}/wide.png')
+      ..writeAsBytesSync(base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAICAYAAADeM14FAAAAEUlEQVR4nGNgaPj/HwUPjAAA+PRPwV0FtPQAAAAASUVORK5CYII='));
+    final store = _CachedReadingStore(cachedImage: imageFile)
+      ..owner.value = 'one';
+    addTearDown(store.dispose);
+
+    await tester.pumpWidget(app(Scaffold(
+      body: SingleChildScrollView(
+        child: PostSharePoster(
+          store: store,
+          post: const WeiboPost(
+            id: '503',
+            author: 'Author',
+            text: 'Wide landscape grid',
+            images: [
+              PostImage(
+                thumbnailUrl: 'https://wx1.sinaimg.cn/large/w1.png',
+                fullUrl: 'https://wx1.sinaimg.cn/large/w1.png',
+                width: 2000,
+                height: 1000,
+              ),
+              PostImage(
+                thumbnailUrl: 'https://wx1.sinaimg.cn/large/w2.png',
+                fullUrl: 'https://wx1.sinaimg.cn/large/w2.png',
+                width: 2000,
+                height: 1000,
+              ),
+            ],
+          ),
+        ),
+      ),
+    )));
+    await pumpUntil(tester, () => find.byType(Image).evaluate().length == 2);
+    final widths = tester
+        .widgetList<Image>(find.byType(Image))
+        .map((widget) => (widget.image as ResizeImage).width);
+    expect(widths, everyElement(1062));
   });
 }

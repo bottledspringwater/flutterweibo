@@ -26,17 +26,20 @@ class VideoViewer extends StatelessWidget {
     super.key,
     required this.video,
     this.refresh,
+    this.onOpenWebFallback,
     this.initialSession,
   });
 
   final PostVideo video;
   final Future<PostVideo?> Function()? refresh;
+  final Future<void> Function(BuildContext)? onOpenWebFallback;
   final FloatingVideoSession? initialSession;
 
   @override
   Widget build(BuildContext context) => MediaVideoPlayback(
         video: video,
         refresh: refresh,
+        onOpenWebFallback: onOpenWebFallback,
         initialSession: initialSession,
       );
 }
@@ -63,11 +66,29 @@ class VideoViewerPage extends StatelessWidget {
 }
 
 List<Widget> videoViewerActions(
-    BuildContext context, MediaViewerController chrome, PostVideo video) {
+  BuildContext context,
+  MediaViewerController chrome,
+  PostVideo video, {
+  Future<void> Function(BuildContext)? onOpenWebFallback,
+}) {
   final url = webUrl(video.streamUrl);
-  final original = webUrl(video.pageUrl) == null
-      ? null
-      : () => _openOriginal(context, video);
+  final strings = AppLocalizations.of(context) ??
+      lookupAppLocalizations(const Locale('zh'));
+  final original = onOpenWebFallback != null
+      ? () => unawaited(onOpenWebFallback(context))
+      : webUrl(video.pageUrl) == null
+          ? null
+          : () => _openOriginal(context, video);
+  if (video.isLive) {
+    return [
+      if (original != null)
+        GlassTopAction(
+          tooltip: strings.liveOpenWebRoom,
+          onPressed: original,
+          icon: const Icon(Icons.open_in_browser_rounded),
+        ),
+    ];
+  }
   return [
     if (url != null) ...[
       MediaSaveButton(url: url, video: true, inGlassGroup: true),
@@ -104,6 +125,7 @@ class MediaVideoPlayback extends StatefulWidget {
     super.key,
     required this.video,
     this.refresh,
+    this.onOpenWebFallback,
     this.galleryChrome,
     this.active = true,
     this.onVideoRefreshed,
@@ -114,6 +136,7 @@ class MediaVideoPlayback extends StatefulWidget {
 
   final PostVideo video;
   final Future<PostVideo?> Function()? refresh;
+  final Future<void> Function(BuildContext)? onOpenWebFallback;
   final MediaViewerController? galleryChrome;
   final bool active;
   final ValueChanged<PostVideo>? onVideoRefreshed;
@@ -152,6 +175,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   late double _baseSpeed = widget.initialSession?.speed ?? 1;
   late bool _muted =
       widget.initialSession?.muted ?? VideoPlaybackSettings.muteVideo.value;
+  late bool _audioOnly = widget.initialSession?.audioOnly ?? false;
   double _brightness = 0.5;
   double _volume = 0.5;
   bool _brightnessAdjusted = false;
@@ -169,6 +193,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       lookupAppLocalizations(Localizations.localeOf(context));
 
   bool get _gesturesEnabled => VideoPlaybackSettings.gesturesEnabled.value;
+  bool get _isLive => _video.isLive;
+  bool get _effectiveBackgroundPlayback =>
+      VideoPlaybackSettings.backgroundPlayback.value || _audioOnly;
 
   _VideoEdge? _edge(double x, double width) {
     if (x < width * .35) return _VideoEdge.left;
@@ -215,7 +242,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   }
 
   void _boostSpeed() {
-    if (!_gesturesEnabled) return;
+    if (!_gesturesEnabled || _isLive) return;
     final player = _controller;
     if (player == null || !_canPlay || _chrome.isMultitouchSequence) return;
     setState(() => _boosting = true);
@@ -233,7 +260,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   Future<void> _chooseSpeed() async {
     final player = _controller;
-    if (player == null || !_canPlay || _speedSheetOpen) return;
+    if (player == null || !_canPlay || _speedSheetOpen || _isLive) return;
     _speedSheetOpen = true;
     try {
       final selected = await showAppActionSheet<double>(
@@ -277,7 +304,33 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     }
   }
 
+  Future<void> _toggleAudioOnly() async {
+    final player = _controller;
+    if (player == null || !_canPlay) return;
+    final next = !_audioOnly;
+    setState(() {
+      _audioOnly = next;
+      if (next) _muted = false;
+    });
+    unawaited(AppHaptics.selection(context));
+    if (next) {
+      await _applyVideoChange(() => player.setVolume(1.0));
+      unawaited(MediaSystemControl.setAudioMixWithOthers(false));
+    }
+    _syncAutoPip();
+    _syncNowPlaying(force: true);
+    if (mounted) {
+      showAppToast(
+        context,
+        next
+            ? _strings.videoAudioOnlyEnabledToast
+            : _strings.videoAudioOnlyDisabledToast,
+      );
+    }
+  }
+
   Future<void> _toggleLoop() async {
+    if (_isLive) return;
     final next = !VideoPlaybackSettings.loopVideo.value;
     unawaited(AppHaptics.selection(context));
     await VideoPlaybackSettings.setLoopVideo(next);
@@ -332,8 +385,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         controller: player,
         localLease: lease,
         refresh: widget.refresh,
+        onOpenWebFallback: widget.onOpenWebFallback,
         speed: _baseSpeed,
         muted: _muted,
+        audioOnly: _audioOnly,
         mediaOwner: _mediaOwner,
         mediaGeneration: _mediaGeneration,
       ),
@@ -353,13 +408,16 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     final ok = await MediaSystemControl.enterPictureInPicture(
       streamUrl: webUrl(_video.streamUrl),
       filePath: _localVideo?.file.path,
-      headers: const {'Referer': 'https://m.weibo.cn/'},
+      headers: {
+        'Referer': _isLive ? 'https://weibo.com/' : 'https://m.weibo.cn/',
+      },
       positionMs: value.position.inMilliseconds,
       speed: _baseSpeed,
       muted: _muted,
       isPlaying: wasPlaying,
       aspectWidth: aspectW,
       aspectHeight: aspectH,
+      isLive: _isLive,
     );
     if (!ok) {
       if (mounted) {
@@ -374,7 +432,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   }
 
   void _seek(_VideoEdge? edge) {
-    if (edge == null) {
+    if (edge == null || _isLive) {
       unawaited(_toggle());
       return;
     }
@@ -507,9 +565,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (player == null || !player.value.isInitialized || !_canPlay) return;
     final size = player.value.size;
     unawaited(MediaSystemControl.setAutoPip(
-      enabled: VideoPlaybackSettings.autoPipOnBackground.value,
+      enabled: !_audioOnly && VideoPlaybackSettings.autoPipOnBackground.value,
       aspectWidth: size.width > 0 ? size.width.round() : 16,
       aspectHeight: size.height > 0 ? size.height.round() : 9,
+      isLive: _isLive,
     ));
   }
 
@@ -529,8 +588,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       isPlaying: value.isPlaying,
       position: value.position,
       duration: value.duration,
-      speed: _baseSpeed,
-      backgroundAllowed: VideoPlaybackSettings.backgroundPlayback.value,
+      speed: _isLive ? 1.0 : _baseSpeed,
+      backgroundAllowed: _effectiveBackgroundPlayback,
+      isLive: _isLive,
     ));
   }
 
@@ -545,6 +605,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       case MediaRemoteAction.togglePlayPause:
         unawaited(_toggle(allowBackground: true));
       case MediaRemoteAction.seekForward:
+        if (_isLive) return;
         final v = player.value;
         final target = (v.position + const Duration(seconds: 10))
             .inMicroseconds
@@ -552,6 +613,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         unawaited(_applyVideoChange(
             () => player.seekTo(Duration(microseconds: target))));
       case MediaRemoteAction.seekBackward:
+        if (_isLive) return;
         final v = player.value;
         final target = (v.position - const Duration(seconds: 10))
             .inMicroseconds
@@ -564,9 +626,11 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       case MediaRemoteAction.pipRestored:
         if (_pausedForNativePip) {
           _pausedForNativePip = false;
-          if (command.positionMs case final ms? when ms >= 0) {
-            unawaited(_applyVideoChange(
-                () => player.seekTo(Duration(milliseconds: ms))));
+          if (!_isLive) {
+            if (command.positionMs case final ms? when ms >= 0) {
+              unawaited(_applyVideoChange(
+                  () => player.seekTo(Duration(milliseconds: ms))));
+            }
           }
           if (command.isPlaying == true) {
             unawaited(_applyVideoChange(() => player.play()));
@@ -638,6 +702,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     _localVideo = session.localLease;
     _baseSpeed = session.speed;
     _muted = session.muted;
+    _audioOnly = session.audioOnly;
     session.controller.addListener(_onControllerTick);
     _syncAutoPip();
     _syncNowPlaying(force: true);
@@ -711,16 +776,21 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           ? VideoPlayerController.file(local.file, videoPlayerOptions: options)
           : VideoPlayerController.networkUrl(
               Uri.parse(url!),
-              httpHeaders: const {'Referer': 'https://m.weibo.cn/'},
+              httpHeaders: {
+                'Referer':
+                    _isLive ? 'https://weibo.com/' : 'https://m.weibo.cn/',
+              },
               videoPlayerOptions: options,
             );
       setState(() => _controller = controller);
       await controller.initialize().timeout(const Duration(seconds: 25));
       if (!_isCurrent(attempt)) return;
       controller.addListener(_onControllerTick);
-      await controller.setLooping(VideoPlaybackSettings.loopVideo.value);
+      if (!_isLive) {
+        await controller.setLooping(VideoPlaybackSettings.loopVideo.value);
+        await controller.setPlaybackSpeed(_baseSpeed);
+      }
       await controller.setVolume(_muted ? 0.0 : 1.0);
-      await controller.setPlaybackSpeed(_baseSpeed);
       if (_isCurrent(attempt) && _foreground) await controller.play();
       _syncAutoPip();
       _syncNowPlaying(force: true);
@@ -775,9 +845,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (!_foreground) {
       _endBoost();
       _finishLevelDrag();
-      final keepPlaying = VideoPlaybackSettings.backgroundPlayback.value ||
+      final keepPlaying = _effectiveBackgroundPlayback ||
           MediaSystemControl.isInPictureInPicture.value ||
-          VideoPlaybackSettings.autoPipOnBackground.value;
+          (!_audioOnly && VideoPlaybackSettings.autoPipOnBackground.value);
       if (!keepPlaying) {
         _controller?.pause();
       }
@@ -792,11 +862,13 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       if (controller.value.isPlaying) {
         await controller.pause();
       } else {
-        if (controller.value.position >= controller.value.duration &&
+        if (!_isLive &&
+            controller.value.position >= controller.value.duration &&
             controller.value.duration > Duration.zero) {
           await controller.seekTo(Duration.zero);
         }
-        if (_isCurrent(attempt) && (_foreground || allowBackground)) {
+        if (_isCurrent(attempt) &&
+            (_foreground || allowBackground || _effectiveBackgroundPlayback)) {
           await controller.play();
         }
       }
@@ -903,7 +975,12 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   ),
                 ],
                 if (widget.localSource == null)
-                  ...videoViewerActions(context, _chrome, _video)
+                  ...videoViewerActions(
+                    context,
+                    _chrome,
+                    _video,
+                    onOpenWebFallback: widget.onOpenWebFallback,
+                  )
                 else if (widget.onSaveLocal case final save?
                     when _localVideo != null)
                   GlassTopAction(
@@ -1043,11 +1120,127 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         null => const SizedBox(),
       });
 
+  Widget _audioOnlySurface(VideoPlayerValue value) => ColoredBox(
+        key: const ValueKey('video-audio-only-surface'),
+        color: Colors.black,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Keep the platform VideoPlayer mounted silently so audio playback
+            // & controller ticks stay active seamlessly.
+            const SizedBox.shrink(),
+            Center(
+              child: SizedBox.square(
+                dimension: 1,
+                child: Opacity(
+                  opacity: 0,
+                  child: IgnorePointer(child: VideoPlayer(_controller!)),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(24),
+                        child: SizedBox.square(
+                          dimension: 148,
+                          child: _video.coverUrl != null
+                              ? CachedImage(
+                                  _video.coverUrl!,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) =>
+                                      const ColoredBox(color: Colors.white10),
+                                )
+                              : const ColoredBox(color: Colors.white10),
+                        ),
+                      ),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: .54),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Padding(
+                          padding: EdgeInsets.all(14),
+                          child: Icon(
+                            Icons.headphones_rounded,
+                            color: Colors.white,
+                            size: 32,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  if (_isLive) ...[
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.redAccent.withValues(alpha: .9),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 3),
+                        child: Text(
+                          _strings.liveStatusLive,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  Text(
+                    _video.title.isNotEmpty ? _video.title : 'FlutterWeibo',
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _strings.videoAudioOnlyBanner,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  MediaViewerControlRegion(
+                    controller: _chrome,
+                    child: AppPillButton(
+                      onPressed: () => unawaited(_toggleAudioOnly()),
+                      label: Text(_strings.videoShowVideo),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+
   Widget _canvas(VideoPlayerValue value, bool ready) {
     const spinner =
         Center(child: CircularProgressIndicator(color: Colors.white));
     if (!ready) {
       return Stack(fit: StackFit.expand, children: [_cover(), spinner]);
+    }
+    if (_audioOnly) {
+      return _audioOnlySurface(value);
     }
     return Center(
       child: AspectRatio(
@@ -1089,15 +1282,16 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           decoration: BoxDecoration(
               color: Colors.black54, borderRadius: BorderRadius.circular(12)),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: EdgeInsets.fromLTRB(8, _isLive ? 6 : 0, 8, _isLive ? 6 : 0),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              VideoProgressIndicator(_controller!,
-                  allowScrubbing: true,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  colors: const VideoProgressColors(
-                      playedColor: Colors.white,
-                      bufferedColor: Colors.white38,
-                      backgroundColor: Colors.white12)),
+              if (!_isLive)
+                VideoProgressIndicator(_controller!,
+                    allowScrubbing: true,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    colors: const VideoProgressColors(
+                        playedColor: Colors.white,
+                        bufferedColor: Colors.white38,
+                        backgroundColor: Colors.white12)),
               Row(children: [
                 Tooltip(
                   message:
@@ -1118,15 +1312,46 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   ),
                 ),
                 Expanded(
-                  child: Text(
-                    '${videoTime(value.position)} / ${videoTime(value.duration)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Colors.white70,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                        fontSize: 12),
-                  ),
+                  child: _isLive
+                      ? Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: DecoratedBox(
+                            key: const ValueKey('video-live-badge'),
+                            decoration: BoxDecoration(
+                              color: Colors.redAccent.withValues(alpha: .88),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.circle,
+                                      size: 7, color: Colors.white),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _strings.liveStatusLive,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        )
+                      : Text(
+                          '${videoTime(value.position)} / ${videoTime(value.duration)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Colors.white70,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                              fontSize: 12),
+                        ),
                 ),
                 _controlIcon(
                   tooltip: _muted ? _strings.videoUnmute : _strings.videoMute,
@@ -1137,15 +1362,24 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   onPressed: () => unawaited(_toggleMute()),
                 ),
                 _controlIcon(
-                  tooltip: VideoPlaybackSettings.loopVideo.value
-                      ? _strings.videoLoopOn
-                      : _strings.videoLoopOff,
-                  icon: VideoPlaybackSettings.loopVideo.value
-                      ? Icons.repeat_one_rounded
-                      : Icons.repeat_rounded,
-                  active: VideoPlaybackSettings.loopVideo.value,
-                  onPressed: () => unawaited(_toggleLoop()),
+                  tooltip: _audioOnly
+                      ? _strings.videoShowVideo
+                      : _strings.videoAudioOnly,
+                  icon: Icons.headphones_rounded,
+                  active: _audioOnly,
+                  onPressed: () => unawaited(_toggleAudioOnly()),
                 ),
+                if (!_isLive)
+                  _controlIcon(
+                    tooltip: VideoPlaybackSettings.loopVideo.value
+                        ? _strings.videoLoopOn
+                        : _strings.videoLoopOff,
+                    icon: VideoPlaybackSettings.loopVideo.value
+                        ? Icons.repeat_one_rounded
+                        : Icons.repeat_rounded,
+                    active: VideoPlaybackSettings.loopVideo.value,
+                    onPressed: () => unawaited(_toggleLoop()),
+                  ),
                 _controlIcon(
                   tooltip: _gesturesEnabled
                       ? _strings.videoGesturesOn
@@ -1170,32 +1404,34 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                     onPressed: () => unawaited(_enterSystemPip()),
                   ),
                 ],
-                const SizedBox(width: 4),
-                Tooltip(
-                  message: _strings.videoPlaybackSpeed,
-                  child: AppPressable(
-                    borderRadius: BorderRadius.circular(8),
-                    onPressed: _chooseSpeed,
-                    child: Container(
-                      constraints:
-                          const BoxConstraints(minWidth: 48, minHeight: 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: Colors.white12,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        _speedLabel(_baseSpeed),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
+                if (!_isLive) ...[
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: _strings.videoPlaybackSpeed,
+                    child: AppPressable(
+                      borderRadius: BorderRadius.circular(8),
+                      onPressed: _chooseSpeed,
+                      child: Container(
+                        constraints:
+                            const BoxConstraints(minWidth: 48, minHeight: 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.white12,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          _speedLabel(_baseSpeed),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ]),
             ]),
           ),
@@ -1225,8 +1461,12 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
               MediaViewerControlRegion(
                   controller: _chrome,
                   child: AppPillButton(
-                      onPressed: () => _openOriginal(context, _video),
-                      label: const UiText(Copy.openOriginalVideo))),
+                      onPressed: widget.onOpenWebFallback != null
+                          ? () => unawaited(widget.onOpenWebFallback!(context))
+                          : () => _openOriginal(context, _video),
+                      label: _isLive
+                          ? Text(_strings.liveOpenWebRoom)
+                          : const UiText(Copy.openOriginalVideo))),
             ],
           ])));
 }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
 import '../messages/notifications/notification_platform.dart';
+import '../settings/app_preferences_store.dart';
 import '../ui/app_ui.dart';
 
 class WelcomeOnboarding {
@@ -14,9 +15,14 @@ class WelcomeOnboarding {
 
   static Future<bool> shouldShow({required bool isLoggedIn}) async {
     try {
-      final seen = await _storage.read(key: _prefKey) == 'true';
+      final seen =
+          await AppPreferencesStore.instance.read(_prefKey, legacy: _storage) ==
+              'true';
       if (isLoggedIn) {
-        if (!seen) await _storage.write(key: _prefKey, value: 'true');
+        if (!seen) {
+          await AppPreferencesStore.instance
+              .write(_prefKey, 'true', legacy: _storage);
+        }
         return false;
       }
       return !seen;
@@ -27,7 +33,8 @@ class WelcomeOnboarding {
 
   static Future<void> markSeen() async {
     try {
-      await _storage.write(key: _prefKey, value: 'true');
+      await AppPreferencesStore.instance
+          .write(_prefKey, 'true', legacy: _storage);
     } catch (_) {
       // Ignore storage write errors so the user is never blocked.
     }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../diagnostics/diagnostic_log.dart';
+import '../../settings/app_preferences_store.dart';
 import 'weibo_notification_preferences.dart';
 
 typedef WeiboNotificationOwner = (String, int, int);
@@ -20,10 +21,11 @@ class WeiboNotificationSettings extends ChangeNotifier {
         _writeCache = writeCache ?? _write,
         _now = now ?? DateTime.now;
   static const _storage = FlutterSecureStorage();
-  static Future<String?> _read(String uid) =>
-      _storage.read(key: 'notification.official.$uid');
+  static Future<String?> _read(String uid) => AppPreferencesStore.instance
+      .read('notification.official.$uid', legacy: _storage);
   static Future<void> _write(String uid, String value) =>
-      _storage.write(key: 'notification.official.$uid', value: value);
+      AppPreferencesStore.instance
+          .write('notification.official.$uid', value, legacy: _storage);
   final WeiboNotificationOwner? Function() owner;
   final Future<Map<String, dynamic>> Function(Uri) _getJson;
   final Future<String?> Function(String) _readCache;

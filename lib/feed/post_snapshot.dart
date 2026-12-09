@@ -74,6 +74,16 @@ Map<String, dynamic> postToSnapshot(WeiboPost post) => {
               },
           ],
         },
+      if (post.live case final live?)
+        'live': {
+          'liveId': live.liveId,
+          'title': live.title,
+          if (live.author != null) 'author': live.author,
+          if (live.coverUrl != null) 'cover': live.coverUrl,
+          if (live.pageUrl != null) 'url': live.pageUrl,
+          if (live.status != null) 'status': live.status,
+          if (live.isLive != null) 'isLive': live.isLive,
+        },
       ..._mediaToSnapshot(
           (items: post.mediaItems, structured: post.hasStructuredMedia)),
       if (post.retweet case final original?)
@@ -114,6 +124,7 @@ WeiboPost postFromSnapshot(Map<String, dynamic> row, {DateTime? createdAt}) {
         PostNegativeFeedback.fromSnapshot(row['negativeFeedback']),
     article: _articleFromSnapshot(asMap(row['article'])),
     poll: _pollFromSnapshot(asMap(row['poll'])),
+    live: _liveFromSnapshot(asMap(row['live'])),
     mediaItems: media.items,
     hasStructuredMedia: media.structured,
     retweet:
@@ -252,12 +263,28 @@ WeiboPost reconcilePostMedia(WeiboPost post, WeiboPost? fallback) {
   final media = _reconcileMedia(
       (items: post.mediaItems, structured: post.hasStructuredMedia),
       (items: fallback.mediaItems, structured: fallback.hasStructuredMedia));
-  return postFromSnapshot({
+  final snapshot = {
     ...postToSnapshot(post),
     ..._mediaToSnapshot(media),
+    if (post.shortLinks.isEmpty &&
+        fallback.shortLinks.isNotEmpty &&
+        post.text == fallback.text)
+      'shortLinks': fallback.shortLinks,
+    if (post.superTopicLinks.isEmpty && fallback.superTopicLinks.isNotEmpty)
+      'superTopicLinks': fallback.superTopicLinks,
     if (post.retweet case final quote?)
       'retweet': postToSnapshot(reconcilePostMedia(quote, fallback.retweet)),
-  }, createdAt: post.createdAt);
+  };
+  if (snapshot['article'] == null && fallback.article != null) {
+    snapshot['article'] = postToSnapshot(fallback)['article'];
+  }
+  if (snapshot['poll'] == null && fallback.poll != null) {
+    snapshot['poll'] = postToSnapshot(fallback)['poll'];
+  }
+  if (snapshot['live'] == null && fallback.live != null) {
+    snapshot['live'] = postToSnapshot(fallback)['live'];
+  }
+  return postFromSnapshot(snapshot, createdAt: post.createdAt);
 }
 
 Map<String, dynamic> reconcilePostMediaSnapshots(
@@ -302,4 +329,19 @@ PostPoll? _pollFromSnapshot(Map<String, dynamic> row) {
     );
   }
   return null;
+}
+
+PostLive? _liveFromSnapshot(Map<String, dynamic> row) {
+  final liveId = '${row['liveId'] ?? ''}'.trim();
+  final title = row['title'];
+  if (liveId.isEmpty || title is! String || title.isEmpty) return null;
+  return PostLive(
+    liveId: liveId,
+    title: title,
+    author: row['author'] as String?,
+    coverUrl: imageUrl(row['cover']),
+    pageUrl: webUrl(row['url']),
+    status: integer(row['status']),
+    isLive: row['isLive'] as bool?,
+  );
 }

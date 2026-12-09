@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
+
 /// Recent global queries on this device, scoped to a verified UID or guest.
 class SearchHistoryStore extends ChangeNotifier {
   static const _storage = FlutterSecureStorage(
@@ -18,7 +20,8 @@ class SearchHistoryStore extends ChangeNotifier {
   String _key(String? uid) => '$_prefix${uid == null ? 'guest' : 'uid.$uid'}';
 
   Future<List<String>> _read(String? uid) async {
-    final saved = await _storage.read(key: _key(uid));
+    final saved =
+        await AppPreferencesStore.instance.read(_key(uid), legacy: _storage);
     if (saved == null) return const [];
     try {
       final decoded = jsonDecode(saved);
@@ -58,13 +61,10 @@ class SearchHistoryStore extends ChangeNotifier {
 
   Future<void> clear(String? uid) => _edit(uid, () async => const []);
 
-  Future<void> clearAll() => _enqueue(() async {
-        final values = await _storage.readAll();
-        for (final key
-            in values.keys.where((key) => key.startsWith(_prefix)).toList()) {
-          await _storage.delete(key: key);
-        }
-      });
+  Future<void> clearAll() => _enqueue(
+        () => AppPreferencesStore.instance
+            .deleteByPrefix(_prefix, legacy: _storage),
+      );
 
   Future<void> _enqueue(Future<void> Function() write) {
     final operation = _pending.then((_) async {
@@ -81,9 +81,10 @@ class SearchHistoryStore extends ChangeNotifier {
         final terms = await update();
         final key = _key(uid);
         if (terms.isEmpty) {
-          await _storage.delete(key: key);
+          await AppPreferencesStore.instance.delete(key, legacy: _storage);
         } else {
-          await _storage.write(key: key, value: jsonEncode(terms));
+          await AppPreferencesStore.instance
+              .write(key, jsonEncode(terms), legacy: _storage);
         }
       });
 

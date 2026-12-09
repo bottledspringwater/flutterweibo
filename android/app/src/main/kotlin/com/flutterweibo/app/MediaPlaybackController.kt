@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
@@ -47,13 +49,51 @@ class MediaPlaybackController(
 
     private var mediaSession: MediaSession? = null
     private var receiverRegistered = false
+    private var noisyReceiverRegistered = false
     private var serviceRunning = false
 
     private var autoPipEnabled = false
     private var pipAspectWidth = 16
     private var pipAspectHeight = 9
     private var lastIsPlaying = false
+    private var lastIsLive = false
     private var backgroundPlaybackAllowed = false
+    private var hasAudioFocus = false
+    private var pausedByTransientFocusLoss = false
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasAudioFocus = false
+                pausedByTransientFocusLoss = false
+                if (lastIsPlaying) {
+                    sendRemoteCommand("pause")
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (lastIsPlaying) {
+                    pausedByTransientFocusLoss = true
+                    sendRemoteCommand("pause")
+                }
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasAudioFocus = true
+                if (pausedByTransientFocusLoss) {
+                    pausedByTransientFocusLoss = false
+                    sendRemoteCommand("play")
+                }
+            }
+        }
+    }
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && lastIsPlaying) {
+                sendRemoteCommand("pause")
+            }
+        }
+    }
 
     private val remoteReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -71,6 +111,56 @@ class MediaPlaybackController(
     init {
         channel.setMethodCallHandler(this)
         registerRemoteReceiver()
+        registerNoisyReceiver()
+    }
+
+    private fun registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            activity.registerReceiver(noisyReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            activity.registerReceiver(noisyReceiver, filter)
+        }
+        noisyReceiverRegistered = true
+    }
+
+    private fun requestAudioFocus() {
+        if (hasAudioFocus) return
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                        .build()
+                )
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+                .also { audioFocusRequest = it }
+            audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                audioFocusListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN,
+            ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+        hasAudioFocus = granted
+    }
+
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus) return
+        hasAudioFocus = false
+        pausedByTransientFocusLoss = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest?.let { runCatching { audioManager.abandonAudioFocusRequest(it) } }
+        } else {
+            @Suppress("DEPRECATION")
+            runCatching { audioManager.abandonAudioFocus(audioFocusListener) }
+        }
     }
 
     private fun registerRemoteReceiver() {
@@ -156,11 +246,24 @@ class MediaPlaybackController(
                     val durationMs = (args["durationMs"] as? Number)?.toLong() ?: 0L
                     val speed = (args["speed"] as? Number)?.toFloat() ?: 1.0f
                     val bgAllowed = args["backgroundAllowed"] == true
+                    val isLive = args["isLive"] == true
                     lastIsPlaying = isPlaying
+                    lastIsLive = isLive
                     backgroundPlaybackAllowed = bgAllowed
-                    updateMediaSession(title, subtitle, isPlaying, positionMs, durationMs, speed)
+                    if (isPlaying) {
+                        requestAudioFocus()
+                    }
+                    updateMediaSession(
+                        title,
+                        subtitle,
+                        isPlaying,
+                        positionMs,
+                        durationMs,
+                        speed,
+                        isLive,
+                    )
                     if (bgAllowed) {
-                        startOrUpdatePlaybackService(title, subtitle, isPlaying)
+                        startOrUpdatePlaybackService(title, subtitle, isPlaying, isLive)
                     } else {
                         stopPlaybackService()
                     }
@@ -170,7 +273,9 @@ class MediaPlaybackController(
             }
             "clearNowPlaying" -> {
                 lastIsPlaying = false
+                lastIsLive = false
                 autoPipEnabled = false
+                abandonAudioFocus()
                 syncPipParams()
                 clearMediaSession()
                 stopPlaybackService()
@@ -181,6 +286,9 @@ class MediaPlaybackController(
                 autoPipEnabled = args?.get("enabled") == true
                 pipAspectWidth = (args?.get("aspectWidth") as? Number)?.toInt()?.coerceAtLeast(1) ?: 16
                 pipAspectHeight = (args?.get("aspectHeight") as? Number)?.toInt()?.coerceAtLeast(1) ?: 9
+                if (args?.containsKey("isLive") == true) {
+                    lastIsLive = args["isLive"] == true
+                }
                 syncPipParams()
                 result.success(null)
             }
@@ -190,6 +298,9 @@ class MediaPlaybackController(
                 val h = (args?.get("aspectHeight") as? Number)?.toInt()?.coerceAtLeast(1) ?: pipAspectHeight
                 if (args?.containsKey("isPlaying") == true) {
                     lastIsPlaying = args["isPlaying"] == true
+                }
+                if (args?.containsKey("isLive") == true) {
+                    lastIsLive = args["isLive"] == true
                 }
                 pipAspectWidth = w
                 pipAspectHeight = h
@@ -267,7 +378,7 @@ class MediaPlaybackController(
             "Forward 10 seconds",
             pending(ACTION_MEDIA_FORWARD, 203),
         )
-        return listOf(rewind, playPause, forward)
+        return if (lastIsLive) listOf(playPause) else listOf(rewind, playPause, forward)
     }
 
     private fun buildPipParams(width: Int, height: Int): PictureInPictureParams {
@@ -327,26 +438,41 @@ class MediaPlaybackController(
         positionMs: Long,
         durationMs: Long,
         speed: Float,
+        isLive: Boolean,
     ) {
         val session = ensureMediaSession()
         session.setMetadata(
             MediaMetadata.Builder()
                 .putString(MediaMetadata.METADATA_KEY_TITLE, title)
                 .putString(MediaMetadata.METADATA_KEY_ARTIST, subtitle)
-                .putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs.coerceAtLeast(0L))
+                .putLong(
+                    MediaMetadata.METADATA_KEY_DURATION,
+                    if (isLive) -1L else durationMs.coerceAtLeast(0L),
+                )
                 .build()
         )
-        val actions = PlaybackState.ACTION_PLAY or
-            PlaybackState.ACTION_PAUSE or
-            PlaybackState.ACTION_PLAY_PAUSE or
-            PlaybackState.ACTION_REWIND or
-            PlaybackState.ACTION_FAST_FORWARD or
-            PlaybackState.ACTION_STOP
+        val actions = if (isLive) {
+            PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_STOP
+        } else {
+            PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_REWIND or
+                PlaybackState.ACTION_FAST_FORWARD or
+                PlaybackState.ACTION_STOP
+        }
         val state = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
         session.setPlaybackState(
             PlaybackState.Builder()
                 .setActions(actions)
-                .setState(state, positionMs.coerceAtLeast(0L), if (isPlaying) speed else 0f)
+                .setState(
+                    state,
+                    if (isLive) PlaybackState.PLAYBACK_POSITION_UNKNOWN else positionMs.coerceAtLeast(0L),
+                    if (isPlaying) (if (isLive) 1f else speed) else 0f,
+                )
                 .build()
         )
         session.isActive = true
@@ -361,12 +487,18 @@ class MediaPlaybackController(
         MediaPlaybackService.sessionToken = null
     }
 
-    private fun startOrUpdatePlaybackService(title: String, subtitle: String, isPlaying: Boolean) {
+    private fun startOrUpdatePlaybackService(
+        title: String,
+        subtitle: String,
+        isPlaying: Boolean,
+        isLive: Boolean,
+    ) {
         val intent = Intent(activity, MediaPlaybackService::class.java).apply {
             action = MediaPlaybackService.ACTION_UPDATE
             putExtra(MediaPlaybackService.EXTRA_TITLE, title)
             putExtra(MediaPlaybackService.EXTRA_SUBTITLE, subtitle)
             putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying)
+            putExtra(MediaPlaybackService.EXTRA_IS_LIVE, isLive)
         }
         runCatching {
             activity.startForegroundService(intent)
@@ -390,6 +522,11 @@ class MediaPlaybackController(
             runCatching { activity.unregisterReceiver(remoteReceiver) }
             receiverRegistered = false
         }
+        if (noisyReceiverRegistered) {
+            runCatching { activity.unregisterReceiver(noisyReceiver) }
+            noisyReceiverRegistered = false
+        }
+        abandonAudioFocus()
         stopPlaybackService()
         clearMediaSession()
         channel.setMethodCallHandler(null)

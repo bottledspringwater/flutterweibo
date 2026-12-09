@@ -21,6 +21,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../emoji/emoji_text.dart';
 import '../feed/feed_data.dart';
+import '../feed/post_embed_cards.dart';
+import '../supertopics/supertopic_link.dart' show superTopicContainerId;
+import '../text/topic_links.dart' show isWeiboTopicSearchUri;
 import 'chat_api.dart';
 import 'chat_links.dart';
 import 'chat_draft_store.dart';
@@ -1088,6 +1091,19 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     if (id != null) {
       await _openSharedPost(
           WeiboPost(id: id, author: ui(context, Copy.weiboUser), text: ''));
+      return;
+    }
+    final uri = Uri.tryParse(link.url);
+    final embed = uri == null ? null : PostEmbedScope.of(context);
+    if (embed != null &&
+        uri != null &&
+        (weiboLiveIdFromUri(uri) != null ||
+            sharedWeiboProfileId(link.url) != null ||
+            superTopicContainerId(link.url) != null ||
+            articleIdFromUrl(uri) != null ||
+            isWeiboTopicSearchUri(uri) ||
+            uri.host == 't.cn')) {
+      embed.onOpenWeb(context, uri);
       return;
     }
     for (final appUri in officialWeiboChatUris(

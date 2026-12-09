@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
+
 /// Persists whether horizontal swipes switch profile/Me tabs (off by default).
 abstract final class ProfileTabSwipeSettings {
   static const _storage = FlutterSecureStorage(
@@ -16,7 +18,9 @@ abstract final class ProfileTabSwipeSettings {
   static Future<void> load() async {
     try {
       await _pendingWrite?.catchError((Object _) {});
-      _enabled.value = await _storage.read(key: _key) == 'true';
+      _enabled.value =
+          await AppPreferencesStore.instance.read(_key, legacy: _storage) ==
+              'true';
     } catch (_) {
       _enabled.value = false;
     }
@@ -24,7 +28,8 @@ abstract final class ProfileTabSwipeSettings {
 
   static Future<void> setEnabled(bool enabled) {
     Future<void> write() async {
-      await _storage.write(key: _key, value: '$enabled');
+      await AppPreferencesStore.instance
+          .write(_key, '$enabled', legacy: _storage);
       _enabled.value = enabled;
     }
 

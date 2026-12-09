@@ -7550,6 +7550,72 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Loop playback disabled'**
   String get videoLoopDisabledToast;
+
+  /// No description provided for @liveCardLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo Live'**
+  String get liveCardLabel;
+
+  /// No description provided for @liveStatusLive.
+  ///
+  /// In en, this message translates to:
+  /// **'LIVE'**
+  String get liveStatusLive;
+
+  /// No description provided for @liveStatusReplay.
+  ///
+  /// In en, this message translates to:
+  /// **'Replay'**
+  String get liveStatusReplay;
+
+  /// No description provided for @liveOpenWebRoom.
+  ///
+  /// In en, this message translates to:
+  /// **'Open live room'**
+  String get liveOpenWebRoom;
+
+  /// No description provided for @liveLoading.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading live stream…'**
+  String get liveLoading;
+
+  /// No description provided for @liveFallbackWebToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Opening this live room in web view'**
+  String get liveFallbackWebToast;
+
+  /// No description provided for @videoAudioOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio-only mode'**
+  String get videoAudioOnly;
+
+  /// No description provided for @videoShowVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Show video'**
+  String get videoShowVideo;
+
+  /// No description provided for @videoAudioOnlyBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio-only · Continues playing in background or when locked'**
+  String get videoAudioOnlyBanner;
+
+  /// No description provided for @videoAudioOnlyEnabledToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio-only background playback on'**
+  String get videoAudioOnlyEnabledToast;
+
+  /// No description provided for @videoAudioOnlyDisabledToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Switched back to video'**
+  String get videoAudioOnlyDisabledToast;
 }
 
 class _AppLocalizationsDelegate

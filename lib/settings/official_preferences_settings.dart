@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../messages/notifications/weibo_notification_settings.dart';
+import 'app_preferences_store.dart';
 import 'official_preferences.dart';
 
 /// Account and both session generations fence all requests, cache reads and UI.
@@ -18,10 +19,11 @@ class OfficialPreferencesSettings extends ChangeNotifier {
         _writeCache = writeCache ?? _write,
         _now = now ?? DateTime.now;
   static const _storage = FlutterSecureStorage();
-  static Future<String?> _read(String uid) =>
-      _storage.read(key: 'settings.official.summary.$uid');
+  static Future<String?> _read(String uid) => AppPreferencesStore.instance
+      .read('settings.official.summary.$uid', legacy: _storage);
   static Future<void> _write(String uid, String value) =>
-      _storage.write(key: 'settings.official.summary.$uid', value: value);
+      AppPreferencesStore.instance
+          .write('settings.official.summary.$uid', value, legacy: _storage);
   final WeiboNotificationOwner? Function() owner;
   final Future<Map<String, dynamic>> Function(Uri) _getJson;
   final Future<String?> Function(String) _readCache;

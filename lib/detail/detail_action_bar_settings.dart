@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../settings/app_preferences_store.dart';
+
 enum DetailActionBarSide { right, left }
 
 abstract final class DetailActionBarSettings {
@@ -17,7 +19,8 @@ abstract final class DetailActionBarSettings {
   static Future<void> load() async {
     try {
       await _pendingWrite?.catchError((Object _) {});
-      final saved = await _storage.read(key: _key);
+      final saved =
+          await AppPreferencesStore.instance.read(_key, legacy: _storage);
       _side.value = DetailActionBarSide.values.asNameMap()[saved] ??
           DetailActionBarSide.right;
     } catch (_) {
@@ -27,7 +30,8 @@ abstract final class DetailActionBarSettings {
 
   static Future<void> setSide(DetailActionBarSide side) {
     Future<void> write() async {
-      await _storage.write(key: _key, value: side.name);
+      await AppPreferencesStore.instance
+          .write(_key, side.name, legacy: _storage);
       _side.value = side;
     }
 

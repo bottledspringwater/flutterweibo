@@ -88,6 +88,80 @@ RegExpMatch? _fullTextMarker(WeiboPost post) {
   return null;
 }
 
+Future<void> openInlineImageLink(
+  BuildContext context,
+  Uri uri, {
+  bool Function()? stillActive,
+}) async {
+  final route = ModalRoute.of(context);
+  final Uri? target;
+  if (uri.host == 't.cn') {
+    target = await _resolveImageLinkRedirect(uri);
+  } else {
+    target = uri;
+  }
+  if (!context.mounted ||
+      route?.isCurrent == false ||
+      stillActive?.call() == false) {
+    return;
+  }
+  if (target == null) {
+    final embed = PostEmbedScope.of(context);
+    if (embed != null) {
+      embed.onOpenWeb(context, uri);
+    } else {
+      final strings = AppLocalizations.of(context) ??
+          lookupAppLocalizations(Localizations.localeOf(context));
+      showAppToast(context, strings.imageFailedToLoadTapToRetry,
+          tone: AppToastTone.error);
+    }
+    return;
+  }
+  final url = target.toString();
+  unawaited(Navigator.of(context).push(MediaViewerRoute<void>(
+    builder: (_) => ImageViewer(
+      images: [PostImage(thumbnailUrl: url, fullUrl: url)],
+      initialIndex: 0,
+    ),
+  )));
+}
+
+Future<Uri?> _resolveImageLinkRedirect(Uri uri) async {
+  const timeout = Duration(seconds: 8);
+  final client = HttpClient()..connectionTimeout = timeout;
+  try {
+    var current = uri.replace(scheme: 'https');
+    final seen = <Uri>{};
+    for (var hop = 0; hop < 5; hop++) {
+      if (!seen.add(current)) return null;
+      final request = await client.getUrl(current).timeout(timeout);
+      request.followRedirects = false;
+      final response = await request.close().timeout(timeout);
+      if (response.statusCode == HttpStatus.ok &&
+          response.headers.contentType?.primaryType == 'image') {
+        return current;
+      }
+      const redirects = {301, 302, 303, 307, 308};
+      if (!redirects.contains(response.statusCode)) return null;
+      final location = response.headers.value(HttpHeaders.locationHeader);
+      if (location == null) return null;
+      final next = current.resolve(location);
+      if (webUrl(next.toString()) == null) return null;
+      if (isPostImageUrl(next) && next.host != 't.cn') {
+        return next;
+      }
+      if (next.host != 't.cn' || next.hasPort) return null;
+      await response.listen((_) {}).cancel();
+      current = next.replace(scheme: 'https');
+    }
+  } on Exception {
+    return null;
+  } finally {
+    client.close(force: true);
+  }
+  return null;
+}
+
 class PostBodyText extends StatefulWidget {
   const PostBodyText({super.key, required this.post, this.style, this.onOpen});
 
@@ -105,75 +179,16 @@ class _PostBodyTextState extends State<PostBodyText> {
   Future<void> _openImage(Uri uri) async {
     if (_resolvingImage) return;
     final postId = widget.post.id;
-    final route = ModalRoute.of(context);
-    final Uri? target;
-    if (uri.host == 't.cn') {
-      _resolvingImage = true;
-      try {
-        target = await _resolveImageLink(uri);
-      } finally {
-        _resolvingImage = false;
-      }
-    } else {
-      target = uri;
-    }
-    if (!mounted || widget.post.id != postId || route?.isCurrent == false)
-      return;
-    if (target == null) {
-      final embed = PostEmbedScope.of(context);
-      if (embed != null) {
-        embed.onOpenWeb(context, uri);
-      } else {
-        final strings = AppLocalizations.of(context) ??
-            lookupAppLocalizations(Localizations.localeOf(context));
-        showAppToast(context, strings.imageFailedToLoadTapToRetry,
-            tone: AppToastTone.error);
-      }
-      return;
-    }
-    final url = target.toString();
-    unawaited(Navigator.of(context).push(MediaViewerRoute<void>(
-      builder: (_) => ImageViewer(
-        images: [PostImage(thumbnailUrl: url, fullUrl: url)],
-        initialIndex: 0,
-      ),
-    )));
-  }
-
-  Future<Uri?> _resolveImageLink(Uri uri) async {
-    const timeout = Duration(seconds: 8);
-    final client = HttpClient()..connectionTimeout = timeout;
+    _resolvingImage = true;
     try {
-      var current = uri.replace(scheme: 'https');
-      final seen = <Uri>{};
-      for (var hop = 0; hop < 5; hop++) {
-        if (!seen.add(current)) return null;
-        final request = await client.getUrl(current).timeout(timeout);
-        request.followRedirects = false;
-        final response = await request.close().timeout(timeout);
-        if (response.statusCode == HttpStatus.ok &&
-            response.headers.contentType?.primaryType == 'image') {
-          return current;
-        }
-        const redirects = {301, 302, 303, 307, 308};
-        if (!redirects.contains(response.statusCode)) return null;
-        final location = response.headers.value(HttpHeaders.locationHeader);
-        if (location == null) return null;
-        final next = current.resolve(location);
-        if (webUrl(next.toString()) == null) return null;
-        if (isPostImageUrl(next) && next.host != 't.cn') {
-          return next;
-        }
-        if (next.host != 't.cn' || next.hasPort) return null;
-        await response.listen((_) {}).cancel();
-        current = next.replace(scheme: 'https');
-      }
-    } on Exception {
-      return null;
+      await openInlineImageLink(
+        context,
+        uri,
+        stillActive: () => widget.post.id == postId,
+      );
     } finally {
-      client.close(force: true);
+      _resolvingImage = false;
     }
-    return null;
   }
 
   @override
@@ -186,6 +201,7 @@ class _PostBodyTextState extends State<PostBodyText> {
       observed: post.emojiImages,
       mentions: post.mentionLinks,
       webLinks: post.shortLinks,
+      superTopicLinks: post.superTopicLinks,
       onOpenWeb: embed == null ? null : (uri) => embed.onOpenWeb(context, uri),
       imageLinkAction: (label, uri) =>
           label == postImageLinkLabel && isPostImageLink(uri)
@@ -765,6 +781,8 @@ class _PostCardState extends State<PostCard> {
                                 PostArticleCard(article: article),
                               if (post.poll case final poll?)
                                 PostPollCard(poll: poll),
+                              if (post.live case final live?)
+                                PostLiveCard(live: live),
                               if (ownMedia.isNotEmpty)
                                 _postMedia(post, ownMedia, top: 12),
                               if (post.retweet case final retweet?)
@@ -817,6 +835,8 @@ class _PostCardState extends State<PostCard> {
                                               PostArticleCard(article: article),
                                             if (retweet.poll case final poll?)
                                               PostPollCard(poll: poll),
+                                            if (retweet.live case final live?)
+                                              PostLiveCard(live: live),
                                             if (quotedMedia.isNotEmpty)
                                               _postMedia(retweet, quotedMedia,
                                                   top: 10),
