@@ -23,21 +23,57 @@ class NotificationStore {
   static String _token() => List.generate(
       16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
   static int _base() => 8 + _random.nextInt(0x0ffffffe) * 8;
+  static const _busyRetryDelays = [
+    Duration(milliseconds: 50),
+    Duration(milliseconds: 100),
+    Duration(milliseconds: 200),
+    Duration(milliseconds: 400),
+  ];
+
+  static bool _isLockedError(Object error) {
+    if (error is! DatabaseException) return false;
+    final message = error.toString().toLowerCase();
+    return message.contains('database is locked') ||
+        message.contains('sqlite_busy');
+  }
+
+  Future<T> _withBusyRetry<T>(Future<T> Function() action) async {
+    for (var attempt = 0;; attempt++) {
+      try {
+        return await action();
+      } catch (error) {
+        if (!_isLockedError(error) ||
+            _closed ||
+            attempt >= _busyRetryDelays.length) {
+          rethrow;
+        }
+        await Future<void>.delayed(_busyRetryDelays[attempt]);
+        if (_closed) rethrow;
+      }
+    }
+  }
+
   Future<Database> get _db {
     if (_closed) throw StateError('Notification store is closed');
-    return _opening ??= _open().catchError((Object error) {
+    return _opening ??= _withBusyRetry(_openOnce).catchError((Object error) {
       _opening = null;
       throw error;
     });
   }
 
-  Future<Database> _open() async {
+  Future<Database> _openOnce() async {
     final path = _path ??
         '${(await getApplicationSupportDirectory()).path}/notifications-v1/state.db';
     await Directory(File(path).parent.path).create(recursive: true);
     return openDatabase(path, version: 4, singleInstance: false,
         onConfigure: (db) async {
-      await db.execute('PRAGMA busy_timeout=5000');
+      await db.execute('PRAGMA busy_timeout=150');
+      try {
+        await db.rawQuery('PRAGMA journal_mode=WAL');
+      } catch (_) {}
+      try {
+        await db.execute('PRAGMA synchronous=NORMAL');
+      } catch (_) {}
     }, onUpgrade: (db, old, _) async {
       if (old < 4) await _createBackgroundChecks(db);
       if (old < 3)
@@ -82,23 +118,23 @@ class NotificationStore {
           {String version = 'unknown',
           String build = 'unknown',
           int? startedAtMs}) async =>
-      (await _db).transaction((tx) async {
-        final prefs = await _read(tx);
-        final id = _token();
-        final record = BackgroundCheckRecord(
-            id: id,
-            startedAtMs: startedAtMs ?? _now().millisecondsSinceEpoch,
-            version: BackgroundCheckRecord.safeVersion(version),
-            build: BackgroundCheckRecord.safeBuild(build));
-        await tx.insert('background_checks', {
-          'id': id,
-          'epoch': prefs.epoch,
-          'startedAtMs': record.startedAtMs,
-          'json': jsonEncode(record.toJson())
-        });
-        await _pruneBackgroundChecks(tx);
-        return BackgroundCheckHandle(id, prefs.epoch);
-      });
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final prefs = await _read(tx);
+            final id = _token();
+            final record = BackgroundCheckRecord(
+                id: id,
+                startedAtMs: startedAtMs ?? _now().millisecondsSinceEpoch,
+                version: BackgroundCheckRecord.safeVersion(version),
+                build: BackgroundCheckRecord.safeBuild(build));
+            await tx.insert('background_checks', {
+              'id': id,
+              'epoch': prefs.epoch,
+              'startedAtMs': record.startedAtMs,
+              'json': jsonEncode(record.toJson())
+            });
+            await _pruneBackgroundChecks(tx);
+            return BackgroundCheckHandle(id, prefs.epoch);
+          }));
 
   Future<void> updateBackgroundCheck(
           BackgroundCheckHandle handle, BackgroundCheckProgress progress) =>
@@ -114,62 +150,64 @@ class NotificationStore {
   Future<void> _writeBackgroundCheck(
       BackgroundCheckHandle handle, BackgroundCheckProgress progress,
       {BackgroundCheckState? state, BackgroundCheckReason? reason}) async {
-    await (await _db).transaction((tx) async {
-      final rows = await tx.query('background_checks',
-          where: 'id=? AND epoch=?', whereArgs: [handle.id, handle.epoch]);
-      if (rows.isEmpty) return;
-      final old = BackgroundCheckRecord.fromJson(
-          jsonDecode(rows.single['json'] as String));
-      if (old == null ||
-          old.state != BackgroundCheckState.running ||
-          old.finishedAtMs != null) return;
-      final merged = old.progress.merge(progress);
-      final next = BackgroundCheckRecord(
-          id: old.id,
-          startedAtMs: old.startedAtMs,
-          finishedAtMs: state == null
-              ? null
-              : max(old.startedAtMs, _now().millisecondsSinceEpoch),
-          state: state ?? old.state,
-          reason: reason ?? old.reason,
-          readSucceeded: merged.readSucceeded,
-          persisted: merged.persisted,
-          notificationsSubmitted: merged.notificationsSubmitted,
-          notificationFailures: merged.notificationFailures,
-          version: old.version,
-          build: old.build);
-      await tx.update('background_checks', {'json': jsonEncode(next.toJson())},
-          where: 'id=? AND epoch=?', whereArgs: [handle.id, handle.epoch]);
-    });
+    await _withBusyRetry(() async => (await _db).transaction((tx) async {
+          final rows = await tx.query('background_checks',
+              where: 'id=? AND epoch=?', whereArgs: [handle.id, handle.epoch]);
+          if (rows.isEmpty) return;
+          final old = BackgroundCheckRecord.fromJson(
+              jsonDecode(rows.single['json'] as String));
+          if (old == null ||
+              old.state != BackgroundCheckState.running ||
+              old.finishedAtMs != null) return;
+          final merged = old.progress.merge(progress);
+          final next = BackgroundCheckRecord(
+              id: old.id,
+              startedAtMs: old.startedAtMs,
+              finishedAtMs: state == null
+                  ? null
+                  : max(old.startedAtMs, _now().millisecondsSinceEpoch),
+              state: state ?? old.state,
+              reason: reason ?? old.reason,
+              readSucceeded: merged.readSucceeded,
+              persisted: merged.persisted,
+              notificationsSubmitted: merged.notificationsSubmitted,
+              notificationFailures: merged.notificationFailures,
+              version: old.version,
+              build: old.build);
+          await tx.update(
+              'background_checks', {'json': jsonEncode(next.toJson())},
+              where: 'id=? AND epoch=?', whereArgs: [handle.id, handle.epoch]);
+        }));
   }
 
   Future<List<BackgroundCheckRecord>> backgroundChecks() async =>
-      (await _db).transaction((tx) async {
-        await _pruneBackgroundChecks(tx);
-        final epoch = (await _read(tx)).epoch;
-        final rows = await tx.query('background_checks',
-            where: 'epoch=?',
-            whereArgs: [epoch],
-            orderBy: 'startedAtMs DESC,rowid DESC',
-            limit: 32);
-        final result = <BackgroundCheckRecord>[];
-        for (final row in rows) {
-          try {
-            final record = BackgroundCheckRecord.fromJson(
-                jsonDecode(row['json'] as String));
-            if (record != null) result.add(record);
-          } catch (_) {
-            /* A malformed diagnostic row must not hide valid history. */
-          }
-        }
-        return List.unmodifiable(result);
-      });
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            await _pruneBackgroundChecks(tx);
+            final epoch = (await _read(tx)).epoch;
+            final rows = await tx.query('background_checks',
+                where: 'epoch=?',
+                whereArgs: [epoch],
+                orderBy: 'startedAtMs DESC,rowid DESC',
+                limit: 32);
+            final result = <BackgroundCheckRecord>[];
+            for (final row in rows) {
+              try {
+                final record = BackgroundCheckRecord.fromJson(
+                    jsonDecode(row['json'] as String));
+                if (record != null) result.add(record);
+              } catch (_) {
+                /* A malformed diagnostic row must not hide valid history. */
+              }
+            }
+            return List.unmodifiable(result);
+          }));
 
   Future<NotificationPreferences> _read(DatabaseExecutor db) async =>
       NotificationPreferences.fromJson(Map<String, dynamic>.from(jsonDecode(
           (await db.query('config', where: 'id=1')).single['json']
               as String) as Map));
-  Future<NotificationPreferences> read() async => _read(await _db);
+  Future<NotificationPreferences> read() async =>
+      _withBusyRetry(() async => _read(await _db));
   Future<void> _write(DatabaseExecutor db, NotificationPreferences value,
       {bool invalidate = false}) async {
     await db.update(
@@ -188,51 +226,53 @@ class NotificationStore {
   }
 
   Future<List<int>> bind(NotificationIdentity? identity) async =>
-      (await _db).transaction((tx) async {
-        final old = await _read(tx);
-        final same = old.identity?.uid == identity?.uid &&
-            old.identity?.fingerprint == identity?.fingerprint;
-        if (same) {
-          if (identity != null) await _write(tx, old.copy(identity: identity));
-          return <int>[];
-        }
-        await _retire(tx, old.ids);
-        await _write(
-            tx,
-            old.copy(
-                epoch: _token(),
-                idBase: _base(),
-                identity: identity,
-                clearIdentity: identity == null),
-            invalidate: true);
-        return old.ids;
-      });
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final old = await _read(tx);
+            final same = old.identity?.uid == identity?.uid &&
+                old.identity?.fingerprint == identity?.fingerprint;
+            if (same) {
+              if (identity != null) {
+                await _write(tx, old.copy(identity: identity));
+              }
+              return <int>[];
+            }
+            await _retire(tx, old.ids);
+            await _write(
+                tx,
+                old.copy(
+                    epoch: _token(),
+                    idBase: _base(),
+                    identity: identity,
+                    clearIdentity: identity == null),
+                invalidate: true);
+            return old.ids;
+          }));
   Future<List<int>> setEnabled(bool enabled) async =>
-      (await _db).transaction((tx) async {
-        final old = await _read(tx);
-        if (old.enabled == enabled) return <int>[];
-        await _retire(tx, old.ids);
-        await _write(
-            tx, old.copy(enabled: enabled, epoch: _token(), idBase: _base()),
-            invalidate: true);
-        return old.ids;
-      });
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final old = await _read(tx);
+            if (old.enabled == enabled) return <int>[];
+            await _retire(tx, old.ids);
+            await _write(
+                tx, old.copy(enabled: enabled, epoch: _token(), idBase: _base()),
+                invalidate: true);
+            return old.ids;
+          }));
   Future<List<int>> setCategories(Set<NotificationKind> kinds) async =>
-      (await _db).transaction((tx) async {
-        final old = await _read(tx);
-        if (old.kinds.length == kinds.length && old.kinds.containsAll(kinds))
-          return <int>[];
-        await _retire(tx, old.ids);
-        // A settings generation retires every in-flight payload atomically.
-        await _write(
-            tx,
-            old.copy(
-                kinds: Set.unmodifiable(kinds),
-                epoch: _token(),
-                idBase: _base()),
-            invalidate: true);
-        return old.ids;
-      });
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final old = await _read(tx);
+            if (old.kinds.length == kinds.length &&
+                old.kinds.containsAll(kinds)) return <int>[];
+            await _retire(tx, old.ids);
+            // A settings generation retires every in-flight payload atomically.
+            await _write(
+                tx,
+                old.copy(
+                    kinds: Set.unmodifiable(kinds),
+                    epoch: _token(),
+                    idBase: _base()),
+                invalidate: true);
+            return old.ids;
+          }));
   Future<void> _retire(DatabaseExecutor tx, List<int> ids) async {
     for (final id in ids) {
       await tx.insert('retired', {'id': id},
@@ -240,16 +280,17 @@ class NotificationStore {
     }
   }
 
-  Future<List<int>> pendingCancellations() async =>
-      [for (final row in await (await _db).query('retired')) row['id'] as int];
+  Future<List<int>> pendingCancellations() async => _withBusyRetry(() async =>
+      [for (final row in await (await _db).query('retired')) row['id'] as int]);
   Future<void> cancelled(int id) async {
-    await (await _db).delete('retired', where: 'id=?', whereArgs: [id]);
+    await _withBusyRetry(() async =>
+        (await _db).delete('retired', where: 'id=?', whereArgs: [id]));
   }
 
   Future<void> setWifiOnly(bool value) async =>
-      (await _db).transaction((tx) async {
-        await _write(tx, (await _read(tx)).copy(wifiOnly: value));
-      });
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            await _write(tx, (await _read(tx)).copy(wifiOnly: value));
+          }));
 
   /// Foreground presence window. The runtime refreshes it every
   /// [foregroundRefreshInterval], so SQLite writes stay rare while background
@@ -257,52 +298,54 @@ class NotificationStore {
   static const foregroundWindow = Duration(minutes: 5);
   static const foregroundRefreshInterval = Duration(minutes: 2);
   Future<void> foreground(bool active) async =>
-      (await _db).transaction((tx) async {
-        await _write(
-            tx,
-            (await _read(tx)).copy(
-                foregroundUntil: active
-                    ? _now().add(foregroundWindow).millisecondsSinceEpoch
-                    : 0));
-      });
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            await _write(
+                tx,
+                (await _read(tx)).copy(
+                    foregroundUntil: active
+                        ? _now().add(foregroundWindow).millisecondsSinceEpoch
+                        : 0));
+          }));
   Future<void> setLanguage(String value) async {
     if (!const ['system', 'zh', 'en'].contains(value)) return;
-    await (await _db).transaction((tx) async {
-      await _write(tx, (await _read(tx)).copy(language: value));
-    });
+    await _withBusyRetry(() async => (await _db).transaction((tx) async {
+          await _write(tx, (await _read(tx)).copy(language: value));
+        }));
   }
 
   Future<NotificationLease?> acquire({
     NotificationPreferences? supersede,
     bool Function()? isActive,
   }) async =>
-      (await _db).transaction((tx) async {
-        final prefs = await _read(tx);
-        if (!prefs.enabled ||
-            prefs.identity == null ||
-            isActive?.call() == false) return null;
-        if (supersede != null &&
-            (prefs.epoch != supersede.epoch ||
-                prefs.identity?.uid != supersede.identity?.uid ||
-                prefs.identity?.fingerprint !=
-                    supersede.identity?.fingerprint)) {
-          return null;
-        }
-        final row = (await tx.query('config', where: 'id=1')).single;
-        if (supersede == null &&
-            (row['expires'] as int) > _now().millisecondsSinceEpoch)
-          return null;
-        final token = _token();
-        await tx.update(
-            'config',
-            {
-              'lease': token,
-              'expires':
-                  _now().add(const Duration(seconds: 90)).millisecondsSinceEpoch
-            },
-            where: 'id=1');
-        return NotificationLease(token, prefs);
-      });
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final prefs = await _read(tx);
+            if (!prefs.enabled ||
+                prefs.identity == null ||
+                isActive?.call() == false) return null;
+            if (supersede != null &&
+                (prefs.epoch != supersede.epoch ||
+                    prefs.identity?.uid != supersede.identity?.uid ||
+                    prefs.identity?.fingerprint !=
+                        supersede.identity?.fingerprint)) {
+              return null;
+            }
+            final row = (await tx.query('config', where: 'id=1')).single;
+            if (supersede == null &&
+                (row['expires'] as int) > _now().millisecondsSinceEpoch) {
+              return null;
+            }
+            final token = _token();
+            await tx.update(
+                'config',
+                {
+                  'lease': token,
+                  'expires': _now()
+                      .add(const Duration(seconds: 90))
+                      .millisecondsSinceEpoch
+                },
+                where: 'id=1');
+            return NotificationLease(token, prefs);
+          }));
   Future<bool> _active(DatabaseExecutor tx, NotificationLease lease,
       {NotificationKind? kind, bool background = false}) async {
     final prefs = await _read(tx);
@@ -323,7 +366,8 @@ class NotificationStore {
 
   Future<bool> active(NotificationLease lease,
           {NotificationKind? kind, bool background = false}) async =>
-      _active(await _db, lease, kind: kind, background: background);
+      _withBusyRetry(() async =>
+          _active(await _db, lease, kind: kind, background: background));
   Future<bool> observe(
       NotificationLease lease, Map<NotificationKind, int?> counts,
       {required bool notify, bool Function()? isActive}) async {
@@ -333,73 +377,79 @@ class NotificationStore {
 
     try {
       check();
-      return await (await _db).transaction((tx) async {
-        if (!await _active(tx, lease)) return false;
-        check();
-        var written = false;
-        final prefs = await _read(tx);
-        notify =
-            notify && prefs.foregroundUntil <= _now().millisecondsSinceEpoch;
-        if (!notify) await tx.delete('outbox');
-        for (final e in counts.entries) {
-          final count = e.value;
-          if (count == null || count < 0 || !prefs.kinds.contains(e.key))
-            continue;
-          final old = await tx
-              .query('counters', where: 'kind=?', whereArgs: [e.key.name]);
-          final before = old.firstOrNull?['count'] as int?;
-          await tx.insert('counters', {'kind': e.key.name, 'count': count},
-              conflictAlgorithm: ConflictAlgorithm.replace);
-          written = true;
-          final id = prefs.idBase + e.key.index;
-          if (count == 0 || (before != null && count < before))
-            await tx.delete('outbox', where: 'id=?', whereArgs: [id]);
-          if (notify && before != null && count > before) {
-            await tx.insert(
-                'outbox',
-                {
-                  'id': id,
-                  'epoch': prefs.epoch,
-                  'kind': e.key.name,
-                  'count': count,
-                  'version': _random.nextInt(0x7ffffffe) + 1
-                },
-                conflictAlgorithm: ConflictAlgorithm.replace);
-          }
-        }
-        check();
-        return written;
-      });
+      return await _withBusyRetry(
+          () async => (await _db).transaction((tx) async {
+                if (!await _active(tx, lease)) return false;
+                check();
+                var written = false;
+                final prefs = await _read(tx);
+                notify = notify &&
+                    prefs.foregroundUntil <= _now().millisecondsSinceEpoch;
+                if (!notify) await tx.delete('outbox');
+                for (final e in counts.entries) {
+                  final count = e.value;
+                  if (count == null || count < 0 || !prefs.kinds.contains(e.key)) {
+                    continue;
+                  }
+                  final old = await tx.query('counters',
+                      where: 'kind=?', whereArgs: [e.key.name]);
+                  final before = old.firstOrNull?['count'] as int?;
+                  await tx.insert(
+                      'counters', {'kind': e.key.name, 'count': count},
+                      conflictAlgorithm: ConflictAlgorithm.replace);
+                  written = true;
+                  final id = prefs.idBase + e.key.index;
+                  if (count == 0 || (before != null && count < before)) {
+                    await tx.delete('outbox', where: 'id=?', whereArgs: [id]);
+                  }
+                  if (notify && before != null && count > before) {
+                    await tx.insert(
+                        'outbox',
+                        {
+                          'id': id,
+                          'epoch': prefs.epoch,
+                          'kind': e.key.name,
+                          'count': count,
+                          'version': _random.nextInt(0x7ffffffe) + 1
+                        },
+                        conflictAlgorithm: ConflictAlgorithm.replace);
+                  }
+                }
+                check();
+                return written;
+              }));
     } on _StoppedObservation {
       return false;
     }
   }
 
-  Future<List<NotificationNotice>> pending(NotificationLease lease) async {
-    final db = await _db;
-    if (!await _active(db, lease)) return [];
-    final rows = await db.query('outbox',
-        where: 'epoch=?', whereArgs: [lease.preferences.epoch]);
-    return [
-      for (final row in rows)
-        NotificationNotice(
-            epoch: row['epoch'] as String,
-            kind: NotificationKind.values.byName(row['kind'] as String),
-            id: row['id'] as int,
-            count: row['count'] as int,
-            version: row['version'] as int)
-    ];
-  }
+  Future<List<NotificationNotice>> pending(NotificationLease lease) async =>
+      _withBusyRetry(() async {
+        final db = await _db;
+        if (!await _active(db, lease)) return [];
+        final rows = await db.query('outbox',
+            where: 'epoch=?', whereArgs: [lease.preferences.epoch]);
+        return [
+          for (final row in rows)
+            NotificationNotice(
+                epoch: row['epoch'] as String,
+                kind: NotificationKind.values.byName(row['kind'] as String),
+                id: row['id'] as int,
+                count: row['count'] as int,
+                version: row['version'] as int)
+        ];
+      });
 
   Future<void> acknowledge(NotificationNotice notice) async {
-    await (await _db).delete('outbox',
+    await _withBusyRetry(() async => (await _db).delete('outbox',
         where: 'id=? AND epoch=? AND version=?',
-        whereArgs: [notice.id, notice.epoch, notice.version]);
+        whereArgs: [notice.id, notice.epoch, notice.version]));
   }
 
   Future<void> release(NotificationLease lease) async {
-    await (await _db).update('config', {'lease': null, 'expires': 0},
-        where: 'id=1 AND lease=?', whereArgs: [lease.token]);
+    await _withBusyRetry(() async => (await _db).update(
+        'config', {'lease': null, 'expires': 0},
+        where: 'id=1 AND lease=?', whereArgs: [lease.token]));
   }
 
   Future<bool> accepts(NotificationTap tap) async {
@@ -411,27 +461,27 @@ class NotificationStore {
   }
 
   Future<bool> takeTap(NotificationTap tap) async =>
-      (await _db).transaction((tx) async {
-        final prefs = await _read(tx);
-        if (!prefs.enabled ||
-            prefs.identity == null ||
-            prefs.epoch != tap.epoch ||
-            !prefs.kinds.contains(tap.kind) ||
-            tap.version <= 0) return false;
-        if ((await tx.query('tap_receipts',
-                where: 'epoch=? AND kind=? AND version=?',
-                whereArgs: [tap.epoch, tap.kind.name, tap.version]))
-            .isNotEmpty) return false;
-        await tx.insert('tap_receipts', {
-          'epoch': tap.epoch,
-          'kind': tap.kind.name,
-          'version': tap.version,
-          'atMs': _now().millisecondsSinceEpoch
-        });
-        await tx.execute(
-            'DELETE FROM tap_receipts WHERE rowid NOT IN (SELECT rowid FROM tap_receipts ORDER BY atMs DESC,rowid DESC LIMIT 128)');
-        return true;
-      });
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final prefs = await _read(tx);
+            if (!prefs.enabled ||
+                prefs.identity == null ||
+                prefs.epoch != tap.epoch ||
+                !prefs.kinds.contains(tap.kind) ||
+                tap.version <= 0) return false;
+            if ((await tx.query('tap_receipts',
+                    where: 'epoch=? AND kind=? AND version=?',
+                    whereArgs: [tap.epoch, tap.kind.name, tap.version]))
+                .isNotEmpty) return false;
+            await tx.insert('tap_receipts', {
+              'epoch': tap.epoch,
+              'kind': tap.kind.name,
+              'version': tap.version,
+              'atMs': _now().millisecondsSinceEpoch
+            });
+            await tx.execute(
+                'DELETE FROM tap_receipts WHERE rowid NOT IN (SELECT rowid FROM tap_receipts ORDER BY atMs DESC,rowid DESC LIMIT 128)');
+            return true;
+          }));
   Future<void> close() async {
     if (_closed) return;
     _closed = true;

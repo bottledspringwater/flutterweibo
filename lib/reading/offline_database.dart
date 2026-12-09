@@ -20,9 +20,18 @@ class OfflineDatabase {
   Future<Database> _open() async {
     try {
       return await openDatabase(path,
-          version: 5,
+          version: 6,
           singleInstance: false,
-          onConfigure: (db) async => db.execute('PRAGMA foreign_keys=ON'),
+          onConfigure: (db) async {
+            await db.execute('PRAGMA foreign_keys=ON');
+            await db.execute('PRAGMA busy_timeout=1000');
+            try {
+              await db.rawQuery('PRAGMA journal_mode=WAL');
+            } catch (_) {}
+            try {
+              await db.execute('PRAGMA synchronous=NORMAL');
+            } catch (_) {}
+          },
           onCreate: (db, _) async {
             await db.execute(
                 'CREATE TABLE documents(owner TEXT, key TEXT, body TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL, protected INTEGER NOT NULL DEFAULT 0, category TEXT NOT NULL, PRIMARY KEY(owner,key))');
@@ -30,6 +39,7 @@ class OfflineDatabase {
                 'CREATE TABLE posts(owner TEXT, id TEXT, body TEXT NOT NULL, PRIMARY KEY(owner,id))');
             await db.execute(
                 'CREATE TABLE refs(owner TEXT, key TEXT, post TEXT, PRIMARY KEY(owner,key,post), FOREIGN KEY(owner,key) REFERENCES documents(owner,key) ON DELETE CASCADE)');
+            await _createRefsIndex(db);
             await db.execute(
                 'CREATE TABLE media_pins(path TEXT, tag TEXT, PRIMARY KEY(path,tag))');
             await db.execute(
@@ -68,6 +78,7 @@ class OfflineDatabase {
               }
             }
             if (old < 5) await _createMediaAccess(db);
+            if (old < 6) await _createRefsIndex(db);
           });
     } catch (_) {
       _opening = null;
@@ -77,6 +88,9 @@ class OfflineDatabase {
 
   static Future<void> _createMediaAccess(DatabaseExecutor db) => db.execute(
       'CREATE TABLE IF NOT EXISTS media_access(path TEXT PRIMARY KEY, last_accessed INTEGER NOT NULL)');
+
+  static Future<void> _createRefsIndex(DatabaseExecutor db) => db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_refs_owner_post ON refs(owner, post)');
 
   Future<Map<String, int>> mediaAccessTimes() async => {
         for (final row in await (await database).query('media_access'))
@@ -117,7 +131,7 @@ class OfflineDatabase {
 
   Future<Map<String, dynamic>?> read(String owner, String key) async {
     final db = await database;
-    return db.transaction((tx) async {
+    final snapshot = await db.transaction((tx) async {
       final rows = await tx.rawQuery("""
         SELECT body, EXISTS(
           SELECT 1 FROM refs WHERE refs.owner=documents.owner AND refs.key=documents.key
@@ -140,15 +154,29 @@ class OfflineDatabase {
       """, [owner, key, owner, owner]);
       final size = posts.fold(body.length,
           (length, row) => length + (row['body'] as String).length);
-      final result = await decodeInBackground(
-          (body, posts.map(Map<String, Object?>.of).toList()), _expandDocument,
-          large: size >= largeJsonThreshold);
-      if (result == null) return null;
-      await tx.update(
-          'documents', {'accessed': DateTime.now().millisecondsSinceEpoch},
-          where: 'owner=? AND key=?', whereArgs: [owner, key]);
-      return result;
+      return (body: body, posts: posts, size: size);
     });
+    if (snapshot == null) return null;
+    final result = await decodeInBackground(
+      (
+        snapshot.body,
+        snapshot.posts.map(Map<String, Object?>.of).toList(),
+      ),
+      _expandDocument,
+      large: snapshot.size >= largeJsonThreshold,
+    );
+    if (result == null) return null;
+    try {
+      await db.update(
+        'documents',
+        {'accessed': DateTime.now().millisecondsSinceEpoch},
+        where: 'owner=? AND key=?',
+        whereArgs: [owner, key],
+      );
+    } catch (_) {
+      // Access timestamp is best-effort and must not fail reads.
+    }
+    return result;
   }
 
   static Map<String, dynamic>? _expandDocument(
@@ -201,142 +229,343 @@ class OfflineDatabase {
     }
   }
 
+  static ({
+    Object? body,
+    List<
+        ({
+          String id,
+          Map<String, dynamic> row,
+          Object? pin,
+          Object? pinObservedAt,
+          Map<String, Object?> incomingAudience,
+        })> posts,
+  }) _extractDocumentPosts(Object? value) {
+    final extracted = <({
+      String id,
+      Map<String, dynamic> row,
+      Object? pin,
+      Object? pinObservedAt,
+      Map<String, Object?> incomingAudience,
+    })>[];
+    const audienceFields = [
+      'visibilityType',
+      'visibilityLabel',
+      'canRepost',
+      'visibilityObservedAt',
+    ];
+    Object? walk(Object? node) {
+      if (node is List) {
+        return [for (final item in node) walk(item)];
+      }
+      if (node is! Map) return node;
+      final row = <String, dynamic>{};
+      for (final e in node.entries) {
+        row[e.key as String] = walk(e.value);
+      }
+      if (row['id'] is! String ||
+          row['author'] is! String ||
+          row['text'] is! String ||
+          row['images'] is! List ||
+          row['videos'] is! List) {
+        return row;
+      }
+      final id = row['id'] as String;
+      final pin = row.remove('pinned');
+      final pinObservedAt = row.remove('pinnedObservedAt');
+      final incomingAudience = {
+        for (final key in audienceFields) key: row[key],
+      };
+      extracted.add((
+        id: id,
+        row: row,
+        pin: pin,
+        pinObservedAt: pinObservedAt,
+        incomingAudience: incomingAudience,
+      ));
+      return {
+        '__postRef': id,
+        'pinned': pin,
+        'pinnedObservedAt': pinObservedAt,
+      };
+    }
+
+    final body = walk(value);
+    return (body: body, posts: extracted);
+  }
+
+  static Future<void> _mergeAndStagePosts(
+    DatabaseExecutor tx,
+    String owner,
+    List<
+        ({
+          String id,
+          Map<String, dynamic> row,
+          Object? pin,
+          Object? pinObservedAt,
+          Map<String, Object?> incomingAudience,
+        })> extractedPosts, {
+    required bool authoritative,
+    required Batch batch,
+  }) async {
+    if (extractedPosts.isEmpty) return;
+    final uniqueIds = <String>{for (final post in extractedPosts) post.id}
+        .toList(growable: false);
+    final currentById = <String, Map<String, dynamic>?>{};
+    const chunkLimit = 400;
+    for (var offset = 0; offset < uniqueIds.length; offset += chunkLimit) {
+      final chunk = uniqueIds.skip(offset).take(chunkLimit).toList();
+      final placeholders = List.filled(chunk.length, '?').join(',');
+      final rows = await tx.query(
+        'posts',
+        columns: ['id', 'body'],
+        where: 'owner=? AND id IN ($placeholders)',
+        whereArgs: [owner, ...chunk],
+      );
+      for (final row in rows) {
+        final decoded = _decodeRow(row['body']);
+        if (decoded?['text'] is String) {
+          currentById[row['id'] as String] = decoded;
+        }
+      }
+    }
+
+    const audienceFields = [
+      'visibilityType',
+      'visibilityLabel',
+      'canRepost',
+      'visibilityObservedAt',
+    ];
+    const mediaFields = [
+      'images',
+      'videos',
+      'mediaOrder',
+      'structuredMedia',
+    ];
+    final finalRows = <String, Map<String, dynamic>>{};
+    for (final entry in extractedPosts) {
+      final id = entry.id;
+      final row = entry.row;
+      final pin = entry.pin;
+      final pinObservedAt = entry.pinObservedAt;
+      final incomingAudience = entry.incomingAudience;
+      final previous = currentById[id];
+      if (previous != null && !authoritative) {
+        if ((row['text'] as String).length <
+            (previous['text'] as String).length) {
+          for (final field in [
+            'text',
+            'emoji',
+            'mentionLinks',
+            'superTopicLinks',
+            'isLongText',
+          ]) {
+            if (previous.containsKey(field)) row[field] = previous[field];
+          }
+          row['shortLinks'] = previous['shortLinks'] ?? <String, String>{};
+        } else if (row['text'] == previous['text'] &&
+            (row['shortLinks'] is! Map ||
+                (row['shortLinks'] as Map).isEmpty) &&
+            previous['shortLinks'] is Map &&
+            (previous['shortLinks'] as Map).isNotEmpty) {
+          row['shortLinks'] = previous['shortLinks'];
+        }
+        final keepOrder = row['mediaOrder'] != null ||
+            previous['mediaOrder'] != null ||
+            row['structuredMedia'] == true ||
+            previous['structuredMedia'] == true;
+        if (keepOrder) {
+          final media = reconcilePostMediaSnapshots(
+              row, Map<String, dynamic>.from(previous));
+          for (final field in mediaFields) {
+            row.remove(field);
+          }
+          row.addAll(media);
+        } else {
+          for (final field in ['images', 'videos']) {
+            row[field] = _mergeMedia(
+                previous[field] is List ? previous[field] as List : [],
+                row[field] as List? ?? [],
+                field == 'images');
+          }
+        }
+        for (final e in previous.entries) {
+          if (e.key == 'shortLinks' ||
+              (keepOrder && mediaFields.contains(e.key))) continue;
+          if (row[e.key] == null ||
+              row[e.key] == '' ||
+              (row[e.key] is List && (row[e.key] as List).isEmpty)) {
+            row[e.key] = e.value;
+          }
+        }
+      }
+      if (previous != null) {
+        final before = previous['visibilityObservedAt'],
+            after = incomingAudience['visibilityObservedAt'];
+        if (before is int && (after is! int || after < before)) {
+          for (final key in audienceFields) {
+            row[key] = previous[key];
+          }
+        } else if (incomingAudience['visibilityType'] is int) {
+          for (final key in audienceFields) {
+            row[key] = incomingAudience[key];
+          }
+        }
+      }
+      // Ordinary placement flags remain document-local. Only a verified
+      // profile observation can override them across cached placements.
+      final previousPinAt = previous?['verifiedPinObservedAt'];
+      if (pin is bool &&
+          pinObservedAt is int &&
+          pinObservedAt >= (previousPinAt is int ? previousPinAt : 0)) {
+        row['verifiedPinned'] = pin;
+        row['verifiedPinObservedAt'] = pinObservedAt;
+      } else if (previousPinAt is int && previous?['verifiedPinned'] is bool) {
+        row['verifiedPinned'] = previous!['verifiedPinned'];
+        row['verifiedPinObservedAt'] = previousPinAt;
+      }
+      currentById[id] = row;
+      finalRows[id] = row;
+    }
+
+    for (final entry in finalRows.entries) {
+      final id = entry.key;
+      final row = entry.value;
+      batch.insert(
+        'posts',
+        {'owner': owner, 'id': id, 'body': jsonEncode(row)},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      batch.delete(
+        'post_edges',
+        where: 'owner=? AND parent=?',
+        whereArgs: [owner, id],
+      );
+      for (final child in _references(row)) {
+        batch.insert(
+          'post_edges',
+          {'owner': owner, 'parent': id, 'child': child},
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    }
+  }
+
+  Future<bool> recordHistoryPost(
+    String owner,
+    Map<String, dynamic> postSnapshot, {
+    int maxEntries = 300,
+  }) async {
+    final extracted = _extractDocumentPosts(postSnapshot);
+    final newRef = extracted.body;
+    if (newRef is! Map<String, dynamic>) return false;
+    final newId = newRef['__postRef'];
+    if (newId is! String || newId.isEmpty) return false;
+
+    final db = await database;
+    return db.transaction((tx) async {
+      final rows = await tx.query(
+        'documents',
+        columns: ['body'],
+        where: 'owner=? AND key=?',
+        whereArgs: [owner, 'history'],
+      );
+      if (rows.isEmpty) return false;
+      final doc = _decodeRow(rows.single['body']);
+      final existing = doc?['posts'];
+      if (existing is! List) return false;
+
+      final oldRefs = <String>{};
+      final retained = <Object?>[newRef];
+      final newRefs = <String>{newId};
+      for (final item in existing) {
+        if (item is! Map) continue;
+        final id = item['__postRef'];
+        if (id is! String || id.isEmpty) continue;
+        oldRefs.add(id);
+        if (retained.length < maxEntries && newRefs.add(id)) {
+          retained.add(item);
+        }
+      }
+
+      final updatedDoc = <String, dynamic>{...?doc, 'posts': retained};
+      final encoded = jsonEncode(updatedDoc);
+      final batch = tx.batch();
+      await _mergeAndStagePosts(
+        tx,
+        owner,
+        extracted.posts,
+        authoritative: false,
+        batch: batch,
+      );
+      batch.update(
+        'documents',
+        {
+          'body': encoded,
+          'bytes': utf8.encode(encoded).length,
+          'accessed': DateTime.now().millisecondsSinceEpoch,
+          'protected': 1,
+          'category': 'reading',
+        },
+        where: 'owner=? AND key=?',
+        whereArgs: [owner, 'history'],
+      );
+      batch.insert(
+        'refs',
+        {'owner': owner, 'key': 'history', 'post': newId},
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+      final removedRefs = oldRefs.difference(newRefs).toList(growable: false);
+      const keysPerDelete = 400;
+      for (var offset = 0;
+          offset < removedRefs.length;
+          offset += keysPerDelete) {
+        final chunk = removedRefs.skip(offset).take(keysPerDelete).toList();
+        final placeholders = List.filled(chunk.length, '?').join(',');
+        batch.delete(
+          'refs',
+          where: 'owner=? AND key=? AND post IN ($placeholders)',
+          whereArgs: [owner, 'history', ...chunk],
+        );
+      }
+      await batch.commit(noResult: true);
+      if (removedRefs.isNotEmpty) {
+        await _gc(tx);
+      }
+      return true;
+    });
+  }
+
   Future<void> write(String owner, String key, Map<String, dynamic> value,
       {bool authoritative = false,
       bool protect = false,
       String category = 'reading',
       DatabaseExecutor? transaction}) async {
     Future<void> run(DatabaseExecutor tx) async {
-      Future<Object?> encode(Object? value) async {
-        if (value is List) return Future.wait(value.map(encode));
-        if (value is! Map) return value;
-        final row = <String, dynamic>{};
-        for (final e in value.entries) {
-          row[e.key as String] = await encode(e.value);
-        }
-        if (row['id'] is! String ||
-            row['author'] is! String ||
-            row['text'] is! String ||
-            row['images'] is! List ||
-            row['videos'] is! List) return row;
-        final id = row['id'] as String;
-        final pin = row.remove('pinned');
-        final pinObservedAt = row.remove('pinnedObservedAt');
-        const audienceFields = [
-          'visibilityType',
-          'visibilityLabel',
-          'canRepost',
-          'visibilityObservedAt'
-        ];
-        final incomingAudience = {
-          for (final key in audienceFields) key: row[key]
-        };
-        final old = await tx.query('posts',
-            columns: ['body'],
-            where: 'owner=? AND id=?',
-            whereArgs: [owner, id]);
-        final stored = old.isEmpty ? null : _decodeRow(old.single['body']);
-        final previous = stored?['text'] is String ? stored : null;
-        if (previous != null && !authoritative) {
-          if ((row['text'] as String).length <
-              (previous['text'] as String).length) {
-            for (final field in [
-              'text',
-              'emoji',
-              'mentionLinks',
-              'superTopicLinks',
-              'isLongText'
-            ]) {
-              if (previous.containsKey(field)) row[field] = previous[field];
-            }
-            row['shortLinks'] = previous['shortLinks'] ?? <String, String>{};
-          } else if (row['text'] == previous['text'] &&
-              (row['shortLinks'] is! Map ||
-                  (row['shortLinks'] as Map).isEmpty) &&
-              previous['shortLinks'] is Map &&
-              (previous['shortLinks'] as Map).isNotEmpty) {
-            row['shortLinks'] = previous['shortLinks'];
-          }
-          const mediaFields = [
-            'images',
-            'videos',
-            'mediaOrder',
-            'structuredMedia'
-          ];
-          final keepOrder = row['mediaOrder'] != null ||
-              previous['mediaOrder'] != null ||
-              row['structuredMedia'] == true ||
-              previous['structuredMedia'] == true;
-          if (keepOrder) {
-            final media = reconcilePostMediaSnapshots(
-                row, Map<String, dynamic>.from(previous));
-            for (final field in mediaFields) {
-              row.remove(field);
-            }
-            row.addAll(media);
-          } else {
-            for (final field in ['images', 'videos']) {
-              row[field] = _mergeMedia(
-                  previous[field] is List ? previous[field] as List : [],
-                  row[field] as List? ?? [],
-                  field == 'images');
-            }
-          }
-          for (final e in previous.entries) {
-            if (e.key == 'shortLinks' ||
-                (keepOrder && mediaFields.contains(e.key))) continue;
-            if (row[e.key] == null ||
-                row[e.key] == '' ||
-                (row[e.key] is List && (row[e.key] as List).isEmpty))
-              row[e.key] = e.value;
-          }
-        }
-        if (previous != null) {
-          final before = previous['visibilityObservedAt'],
-              after = incomingAudience['visibilityObservedAt'];
-          if (before is int && (after is! int || after < before)) {
-            for (final key in audienceFields) {
-              row[key] = previous[key];
-            }
-          } else if (incomingAudience['visibilityType'] is int) {
-            for (final key in audienceFields) {
-              row[key] = incomingAudience[key];
-            }
-          }
-        }
-        // Ordinary placement flags remain document-local. Only a verified
-        // profile observation can override them across cached placements.
-        final previousPinAt = previous?['verifiedPinObservedAt'];
-        if (pin is bool &&
-            pinObservedAt is int &&
-            pinObservedAt >= (previousPinAt is int ? previousPinAt : 0)) {
-          row['verifiedPinned'] = pin;
-          row['verifiedPinObservedAt'] = pinObservedAt;
-        } else if (previousPinAt is int &&
-            previous?['verifiedPinned'] is bool) {
-          row['verifiedPinned'] = previous!['verifiedPinned'];
-          row['verifiedPinObservedAt'] = previousPinAt;
-        }
-        await tx.insert(
-            'posts', {'owner': owner, 'id': id, 'body': jsonEncode(row)},
-            conflictAlgorithm: ConflictAlgorithm.replace);
-        await tx.delete('post_edges',
-            where: 'owner=? AND parent=?', whereArgs: [owner, id]);
-        for (final child in _references(row)) {
-          await tx.insert(
-              'post_edges', {'owner': owner, 'parent': id, 'child': child},
-              conflictAlgorithm: ConflictAlgorithm.ignore);
-        }
-        return {
-          '__postRef': id,
-          'pinned': pin,
-          'pinnedObservedAt': pinObservedAt
-        };
-      }
-
-      final body = await encode(value);
+      final extracted = _extractDocumentPosts(value);
+      final body = extracted.body;
       final encoded = jsonEncode(body);
-      await tx.insert(
+      final newRefs = _references(body);
+      final Set<String> oldRefs;
+      if (transaction == null) {
+        final existingRefs = await tx.query(
+          'refs',
+          columns: ['post'],
+          where: 'owner=? AND key=?',
+          whereArgs: [owner, key],
+        );
+        oldRefs = {for (final row in existingRefs) row['post'] as String};
+      } else {
+        oldRefs = const {};
+      }
+      final batch = tx.batch();
+      await _mergeAndStagePosts(
+        tx,
+        owner,
+        extracted.posts,
+        authoritative: authoritative,
+        batch: batch,
+      );
+      batch.insert(
           'documents',
           {
             'owner': owner,
@@ -348,12 +577,14 @@ class OfflineDatabase {
             'category': category,
           },
           conflictAlgorithm: ConflictAlgorithm.replace);
-      final ids = _references(body);
-      for (final id in ids) {
-        await tx.insert('refs', {'owner': owner, 'key': key, 'post': id},
+      for (final id in newRefs) {
+        batch.insert('refs', {'owner': owner, 'key': key, 'post': id},
             conflictAlgorithm: ConflictAlgorithm.ignore);
       }
-      if (transaction == null) await _gc(tx);
+      await batch.commit(noResult: true);
+      if (transaction == null && oldRefs.difference(newRefs).isNotEmpty) {
+        await _gc(tx);
+      }
     }
 
     if (transaction != null) {

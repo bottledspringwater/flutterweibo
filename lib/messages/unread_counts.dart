@@ -7,12 +7,21 @@ class UnreadCounts {
       {this.comments,
       this.likes,
       this.mentions,
+      this.mentionPosts,
+      this.mentionComments,
       this.followers,
       this.direct,
       this.groups,
       this.completeMentions = true});
 
-  final int? comments, likes, mentions, followers, direct, groups;
+  final int? comments,
+      likes,
+      mentions,
+      mentionPosts,
+      mentionComments,
+      followers,
+      direct,
+      groups;
   final bool completeMentions;
   Map<NotificationKind, int?> get notificationCounters => {
         NotificationKind.comments: comments,
@@ -27,6 +36,8 @@ class UnreadCounts {
         comments: comments,
         likes: likes,
         mentions: mentions,
+        mentionPosts: mentionPosts,
+        mentionComments: mentionComments,
         followers: visibleFollowers,
         direct: direct,
         groups: groups,
@@ -37,6 +48,8 @@ class UnreadCounts {
         comments: 0,
         likes: 0,
         mentions: 0,
+        mentionPosts: 0,
+        mentionComments: 0,
         followers: followers,
         direct: direct,
         groups: groups,
@@ -75,6 +88,8 @@ class UnreadCounts {
         comments: count('cmt'),
         likes: count('attitude'),
         mentions: mentions,
+        mentionPosts: posts,
+        mentionComments: replies,
         followers: count('follower'),
         direct: count('dm'),
         groups: count('group'),

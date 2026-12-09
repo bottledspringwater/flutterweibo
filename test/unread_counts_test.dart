@@ -8,12 +8,15 @@ void main() {
         comments: 2,
         likes: 1,
         mentions: 4,
+        mentionPosts: 1,
+        mentionComments: 3,
         followers: 3,
         direct: 5,
         groups: 6,
         completeMentions: false);
     final cleared = before.withNotificationsRead();
     expect(cleared.notificationsRead, isTrue);
+    expect((cleared.mentionPosts, cleared.mentionComments), (0, 0));
     expect((cleared.followers, cleared.direct, cleared.groups), (3, 5, 6));
     expect(before.notificationsRead, isFalse);
     expect(
@@ -40,6 +43,8 @@ void main() {
     expect(counts.comments, 0);
     expect(counts.likes, isNull);
     expect(counts.mentions, 5);
+    expect(counts.mentionPosts, 3);
+    expect(counts.mentionComments, 2);
     expect(counts.hasUnread, isTrue);
     await expectLater(
         UnreadCounts.fetch(read, '456'), throwsA(isA<FeedException>()));

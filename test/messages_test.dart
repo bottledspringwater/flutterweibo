@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
 import 'package:flutterweibo/messages/messages_controller.dart';
+import 'package:flutterweibo/messages/unread_counts.dart';
 
 void main() {
   test('clears each interaction reminder even if one request fails', () async {
@@ -17,15 +18,82 @@ void main() {
         'data': {'result': true}
       };
     });
-    expect(writes, hasLength(4));
+    expect(writes, hasLength(5));
     for (final (uri, fields) in writes) {
       expect(uri, Uri.https('weibo.com', '/ajax/message/remind'));
       expect(fields['value'], 0);
     }
     expect(
         writes.map((write) => write.$2['type']),
-        unorderedEquals(
-            ['mention_status', 'all_mention_cmt', 'cmt', 'attitude']));
+        unorderedEquals([
+          'mention_status',
+          'all_mention_cmt',
+          'mention_cmt',
+          'cmt',
+          'attitude'
+        ]));
+  });
+
+  test('clearUnreadCategories clears mobile-only inbox categories when needed',
+      () async {
+    final api = MessagesApi(
+        getJson: (_) async => throw StateError('unused'),
+        getDesktopJson: (_) async => throw StateError('unused'));
+    final mobileGets = <Uri>[];
+    await api.clearUnreadCategories(
+      const UnreadCounts(
+          comments: 2, likes: 1, mentions: 3, completeMentions: false),
+      getMobile: (uri) async {
+        mobileGets.add(uri);
+        return {'ok': 1, 'data': []};
+      },
+    );
+    expect(
+        mobileGets.map((uri) => '${uri.host}${uri.path}?${uri.query}'),
+        unorderedEquals([
+          'm.weibo.cn/message/mentionsAt?page=1',
+          'm.weibo.cn/message/mentionsCmt?page=1',
+          'm.weibo.cn/message/cmt?page=1',
+          'm.weibo.cn/message/attitude?page=1',
+        ]));
+  });
+
+  test(
+      'clearUnreadCategories selectively clears non-zero categories and tolerates failures',
+      () async {
+    final api = MessagesApi(
+        getJson: (_) async => throw StateError('unused'),
+        getDesktopJson: (_) async => throw StateError('unused'));
+    final seen = <String>[];
+    await api.clearUnreadCategories(
+      const UnreadCounts(
+        comments: 0,
+        likes: 2,
+        mentions: 1,
+        mentionPosts: 0,
+        mentionComments: 1,
+        completeMentions: true,
+      ),
+      getMobile: (uri) async {
+        seen.add('mobile:${uri.path}');
+        if (uri.path == '/message/mentionsCmt') {
+          throw StateError('mobile failure');
+        }
+        return {'ok': 1, 'data': []};
+      },
+      getDesktop: (uri) async {
+        seen.add('desktop:${uri.path}');
+        return {'ok': 1, 'data': {}};
+      },
+    );
+    expect(
+        seen,
+        unorderedEquals([
+          'mobile:/message/mentionsCmt',
+          'desktop:/ajax/comments/mentions',
+          'mobile:/message/attitude',
+          'desktop:/ajax/message/attitudes',
+        ]));
   });
 
   test('account restored while inbox is loading cannot reveal another account',

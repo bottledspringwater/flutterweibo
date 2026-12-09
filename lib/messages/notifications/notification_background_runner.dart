@@ -64,6 +64,7 @@ class NotificationBackgroundRunner {
   final _stopped = Completer<void>();
   bool _cancelled = false;
   Future<bool>? _running;
+  Future<void> _recordQueue = Future.value();
   BackgroundCheckHandle? _handle;
   var _progress = const BackgroundCheckProgress();
   BackgroundCheckState? _terminal;
@@ -91,10 +92,14 @@ class NotificationBackgroundRunner {
 
   Future<bool> run() => _running ??= _run();
 
-  Future<void> _record(Future<void> Function() work) async {
-    try {
-      await work().timeout(const Duration(milliseconds: 500));
-    } catch (_) {}
+  Future<void> _record(Future<void> Function() work) {
+    final next = _recordQueue.then((_) async {
+      try {
+        await work().timeout(const Duration(seconds: 2));
+      } catch (_) {}
+    });
+    _recordQueue = next;
+    return next;
   }
 
   void _update(BackgroundCheckProgress value) {
@@ -256,6 +261,7 @@ class NotificationBackgroundRunner {
       span.finish(DiagnosticOutcome.unavailable);
     } finally {
       await _finishRecord();
+      await _recordQueue.timeout(const Duration(seconds: 2), onTimeout: () {});
       await _updateBackoff();
       await _stopScheduleIfIdle();
     }
