@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart' show VideoPlayer;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import 'package:flutterweibo/feed/feed_data.dart';
@@ -155,14 +156,25 @@ void main() {
     await press.cancel();
     await tester.pump();
 
-    // Tapping the gesture toggle re-enables gestures.
-    await tester.tap(find.byIcon(Icons.do_not_touch_outlined));
+    // Player chrome should NOT expose standalone PiP, floating, audio-only,
+    // or gesture toggle buttons.
+    expect(find.byIcon(Icons.picture_in_picture_alt_rounded), findsNothing);
+    expect(find.byIcon(Icons.picture_in_picture_rounded), findsNothing);
+    expect(find.byIcon(Icons.headphones_rounded), findsNothing);
+    expect(find.byIcon(Icons.touch_app_outlined), findsNothing);
+    expect(find.byIcon(Icons.do_not_touch_outlined), findsNothing);
+
+    // Tapping the gesture option inside the three-dot menu re-enables gestures.
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('手势控制：已关闭'));
     await tester.pumpAndSettle();
     expect(VideoPlaybackSettings.gesturesEnabled.value, isTrue);
-    expect(find.byIcon(Icons.touch_app_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.touch_app_outlined), findsNothing);
   });
 
-  testWidgets('in-app floating window hands off playback without disposing',
+  testWidgets(
+      'selecting auto floating on exit page hands off without disposing on pop',
       (tester) async {
     final navKey = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
@@ -187,12 +199,29 @@ void main() {
     await tester.tap(find.text('打开视频'));
     await tester.pumpAndSettle();
 
-    // Minimize into in-app floating window.
-    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_rounded));
+    expect(find.byIcon(Icons.picture_in_picture_alt_rounded), findsNothing);
+    expect(find.byIcon(Icons.picture_in_picture_rounded), findsNothing);
+    expect(find.byIcon(Icons.headphones_rounded), findsNothing);
+
+    // Configure page-exit behavior via the three-dot menu.
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('退出到前一页：'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自动悬浮窗播放'));
+    await tester.pumpAndSettle();
+    expect(VideoPlaybackSettings.pageExitBehavior.value,
+        VideoExitBehavior.floatingWindow);
+
+    // Returning to the previous page hands off into the in-app floating window.
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     expect(FloatingVideoManager.instance.isActive, isTrue);
     expect(find.byKey(const ValueKey('floating-video-window')), findsOneWidget);
+    // Floating overlay keeps only close, expand fullscreen, play/pause, mute.
+    expect(find.byIcon(Icons.headphones_rounded), findsNothing);
+    expect(find.byIcon(Icons.picture_in_picture_rounded), findsNothing);
     // Controller was handed off, NOT disposed!
     expect(nativeVideo.disposeCount, 0);
 
@@ -207,9 +236,11 @@ void main() {
     expect(nativeVideo.disposeCount, 1);
   });
 
-  testWidgets('background playback setting prevents pause on backgrounding',
+  testWidgets(
+      'background exit audio-only keeps playback alive while off pauses on backgrounding',
       (tester) async {
-    VideoPlaybackSettings.resetForTest(backgroundPlayback: true);
+    VideoPlaybackSettings.resetForTest(
+        backgroundExitBehavior: VideoExitBehavior.audioOnly);
     await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
     await tester.pumpAndSettle();
 
@@ -219,7 +250,7 @@ void main() {
     expect(nativeVideo.pauseCount, pausesBefore);
 
     // When disabled, going to background pauses playback.
-    await VideoPlaybackSettings.setBackgroundPlayback(false);
+    await VideoPlaybackSettings.setBackgroundExitBehavior(VideoExitBehavior.off);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -227,17 +258,39 @@ void main() {
     expect(nativeVideo.pauseCount, greaterThan(pausesBefore));
   });
 
-  testWidgets('system PiP button invokes native enterPictureInPicture',
+  testWidgets(
+      'selecting background auto floating via three-dot syncs setAutoPip and pauses if PiP closes while backgrounded',
       (tester) async {
     await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.picture_in_picture_rounded));
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('退出到后台：'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自动悬浮窗播放'));
     await tester.pumpAndSettle();
 
-    final pipCalls =
-        mediaCalls.where((c) => c.method == 'enterPictureInPicture').toList();
-    expect(pipCalls, hasLength(1));
+    expect(VideoPlaybackSettings.backgroundExitBehavior.value,
+        VideoExitBehavior.floatingWindow);
+    final autoPipCalls =
+        mediaCalls.where((c) => c.method == 'setAutoPip').toList();
+    expect(autoPipCalls, isNotEmpty);
+    expect(autoPipCalls.last.arguments['enabled'], isTrue);
+    expect(autoPipCalls.last.arguments['isPlaying'], isTrue);
+
+    final pausesBefore = nativeVideo.pauseCount;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(nativeVideo.pauseCount, pausesBefore);
+
+    // Simulating OS PiP starting and user closing PiP while still backgrounded
+    // pauses playback cleanly.
+    MediaSystemControl.isInPictureInPicture.value = true;
+    await tester.pump();
+    MediaSystemControl.isInPictureInPicture.value = false;
+    await tester.pump();
+    expect(nativeVideo.pauseCount, greaterThan(pausesBefore));
   });
 
   testWidgets(
@@ -324,29 +377,41 @@ void main() {
     await tester.tap(find.text('打开视频'));
     await tester.pumpAndSettle();
 
-    // Minimize to floating window.
-    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_rounded));
+    // Select audio-only on page exit and pop back to verify handoff into
+    // the compact audio pill, then expand back to fullscreen video.
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('退出到前一页：'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅音频播放'));
+    await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(FloatingVideoManager.instance.isActive, isTrue);
-    expect(tester.takeException(), isNull);
-
-    // Toggle audio-only pill inside floating window.
-    await tester.tap(find.byIcon(Icons.headphones_rounded));
-    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('floating-audio-pill')), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Tap audio pill to expand back to fullscreen.
+    // Tap audio pill to expand back to fullscreen video.
     await tester.tap(find.byKey(const ValueKey('floating-audio-pill')));
     await tester.pumpAndSettle();
     expect(FloatingVideoManager.instance.isActive, isFalse);
     expect(find.byType(VideoViewer), findsOneWidget);
+    expect(find.byType(VideoPlayer), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    // Minimize again and close cleanly.
-    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_rounded));
+    // Switch page exit to auto floating window, pop back, and close cleanly.
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('退出到前一页：'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('自动悬浮窗播放'));
+    await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(FloatingVideoManager.instance.isActive, isTrue);
+    expect(find.byKey(const ValueKey('floating-video-window')), findsOneWidget);
     await tester.tap(find.byIcon(Icons.close_rounded));
     await tester.pumpAndSettle();
     expect(FloatingVideoManager.instance.isActive, isFalse);

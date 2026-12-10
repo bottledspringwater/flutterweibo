@@ -578,6 +578,7 @@ class _SearchPageState extends State<SearchPage> {
         },
         selected: _controller.kind,
         selectedTabKey: _selectedTab,
+        onDoubleTapSelected: () => scrollControllerToTop(_activeScroll),
         onSelected: (kind) {
           if (!_sessionCurrent || kind == _controller.kind) return;
           unawaited(AppHaptics.selection(context));

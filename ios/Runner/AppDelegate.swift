@@ -224,14 +224,18 @@ import UniformTypeIdentifiers
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
     deviceInfo.setMethodCallHandler { call, result in
-      guard call.method == "timezone" else {
+      switch call.method {
+      case "timezone":
+        let identifier = TimeZone.current.identifier
+        let valid = identifier == "UTC" || identifier == "GMT"
+          || TimeZone.knownTimeZoneIdentifiers.contains(identifier)
+        result(valid ? identifier : "")
+      case "longPressTimeoutMs":
+        let ms = Int((UILongPressGestureRecognizer().minimumPressDuration * 1000.0).rounded())
+        result(ms)
+      default:
         result(FlutterMethodNotImplemented)
-        return
       }
-      let identifier = TimeZone.current.identifier
-      let valid = identifier == "UTC" || identifier == "GMT"
-        || TimeZone.knownTimeZoneIdentifiers.contains(identifier)
-      result(valid ? identifier : "")
     }
   }
 

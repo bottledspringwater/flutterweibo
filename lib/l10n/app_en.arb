@@ -201,7 +201,6 @@
   "tapTheHeaderToScrollToTop": "Tap the header to scroll to top",
   "tapTheCurrentTabToScrollTo": "Tap the current tab to scroll to top",
   "doubleTapTheCurrentTabToRefresh": "Double-tap the current tab to refresh",
-  "longPressToLikeInFeeds": "Long press to like in feeds",
   "couldNotSaveSettingsChangesApplyUntil": "Settings weren’t saved. Active until the app closes.",
   "unableToRefreshTryAgain": "Unable to refresh. Try again.",
   "couldNotSaveYourHomeFeedPreferences": "Could not save your home feed preferences.",
@@ -884,7 +883,6 @@
   "clearReadingHistoryQuestion": "Clear reading history?",
   "continueTimelineGap": "Load more",
   "timelineGapUnavailable": "Posts unavailable here",
-  "showNewerPosts": "Show newer posts",
   "timelineRefreshPageLimit": "Latest feed refresh page limit",
   "offlineStorageLimit": "Offline storage limit",
   "offlineStorageUsage": "{size} MB used",
@@ -1796,17 +1794,10 @@
   "settingsMuteVideo": "Mute videos by default",
   "settingsMuteLivePhoto": "Mute Live Photos",
   "settingsVideoGestures": "Video gesture controls",
-  "settingsVideoBackgroundPlayback": "Background video playback",
-  "settingsVideoAutoPip": "Auto Picture-in-Picture on home",
   "videoMute": "Mute",
   "videoUnmute": "Unmute",
-  "videoGesturesOn": "Disable gestures",
-  "videoGesturesOff": "Enable gestures",
   "videoGesturesEnabledToast": "Video gestures enabled",
   "videoGesturesDisabledToast": "Video gestures disabled",
-  "videoFloatingInApp": "In-app floating player",
-  "videoFloatingExternal": "System Picture-in-Picture",
-  "videoPipUnavailable": "Picture-in-Picture isn’t available on this device",
   "videoExpandFullscreen": "Expand fullscreen",
   "videoCloseFloating": "Close floating player",
   "profileViewAvatar": "View avatar",
@@ -1823,15 +1814,11 @@
   "liveLoading": "Loading live stream…",
   "liveFallbackWebToast": "Opening this live room in web view",
   "videoAudioOnly": "Audio-only mode",
-  "videoShowVideo": "Show video",
-  "videoAudioOnlyBanner": "Audio-only · Continues playing in background or when locked",
-  "videoAudioOnlyEnabledToast": "Audio-only background playback on",
-  "videoAudioOnlyDisabledToast": "Switched back to video",
   "copyFullText": "Copy full text",
-  "longPressToRepostAndComment": "Long-press to repost & comment",
-  "longPressToRepostAndCommentHint": "Long-press to repost or comment",
-  "repostCommentAccidentalTap": "Accidental tap? Enable long-press to repost & comment",
-  "feedLikeAccidentalTap": "Accidental like? Enable long-press to like in feed",
+  "longPressToRepostAndComment": "Long-press to repost, comment & like",
+  "longPressToRepostAndCommentHint": "Long-press to repost, comment, or like",
+  "repostCommentAccidentalTap": "Accidental tap? Enable long-press to repost, comment & like",
+  "feedLikeAccidentalTap": "Accidental like? Enable long-press to repost, comment & like",
   "bottomTabTopAccidentalTap": "Accidental scroll to top? Switch to double-tap only",
   "bottomTabTopGuardSwitch": "Switch to double-tap only",
   "videoMuteHabitPrompt": "Prefer muted videos? Enable mute by default",
@@ -1867,5 +1854,103 @@
   "weiboServerErrorTryAgainLater": "Weibo server error. Try again later.",
   "unableToParseResponseTryAgain": "Unable to parse response data. Try again.",
   "copyErrorDetails": "Copy diagnostic",
-  "errorDetailsCopied": "Diagnostic info copied"
+  "errorDetailsCopied": "Diagnostic info copied",
+  "followGroupsCreate": "New group",
+  "followGroupsEdit": "Edit group",
+  "followGroupsRename": "Edit name & visibility",
+  "followGroupsDelete": "Delete group",
+  "followGroupsDeleteConfirm": "Delete group \"{name}\"? People in this group will stay followed.",
+  "@followGroupsDeleteConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "followGroupsNameLabel": "Group name",
+  "followGroupsNameHint": "Enter name (1–8 characters)",
+  "followGroupsNameEmpty": "Enter a group name",
+  "followGroupsNameTooLong": "Group name must be 8 characters or fewer",
+  "followGroupsPublicToggle": "Public group",
+  "followGroupsPublicHint": "Others can see this group on your profile",
+  "followGroupsPublicBadge": "Public",
+  "followGroupsReorder": "Reorder",
+  "followGroupsReorderHint": "Drag handles to reorder custom groups",
+  "followGroupsReorderSaved": "Group order saved",
+  "followGroupsCreated": "Group created",
+  "followGroupsUpdated": "Group updated",
+  "followGroupsDeleted": "Group deleted",
+  "followGroupsSetGroup": "Set groups",
+  "followGroupsSaved": "Groups saved",
+  "followGroupsActionFailed": "Unable to update groups. Try again.",
+  "followGroupsAddMembers": "Add members",
+  "followGroupsAddMembersAction": "Add ({count})",
+  "@followGroupsAddMembersAction": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "followGroupsMembersAdded": "Added to group",
+  "followGroupsRemoveMember": "Remove from group",
+  "followGroupsRemoveMemberConfirm": "Remove \"{name}\" from this group? They will stay followed.",
+  "@followGroupsRemoveMemberConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "followGroupsMemberRemoved": "Removed from group",
+  "followGroupsAlreadyInGroup": "In group",
+  "followGroupsSearchFollowingHint": "Search following",
+  "followGroupsManage": "Manage group",
+  "followGroupsSpecialFollow": "Close friend",
+  "followGroupsNoCustomYet": "No custom groups yet. Create one below.",
+  "settingsVideoBackgroundExit": "When leaving to background",
+  "settingsVideoPageExit": "When returning to previous page",
+  "videoExitBehaviorOff": "Stop playback",
+  "videoExitBehaviorFloating": "Auto floating window",
+  "videoExitBehaviorAudioOnly": "Audio-only playback",
+  "videoMenuBackgroundExit": "On background: {mode}",
+  "@videoMenuBackgroundExit": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "videoMenuPageExit": "On exit page: {mode}",
+  "@videoMenuPageExit": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "videoMenuGesturesEnabled": "Gesture controls: On",
+  "videoMenuGesturesDisabled": "Gesture controls: Off",
+  "videoBackgroundExitToast": "On background: {mode}",
+  "@videoBackgroundExitToast": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "videoPageExitToast": "On exit page: {mode}",
+  "@videoPageExitToast": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
+  "topTabDoubleTapToTop": "Double-tap top tab to scroll to top",
+  "detailFoldedCommentsDivider": "Folded comments below",
+  "detailPossibleFoldedComments": "Some comments may be folded",
+  "detailLoadFoldedComments": "Try loading folded comments",
+  "detailLoadingFoldedComments": "Loading folded comments…",
+  "detailNoFoldedCommentsFound": "No folded comments found (they may be deleted or restricted by Weibo)"
 }

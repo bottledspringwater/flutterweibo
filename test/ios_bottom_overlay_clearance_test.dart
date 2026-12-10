@@ -16,6 +16,7 @@ import 'package:flutterweibo/profile/profile_sections.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/reading/reading_position.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
+import 'package:flutterweibo/widgets/status_bar_scroll_to_top.dart';
 
 class _MemoryReadingStore extends ReadingStore {
   _MemoryReadingStore(this.posts);
@@ -107,6 +108,7 @@ void main() {
         await controller.restoreTimeline('1');
 
         double? resolvedBottomInset;
+        late ScrollController feedScroll;
         await tester.pumpWidget(
           wrapWithAppLiquidGlass(
             MaterialApp(
@@ -127,6 +129,7 @@ void main() {
                 onFeedSelected: (_) {},
                 feedBuilder: (index, scroll) => Builder(
                   builder: (feedContext) {
+                    feedScroll = scroll;
                     resolvedBottomInset =
                         ClientShell.homeFeedBottomInsetOf(feedContext);
                     return FeedList(
@@ -148,8 +151,8 @@ void main() {
         await tester.pumpAndSettle();
 
         final showNewer = find.widgetWithText(ReadingFeedButton, '查看新微博');
-        expect(showNewer, findsOneWidget);
-        await tester.tap(showNewer);
+        expect(showNewer, findsNothing);
+        scrollControllerToTop(feedScroll);
         await tester.pumpAndSettle();
 
         final returnBtn = find.widgetWithText(ReadingFeedButton, '回到刚才');

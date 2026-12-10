@@ -1,4 +1,5 @@
 import 'navigation/home_top_bar_glass_settings.dart';
+import 'navigation/top_tab_double_tap_settings.dart';
 import 'onboarding/welcome_page.dart';
 import 'settings/app_preferences_store.dart';
 import 'settings/background_blur_settings.dart';
@@ -103,6 +104,7 @@ import 'navigation/client_shell.dart';
 import 'navigation/glass_bottom_navigation.dart' show wrapWithAppLiquidGlass;
 import 'navigation/app_theme.dart';
 import 'ui/app_ui.dart';
+import 'ui/system_long_press.dart';
 import 'search/search_api.dart';
 import 'search/search_history_store.dart';
 import 'search/search_page.dart';
@@ -114,6 +116,7 @@ import 'feed/account_library_api.dart';
 import 'feed/account_library_page.dart';
 import 'detail/post_detail_api.dart';
 import 'feed/feed_data.dart';
+import 'feed/image_viewer.dart';
 import 'feed/feed_list.dart';
 import 'feed/timeline_image_settings.dart';
 import 'feed/stream_muxer.dart' show registerStreamMuxerLicenses;
@@ -140,6 +143,8 @@ Future<void> _loadSecondaryPreferences() => Future.wait([
       BackgroundBlurSettings.load(),
       DetailActionBarSettings.load(),
       ProfileTabSwipeSettings.load(),
+      TopTabDoubleTapSettings.load(),
+      SystemLongPressTimeout.load(),
       VideoPlaybackSettings.load(),
     ]);
 
@@ -384,7 +389,6 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
     _readingText.dispose();
     _reading.dispose();
     _emojiStore.dispose();
-    _actions.longPressFeedLike.dispose();
     _actionTransport.close();
     _mobileSession.dispose();
     super.dispose();
@@ -524,6 +528,34 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
         resolved = expanded;
       }
     }
+    if (unwrapWeiboInlineRedirectUrl(resolved.toString()) case final unwrapped?) {
+      final parsed = Uri.tryParse(unwrapped);
+      if (parsed != null) resolved = parsed;
+    }
+    if (isPostImageUrl(resolved)) {
+      final url = resolved.toString();
+      await Navigator.of(context).push<void>(
+        MediaViewerRoute<void>(
+          builder: (_) => ImageViewer(
+            images: [
+              PostImage(thumbnailUrl: url, fullUrl: url).withLargeFallback(),
+            ],
+            initialIndex: 0,
+          ),
+        ),
+      );
+      return;
+    }
+    if (extractWeiboPicIdFromUri(resolved) case final picId?) {
+      if (weiboImageFromPicId(picId) case final pic?) {
+        await Navigator.of(context).push<void>(
+          MediaViewerRoute<void>(
+            builder: (_) => ImageViewer(images: [pic], initialIndex: 0),
+          ),
+        );
+        return;
+      }
+    }
     if (weiboLiveIdFromUri(resolved) case final liveId?) {
       await _openWeiboLive(context, liveId, fallbackUri: resolved);
       return;
@@ -620,6 +652,10 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
       child: child!,
     );
     content = PostActions(api: _actions, child: content);
+    content = FollowGroupsScope(
+      resolveGroups: () => _feedPageKey.currentState?._followGroups,
+      child: content,
+    );
     content = ProfileDirectMessageScope(
       onOpen: (context, uid, name, avatar) =>
           _feedPageKey.currentState
@@ -866,7 +902,16 @@ class _FeedProbePageState extends State<FeedProbePage>
   late final _followGroups = FollowGroups(
       owner: () => _officialOwner,
       hasDesktopCredential: () => _hasDesktopCredential,
-      getJson: _getJson);
+      getJson: _getJson,
+      guardedPostJson: (uri, fields, beforeSend) =>
+          _desktopTransport.postJson(uri, fields, beforeSend: beforeSend),
+      guardedPostForm: (uri, fields, beforeSend) =>
+          _desktopTransport.postForm(uri, fields, beforeSend: beforeSend),
+      onGroupsChanged: () {
+        if (mounted) {
+          unawaited(_discoverBoards(force: true, bypassCooldown: true));
+        }
+      });
 
   Future<void> _openFollowGroups() async {
     if (_followGroups.owner == null) return;
@@ -1001,6 +1046,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       _unreadTimer?.cancel();
       return;
     }
+    unawaited(SystemLongPressTimeout.load());
     if (_changingSession) return;
     final attempt = _restoreAttempt;
     bool current() =>
@@ -1662,7 +1708,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     return scroll.offset <= 120;
   }
 
-  Future<void> _discoverBoards({bool force = false}) async {
+  Future<void> _discoverBoards(
+      {bool force = false, bool bypassCooldown = false}) async {
     if (_changingSession) return;
     final uid = _account.isLoggedIn ? _account.uid : null;
     if (uid == null) return;
@@ -1670,7 +1717,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     final previous = _lastBoardDiscovery;
     final minAge =
         force ? _boardPanelDiscoverCooldown : const Duration(hours: 6);
-    if (canReadDesktop == _discoveredWithDesktop &&
+    if (!bypassCooldown &&
+        canReadDesktop == _discoveredWithDesktop &&
         previous != null &&
         DateTime.now().difference(previous) < minAge) {
       return;

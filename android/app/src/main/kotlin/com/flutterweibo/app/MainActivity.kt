@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import android.view.ViewConfiguration
 import android.provider.Settings
 import android.content.ContentValues
 import android.net.Uri
@@ -331,6 +332,7 @@ class MainActivity : FlutterActivity() {
                             if (TimeZone.getAvailableIDs().contains(identifier)) identifier else ""
                         )
                     }
+                    "longPressTimeoutMs" -> result.success(ViewConfiguration.getLongPressTimeout())
                     else -> result.notImplemented()
                 }
             }

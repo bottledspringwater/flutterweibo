@@ -75,7 +75,6 @@ class _FeedListState extends State<FeedList>
   String? _centerPost;
   String? _renderedOwner;
   int? _renderedReadingRevision;
-  final _showNewer = ValueNotifier(false);
   List<WeiboPost>? _indexedPosts;
   Map<String, int> _postIndexes = const {};
   (List<WeiboPost>, int, bool, Set<String>)? _groupedInput;
@@ -92,7 +91,6 @@ class _FeedListState extends State<FeedList>
   int _positionRevision = 0;
   bool _returning = false;
   bool _jumpingToNewest = false;
-  int _lastCenter = 0;
   late int _renderedStandardRefreshRevision =
       widget.controller.standardRefreshRevision;
 
@@ -114,8 +112,6 @@ class _FeedListState extends State<FeedList>
     _resetReturnTracking();
     _returning = false;
     _jumpingToNewest = false;
-    _lastCenter = 0;
-    _showNewer.value = false;
     if (widget.controller.readingOwner != null &&
         widget.controller.posts.isNotEmpty &&
         _centerPost != widget.controller.posts.first.id) {
@@ -217,9 +213,7 @@ class _FeedListState extends State<FeedList>
         if (!mounted || revision != _positionRevision) return;
         setState(() {
           _centerPost = newestId;
-          _lastCenter = 0;
         });
-        _showNewer.value = false;
         await WidgetsBinding.instance.endOfFrame;
         if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
           return;
@@ -231,7 +225,6 @@ class _FeedListState extends State<FeedList>
         }
       } else {
         _scroll.jumpTo(position.minScrollExtent);
-        _showNewer.value = false;
         await WidgetsBinding.instance.endOfFrame;
         if (!mounted || revision != _positionRevision || !_scroll.hasClients) {
           return;
@@ -404,7 +397,6 @@ class _FeedListState extends State<FeedList>
       _resetReturnTracking();
       _returning = false;
       _jumpingToNewest = false;
-      _lastCenter = 0;
       _renderedStandardRefreshRevision = controller.standardRefreshRevision;
       _centerPost = _homeReadingEnabled ? controller.readingAnchor : null;
       _postKeys.clear();
@@ -412,8 +404,6 @@ class _FeedListState extends State<FeedList>
       // so its previous builder is never marked dirty during the list build.
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _showNewer.value =
-            _homeReadingEnabled && (_postIndexes[_centerPost] ?? 0) > 0;
         if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
           _lastScrollPixels = _scroll.position.pixels;
           if (_returnToReadingEnabled) {
@@ -433,40 +423,10 @@ class _FeedListState extends State<FeedList>
       _centerPost = posts.first.id;
     }
     final center = _postIndexes[_centerPost]!;
-    final becameBehind = _homeReadingEnabled && center > _lastCenter;
-    _lastCenter = center;
-    if (becameBehind) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted ||
-            !_homeReadingEnabled ||
-            widget.controller.readingOwner == null) {
-          return;
-        }
-        final currentCenter = _postIndexes[_centerPost] ?? 0;
-        if (currentCenter <= 0) {
-          _showNewer.value = false;
-          return;
-        }
-        if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
-          final pos = _scroll.position;
-          _showNewer.value = pos.pixels - pos.minScrollExtent > 120 ||
-              (pos.pixels >= 0 && pos.minScrollExtent < 0);
-        } else {
-          _showNewer.value = true;
-        }
-      });
-    } else if (center == 0 && _showNewer.value) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && (_postIndexes[_centerPost] ?? 0) == 0) {
-          _showNewer.value = false;
-        }
-      });
-    }
     if (!_returnToReadingEnabled || !_hasReturnTarget()) {
       _returnPosition = null;
     }
     _updateRows(posts, center);
-    final strings = AppLocalizations.of(context)!;
 
     return Stack(children: [
       NotificationListener<ScrollNotification>(
@@ -504,25 +464,6 @@ class _FeedListState extends State<FeedList>
           );
         }),
       ),
-      if (_homeReadingEnabled && center > 0)
-        Positioned(
-          top: widget.topContentInset + 12,
-          left: 12,
-          right: 12,
-          child: ValueListenableBuilder<bool>(
-            valueListenable: _showNewer,
-            builder: (context, show, _) => !show
-                ? const SizedBox.shrink()
-                : Align(
-                    alignment: Alignment.topCenter,
-                    child: ReadingFeedButton(
-                      label: strings.showNewerPosts,
-                      icon: Icons.arrow_upward,
-                      onPressed: _returning ? null : _showNewest,
-                    ),
-                  ),
-          ),
-        ),
       if (_returnToReadingEnabled && _returnPosition != null)
         _returnOverlay(context),
     ]);
@@ -669,7 +610,6 @@ class _FeedListState extends State<FeedList>
       _resetReturnTracking();
       _returning = false;
       _jumpingToNewest = false;
-      _lastCenter = 0;
       _renderedStandardRefreshRevision = widget.controller.standardRefreshRevision;
       _postKeys.clear();
     } else if (oldWidget.enableReturnToReading != widget.enableReturnToReading &&
@@ -727,14 +667,6 @@ class _FeedListState extends State<FeedList>
     final position = _scroll.position;
     if (!position.hasContentDimensions) return;
     final pixels = position.pixels;
-
-    if (widget.controller.readingOwner != null) {
-      final center = _postIndexes[_centerPost] ?? 0;
-      final show = _homeReadingEnabled &&
-          center > 0 &&
-          pixels - position.minScrollExtent > 120;
-      _showNewer.value = show;
-    }
 
     final prev = _lastScrollPixels;
     _lastScrollPixels = pixels;
@@ -801,7 +733,6 @@ class _FeedListState extends State<FeedList>
     _scroll.removeListener(_updateScrollState);
     unregisterScrollToTopHandler(_scroll, _handleScrollToTop);
     _ownedScroll?.dispose();
-    _showNewer.dispose();
     super.dispose();
   }
 

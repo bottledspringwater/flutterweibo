@@ -14,6 +14,7 @@ import '../reading/reading_store.dart';
 import '../ui/app_ui.dart';
 import '../widgets/auto_pagination.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
+import 'follow_group_editor.dart';
 import 'follow_groups.dart';
 import 'profile_page.dart';
 
@@ -83,6 +84,10 @@ class _FollowGroupsList extends StatefulWidget {
 }
 
 class _FollowGroupsListState extends State<_FollowGroupsList> {
+  bool _reordering = false;
+  bool _busy = false;
+  List<EditableFollowGroup> _reorderItems = const [];
+
   @override
   void initState() {
     super.initState();
@@ -110,11 +115,359 @@ class _FollowGroupsListState extends State<_FollowGroupsList> {
     ));
   }
 
+  Future<void> _createGroup() async {
+    if (_busy || widget.groups.owner != widget.owner) return;
+    final opened = widget.owner;
+    setState(() => _busy = true);
+    try {
+      final input = await showFollowGroupNameDialog(context, editing: false);
+      if (input == null || !mounted || widget.groups.owner != opened) return;
+      await widget.groups.createGroup(
+        opened,
+        input.name,
+        isPublic: input.isPublic,
+      );
+      if (!mounted) return;
+      showAppToast(
+        context,
+        AppLocalizations.of(context)!.followGroupsCreated,
+        tone: AppToastTone.success,
+      );
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          followGroupErrorMessage(context, error),
+          tone: AppToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openGroupActions(FollowGroup group) async {
+    if (_busy || widget.groups.owner != widget.owner) return;
+    final strings = AppLocalizations.of(context)!;
+    final label = _groupLabel(context, group);
+    final action = await showAppActionSheet<String>(
+      context,
+      title: strings.followGroupsEdit,
+      subtitle: label,
+      actions: [
+        AppSheetAction(
+          value: 'rename',
+          label: strings.followGroupsRename,
+          icon: Icons.edit_outlined,
+        ),
+        AppSheetAction(
+          value: 'members',
+          label: strings.followGroupsViewMembers,
+          icon: Icons.people_outline,
+        ),
+        AppSheetAction(
+          value: 'delete',
+          label: strings.followGroupsDelete,
+          icon: Icons.delete_outline,
+          destructive: true,
+        ),
+      ],
+    );
+    if (!mounted || action == null || widget.groups.owner != widget.owner) {
+      return;
+    }
+    switch (action) {
+      case 'rename':
+        await _renameGroup(group);
+      case 'members':
+        _open(group, members: true);
+      case 'delete':
+        await _deleteGroup(group);
+    }
+  }
+
+  Future<void> _renameGroup(FollowGroup group) async {
+    if (_busy || widget.groups.owner != widget.owner) return;
+    final opened = widget.owner;
+    var listId = group.memberId ?? group.board.target;
+    var initialName = _groupLabel(context, group);
+    var initialPublic = false;
+    setState(() => _busy = true);
+    try {
+      try {
+        final editable = await widget.groups.fetchEditableGroups(opened);
+        EditableFollowGroup? match;
+        for (final item in editable) {
+          if (item.listId == group.memberId ||
+              item.listId == group.board.target ||
+              item.name == group.board.label) {
+            match = item;
+            break;
+          }
+        }
+        if (match != null) {
+          listId = match.listId;
+          initialName = match.name;
+          initialPublic = match.isPublic;
+        } else {
+          listId = await widget.groups.resolveListId(opened, group);
+        }
+      } catch (_) {
+        listId = await widget.groups.resolveListId(opened, group);
+      }
+      if (!mounted || widget.groups.owner != opened) return;
+      final input = await showFollowGroupNameDialog(
+        context,
+        initialName: initialName,
+        initialPublic: initialPublic,
+        editing: true,
+      );
+      if (input == null || !mounted || widget.groups.owner != opened) return;
+      await widget.groups.updateGroup(
+        opened,
+        listId,
+        input.name,
+        isPublic: input.isPublic,
+      );
+      if (!mounted) return;
+      showAppToast(
+        context,
+        AppLocalizations.of(context)!.followGroupsUpdated,
+        tone: AppToastTone.success,
+      );
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          followGroupErrorMessage(context, error),
+          tone: AppToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteGroup(FollowGroup group) async {
+    if (_busy || widget.groups.owner != widget.owner) return;
+    final opened = widget.owner;
+    final strings = AppLocalizations.of(context)!;
+    final label = _groupLabel(context, group);
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: strings.followGroupsDelete,
+      message: strings.followGroupsDeleteConfirm(label),
+      cancelLabel: ui(context, Copy.cancel),
+      confirmLabel: strings.followGroupsDelete,
+      destructive: true,
+    );
+    if (!confirmed || !mounted || widget.groups.owner != opened) return;
+    setState(() => _busy = true);
+    try {
+      final listId = await widget.groups.resolveListId(opened, group);
+      if (!mounted || widget.groups.owner != opened) return;
+      await widget.groups.destroyGroup(opened, listId);
+      if (!mounted) return;
+      showAppToast(
+        context,
+        AppLocalizations.of(context)!.followGroupsDeleted,
+        tone: AppToastTone.success,
+      );
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          followGroupErrorMessage(context, error),
+          tone: AppToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _startReorder() async {
+    if (_busy || widget.groups.owner != widget.owner) return;
+    final opened = widget.owner;
+    setState(() => _busy = true);
+    try {
+      final all = await widget.groups.fetchEditableGroups(opened);
+      if (!mounted || widget.groups.owner != opened) return;
+      final editable = [
+        for (final g in all)
+          if (g.isEditable) g,
+      ];
+      if (editable.length < 2) return;
+      setState(() {
+        _reorderItems = editable;
+        _reordering = true;
+      });
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          followGroupErrorMessage(context, error),
+          tone: AppToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _saveReorder() async {
+    if (_busy || widget.groups.owner != widget.owner) return;
+    final opened = widget.owner;
+    setState(() => _busy = true);
+    try {
+      await widget.groups.updateGroupOrder(
+        opened,
+        [for (final item in _reorderItems) item.listId],
+      );
+      if (!mounted) return;
+      setState(() {
+        _reordering = false;
+        _reorderItems = const [];
+      });
+      showAppToast(
+        context,
+        AppLocalizations.of(context)!.followGroupsReorderSaved,
+        tone: AppToastTone.success,
+      );
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          followGroupErrorMessage(context, error),
+          tone: AppToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
     final directory = widget.groups;
+    if (_reordering) {
+      final theme = Theme.of(context);
+      final colors = theme.colorScheme;
+      return Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            tooltip: ui(context, Copy.cancel),
+            onPressed: _busy
+                ? null
+                : () => setState(() {
+                      _reordering = false;
+                      _reorderItems = const [];
+                    }),
+            icon: const Icon(Icons.close),
+          ),
+          title: Text(strings.followGroupsReorder),
+          actions: [
+            TextButton(
+              key: const ValueKey('follow-groups-reorder-save'),
+              onPressed: _busy ? null : _saveReorder,
+              child: Text(strings.saveChanges),
+            ),
+          ],
+        ),
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+              child: Text(
+                strings.followGroupsReorderHint,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: colors.onSurfaceVariant),
+              ),
+            ),
+            Expanded(
+              child: ReorderableListView(
+                padding: EdgeInsets.fromLTRB(
+                    16, 4, 16, 16 + MediaQuery.paddingOf(context).bottom),
+                buildDefaultDragHandles: false,
+                onReorderStart: (_) => unawaited(AppHaptics.medium(context)),
+                onReorderItem: (from, to) {
+                  if (from == to ||
+                      from < 0 ||
+                      from >= _reorderItems.length ||
+                      to < 0 ||
+                      to >= _reorderItems.length) {
+                    return;
+                  }
+                  unawaited(AppHaptics.medium(context));
+                  setState(() {
+                    final moved = _reorderItems.removeAt(from);
+                    _reorderItems.insert(to, moved);
+                  });
+                },
+                children: [
+                  for (final (index, item) in _reorderItems.indexed)
+                    Padding(
+                      key: ValueKey('follow-group-reorder-${item.listId}'),
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Material(
+                        color: colors.surfaceContainer,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                              16, 4, 4, 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  item.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyLarge,
+                                ),
+                              ),
+                              if (item.isPublic) ...[
+                                const SizedBox(width: 8),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: colors.secondaryContainer,
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    strings.followGroupsPublicBadge,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: colors.onSecondaryContainer,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              ReorderableDragStartListener(
+                                index: index,
+                                child: SizedBox(
+                                  width: 44,
+                                  height: 48,
+                                  child: Icon(Icons.drag_handle_rounded,
+                                      color: colors.onSurfaceVariant),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final groups = directory.groups ?? const <FollowGroup>[];
+    final customCount = groups.where((g) => !g.isDefault).length;
 
     List<Widget> rows(bool isDefault) => [
           for (final group in groups)
@@ -122,10 +475,28 @@ class _FollowGroupsListState extends State<_FollowGroupsList> {
               AppRow(
                 title: _groupLabel(context, group),
                 onTap: () => _open(group, members: false),
-                trailing: TextButton(
-                  onPressed: () => _open(group, members: true),
-                  child: Text(strings.followGroupsViewMembers),
-                ),
+                trailing: directory.canEdit && !isDefault
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TextButton(
+                            onPressed: () => _open(group, members: true),
+                            child: Text(strings.followGroupsViewMembers),
+                          ),
+                          IconButton(
+                            key: ValueKey(
+                                'follow-group-more-${group.board.target}'),
+                            tooltip: strings.followGroupsManage,
+                            onPressed:
+                                _busy ? null : () => _openGroupActions(group),
+                            icon: const Icon(Icons.more_horiz),
+                          ),
+                        ],
+                      )
+                    : TextButton(
+                        onPressed: () => _open(group, members: true),
+                        child: Text(strings.followGroupsViewMembers),
+                      ),
               ),
         ];
 
@@ -134,6 +505,21 @@ class _FollowGroupsListState extends State<_FollowGroupsList> {
       appBar: AppBar(
         title: Text(strings.followGroupsTitle),
         actions: [
+          if (directory.canEdit) ...[
+            IconButton(
+              key: const ValueKey('follow-groups-create'),
+              tooltip: strings.followGroupsCreate,
+              onPressed: _busy ? null : _createGroup,
+              icon: const Icon(Icons.add),
+            ),
+            if (customCount >= 2)
+              IconButton(
+                key: const ValueKey('follow-groups-reorder'),
+                tooltip: strings.followGroupsReorder,
+                onPressed: _busy ? null : _startReorder,
+                icon: const Icon(Icons.swap_vert_rounded),
+              ),
+          ],
           IconButton(
             tooltip: strings.refresh,
             onPressed: directory.loading ? null : directory.refresh,
@@ -388,13 +774,31 @@ class _MembersListState extends State<_MembersList> {
   final _members = <String, FollowGroupMember>{};
   int _nextPage = 1;
   String? _listId;
-  bool _loading = false, _hasMore = true;
+  bool _loading = false, _hasMore = true, _mutating = false;
   Object? _error;
+
+  bool get _canEditGroup => !widget.group.isDefault && widget.groups.canEdit;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  Future<void> _refresh() async {
+    if (_loading || widget.groups.owner != widget.owner) return;
+    _members.clear();
+    _nextPage = 1;
+    _hasMore = true;
+    _error = null;
+    await _load();
+  }
+
+  Future<String> _ensureListId() async {
+    if (_listId case final id?) return id;
+    final resolved =
+        await widget.groups.resolveListId(widget.owner, widget.group);
+    return _listId = resolved;
   }
 
   Future<void> _load() async {
@@ -423,6 +827,150 @@ class _MembersListState extends State<_MembersList> {
     }
   }
 
+  Future<void> _addMembers() async {
+    if (_mutating || !_canEditGroup || widget.groups.owner != widget.owner) {
+      return;
+    }
+    final opened = widget.owner;
+    setState(() => _mutating = true);
+    try {
+      final listId = await _ensureListId();
+      if (!mounted || widget.groups.owner != opened) return;
+      final added = await showAddGroupMembersSheet(
+        context,
+        groups: widget.groups,
+        owner: opened,
+        listId: listId,
+        groupName: _groupLabel(context, widget.group),
+        existingMemberUids: _members.keys.toSet(),
+      );
+      if (added == null ||
+          added.isEmpty ||
+          !mounted ||
+          widget.groups.owner != opened) {
+        return;
+      }
+      setState(() {
+        for (final member in added) {
+          _members.putIfAbsent(member.uid, () => member);
+        }
+      });
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          followGroupErrorMessage(context, error),
+          tone: AppToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
+  Future<void> _openMemberActions(FollowGroupMember member) async {
+    if (_mutating || !_canEditGroup || widget.groups.owner != widget.owner) {
+      return;
+    }
+    final strings = AppLocalizations.of(context)!;
+    final action = await showAppActionSheet<String>(
+      context,
+      title: member.name,
+      actions: [
+        AppSheetAction(
+          value: 'setGroup',
+          label: strings.followGroupsSetGroup,
+          icon: Icons.folder_outlined,
+        ),
+        AppSheetAction(
+          value: 'remove',
+          label: strings.followGroupsRemoveMember,
+          icon: Icons.person_remove_outlined,
+          destructive: true,
+        ),
+      ],
+    );
+    if (!mounted || action == null || widget.groups.owner != widget.owner) {
+      return;
+    }
+    switch (action) {
+      case 'setGroup':
+        await _editMemberGroups(member);
+      case 'remove':
+        await _removeMember(member);
+    }
+  }
+
+  Future<void> _editMemberGroups(FollowGroupMember member) async {
+    if (_mutating || widget.groups.owner != widget.owner) return;
+    final opened = widget.owner;
+    setState(() => _mutating = true);
+    try {
+      final listId = await _ensureListId();
+      if (!mounted || widget.groups.owner != opened) return;
+      final result = await showUserFollowGroupsSheet(
+        context,
+        groups: widget.groups,
+        owner: opened,
+        targetUid: member.uid,
+        targetName: member.name,
+      );
+      if (!mounted || result == null || widget.groups.owner != opened) return;
+      if (!result.memberListIds.contains(listId)) {
+        setState(() => _members.remove(member.uid));
+      }
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          followGroupErrorMessage(context, error),
+          tone: AppToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
+  Future<void> _removeMember(FollowGroupMember member) async {
+    if (_mutating || widget.groups.owner != widget.owner) return;
+    final opened = widget.owner;
+    final strings = AppLocalizations.of(context)!;
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: strings.followGroupsRemoveMember,
+      message: strings.followGroupsRemoveMemberConfirm(member.name),
+      cancelLabel: ui(context, Copy.cancel),
+      confirmLabel: strings.followGroupsRemoveMember,
+      destructive: true,
+    );
+    if (!confirmed || !mounted || widget.groups.owner != opened) return;
+    setState(() => _mutating = true);
+    try {
+      final listId = await _ensureListId();
+      if (!mounted || widget.groups.owner != opened) return;
+      await widget.groups
+          .removeMembersFromGroup(opened, listId, [member.uid]);
+      if (!mounted || widget.groups.owner != opened) return;
+      setState(() => _members.remove(member.uid));
+      showAppToast(
+        context,
+        AppLocalizations.of(context)!.followGroupsMemberRemoved,
+        tone: AppToastTone.success,
+      );
+    } catch (error) {
+      if (mounted) {
+        showAppToast(
+          context,
+          followGroupErrorMessage(context, error),
+          tone: AppToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
   void _openProfile(FollowGroupMember member) {
     if (widget.groups.owner != widget.owner) return;
     final groups = widget.groups, opened = widget.owner;
@@ -447,48 +995,71 @@ class _MembersListState extends State<_MembersList> {
     final strings = AppLocalizations.of(context)!;
     final members = _members.values.toList();
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
-      body: AutoPagination(
-        enabled: !_loading && _error == null && _hasMore,
-        progress: _nextPage,
-        onLoadMore: _load,
-        child: ListView.builder(
-          padding: EdgeInsets.only(
-              bottom: 12 + MediaQuery.paddingOf(context).bottom),
-          itemCount: members.length + 1,
-          itemBuilder: (context, index) {
-            if (index == members.length) {
-              return PaginationFooter(
-                loading: _loading,
-                hasMore: _hasMore,
-                error: switch (_error) {
-                  null => null,
-                  FollowGroupsSessionUnavailable() =>
-                    strings.followGroupsMembersUnavailable,
-                  _ => Copy.unableToLoadTryAgain,
-                },
-                onLoadMore: _load,
-                onRetry: _load,
-                endLabel: members.isEmpty
-                    ? strings.followGroupsEmptyMembers
-                    : Copy.youReAllCaughtUp,
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          if (_canEditGroup)
+            IconButton(
+              key: const ValueKey('follow-group-add-members'),
+              tooltip: strings.followGroupsAddMembers,
+              onPressed: _mutating ? null : _addMembers,
+              icon: const Icon(Icons.person_add_outlined),
+            ),
+        ],
+      ),
+      body: AppRefreshIndicator(
+        onRefresh: _refresh,
+        child: AutoPagination(
+          enabled: !_loading && _error == null && _hasMore,
+          progress: _nextPage,
+          onLoadMore: _load,
+          child: ListView.builder(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.only(
+                bottom: 12 + MediaQuery.paddingOf(context).bottom),
+            itemCount: members.length + 1,
+            itemBuilder: (context, index) {
+              if (index == members.length) {
+                return PaginationFooter(
+                  loading: _loading,
+                  hasMore: _hasMore,
+                  error: switch (_error) {
+                    null => null,
+                    FollowGroupsSessionUnavailable() =>
+                      strings.followGroupsMembersUnavailable,
+                    _ => Copy.unableToLoadTryAgain,
+                  },
+                  onLoadMore: _load,
+                  onRetry: _load,
+                  endLabel: members.isEmpty
+                      ? strings.followGroupsEmptyMembers
+                      : Copy.youReAllCaughtUp,
+                );
+              }
+              final member = members[index];
+              return ListTile(
+                leading: CachedAvatar(
+                  url: member.avatar,
+                  child: const Icon(Icons.person_outline),
+                ),
+                title: UserName(name: member.name, identity: member.identity),
+                subtitle: member.bio.isEmpty
+                    ? null
+                    : Text(member.bio,
+                        maxLines: 2, overflow: TextOverflow.ellipsis),
+                trailing: _canEditGroup
+                    ? IconButton(
+                        key: ValueKey('group-member-more-${member.uid}'),
+                        tooltip: strings.followGroupsManage,
+                        onPressed:
+                            _mutating ? null : () => _openMemberActions(member),
+                        icon: const Icon(Icons.more_horiz),
+                      )
+                    : const Icon(Icons.chevron_right),
+                onTap: () => _openProfile(member),
               );
-            }
-            final member = members[index];
-            return ListTile(
-              leading: CachedAvatar(
-                url: member.avatar,
-                child: const Icon(Icons.person_outline),
-              ),
-              title: UserName(name: member.name, identity: member.identity),
-              subtitle: member.bio.isEmpty
-                  ? null
-                  : Text(member.bio,
-                      maxLines: 2, overflow: TextOverflow.ellipsis),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _openProfile(member),
-            );
-          },
+            },
+          ),
         ),
       ),
     );

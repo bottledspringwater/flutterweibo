@@ -357,25 +357,7 @@ class PostActionsApi {
     }
   }
 
-  final longPressFeedLike = ValueNotifier(false);
-  Future<void> Function()? onEnableLongPressFeedLike;
-  bool _showedLongPressLikeHint = false;
   bool _sending = false;
-
-  bool get showedLongPressLikeHint => _showedLongPressLikeHint;
-
-  void markLongPressLikeHintShown() => _showedLongPressLikeHint = true;
-
-  void setLongPressFeedLike(bool value) {
-    if (longPressFeedLike.value != value) {
-      longPressFeedLike.value = value;
-    }
-  }
-
-  Future<void> enableLongPressFeedLike() async {
-    setLongPressFeedLike(true);
-    await onEnableLongPressFeedLike?.call();
-  }
 
   Future<void> sendChat(String id, String text,
       {required bool group, File? photo, String? expectedUid}) async {

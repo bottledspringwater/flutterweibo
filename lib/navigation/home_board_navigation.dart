@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassAccessibilityData;
@@ -14,6 +16,7 @@ import '../l10n/ui_text.dart';
 import '../ui/app_ui.dart';
 import '../ui/app_glass.dart';
 import 'home_top_bar_glass_settings.dart';
+import 'top_tab_double_tap_settings.dart';
 import '../ui/app_theme_data.dart' show appDividerThickness;
 
 String homeBoardLabel(BuildContext context, HomeBoard board) {
@@ -32,6 +35,7 @@ class HomeBoardTabs extends StatelessWidget {
     required this.selected,
     required this.selectedTabKey,
     required this.onSelected,
+    this.onDoubleTapSelected,
     this.page,
   });
 
@@ -39,6 +43,7 @@ class HomeBoardTabs extends StatelessWidget {
   final String selected;
   final GlobalKey selectedTabKey;
   final ValueChanged<String> onSelected;
+  final VoidCallback? onDoubleTapSelected;
   final ValueListenable<double?>? page;
 
   @override
@@ -50,6 +55,7 @@ class HomeBoardTabs extends StatelessWidget {
         selected: selected,
         selectedTabKey: selectedTabKey,
         onSelected: onSelected,
+        onDoubleTapSelected: onDoubleTapSelected,
         page: page,
       );
 }
@@ -61,6 +67,7 @@ class HomeStyleTabs<T> extends StatefulWidget {
     required this.labels,
     required this.selected,
     required this.onSelected,
+    this.onDoubleTapSelected,
     this.selectedTabKey,
     this.labelBuilder,
     this.compact = false,
@@ -71,6 +78,7 @@ class HomeStyleTabs<T> extends StatefulWidget {
   final Map<T, String> labels;
   final T selected;
   final ValueChanged<T> onSelected;
+  final VoidCallback? onDoubleTapSelected;
   final GlobalKey? selectedTabKey;
   final Widget Function(T tab, Widget label)? labelBuilder;
   final bool compact;
@@ -83,13 +91,49 @@ class HomeStyleTabs<T> extends StatefulWidget {
 class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
   final _rowKey = GlobalKey();
   final _tabKeys = <T, GlobalKey>{};
+  T? _lastTappedTab;
+  DateTime? _lastTapAt;
 
   GlobalKey _tabKeyFor(T tab) => _tabKeys.putIfAbsent(tab, GlobalKey.new);
+
+  void _clearLastTap() {
+    _lastTappedTab = null;
+    _lastTapAt = null;
+  }
+
+  void _handleTabTap(T tab) {
+    if (tab != widget.selected) {
+      _clearLastTap();
+      widget.onSelected(tab);
+      return;
+    }
+    final onDoubleTap = widget.onDoubleTapSelected;
+    if (!TopTabDoubleTapSettings.enabled.value || onDoubleTap == null) {
+      _clearLastTap();
+      widget.onSelected(tab);
+      return;
+    }
+    final now = clock.now();
+    final lastAt = _lastTapAt;
+    if (lastAt != null &&
+        _lastTappedTab == tab &&
+        now.difference(lastAt) <= kDoubleTapTimeout) {
+      _clearLastTap();
+      onDoubleTap();
+      return;
+    }
+    _lastTappedTab = tab;
+    _lastTapAt = now;
+    widget.onSelected(tab);
+  }
 
   @override
   void didUpdateWidget(covariant HomeStyleTabs<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     _tabKeys.removeWhere((tab, _) => !widget.labels.containsKey(tab));
+    if (widget.selected != oldWidget.selected) {
+      _clearLastTap();
+    }
   }
 
   @override
@@ -211,7 +255,7 @@ class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
       selected: tab == widget.selected,
       child: AppPressable(
         key: tab == widget.selected ? widget.selectedTabKey : null,
-        onPressed: () => widget.onSelected(tab),
+        onPressed: () => _handleTabTap(tab),
         child: ConstrainedBox(
           key: _tabKeyFor(tab),
           constraints:

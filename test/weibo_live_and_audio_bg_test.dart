@@ -190,6 +190,12 @@ void main() {
     expect(find.byKey(const ValueKey('video-live-badge')), findsOneWidget);
     expect(find.text('1.0x'), findsNothing);
     expect(find.byIcon(Icons.repeat_rounded), findsNothing);
+    expect(find.byIcon(Icons.picture_in_picture_alt_rounded), findsNothing);
+    expect(find.byIcon(Icons.picture_in_picture_rounded), findsNothing);
+    expect(find.byIcon(Icons.headphones_rounded), findsNothing);
+    expect(find.byIcon(Icons.touch_app_outlined), findsNothing);
+    expect(find.byIcon(Icons.do_not_touch_outlined), findsNothing);
+    expect(find.byIcon(Icons.more_horiz), findsOneWidget);
 
     final nowPlayingCalls =
         mediaCalls.where((c) => c.method == 'updateNowPlaying').toList();
@@ -236,25 +242,34 @@ void main() {
     await tester.tap(find.text('打开视频'));
     await tester.pumpAndSettle();
 
-    // Turn on Audio-Only mode (should unmute, disable autoPip, allow background).
-    await tester.tap(find.byIcon(Icons.headphones_rounded));
+    // Configure audio-only on both background exit and page exit via the three-dot menu.
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('退出到后台：'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅音频播放'));
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const ValueKey('video-audio-only-surface')), findsOneWidget);
-    expect(nativeVideo.volumes.last, 1.0);
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('退出到前一页：'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅音频播放'));
+    await tester.pumpAndSettle();
+
+    expect(
+      mediaCalls
+          .where((c) => c.method == 'setBackgroundPlaybackEnabled')
+          .last
+          .arguments,
+      isTrue,
+    );
     expect(
       mediaCalls
           .where((c) => c.method == 'setAutoPip')
           .last
           .arguments['enabled'],
       isFalse,
-    );
-    expect(
-      mediaCalls
-          .where((c) => c.method == 'updateNowPlaying')
-          .last
-          .arguments['backgroundAllowed'],
-      isTrue,
     );
 
     final pausesBeforeBg = nativeVideo.pauseCount;
@@ -265,10 +280,19 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
 
-    // Minimize into in-app floating mode -> should render the compact audio pill!
-    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_rounded));
+    // Return to previous page -> hands off as the compact audio pill, unmutes,
+    // and publishes Now Playing with background playback allowed.
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    expect(nativeVideo.volumes.last, 1.0);
     expect(find.byKey(const ValueKey('floating-audio-pill')), findsOneWidget);
+    expect(
+      mediaCalls
+          .where((c) => c.method == 'updateNowPlaying')
+          .last
+          .arguments['backgroundAllowed'],
+      isTrue,
+    );
 
     FloatingVideoManager.instance.close();
     await tester

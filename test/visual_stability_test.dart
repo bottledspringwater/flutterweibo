@@ -8,6 +8,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/detail/post_action_button.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
+import 'package:flutterweibo/feed/feed_actions_settings.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_videos.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
@@ -28,10 +29,14 @@ void main() {
       'weibo.appearance.home_boards': '["latest"]',
       'weibo.appearance.long_press_feed_like': 'true',
     });
+    await FeedActionsSettings.load();
+    addTearDown(() async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await FeedActionsSettings.load();
+    });
     final preferences = await ClientShellPreferences.load();
     final actions =
         PostActionsApi(getJson: (_) async => {}, postForm: (_, __) async => {});
-    addTearDown(actions.longPressFeedLike.dispose);
     FlutterSecureStorage.setMockInitialValues({});
     Widget embedded(String title) =>
         Scaffold(appBar: AppBar(title: Text(title)));
@@ -69,7 +74,7 @@ void main() {
       ),
     ));
     expect(find.text('Latest'), findsOneWidget);
-    expect(actions.longPressFeedLike.value, isTrue);
+    expect(FeedActionsSettings.longPressActions.value, isTrue);
     expect(find.byType(GlassTabBar), findsNothing);
     expect(
         tester

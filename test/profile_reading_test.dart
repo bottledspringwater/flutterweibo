@@ -551,11 +551,11 @@ void main() {
     // Scroll back to top, switch to 相册 (which has horizontal sub-album links +
     // grid images), scroll on 相册, and verify non-post scroll does NOT save a
     // non-feed reading position.
-    final backToTopPill = find.byKey(const ValueKey('profile-back-to-top-pill'));
-    if (backToTopPill.evaluate().isNotEmpty) {
-      await tester.tap(backToTopPill);
-      await pumpRealAsync();
-    } else {
+    expect(find.byKey(const ValueKey('profile-back-to-top-pill')), findsNothing);
+    for (var i = 0;
+        i < 6 &&
+            find.descendant(of: tabs, matching: find.text('相册')).evaluate().isEmpty;
+        i++) {
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 600));
       await pumpRealAsync();
     }

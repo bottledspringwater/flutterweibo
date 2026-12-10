@@ -1,9 +1,11 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_glass.dart';
 import 'app_haptics.dart';
+import 'system_long_press.dart';
 
 class AppPressable extends StatefulWidget {
   const AppPressable({
@@ -11,6 +13,7 @@ class AppPressable extends StatefulWidget {
     required this.child,
     required this.onPressed,
     this.onLongPress,
+    this.longPressDuration,
     this.haptic = false,
     this.enableFeedback = true,
     this.borderRadius,
@@ -19,6 +22,7 @@ class AppPressable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onPressed;
   final VoidCallback? onLongPress;
+  final Duration? longPressDuration;
   final bool haptic, enableFeedback;
   final BorderRadius? borderRadius;
 
@@ -91,17 +95,42 @@ class _AppPressableState extends State<AppPressable>
     widget.onPressed?.call();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final content = _scale != null && _opacity != null
-        ? ScaleTransition(
-            scale: _scale!,
-            child: FadeTransition(
-              opacity: _opacity!,
-              child: RepaintBoundary(child: widget.child),
+  Widget _buildInteractive(Widget content, Duration? effectiveLongPress) {
+    final onLongPress = widget.onLongPress;
+    if (onLongPress != null &&
+        effectiveLongPress != null &&
+        effectiveLongPress != kLongPressTimeout) {
+      return RawGestureDetector(
+        key: ValueKey(effectiveLongPress),
+        behavior: HitTestBehavior.opaque,
+        gestures: <Type, GestureRecognizerFactory>{
+          if (widget.onPressed != null)
+            TapGestureRecognizer:
+                GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+              TapGestureRecognizer.new,
+              (TapGestureRecognizer instance) {
+                instance.onTapDown = (_) => _highlight(true);
+                instance.onTapUp = (_) => _highlight(false);
+                instance.onTapCancel = () => _highlight(false);
+                instance.onTap = _activate;
+              },
             ),
-          )
-        : widget.child;
+          LongPressGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+            () => LongPressGestureRecognizer(duration: effectiveLongPress),
+            (LongPressGestureRecognizer instance) {
+              instance.onLongPressDown = (_) => _highlight(true);
+              instance.onLongPressCancel = () => _highlight(false);
+              instance.onLongPress = () {
+                _highlight(false);
+                onLongPress();
+              };
+            },
+          ),
+        },
+        child: content,
+      );
+    }
     return Material(
       type: MaterialType.transparency,
       child: InkWell(
@@ -115,5 +144,25 @@ class _AppPressableState extends State<AppPressable>
         child: content,
       ),
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final content = _scale != null && _opacity != null
+        ? ScaleTransition(
+            scale: _scale!,
+            child: FadeTransition(
+              opacity: _opacity!,
+              child: RepaintBoundary(child: widget.child),
+            ),
+          )
+        : widget.child;
+    if (widget.onLongPress != null && widget.longPressDuration == null) {
+      return ValueListenableBuilder<Duration>(
+        valueListenable: SystemLongPressTimeout.duration,
+        builder: (_, duration, __) => _buildInteractive(content, duration),
+      );
+    }
+    return _buildInteractive(content, widget.longPressDuration);
   }
 }

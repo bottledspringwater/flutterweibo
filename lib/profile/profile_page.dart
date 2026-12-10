@@ -45,6 +45,8 @@ import '../feed/post_card.dart';
 import '../feed/post_embed_cards.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
+import 'follow_group_editor.dart';
+import 'follow_groups.dart';
 import 'profile_api.dart';
 import 'profile_people_page.dart';
 import '../ui/app_theme_data.dart' show appCapsuleRadius, appDividerThickness;
@@ -382,10 +384,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 ? Duration.zero
                 : const Duration(milliseconds: 260),
           );
-      if (current() && found) {
-        _showBackToTop.value =
-            _scroll.positions.length == 1 && _scroll.offset > 120;
-      } else if (current() && !found) {
+      if (current() && !found) {
         showAppToast(
             context, AppLocalizations.of(context)!.profileLastSeenMissing);
       }
@@ -421,7 +420,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         inner.jumpTo(inner.minScrollExtent);
       }
     }
-    _showBackToTop.value = false;
     _canScrollToTop.value = false;
     final position = _scroll.position;
     if (position.hasContentDimensions &&
@@ -676,8 +674,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       });
       if (restored) {
         _hasBrowsed = true;
-        _showBackToTop.value =
-            _scroll.positions.length == 1 && _scroll.offset > 120;
         _captureReading();
         _commitReading();
       }
@@ -813,7 +809,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   final _selfChromeOpacity = ValueNotifier<double>(1);
   final _selfTabsPinned = ValueNotifier<double>(0);
   final _canScrollToTop = ValueNotifier<bool>(false);
-  final _showBackToTop = ValueNotifier<bool>(false);
 
   bool get _isInnerSelfTabScrolled {
     final tabId = _selfTab;
@@ -856,9 +851,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       } else {
         _selfTabsPinned.value = 0;
       }
-    }
-    if (_showBackToTop.value && (offset <= 120 || !_showPosts)) {
-      _showBackToTop.value = false;
     }
   }
 
@@ -954,7 +946,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       if (filter != null) _filters[id] = filter;
     });
     _ensureVideoFiltersIfNeeded(_generation);
-    if (!_showPosts) _showBackToTop.value = false;
     final state = _sectionState;
     if (state != null && !state.attempted) unawaited(state.refresh());
     final saved = _sectionOffsets[_selectedSection == null
@@ -989,6 +980,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         labels: {for (final section in _sections) section.id: section.label},
         selected: _sectionId,
         onSelected: (id) => _selectSection(id),
+        onDoubleTapSelected: _scrollToTop,
         trailing: _showPosts ? _postFilter(context, compact: true) : null,
       );
 
@@ -996,6 +988,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         labels: {for (final tab in widget.selfTabs) tab.id: tab.label},
         selected: _selfSelected,
         onSelected: _selectSelfTab,
+        onDoubleTapSelected: _scrollToTop,
         trailing: _selfTab == null && _showPosts
             ? _postFilter(context, compact: true)
             : null,
@@ -1419,6 +1412,38 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
+  bool _canEditUserGroups(BuildContext context) {
+    if (widget.embedded || _restricted) return false;
+    if (_followState?.profile.isFollowing != true) return false;
+    final groups = FollowGroupsScope.maybeOf(context);
+    final owner = groups?.owner;
+    return groups != null &&
+        groups.canEdit &&
+        owner != null &&
+        owner.$1 != widget.uid;
+  }
+
+  Future<void> _openSetFollowGroups() async {
+    if (!_isSessionCurrent) return;
+    final groups = FollowGroupsScope.maybeOf(context);
+    final owner = groups?.owner;
+    if (groups == null ||
+        !groups.canEdit ||
+        owner == null ||
+        owner.$1 == widget.uid) {
+      return;
+    }
+    await showUserFollowGroupsSheet(
+      context,
+      groups: groups,
+      owner: owner,
+      targetUid: widget.uid,
+      targetName: _profile?.name ??
+          widget.initialName ??
+          ui(context, Copy.weiboUser),
+    );
+  }
+
   String? get _avatarUrl => _profile?.avatar ?? widget.initialAvatar;
 
   void _openAvatar() {
@@ -1449,6 +1474,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         lookupAppLocalizations(Localizations.localeOf(context));
     final self =
         _isKnownSelf || (_blockState?.owner ?? _followState?.owner) == widget.uid;
+    final canSetGroup = !self && _canEditUserGroups(context);
     return GlassTopAction(
       key: const ValueKey('profile-actions'),
       tooltip: ui(context, Copy.moreOptions),
@@ -1464,6 +1490,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                       value: 'share',
                       label: strings.share,
                       icon: Icons.ios_share_outlined),
+                  if (canSetGroup)
+                    AppSheetAction(
+                        value: 'setGroup',
+                        label: strings.followGroupsSetGroup,
+                        icon: Icons.folder_outlined),
                   if (_avatarUrl != null && _avatarUrl!.isNotEmpty)
                     AppSheetAction(
                         value: 'avatar',
@@ -1511,6 +1542,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                           _profile?.name ??
                               widget.initialName ??
                               ui(context, Copy.weiboUser)));
+                case 'setGroup':
+                  await _openSetFollowGroups();
                 case 'avatar':
                   _openAvatar();
                 case 'cover':
@@ -1744,7 +1777,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     _selfChromeOpacity.dispose();
     _selfTabsPinned.dispose();
     _canScrollToTop.dispose();
-    _showBackToTop.dispose();
     _activeCover.dispose();
     _feed.removeListener(_persistFeed);
     _feed.dispose();
@@ -2148,30 +2180,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 },
               ),
               if (widget.embedded) _selfTopActions(context),
-              _backToTopPill(context),
               _resumePill(context),
             ])),
       ));
-
-  Widget _backToTopPill(BuildContext context) => Positioned(
-        top: MediaQuery.paddingOf(context).top + 56,
-        left: 12,
-        right: 12,
-        child: ValueListenableBuilder<bool>(
-          valueListenable: _showBackToTop,
-          builder: (context, show, _) => !show || !_showPosts
-              ? const SizedBox.shrink()
-              : Align(
-                  alignment: Alignment.topCenter,
-                  child: ReadingFeedButton(
-                    buttonKey: const ValueKey('profile-back-to-top-pill'),
-                    label: _strings(context).profileBackToTop,
-                    icon: Icons.arrow_upward,
-                    onPressed: _scrollToTop,
-                  ),
-                ),
-        ),
-      );
 
   Widget _resumePill(BuildContext context) => AnimatedBuilder(
         animation: _feed,
@@ -2307,6 +2318,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final showMessage =
         message != null && owner != null && owner != widget.uid && !_restricted;
     final following = follow?.profile.isFollowing == true;
+    final showSetGroup =
+        showFollow && following && _canEditUserGroups(context);
     final followMe =
         follow?.profile.followMe ?? _profile?.followMe ?? _desktopFollowMe;
     final isMutual = following && followMe == true;
@@ -2340,7 +2353,32 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             ),
           ),
         ),
-      if (showMessage && showFollow) const SizedBox(width: 8),
+      if (showMessage && showSetGroup) const SizedBox(width: 8),
+      if (showSetGroup)
+        SizedBox.square(
+          dimension: actionHeight,
+          child: Tooltip(
+            message: strings.followGroupsSetGroup,
+            child: OutlinedButton(
+              key: const ValueKey('profile-set-group'),
+              style: OutlinedButton.styleFrom(
+                shape: const CircleBorder(),
+                side: outline,
+                minimumSize: const Size.square(actionHeight),
+                fixedSize: const Size.square(actionHeight),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.standard,
+                foregroundColor: colors.onSurface,
+              ),
+              onPressed: _changingFollow || _blocking || _loading
+                  ? null
+                  : _openSetFollowGroups,
+              child: const Icon(Icons.folder_outlined, size: 18),
+            ),
+          ),
+        ),
+      if ((showMessage || showSetGroup) && showFollow) const SizedBox(width: 8),
       if (showFollow)
         SizedBox(
           height: actionHeight,

@@ -358,9 +358,18 @@ class WeiboLiveApi {
     );
   }
 
-  /// Resolves a `t.cn` short URL (max 5 redirect hops) without executing HTML/JS.
+  static bool _isShortOrSinaurlUri(Uri uri) {
+    final host = uri.host.toLowerCase();
+    if (host == 't.cn') return true;
+    return const {'weibo.cn', 'm.weibo.cn', 'weibo.com', 'www.weibo.com'}
+            .contains(host) &&
+        uri.path.toLowerCase().startsWith('/sinaurl');
+  }
+
+  /// Resolves a `t.cn` or `/sinaurl` short URL (max 5 redirect hops) without
+  /// executing HTML/JS.
   Future<Uri?> resolveShortLinkRedirect(Uri uri) async {
-    if (uri.host != 't.cn') return uri;
+    if (!_isShortOrSinaurlUri(uri)) return uri;
     final client = _clientFactory();
     try {
       var current = uri.replace(scheme: 'https');
@@ -379,14 +388,19 @@ class WeiboLiveApi {
         final location = response.headers.value(HttpHeaders.locationHeader);
         await response.listen((_) {}).cancel();
         if (!redirects.contains(response.statusCode) || location == null) {
-          return current.host == 't.cn' ? null : current;
+          return _isShortOrSinaurlUri(current) ? null : current;
         }
-        final next = current.resolve(location);
-        if (webUrl(next.toString()) == null || _isBlockedHost(next.host)) {
+        final resolvedNext = current.resolve(location);
+        if (webUrl(resolvedNext.toString()) == null ||
+            _isBlockedHost(resolvedNext.host)) {
           return null;
         }
+        final unwrapped = unwrapWeiboInlineRedirectUrl(resolvedNext.toString());
+        final next = unwrapped != null
+            ? (Uri.tryParse(unwrapped) ?? resolvedNext)
+            : resolvedNext;
         current = next.scheme == 'http' ? next.replace(scheme: 'https') : next;
-        if (current.host != 't.cn') {
+        if (!_isShortOrSinaurlUri(current)) {
           return current;
         }
       }

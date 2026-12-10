@@ -558,9 +558,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get doubleTapTheCurrentTabToRefresh => '双击当前导航图标刷新';
 
   @override
-  String get longPressToLikeInFeeds => '信息流长按点赞';
-
-  @override
   String get couldNotSaveSettingsChangesApplyUntil => '设置未保存，本次仍生效';
 
   @override
@@ -1841,9 +1838,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get timelineGapUnavailable => '这段微博暂不可用';
-
-  @override
-  String get showNewerPosts => '查看新微博';
 
   @override
   String get timelineRefreshPageLimit => '最新微博刷新页数上限';
@@ -3863,37 +3857,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsVideoGestures => '视频手势控制';
 
   @override
-  String get settingsVideoBackgroundPlayback => '视频后台播放';
-
-  @override
-  String get settingsVideoAutoPip => '切回桌面自动悬浮窗';
-
-  @override
   String get videoMute => '静音';
 
   @override
   String get videoUnmute => '取消静音';
 
   @override
-  String get videoGesturesOn => '关闭手势控制';
-
-  @override
-  String get videoGesturesOff => '开启手势控制';
-
-  @override
   String get videoGesturesEnabledToast => '已开启视频手势控制';
 
   @override
   String get videoGesturesDisabledToast => '已关闭视频手势控制';
-
-  @override
-  String get videoFloatingInApp => '应用内悬浮窗';
-
-  @override
-  String get videoFloatingExternal => '应用外悬浮窗';
-
-  @override
-  String get videoPipUnavailable => '当前设备不支持系统悬浮窗';
 
   @override
   String get videoExpandFullscreen => '展开全屏';
@@ -3944,31 +3917,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get videoAudioOnly => '仅音频后台听';
 
   @override
-  String get videoShowVideo => '切回画面';
-
-  @override
-  String get videoAudioOnlyBanner => '仅音频播放中 · 锁屏或切出应用仍可继续收听';
-
-  @override
-  String get videoAudioOnlyEnabledToast => '已开启仅音频后台播放';
-
-  @override
-  String get videoAudioOnlyDisabledToast => '已切回视频画面';
-
-  @override
   String get copyFullText => '复制全文';
 
   @override
-  String get longPressToRepostAndComment => '长按才触发转发和评论';
+  String get longPressToRepostAndComment => '长按才触发转评赞';
 
   @override
-  String get longPressToRepostAndCommentHint => '请长按转发或评论';
+  String get longPressToRepostAndCommentHint => '请长按转发、评论或点赞';
 
   @override
-  String get repostCommentAccidentalTap => '误点了转发或评论？可开启“长按才触发转发和评论”';
+  String get repostCommentAccidentalTap => '误点了转发或评论？可开启“长按才触发转评赞”';
 
   @override
-  String get feedLikeAccidentalTap => '误点赞了吗？可开启“信息流长按点赞”';
+  String get feedLikeAccidentalTap => '误点赞了吗？可开启“长按才触发转评赞”';
 
   @override
   String get bottomTabTopAccidentalTap => '误触底栏回顶了吗？可设为“仅双击回顶”';
@@ -4030,4 +3991,165 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get errorDetailsCopied => '已复制诊断信息';
+
+  @override
+  String get followGroupsCreate => '新建分组';
+
+  @override
+  String get followGroupsEdit => '编辑分组';
+
+  @override
+  String get followGroupsRename => '编辑名称与公开';
+
+  @override
+  String get followGroupsDelete => '删除分组';
+
+  @override
+  String followGroupsDeleteConfirm(String name) {
+    return '确定删除分组「$name」吗？分组内的关注对象不会被取消关注。';
+  }
+
+  @override
+  String get followGroupsNameLabel => '分组名称';
+
+  @override
+  String get followGroupsNameHint => '填写名称（1～8个字）';
+
+  @override
+  String get followGroupsNameEmpty => '请输入分组名称';
+
+  @override
+  String get followGroupsNameTooLong => '分组名称最多 8 个字';
+
+  @override
+  String get followGroupsPublicToggle => '公开分组';
+
+  @override
+  String get followGroupsPublicHint => '开启后他人可在你的主页看到此分组';
+
+  @override
+  String get followGroupsPublicBadge => '公开';
+
+  @override
+  String get followGroupsReorder => '调整排序';
+
+  @override
+  String get followGroupsReorderHint => '拖动右侧手柄调整自定义分组顺序';
+
+  @override
+  String get followGroupsReorderSaved => '分组顺序已保存';
+
+  @override
+  String get followGroupsCreated => '分组已创建';
+
+  @override
+  String get followGroupsUpdated => '分组已更新';
+
+  @override
+  String get followGroupsDeleted => '分组已删除';
+
+  @override
+  String get followGroupsSetGroup => '设置分组';
+
+  @override
+  String get followGroupsSaved => '分组已保存';
+
+  @override
+  String get followGroupsActionFailed => '分组操作失败，请重试。';
+
+  @override
+  String get followGroupsAddMembers => '添加成员';
+
+  @override
+  String followGroupsAddMembersAction(int count) {
+    return '添加 ($count)';
+  }
+
+  @override
+  String get followGroupsMembersAdded => '已添加到分组';
+
+  @override
+  String get followGroupsRemoveMember => '移出此分组';
+
+  @override
+  String followGroupsRemoveMemberConfirm(String name) {
+    return '确定将「$name」移出此分组吗？不会取消关注对方。';
+  }
+
+  @override
+  String get followGroupsMemberRemoved => '已移出分组';
+
+  @override
+  String get followGroupsAlreadyInGroup => '已在分组';
+
+  @override
+  String get followGroupsSearchFollowingHint => '搜索已关注的人';
+
+  @override
+  String get followGroupsManage => '管理分组';
+
+  @override
+  String get followGroupsSpecialFollow => '特别关注';
+
+  @override
+  String get followGroupsNoCustomYet => '还没有自定义分组，点击下方新建';
+
+  @override
+  String get settingsVideoBackgroundExit => '退出到后台时';
+
+  @override
+  String get settingsVideoPageExit => '退出到前一页时';
+
+  @override
+  String get videoExitBehaviorOff => '停止播放';
+
+  @override
+  String get videoExitBehaviorFloating => '自动悬浮窗播放';
+
+  @override
+  String get videoExitBehaviorAudioOnly => '仅音频播放';
+
+  @override
+  String videoMenuBackgroundExit(String mode) {
+    return '退出到后台：$mode';
+  }
+
+  @override
+  String videoMenuPageExit(String mode) {
+    return '退出到前一页：$mode';
+  }
+
+  @override
+  String get videoMenuGesturesEnabled => '手势控制：已开启';
+
+  @override
+  String get videoMenuGesturesDisabled => '手势控制：已关闭';
+
+  @override
+  String videoBackgroundExitToast(String mode) {
+    return '退出到后台已设为：$mode';
+  }
+
+  @override
+  String videoPageExitToast(String mode) {
+    return '退出到前一页已设为：$mode';
+  }
+
+  @override
+  String get topTabDoubleTapToTop => '双击顶部导航栏标签返回顶部';
+
+  @override
+  String get detailFoldedCommentsDivider => '以下为折叠评论';
+
+  @override
+  String get detailPossibleFoldedComments => '部分评论可能已被折叠';
+
+  @override
+  String get detailLoadFoldedComments => '尝试加载折叠评论';
+
+  @override
+  String get detailLoadingFoldedComments => '正在尝试加载折叠评论…';
+
+  @override
+  String get detailNoFoldedCommentsFound => '未获取到折叠评论（可能已被删除或受微博限制）';
 }

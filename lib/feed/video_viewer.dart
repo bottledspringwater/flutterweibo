@@ -125,6 +125,177 @@ class VideoViewerPage extends StatelessWidget {
       );
 }
 
+String videoExitBehaviorLabel(
+  AppLocalizations strings,
+  VideoExitBehavior behavior,
+) =>
+    switch (behavior) {
+      VideoExitBehavior.off => strings.videoExitBehaviorOff,
+      VideoExitBehavior.floatingWindow => strings.videoExitBehaviorFloating,
+      VideoExitBehavior.audioOnly => strings.videoExitBehaviorAudioOnly,
+    };
+
+Future<VideoExitBehavior?> pickVideoExitBehavior(
+  BuildContext context, {
+  required String title,
+  required VideoExitBehavior current,
+}) =>
+    showAppActionSheet<VideoExitBehavior>(
+      context,
+      title: title,
+      selectionFeedback: true,
+      actions: [
+        AppSheetAction<VideoExitBehavior>(
+          value: VideoExitBehavior.off,
+          label: videoExitBehaviorLabel(
+            AppLocalizations.of(context) ??
+                lookupAppLocalizations(Localizations.localeOf(context)),
+            VideoExitBehavior.off,
+          ),
+          icon: Icons.stop_circle_outlined,
+          selected: current == VideoExitBehavior.off,
+        ),
+        AppSheetAction<VideoExitBehavior>(
+          value: VideoExitBehavior.floatingWindow,
+          label: videoExitBehaviorLabel(
+            AppLocalizations.of(context) ??
+                lookupAppLocalizations(Localizations.localeOf(context)),
+            VideoExitBehavior.floatingWindow,
+          ),
+          icon: Icons.picture_in_picture_alt_rounded,
+          selected: current == VideoExitBehavior.floatingWindow,
+        ),
+        AppSheetAction<VideoExitBehavior>(
+          value: VideoExitBehavior.audioOnly,
+          label: videoExitBehaviorLabel(
+            AppLocalizations.of(context) ??
+                lookupAppLocalizations(Localizations.localeOf(context)),
+            VideoExitBehavior.audioOnly,
+          ),
+          icon: Icons.headphones_rounded,
+          selected: current == VideoExitBehavior.audioOnly,
+        ),
+      ],
+    );
+
+List<MediaShareExtraAction> buildVideoPlaybackMenuActions(
+  BuildContext context,
+) {
+  final strings = AppLocalizations.of(context) ??
+      lookupAppLocalizations(Localizations.localeOf(context));
+  final bgBehavior = VideoPlaybackSettings.backgroundExitBehavior.value;
+  final pageBehavior = VideoPlaybackSettings.pageExitBehavior.value;
+  final gestures = VideoPlaybackSettings.gesturesEnabled.value;
+  return [
+    MediaShareExtraAction(
+      label: strings.videoMenuBackgroundExit(
+        videoExitBehaviorLabel(strings, bgBehavior),
+      ),
+      icon: bgBehavior == VideoExitBehavior.audioOnly
+          ? Icons.headphones_rounded
+          : Icons.picture_in_picture_rounded,
+      onSelected: () async {
+        final picked = await pickVideoExitBehavior(
+          context,
+          title: strings.settingsVideoBackgroundExit,
+          current: VideoPlaybackSettings.backgroundExitBehavior.value,
+        );
+        if (picked == null) return;
+        await VideoPlaybackSettings.setBackgroundExitBehavior(picked);
+        await MediaSystemControl.setBackgroundPlaybackEnabled(
+          picked == VideoExitBehavior.audioOnly,
+        );
+        if (context.mounted) {
+          showAppToast(
+            context,
+            strings.videoBackgroundExitToast(
+              videoExitBehaviorLabel(strings, picked),
+            ),
+          );
+        }
+      },
+    ),
+    MediaShareExtraAction(
+      label: strings.videoMenuPageExit(
+        videoExitBehaviorLabel(strings, pageBehavior),
+      ),
+      icon: pageBehavior == VideoExitBehavior.audioOnly
+          ? Icons.headphones_rounded
+          : Icons.picture_in_picture_alt_rounded,
+      onSelected: () async {
+        final picked = await pickVideoExitBehavior(
+          context,
+          title: strings.settingsVideoPageExit,
+          current: VideoPlaybackSettings.pageExitBehavior.value,
+        );
+        if (picked == null) return;
+        await VideoPlaybackSettings.setPageExitBehavior(picked);
+        if (context.mounted) {
+          showAppToast(
+            context,
+            strings.videoPageExitToast(
+              videoExitBehaviorLabel(strings, picked),
+            ),
+          );
+        }
+      },
+    ),
+    MediaShareExtraAction(
+      label: gestures
+          ? strings.videoMenuGesturesEnabled
+          : strings.videoMenuGesturesDisabled,
+      icon: gestures ? Icons.touch_app_outlined : Icons.do_not_touch_outlined,
+      onSelected: () async {
+        final next = !VideoPlaybackSettings.gesturesEnabled.value;
+        await VideoPlaybackSettings.setGesturesEnabled(next);
+        if (context.mounted) {
+          showAppToast(
+            context,
+            next
+                ? strings.videoGesturesEnabledToast
+                : strings.videoGesturesDisabledToast,
+          );
+        }
+      },
+    ),
+  ];
+}
+
+Future<void> showVideoMoreOptionsSheet(
+  BuildContext context, {
+  VoidCallback? onOpenOriginal,
+  String? originalLabel,
+}) async {
+  final strings = AppLocalizations.of(context) ??
+      lookupAppLocalizations(Localizations.localeOf(context));
+  final extras = buildVideoPlaybackMenuActions(context);
+  final choice = await showAppActionSheet<Object>(
+    context,
+    title: strings.moreOptions,
+    actions: [
+      for (var i = 0; i < extras.length; i++)
+        AppSheetAction<Object>(
+          value: i,
+          label: extras[i].label,
+          icon: extras[i].icon,
+          selected: extras[i].selected,
+        ),
+      if (onOpenOriginal != null)
+        AppSheetAction<Object>(
+          value: 'original',
+          label: originalLabel ?? strings.openOriginalVideo,
+          icon: Icons.open_in_new,
+        ),
+    ],
+  );
+  if (!context.mounted || choice == null) return;
+  if (choice is int && choice >= 0 && choice < extras.length) {
+    await extras[choice].onSelected();
+  } else if (choice == 'original') {
+    onOpenOriginal?.call();
+  }
+}
+
 List<Widget> videoViewerActions(
   BuildContext context,
   MediaViewerController chrome,
@@ -147,6 +318,15 @@ List<Widget> videoViewerActions(
           onPressed: original,
           icon: const Icon(Icons.open_in_browser_rounded),
         ),
+      GlassTopAction(
+        tooltip: strings.moreOptions,
+        icon: const Icon(Icons.more_horiz),
+        onPressed: () => unawaited(showVideoMoreOptionsSheet(
+          context,
+          onOpenOriginal: original,
+          originalLabel: strings.liveOpenWebRoom,
+        )),
+      ),
     ];
   }
   return [
@@ -156,12 +336,23 @@ List<Widget> videoViewerActions(
           isActive: () => !chrome.closing,
           url: url,
           video: true,
-          onOpenOriginal: original),
-    ] else if (original != null)
+          onOpenOriginal: original,
+          extraActionsBuilder: buildVideoPlaybackMenuActions),
+    ] else ...[
+      if (original != null)
+        GlassTopAction(
+            tooltip: ui(context, Copy.openOriginalVideo),
+            onPressed: original,
+            icon: const Icon(Icons.open_in_new_rounded)),
       GlassTopAction(
-          tooltip: ui(context, Copy.openOriginalVideo),
-          onPressed: original,
-          icon: const Icon(Icons.open_in_new_rounded)),
+        tooltip: strings.moreOptions,
+        icon: const Icon(Icons.more_horiz),
+        onPressed: () => unawaited(showVideoMoreOptionsSheet(
+          context,
+          onOpenOriginal: original,
+        )),
+      ),
+    ],
   ];
 }
 
@@ -242,7 +433,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   late double _baseSpeed = widget.initialSession?.speed ?? 1;
   late bool _muted =
       widget.initialSession?.muted ?? VideoPlaybackSettings.muteVideo.value;
-  late bool _audioOnly = widget.initialSession?.audioOnly ?? false;
+  bool _wasInPip = false;
   double _brightness = 0.5;
   double _volume = 0.5;
   bool _brightnessAdjusted = false;
@@ -263,8 +454,12 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   bool get _gesturesEnabled => VideoPlaybackSettings.gesturesEnabled.value;
   bool get _isLive => _video.isLive;
-  bool get _effectiveBackgroundPlayback =>
-      VideoPlaybackSettings.backgroundPlayback.value || _audioOnly;
+  bool get _effectiveBackgroundAudio =>
+      VideoPlaybackSettings.backgroundExitBehavior.value ==
+      VideoExitBehavior.audioOnly;
+  bool get _effectiveAutoPip =>
+      VideoPlaybackSettings.backgroundExitBehavior.value ==
+      VideoExitBehavior.floatingWindow;
 
   _VideoEdge? _edge(double x, double width) {
     if (x < width * .35) return _VideoEdge.left;
@@ -408,31 +603,6 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     }
   }
 
-  Future<void> _toggleAudioOnly() async {
-    final player = _controller;
-    if (player == null || !_canPlay) return;
-    final next = !_audioOnly;
-    setState(() {
-      _audioOnly = next;
-      if (next) _muted = false;
-    });
-    unawaited(AppHaptics.selection(context));
-    if (next) {
-      await _applyVideoChange(() => player.setVolume(1.0));
-      unawaited(MediaSystemControl.setAudioMixWithOthers(false));
-    }
-    _syncAutoPip();
-    _syncNowPlaying(force: true);
-    if (mounted) {
-      showAppToast(
-        context,
-        next
-            ? _strings.videoAudioOnlyEnabledToast
-            : _strings.videoAudioOnlyDisabledToast,
-      );
-    }
-  }
-
   Future<void> _toggleLoop() async {
     if (_isLive) return;
     final next = !VideoPlaybackSettings.loopVideo.value;
@@ -451,27 +621,27 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     }
   }
 
-  Future<void> _toggleGestures() async {
-    final next = !_gesturesEnabled;
-    if (!next) {
-      _endBoost();
-      _finishLevelDrag();
+  bool _tryHandoffOnPageExit() {
+    final behavior = VideoPlaybackSettings.pageExitBehavior.value;
+    if (behavior == VideoExitBehavior.off ||
+        !widget.active ||
+        !_ownsMedia ||
+        !FloatingVideoManager.instance.hasHost) {
+      return false;
     }
-    unawaited(AppHaptics.selection(context));
-    await VideoPlaybackSettings.setGesturesEnabled(next);
-    if (mounted) {
-      showAppToast(
-        context,
-        next
-            ? _strings.videoGesturesEnabledToast
-            : _strings.videoGesturesDisabledToast,
-      );
-    }
-  }
-
-  void _minimizeToFloating() {
     final player = _controller;
-    if (player == null || !player.value.isInitialized) return;
+    if (player == null ||
+        !player.value.isInitialized ||
+        player.value.hasError ||
+        !player.value.isPlaying) {
+      return false;
+    }
+    final audioOnly = behavior == VideoExitBehavior.audioOnly;
+    if (audioOnly && _muted) {
+      _muted = false;
+      unawaited(_applyVideoChange(() => player.setVolume(1.0)));
+      unawaited(MediaSystemControl.setAudioMixWithOthers(false));
+    }
     _endBoost();
     _finishLevelDrag();
     player.removeListener(_onControllerTick);
@@ -492,45 +662,15 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         onOpenWebFallback: widget.onOpenWebFallback,
         speed: _baseSpeed,
         muted: _muted,
-        audioOnly: _audioOnly,
+        audioOnly: audioOnly,
         mediaOwner: _mediaOwner,
         mediaGeneration: _mediaGeneration,
+        candidateIndex: _candidateIndex,
+        runtimeRecoveries: _runtimeRecoveries,
+        lastPosition: _lastPosition,
       ),
     );
-    unawaited(AppHaptics.tap(context));
-    Navigator.of(context).maybePop();
-  }
-
-  Future<void> _enterSystemPip() async {
-    final player = _controller;
-    if (player == null || !player.value.isInitialized) return;
-    final value = player.value;
-    final size = value.size;
-    final aspectW = size.width > 0 ? size.width.round() : 16;
-    final aspectH = size.height > 0 ? size.height.round() : 9;
-    final wasPlaying = value.isPlaying;
-    final ok = await MediaSystemControl.enterPictureInPicture(
-      streamUrl: webUrl(_video.streamUrl),
-      filePath: _localVideo?.file.path,
-      headers: videoHttpHeaders(isLive: _isLive),
-      positionMs: value.position.inMilliseconds,
-      speed: _baseSpeed,
-      muted: _muted,
-      isPlaying: wasPlaying,
-      aspectWidth: aspectW,
-      aspectHeight: aspectH,
-      isLive: _isLive,
-    );
-    if (!ok) {
-      if (mounted) {
-        showAppToast(context, _strings.videoPipUnavailable);
-      }
-      return;
-    }
-    if (Platform.isIOS && wasPlaying) {
-      _pausedForNativePip = true;
-      unawaited(_applyVideoChange(() => player.pause()));
-    }
+    return true;
   }
 
   void _seek(_VideoEdge? edge) {
@@ -646,7 +786,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       return;
     }
     _attempt++;
-    if (!_handedOffToFloating) {
+    if (!_handedOffToFloating && !_tryHandoffOnPageExit()) {
       _controller?.pause();
     }
   }
@@ -784,8 +924,11 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       }
     }
     final now = DateTime.now();
-    if (playing != _lastSyncedPlaying ||
-        now.difference(_lastNowPlayingSync).inMilliseconds >= 1000) {
+    if (playing != _lastSyncedPlaying) {
+      _lastSyncedPlaying = playing;
+      _syncAutoPip();
+      _syncNowPlaying(force: true);
+    } else if (now.difference(_lastNowPlayingSync).inMilliseconds >= 1000) {
       _syncNowPlaying(force: true);
     }
   }
@@ -795,10 +938,11 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (player == null || !player.value.isInitialized || !_canPlay) return;
     final size = player.value.size;
     unawaited(MediaSystemControl.setAutoPip(
-      enabled: !_audioOnly && VideoPlaybackSettings.autoPipOnBackground.value,
+      enabled: _effectiveAutoPip,
       aspectWidth: size.width > 0 ? size.width.round() : 16,
       aspectHeight: size.height > 0 ? size.height.round() : 9,
       isLive: _isLive,
+      isPlaying: player.value.isPlaying,
     ));
   }
 
@@ -819,7 +963,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       position: value.position,
       duration: value.duration,
       speed: _isLive ? 1.0 : _baseSpeed,
-      backgroundAllowed: _effectiveBackgroundPlayback,
+      backgroundAllowed: _effectiveBackgroundAudio,
       isLive: _isLive,
     ));
   }
@@ -872,6 +1016,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   void _onSettingsChanged() {
     if (!mounted) return;
+    if (!_gesturesEnabled) {
+      _endBoost();
+      _finishLevelDrag();
+    }
     if (_controller case final player? when player.value.isInitialized) {
       unawaited(_applyVideoChange(
           () => player.setLooping(VideoPlaybackSettings.loopVideo.value)));
@@ -882,6 +1030,15 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   }
 
   void _onPipChanged() {
+    final inPip = MediaSystemControl.isInPictureInPicture.value;
+    if (_wasInPip &&
+        !inPip &&
+        !_foreground &&
+        _effectiveAutoPip &&
+        _controller?.value.isPlaying == true) {
+      unawaited(_controller!.pause());
+    }
+    _wasInPip = inPip;
     if (mounted) setState(() {});
   }
 
@@ -895,8 +1052,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     MediaSystemControl.isInPictureInPicture.addListener(_onPipChanged);
     VideoPlaybackSettings.loopVideo.addListener(_onSettingsChanged);
     VideoPlaybackSettings.gesturesEnabled.addListener(_onSettingsChanged);
-    VideoPlaybackSettings.backgroundPlayback.addListener(_onSettingsChanged);
-    VideoPlaybackSettings.autoPipOnBackground.addListener(_onSettingsChanged);
+    VideoPlaybackSettings.backgroundExitBehavior
+        .addListener(_onSettingsChanged);
+    VideoPlaybackSettings.pageExitBehavior.addListener(_onSettingsChanged);
     unawaited(_syncHardwareLevels());
   }
 
@@ -933,7 +1091,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     _localVideo = session.localLease;
     _baseSpeed = session.speed;
     _muted = session.muted;
-    _audioOnly = session.audioOnly;
+    _candidateIndex = session.candidateIndex;
+    _runtimeRecoveries = session.runtimeRecoveries;
+    _lastPosition = session.lastPosition;
     _clearedQuickMuteStreak = false;
     _playbackStartedAt =
         session.controller.value.isPlaying ? clock.now() : null;
@@ -1240,9 +1400,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (!_foreground) {
       _endBoost();
       _finishLevelDrag();
-      final keepPlaying = _effectiveBackgroundPlayback ||
-          MediaSystemControl.isInPictureInPicture.value ||
-          (!_audioOnly && VideoPlaybackSettings.autoPipOnBackground.value);
+      final keepPlaying = _effectiveBackgroundAudio ||
+          _effectiveAutoPip ||
+          MediaSystemControl.isInPictureInPicture.value;
       if (!keepPlaying) {
         _controller?.pause();
       }
@@ -1263,13 +1423,14 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           await controller.seekTo(Duration.zero);
         }
         if (_isCurrent(attempt) &&
-            (_foreground || allowBackground || _effectiveBackgroundPlayback)) {
+            (_foreground || allowBackground || _effectiveBackgroundAudio)) {
           unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
           await controller.play();
           _playbackStartedAt ??= clock.now();
           _clearedQuickMuteStreak = false;
         }
       }
+      _syncAutoPip();
       _syncNowPlaying(force: true);
     } catch (_) {
       if (_isCurrent(attempt)) {
@@ -1285,9 +1446,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     MediaSystemControl.isInPictureInPicture.removeListener(_onPipChanged);
     VideoPlaybackSettings.loopVideo.removeListener(_onSettingsChanged);
     VideoPlaybackSettings.gesturesEnabled.removeListener(_onSettingsChanged);
-    VideoPlaybackSettings.backgroundPlayback.removeListener(_onSettingsChanged);
-    VideoPlaybackSettings.autoPipOnBackground
+    VideoPlaybackSettings.backgroundExitBehavior
         .removeListener(_onSettingsChanged);
+    VideoPlaybackSettings.pageExitBehavior.removeListener(_onSettingsChanged);
     _mediaStore?.owner.removeListener(_mediaOwnerChanged);
     WidgetsBinding.instance.removeObserver(this);
     _chrome.removeListener(_chromeChanged);
@@ -1320,8 +1481,14 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     return ValueListenableBuilder<VideoPlayerValue>(
         valueListenable: _controller ?? _idle,
         builder: (context, value, child) {
+          if (_handedOffToFloating) {
+            return widget.galleryChrome != null
+                ? _cover()
+                : ColoredBox(color: Colors.black, child: _cover());
+          }
+          final player = _controller;
           final failed = _error != null || value.hasError;
-          final ready = !failed && value.isInitialized;
+          final ready = !failed && value.isInitialized && player != null;
           if (inAndroidPip && ready) {
             return ColoredBox(
               color: Colors.black,
@@ -1361,18 +1528,6 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 16)),
               actions: [
-                if (ready) ...[
-                  GlassTopAction(
-                    tooltip: _strings.videoFloatingInApp,
-                    icon: const Icon(Icons.picture_in_picture_alt_rounded),
-                    onPressed: _minimizeToFloating,
-                  ),
-                  GlassTopAction(
-                    tooltip: _strings.videoFloatingExternal,
-                    icon: const Icon(Icons.picture_in_picture_rounded),
-                    onPressed: () => unawaited(_enterSystemPip()),
-                  ),
-                ],
                 if (widget.localSource == null)
                   ...videoViewerActions(
                     context,
@@ -1380,13 +1535,20 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                     _video,
                     onOpenWebFallback: widget.onOpenWebFallback,
                   )
-                else if (widget.onSaveLocal case final save?
-                    when _localVideo != null)
+                else ...[
+                  if (widget.onSaveLocal case final save?
+                      when _localVideo != null)
+                    GlassTopAction(
+                      tooltip: _strings.chatSaveAttachment,
+                      icon: const Icon(Icons.save_outlined),
+                      onPressed: () => save(context),
+                    ),
                   GlassTopAction(
-                    tooltip: _strings.chatSaveAttachment,
-                    icon: const Icon(Icons.save_outlined),
-                    onPressed: () => save(context),
+                    tooltip: _strings.moreOptions,
+                    icon: const Icon(Icons.more_horiz),
+                    onPressed: () => unawaited(showVideoMoreOptionsSheet(context)),
                   ),
+                ],
               ],
               bodyBuilder: (_, __) => canvas,
               bottomControls: controls);
@@ -1460,7 +1622,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                 ]),
               ),
             ),
-            if (!value.isPlaying && !value.isBuffering && !_audioOnly)
+            if (!value.isPlaying && !value.isBuffering)
               Center(
                 child: MediaViewerControlRegion(
                   controller: _chrome,
@@ -1557,133 +1719,18 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         null => const SizedBox(),
       });
 
-  Widget _audioOnlySurface(VideoPlayerValue value) => ColoredBox(
-        key: const ValueKey('video-audio-only-surface'),
-        color: Colors.black,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // Keep the platform VideoPlayer mounted silently so audio playback
-            // & controller ticks stay active seamlessly.
-            const SizedBox.shrink(),
-            Center(
-              child: SizedBox.square(
-                dimension: 1,
-                child: Opacity(
-                  opacity: 0,
-                  child: IgnorePointer(child: VideoPlayer(_controller!)),
-                ),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(24),
-                        child: SizedBox.square(
-                          dimension: 148,
-                          child: _video.coverUrl != null
-                              ? CachedImage(
-                                  _video.coverUrl!,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) =>
-                                      const ColoredBox(color: Colors.white10),
-                                )
-                              : const ColoredBox(color: Colors.white10),
-                        ),
-                      ),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: .54),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Padding(
-                          padding: EdgeInsets.all(14),
-                          child: Icon(
-                            Icons.headphones_rounded,
-                            color: Colors.white,
-                            size: 32,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  if (_isLive) ...[
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.redAccent.withValues(alpha: .9),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 3),
-                        child: Text(
-                          _strings.liveStatusLive,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                  ],
-                  Text(
-                    _video.title.isNotEmpty ? _video.title : 'FlutterWeibo',
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _strings.videoAudioOnlyBanner,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white70,
-                      fontSize: 13,
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  MediaViewerControlRegion(
-                    controller: _chrome,
-                    child: AppPillButton(
-                      onPressed: () => unawaited(_toggleAudioOnly()),
-                      label: Text(_strings.videoShowVideo),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
-
   Widget _canvas(VideoPlayerValue value, bool ready) {
     const spinner =
         Center(child: CircularProgressIndicator(color: Colors.white));
-    if (!ready) {
+    final player = _controller;
+    if (!ready || player == null) {
       return Stack(fit: StackFit.expand, children: [_cover(), spinner]);
-    }
-    if (_audioOnly) {
-      return _audioOnlySurface(value);
     }
     return Center(
       child: AspectRatio(
         aspectRatio: value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
         child: Stack(fit: StackFit.expand, children: [
-          VideoPlayer(_controller!),
+          VideoPlayer(player),
           if (value.isBuffering) spinner,
         ]),
       ),
@@ -1721,7 +1768,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           child: Padding(
             padding: EdgeInsets.fromLTRB(8, _isLive ? 6 : 0, 8, _isLive ? 6 : 0),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              if (!_isLive)
+              if (!_isLive && _controller != null)
                 VideoProgressIndicator(_controller!,
                     allowScrubbing: true,
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1798,14 +1845,6 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   active: !_muted,
                   onPressed: () => unawaited(_toggleMute()),
                 ),
-                _controlIcon(
-                  tooltip: _audioOnly
-                      ? _strings.videoShowVideo
-                      : _strings.videoAudioOnly,
-                  icon: Icons.headphones_rounded,
-                  active: _audioOnly,
-                  onPressed: () => unawaited(_toggleAudioOnly()),
-                ),
                 if (!_isLive)
                   _controlIcon(
                     tooltip: VideoPlaybackSettings.loopVideo.value
@@ -1817,30 +1856,6 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                     active: VideoPlaybackSettings.loopVideo.value,
                     onPressed: () => unawaited(_toggleLoop()),
                   ),
-                _controlIcon(
-                  tooltip: _gesturesEnabled
-                      ? _strings.videoGesturesOn
-                      : _strings.videoGesturesOff,
-                  icon: _gesturesEnabled
-                      ? Icons.touch_app_outlined
-                      : Icons.do_not_touch_outlined,
-                  active: _gesturesEnabled,
-                  onPressed: () => unawaited(_toggleGestures()),
-                ),
-                if (widget.galleryChrome != null) ...[
-                  _controlIcon(
-                    tooltip: _strings.videoFloatingInApp,
-                    icon: Icons.picture_in_picture_alt_rounded,
-                    active: true,
-                    onPressed: _minimizeToFloating,
-                  ),
-                  _controlIcon(
-                    tooltip: _strings.videoFloatingExternal,
-                    icon: Icons.picture_in_picture_rounded,
-                    active: true,
-                    onPressed: () => unawaited(_enterSystemPip()),
-                  ),
-                ],
                 if (!_isLive) ...[
                   const SizedBox(width: 4),
                   Tooltip(

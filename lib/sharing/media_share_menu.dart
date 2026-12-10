@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import '../l10n/app_localizations.dart';
@@ -8,6 +10,20 @@ import '../ui/app_ui.dart';
 import 'share_menu.dart';
 
 enum _MediaShareChoice { save, share, still, original, scan, recognize }
+
+class MediaShareExtraAction {
+  const MediaShareExtraAction({
+    required this.label,
+    required this.onSelected,
+    this.icon,
+    this.selected = false,
+  });
+
+  final String label;
+  final IconData? icon;
+  final bool selected;
+  final FutureOr<void> Function() onSelected;
+}
 
 class MediaShareMenu extends StatefulWidget {
   const MediaShareMenu({
@@ -21,6 +37,7 @@ class MediaShareMenu extends StatefulWidget {
     this.originalLabel,
     this.onScan,
     this.onRecognize,
+    this.extraActionsBuilder,
   });
   final String url;
   final bool video;
@@ -30,6 +47,7 @@ class MediaShareMenu extends StatefulWidget {
   final VoidCallback? onOpenOriginal;
   final String? originalLabel;
   final Future<void> Function()? onScan, onRecognize;
+  final List<MediaShareExtraAction> Function(BuildContext)? extraActionsBuilder;
   @override
   MediaShareMenuState createState() => MediaShareMenuState();
 }
@@ -145,18 +163,27 @@ class MediaShareMenuState extends State<MediaShareMenu> {
     final strings = _strings;
     final revision = _revision;
     final live = widget.livePhotoVideoUrl != null;
-    final choice = await showAppActionSheet(
+    final extras = widget.extraActionsBuilder?.call(context) ??
+        const <MediaShareExtraAction>[];
+    final choice = await showAppActionSheet<Object>(
       context,
       title: strings.moreOptions,
       subtitle: live ? strings.mediaLivePhotoShareHint : null,
       actions: [
+        for (var i = 0; i < extras.length; i++)
+          AppSheetAction<Object>(
+            value: i,
+            label: extras[i].label,
+            icon: extras[i].icon,
+            selected: extras[i].selected,
+          ),
         if (widget.onSave != null)
-          AppSheetAction(
+          AppSheetAction<Object>(
             value: _MediaShareChoice.save,
             label: strings.posterSave,
             icon: Icons.save_outlined,
           ),
-        AppSheetAction(
+        AppSheetAction<Object>(
           value: _MediaShareChoice.share,
           label: live
               ? strings.shareLivePhoto
@@ -166,25 +193,25 @@ class MediaShareMenuState extends State<MediaShareMenu> {
           icon: Icons.ios_share_outlined,
         ),
         if (live)
-          AppSheetAction(
+          AppSheetAction<Object>(
             value: _MediaShareChoice.still,
             label: strings.shareStillImageOnly,
             icon: Icons.image_outlined,
           ),
         if (widget.onScan != null)
-          AppSheetAction(
+          AppSheetAction<Object>(
             value: _MediaShareChoice.scan,
             label: strings.imageVisionScan,
             icon: Icons.qr_code_scanner,
           ),
         if (widget.onRecognize != null)
-          AppSheetAction(
+          AppSheetAction<Object>(
             value: _MediaShareChoice.recognize,
             label: strings.imageVisionText,
             icon: Icons.document_scanner_outlined,
           ),
         if (widget.onOpenOriginal != null)
-          AppSheetAction(
+          AppSheetAction<Object>(
             value: _MediaShareChoice.original,
             label: widget.originalLabel ?? strings.openOriginalVideo,
             icon: Icons.open_in_new,
@@ -192,6 +219,10 @@ class MediaShareMenuState extends State<MediaShareMenu> {
       ],
     );
     if (!mounted || revision != _revision || widget.isActive?.call() == false) {
+      return;
+    }
+    if (choice is int && choice >= 0 && choice < extras.length) {
+      await extras[choice].onSelected();
       return;
     }
     switch (choice) {
@@ -207,7 +238,7 @@ class MediaShareMenuState extends State<MediaShareMenu> {
         await widget.onRecognize?.call();
       case _MediaShareChoice.original:
         widget.onOpenOriginal?.call();
-      case null:
+      case _:
         break;
     }
   }

@@ -593,9 +593,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Double-tap the current tab to refresh';
 
   @override
-  String get longPressToLikeInFeeds => 'Long press to like in feeds';
-
-  @override
   String get couldNotSaveSettingsChangesApplyUntil =>
       'Settings weren’t saved. Active until the app closes.';
 
@@ -1992,9 +1989,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get timelineGapUnavailable => 'Posts unavailable here';
-
-  @override
-  String get showNewerPosts => 'Show newer posts';
 
   @override
   String get timelineRefreshPageLimit => 'Latest feed refresh page limit';
@@ -4114,38 +4108,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsVideoGestures => 'Video gesture controls';
 
   @override
-  String get settingsVideoBackgroundPlayback => 'Background video playback';
-
-  @override
-  String get settingsVideoAutoPip => 'Auto Picture-in-Picture on home';
-
-  @override
   String get videoMute => 'Mute';
 
   @override
   String get videoUnmute => 'Unmute';
 
   @override
-  String get videoGesturesOn => 'Disable gestures';
-
-  @override
-  String get videoGesturesOff => 'Enable gestures';
-
-  @override
   String get videoGesturesEnabledToast => 'Video gestures enabled';
 
   @override
   String get videoGesturesDisabledToast => 'Video gestures disabled';
-
-  @override
-  String get videoFloatingInApp => 'In-app floating player';
-
-  @override
-  String get videoFloatingExternal => 'System Picture-in-Picture';
-
-  @override
-  String get videoPipUnavailable =>
-      'Picture-in-Picture isn’t available on this device';
 
   @override
   String get videoExpandFullscreen => 'Expand fullscreen';
@@ -4196,35 +4168,23 @@ class AppLocalizationsEn extends AppLocalizations {
   String get videoAudioOnly => 'Audio-only mode';
 
   @override
-  String get videoShowVideo => 'Show video';
-
-  @override
-  String get videoAudioOnlyBanner =>
-      'Audio-only · Continues playing in background or when locked';
-
-  @override
-  String get videoAudioOnlyEnabledToast => 'Audio-only background playback on';
-
-  @override
-  String get videoAudioOnlyDisabledToast => 'Switched back to video';
-
-  @override
   String get copyFullText => 'Copy full text';
 
   @override
-  String get longPressToRepostAndComment => 'Long-press to repost & comment';
+  String get longPressToRepostAndComment =>
+      'Long-press to repost, comment & like';
 
   @override
   String get longPressToRepostAndCommentHint =>
-      'Long-press to repost or comment';
+      'Long-press to repost, comment, or like';
 
   @override
   String get repostCommentAccidentalTap =>
-      'Accidental tap? Enable long-press to repost & comment';
+      'Accidental tap? Enable long-press to repost, comment & like';
 
   @override
   String get feedLikeAccidentalTap =>
-      'Accidental like? Enable long-press to like in feed';
+      'Accidental like? Enable long-press to repost, comment & like';
 
   @override
   String get bottomTabTopAccidentalTap =>
@@ -4294,4 +4254,169 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorDetailsCopied => 'Diagnostic info copied';
+
+  @override
+  String get followGroupsCreate => 'New group';
+
+  @override
+  String get followGroupsEdit => 'Edit group';
+
+  @override
+  String get followGroupsRename => 'Edit name & visibility';
+
+  @override
+  String get followGroupsDelete => 'Delete group';
+
+  @override
+  String followGroupsDeleteConfirm(String name) {
+    return 'Delete group \"$name\"? People in this group will stay followed.';
+  }
+
+  @override
+  String get followGroupsNameLabel => 'Group name';
+
+  @override
+  String get followGroupsNameHint => 'Enter name (1–8 characters)';
+
+  @override
+  String get followGroupsNameEmpty => 'Enter a group name';
+
+  @override
+  String get followGroupsNameTooLong =>
+      'Group name must be 8 characters or fewer';
+
+  @override
+  String get followGroupsPublicToggle => 'Public group';
+
+  @override
+  String get followGroupsPublicHint =>
+      'Others can see this group on your profile';
+
+  @override
+  String get followGroupsPublicBadge => 'Public';
+
+  @override
+  String get followGroupsReorder => 'Reorder';
+
+  @override
+  String get followGroupsReorderHint => 'Drag handles to reorder custom groups';
+
+  @override
+  String get followGroupsReorderSaved => 'Group order saved';
+
+  @override
+  String get followGroupsCreated => 'Group created';
+
+  @override
+  String get followGroupsUpdated => 'Group updated';
+
+  @override
+  String get followGroupsDeleted => 'Group deleted';
+
+  @override
+  String get followGroupsSetGroup => 'Set groups';
+
+  @override
+  String get followGroupsSaved => 'Groups saved';
+
+  @override
+  String get followGroupsActionFailed => 'Unable to update groups. Try again.';
+
+  @override
+  String get followGroupsAddMembers => 'Add members';
+
+  @override
+  String followGroupsAddMembersAction(int count) {
+    return 'Add ($count)';
+  }
+
+  @override
+  String get followGroupsMembersAdded => 'Added to group';
+
+  @override
+  String get followGroupsRemoveMember => 'Remove from group';
+
+  @override
+  String followGroupsRemoveMemberConfirm(String name) {
+    return 'Remove \"$name\" from this group? They will stay followed.';
+  }
+
+  @override
+  String get followGroupsMemberRemoved => 'Removed from group';
+
+  @override
+  String get followGroupsAlreadyInGroup => 'In group';
+
+  @override
+  String get followGroupsSearchFollowingHint => 'Search following';
+
+  @override
+  String get followGroupsManage => 'Manage group';
+
+  @override
+  String get followGroupsSpecialFollow => 'Close friend';
+
+  @override
+  String get followGroupsNoCustomYet =>
+      'No custom groups yet. Create one below.';
+
+  @override
+  String get settingsVideoBackgroundExit => 'When leaving to background';
+
+  @override
+  String get settingsVideoPageExit => 'When returning to previous page';
+
+  @override
+  String get videoExitBehaviorOff => 'Stop playback';
+
+  @override
+  String get videoExitBehaviorFloating => 'Auto floating window';
+
+  @override
+  String get videoExitBehaviorAudioOnly => 'Audio-only playback';
+
+  @override
+  String videoMenuBackgroundExit(String mode) {
+    return 'On background: $mode';
+  }
+
+  @override
+  String videoMenuPageExit(String mode) {
+    return 'On exit page: $mode';
+  }
+
+  @override
+  String get videoMenuGesturesEnabled => 'Gesture controls: On';
+
+  @override
+  String get videoMenuGesturesDisabled => 'Gesture controls: Off';
+
+  @override
+  String videoBackgroundExitToast(String mode) {
+    return 'On background: $mode';
+  }
+
+  @override
+  String videoPageExitToast(String mode) {
+    return 'On exit page: $mode';
+  }
+
+  @override
+  String get topTabDoubleTapToTop => 'Double-tap top tab to scroll to top';
+
+  @override
+  String get detailFoldedCommentsDivider => 'Folded comments below';
+
+  @override
+  String get detailPossibleFoldedComments => 'Some comments may be folded';
+
+  @override
+  String get detailLoadFoldedComments => 'Try loading folded comments';
+
+  @override
+  String get detailLoadingFoldedComments => 'Loading folded comments…';
+
+  @override
+  String get detailNoFoldedCommentsFound =>
+      'No folded comments found (they may be deleted or restricted by Weibo)';
 }

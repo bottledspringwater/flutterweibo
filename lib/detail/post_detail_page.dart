@@ -19,6 +19,7 @@ import '../reading/media_cache.dart';
 import '../reading/offline_library.dart';
 import '../emoji/emoji_text.dart';
 import 'dart:math' as math;
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
@@ -101,6 +102,29 @@ class _EntryState {
   double offset = 0;
   Object? error;
   String? diagnosticTag;
+  bool desktopTried = false;
+  String? lastDesktopMaxIdType;
+  String? lastMobileMaxIdType;
+  String? trendsText;
+  int? totalNumber;
+  bool foldedLoading = false;
+  bool foldedChecked = false;
+  int foldedAddedCount = 0;
+  Object? foldedError;
+  String? foldedDiagnosticTag;
+
+  void resetFoldedState() {
+    desktopTried = false;
+    lastDesktopMaxIdType = null;
+    lastMobileMaxIdType = null;
+    trendsText = null;
+    totalNumber = null;
+    foldedLoading = false;
+    foldedChecked = false;
+    foldedAddedCount = 0;
+    foldedError = null;
+    foldedDiagnosticTag = null;
+  }
 }
 
 class _PostDetailPageState extends State<PostDetailPage> {
@@ -120,6 +144,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
   bool _mutating = false;
   bool _menuActionInProgress = false;
   bool? _likedOverride;
+  DateTime? _likedAt;
   int _likeWriteVersion = 0;
   bool? _favoriteOverride;
   bool get _favorited => _favoriteOverride ?? _detail?.favorited ?? false;
@@ -368,7 +393,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
           authorUid: _post.authorUid);
       if (!mounted || version != state.requestVersion) return;
       setState(() {
-        if (refresh) state.entries.clear();
+        if (refresh) {
+          state.entries.clear();
+          state.resetFoldedState();
+        }
         final ids = state.entries.map((e) => e.id).toSet();
         final fresh = result.entries.where((e) => ids.add(e.id)).toList();
         state.entries.addAll(fresh);
@@ -377,6 +405,16 @@ class _PostDetailPageState extends State<PostDetailPage> {
         state.cursor = result.cursor;
         state.page = page + 1;
         state.attempted = true;
+        if (result.source == 'desktop') {
+          state.desktopTried = true;
+          if (result.maxIdType != null) {
+            state.lastDesktopMaxIdType = result.maxIdType;
+          }
+        } else if (result.source == 'mobile' && result.maxIdType != null) {
+          state.lastMobileMaxIdType = result.maxIdType;
+        }
+        if (result.trendsText != null) state.trendsText = result.trendsText;
+        if (result.totalNumber != null) state.totalNumber = result.totalNumber;
       });
     } catch (error) {
       if (mounted && version == state.requestVersion) {
@@ -393,6 +431,90 @@ class _PostDetailPageState extends State<PostDetailPage> {
     } finally {
       if (mounted && version == state.requestVersion)
         setState(() => state.loading = false);
+    }
+  }
+
+  int _loadedCommentCount(_EntryState state) {
+    var count = 0;
+    for (final entry in state.entries) {
+      count += 1 + (entry.replyCount ?? entry.replies.length);
+    }
+    return count;
+  }
+
+  bool _hasPossibleFoldedComments(_EntryState state) {
+    if (_selected != DetailTab.comments ||
+        !state.attempted ||
+        state.loading ||
+        state.hasMore ||
+        state.error != null) {
+      return false;
+    }
+    final expectedTotal = math.max(_post.comments, state.totalNumber ?? 0);
+    if (expectedTotal <= 0) return false;
+    return state.entries.isEmpty || _loadedCommentCount(state) < expectedTotal;
+  }
+
+  String? _meaningfulTrendsText(String? text) {
+    final trimmed = text?.trim() ?? '';
+    if (trimmed.isEmpty || trimmed == '已加载全部评论') return null;
+    return trimmed;
+  }
+
+  Future<void> _loadFoldedComments() async {
+    final state = _lists[DetailTab.comments]!;
+    if (state.loading ||
+        state.foldedLoading ||
+        state.foldedChecked ||
+        _mutating) {
+      return;
+    }
+    final version = state.requestVersion;
+    setState(() {
+      state.foldedLoading = true;
+      state.foldedError = null;
+      state.foldedDiagnosticTag = null;
+    });
+    try {
+      final result = await widget.api.fetchFoldedComments(
+        widget.initial.id,
+        authorUid: _post.authorUid,
+        order: state.order,
+        existingIds: state.entries.map((e) => e.id).toSet(),
+        desktopTried: state.desktopTried,
+        lastDesktopMaxIdType: state.lastDesktopMaxIdType,
+        lastMobileMaxIdType: state.lastMobileMaxIdType,
+      );
+      if (!mounted || version != state.requestVersion) return;
+      setState(() {
+        final ids = state.entries.map((e) => e.id).toSet();
+        final fresh = [
+          for (final entry in result.entries)
+            if (ids.add(entry.id)) entry.withFolded(true),
+        ];
+        state.entries.addAll(fresh);
+        state.foldedChecked = true;
+        state.foldedAddedCount = fresh.length;
+        if (result.trendsText != null) state.trendsText = result.trendsText;
+        if (result.totalNumber != null) state.totalNumber = result.totalNumber;
+      });
+    } catch (error) {
+      if (mounted && version == state.requestVersion) {
+        final classified = classifyUnexpectedError(
+          error,
+          fallbackMessage: Copy.unableToLoadTheListTryAgain,
+          diagnostics: DiagnosticLog.app,
+        );
+        setState(() {
+          state.foldedError = classified.displayMessage;
+          state.foldedDiagnosticTag = classified.diagnosticTag;
+          state.foldedChecked = true;
+        });
+      }
+    } finally {
+      if (mounted && version == state.requestVersion) {
+        setState(() => state.foldedLoading = false);
+      }
     }
   }
 
@@ -472,6 +594,37 @@ class _PostDetailPageState extends State<PostDetailPage> {
         _likedOverride = target;
         _likeWriteVersion++;
       });
+      if (target) {
+        _likedAt = clock.now();
+      } else {
+        final likedAt = _likedAt;
+        _likedAt = null;
+        if (likedAt != null &&
+            !FeedActionsSettings.longPressActions.value &&
+            !FeedActionsSettings.showedLikeGuardHint &&
+            clock.now().difference(likedAt) <= const Duration(seconds: 3) &&
+            mounted) {
+          FeedActionsSettings.markLikeGuardHintShown();
+          final strings = AppLocalizations.of(context) ??
+              lookupAppLocalizations(Localizations.localeOf(context));
+          showAppToast(
+            context,
+            strings.feedLikeAccidentalTap,
+            actionLabel: strings.composeGuardEnable,
+            persist: false,
+            onAction: () {
+              unawaited(FeedActionsSettings.setLongPressActions(true));
+              if (mounted) {
+                showAppToast(
+                  context,
+                  strings.settingsEnabled,
+                  tone: AppToastTone.success,
+                );
+              }
+            },
+          );
+        }
+      }
       await _afterAction(DetailTab.likes);
     } catch (error) {
       if (mounted)
@@ -885,6 +1038,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     setState(() {
       state.order = order;
       state.entries.clear();
+      state.resetFoldedState();
       state.cursor = null;
       state.page = 1;
       state.hasMore = true;
@@ -953,6 +1107,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
               },
               selected: _selected,
               onSelected: _select,
+              onDoubleTapSelected: () => scrollControllerToTop(_scroll),
               labelBuilder: (tab, label) => DefaultTextStyle.merge(
                 style: const TextStyle(
                   fontFeatures: [FontFeature.tabularFigures()],
@@ -1055,6 +1210,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
             focusReplyId: widget.focusCommentId,
             placeholder: targetInList == null && widget.focusParent == null,
           );
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final firstFoldedIndex = _selected == DetailTab.comments
+        ? rows.indexWhere((entry) => entry.folded)
+        : -1;
+    final showFoldedPrompt = _hasPossibleFoldedComments(state);
     final colors = Theme.of(context).colorScheme;
     return StatusBarScrollToTop(
         controller: () => _scroll,
@@ -1250,8 +1411,22 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                       ),
                                     SliverList.builder(
                                       itemCount: rows.length,
-                                      itemBuilder: (_, index) =>
-                                          interaction(rows[index]),
+                                      itemBuilder: (_, index) {
+                                        final row = interaction(rows[index]);
+                                        if (index != firstFoldedIndex) {
+                                          return row;
+                                        }
+                                        return Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            _foldedDivider(
+                                                context,
+                                                strings
+                                                    .detailFoldedCommentsDivider),
+                                            row,
+                                          ],
+                                        );
+                                      },
                                     ),
                                     if (state.loading ||
                                         state.error != null ||
@@ -1262,6 +1437,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                           child: PaginationFooter(
                                         loading: state.loading,
                                         hasMore: state.hasMore,
+                                        showEnd: !(_selected ==
+                                                DetailTab.comments &&
+                                            state.entries.isEmpty &&
+                                            showFoldedPrompt),
                                         error: state.error,
                                         diagnosticTag: state.diagnosticTag,
                                         onLoadMore: () =>
@@ -1279,6 +1458,18 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                               }
                                             : Copy.youReAllCaughtUp,
                                       )),
+                                    if (_selected == DetailTab.comments &&
+                                        state.attempted &&
+                                        !state.loading &&
+                                        !state.hasMore &&
+                                        state.error == null &&
+                                        (state.foldedLoading ||
+                                            state.foldedError != null ||
+                                            showFoldedPrompt))
+                                      SliverToBoxAdapter(
+                                        child: _foldedCommentsFooter(
+                                            context, state, strings),
+                                      ),
                                     // Scaffold reports the floating bar's height as body
                                     // padding so the last row can scroll clear of it.
                                     const SliverSafeArea(
@@ -1291,6 +1482,115 @@ class _PostDetailPageState extends State<PostDetailPage> {
                 ],
               )),
         ));
+  }
+
+  Widget _foldedDivider(BuildContext context, String label) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final line = Expanded(
+      child: Divider(
+        height: 1,
+        thickness: appCardDividerThickness,
+        color: appCardDividerColor(theme),
+      ),
+    );
+    return Padding(
+      key: const ValueKey('folded-comments-divider'),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Row(
+        children: [
+          line,
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Text(
+              label,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+          line,
+        ],
+      ),
+    );
+  }
+
+  Widget _foldedCommentsFooter(
+    BuildContext context,
+    _EntryState state,
+    AppLocalizations strings,
+  ) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final mutedStyle = theme.textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+    );
+    Widget body;
+    if (state.foldedLoading) {
+      body = Row(
+        key: const ValueKey('folded-comments-loading'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox.square(
+            dimension: 16,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(width: 8),
+          Flexible(child: Text(strings.detailLoadingFoldedComments, style: mutedStyle)),
+        ],
+      );
+    } else if (state.foldedError != null) {
+      body = Column(
+        key: const ValueKey('folded-comments-error'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          UiText(state.foldedError!, textAlign: TextAlign.center, style: mutedStyle),
+          if (state.foldedDiagnosticTag case final tag?
+              when tag.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              tag,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                color: colors.onSurfaceVariant.withValues(alpha: 0.75),
+              ),
+            ),
+          ],
+        ],
+      );
+    } else if (!state.foldedChecked) {
+      final status = _meaningfulTrendsText(state.trendsText) ??
+          (state.entries.isEmpty ? strings.detailPossibleFoldedComments : null);
+      body = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (status != null) ...[
+            Text(status, textAlign: TextAlign.center, style: mutedStyle),
+            const SizedBox(height: 10),
+          ],
+          OutlinedButton(
+            key: const ValueKey('load-folded-comments'),
+            onPressed: _mutating ? null : _loadFoldedComments,
+            child: Text(strings.detailLoadFoldedComments),
+          ),
+        ],
+      );
+    } else if (state.foldedAddedCount == 0) {
+      body = Text(
+        _meaningfulTrendsText(state.trendsText) ??
+            strings.detailNoFoldedCommentsFound,
+        key: const ValueKey('folded-comments-empty'),
+        textAlign: TextAlign.center,
+        style: mutedStyle,
+      );
+    } else {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
+      child: Center(child: body),
+    );
   }
 
   bool _onScroll(ScrollNotification notification) {
@@ -1347,9 +1647,9 @@ class _DetailActionBar extends StatelessWidget {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
     final actions = ValueListenableBuilder<bool>(
-      valueListenable: FeedActionsSettings.longPressRepostComment,
-      builder: (context, longPressRepostComment, _) {
-        VoidCallback? shortTapHint() => longPressRepostComment
+      valueListenable: FeedActionsSettings.longPressActions,
+      builder: (context, longPressActions, _) {
+        VoidCallback? shortTapHint() => longPressActions
             ? () => showAppToast(
                 context, strings.longPressToRepostAndCommentHint)
             : null;
@@ -1361,14 +1661,14 @@ class _DetailActionBar extends StatelessWidget {
               PostActionButton(
                 action: PostAction.repost,
                 iconOnly: true,
-                longPress: longPressRepostComment,
+                longPress: longPressActions,
                 onShortTap: shortTapHint(),
                 onPressed: onRepost,
               ),
               PostActionButton(
                 action: PostAction.comment,
                 iconOnly: true,
-                longPress: longPressRepostComment,
+                longPress: longPressActions,
                 onShortTap: shortTapHint(),
                 onPressed: onComment,
               ),
@@ -1377,6 +1677,8 @@ class _DetailActionBar extends StatelessWidget {
                 iconOnly: true,
                 liked: liked,
                 label: liked ? Copy.detailActionLiked : Copy.detailActionLike,
+                longPress: longPressActions,
+                onShortTap: shortTapHint(),
                 onPressed: onLike,
               ),
             ],

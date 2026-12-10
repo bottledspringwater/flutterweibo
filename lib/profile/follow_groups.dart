@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../feed/feed_data.dart';
@@ -10,6 +10,72 @@ import '../l10n/copy.dart';
 import '../settings/app_preferences_store.dart';
 
 typedef FollowGroupsOwner = (String uid, int mobile, int desktop);
+
+enum FollowGroupNameError { empty, tooLong }
+
+/// Validates a custom follow-group name against Weibo's 1..8 character rule.
+FollowGroupNameError? followGroupNameError(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return FollowGroupNameError.empty;
+  if (trimmed.runes.length > 8) return FollowGroupNameError.tooLong;
+  return null;
+}
+
+class EditableFollowGroup {
+  const EditableFollowGroup({
+    required this.listId,
+    required this.name,
+    required this.isSystem,
+    required this.isPublic,
+    this.memberCount,
+    this.memberExists = false,
+  });
+
+  final String listId;
+  final String name;
+  final bool isSystem;
+  final bool isPublic;
+  final int? memberCount;
+  final bool memberExists;
+
+  bool get isEditable => !isSystem;
+}
+
+typedef UserFollowGroupsState = ({
+  List<EditableFollowGroup> groups,
+  Set<String> memberListIds,
+  bool? isSpecialFollow,
+});
+
+/// Provides access to the current account's [FollowGroups] controller across routes.
+class FollowGroupsScope extends InheritedWidget {
+  const FollowGroupsScope({
+    super.key,
+    required this.resolveGroups,
+    required super.child,
+  });
+
+  factory FollowGroupsScope.value({
+    Key? key,
+    required FollowGroups groups,
+    required Widget child,
+  }) =>
+      FollowGroupsScope(
+        key: key,
+        resolveGroups: () => groups,
+        child: child,
+      );
+
+  final FollowGroups? Function() resolveGroups;
+
+  static FollowGroups? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FollowGroupsScope>()
+          ?.resolveGroups();
+
+  @override
+  bool updateShouldNotify(FollowGroupsScope oldWidget) =>
+      resolveGroups != oldWidget.resolveGroups;
+}
 
 class FollowGroupsSessionUnavailable implements Exception {
   const FollowGroupsSessionUnavailable();
@@ -35,6 +101,9 @@ class FollowGroups extends ChangeNotifier {
     required FollowGroupsOwner? Function() owner,
     required this.hasDesktopCredential,
     required this.getJson,
+    this.guardedPostJson,
+    this.guardedPostForm,
+    this.onGroupsChanged,
     FlutterSecureStorage? storage,
   })  : _owner = owner,
         _storage = storage;
@@ -43,7 +112,18 @@ class FollowGroups extends ChangeNotifier {
   final FollowGroupsOwner? Function() _owner;
   final bool Function() hasDesktopCredential;
   final Future<Map<String, dynamic>> Function(Uri) getJson;
+  final Future<Map<String, dynamic>> Function(
+      Uri uri, Map<String, dynamic> fields, void Function() beforeSend)?
+      guardedPostJson;
+  final Future<Map<String, dynamic>> Function(
+      Uri uri, Map<String, String> fields, void Function() beforeSend)?
+      guardedPostForm;
+  final VoidCallback? onGroupsChanged;
   final FlutterSecureStorage? _storage;
+
+  bool get canEdit => guardedPostJson != null && hasDesktopCredential();
+  bool get canEditSpecialFollow =>
+      guardedPostForm != null && hasDesktopCredential();
 
   FollowGroupsOwner? _boundOwner;
   List<FollowGroup>? _groups;
@@ -157,13 +237,29 @@ class FollowGroups extends ChangeNotifier {
           if (_isPeopleGroup(group)) group.board.key: group
       };
       _groups = List.unmodifiable(unique.values);
-      await _withCache(() async {
+      await _persistGroupsCache(opened, _groups!, current);
+    } catch (_) {
+      if (current()) _failed = true;
+    } finally {
+      if (current()) {
+        _loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _persistGroupsCache(
+    FollowGroupsOwner opened,
+    List<FollowGroup> list,
+    bool Function() current,
+  ) =>
+      _withCache(() async {
         if (!current()) return;
         final key = _key(opened.$1);
         final encoded = jsonEncode({
           'uid': opened.$1,
           'groups': [
-            for (final group in unique.values)
+            for (final group in list)
               {
                 'gid': group.board.target,
                 'name': group.board.label,
@@ -180,15 +276,6 @@ class FollowGroups extends ChangeNotifier {
               .write(key, encoded, legacy: _defaultStorage);
         }
       });
-    } catch (_) {
-      if (current()) _failed = true;
-    } finally {
-      if (current()) {
-        _loading = false;
-        notifyListeners();
-      }
-    }
-  }
 
   static FollowGroup? _cachedGroup(Object? value) {
     final row = asMap(value);
@@ -248,6 +335,9 @@ class FollowGroups extends ChangeNotifier {
       throw const FeedException(Copy.unableToLoadTryAgain);
     }
   }
+
+  Future<String> resolveListId(FollowGroupsOwner opened, FollowGroup group) =>
+      _memberListId(opened, group);
 
   Future<String> _memberListId(
       FollowGroupsOwner opened, FollowGroup group) async {
@@ -311,6 +401,31 @@ class FollowGroups extends ChangeNotifier {
     );
     requireSuccess(response);
     await _verifyDesktop(opened, api);
+    return _parseMembersPage(response, page, resolvedListId);
+  }
+
+  /// Fetches the authenticated account's full following list page-by-page.
+  Future<FollowGroupMemberPage> allFollowingMembers(
+      FollowGroupsOwner opened, int page) async {
+    final api = HomeBoardsApi((uri) => readForOwner(opened, uri));
+    await _verifyDesktop(opened, api);
+    final response = await readForOwner(
+      opened,
+      Uri.https('weibo.com', '/ajax/friendships/friends', {
+        'uid': opened.$1,
+        'page': '$page',
+      }),
+    );
+    requireSuccess(response);
+    await _verifyDesktop(opened, api);
+    return _parseMembersPage(response, page, '10001${opened.$1}');
+  }
+
+  static FollowGroupMemberPage _parseMembersPage(
+    Map<String, dynamic> response,
+    int page,
+    String resolvedListId,
+  ) {
     final data = response['data'] is Map ? asMap(response['data']) : response;
     final users = data['users'] ?? response['users'];
     if (users is! List) throw const FormatException('Missing group members');
@@ -345,6 +460,478 @@ class FollowGroups extends ChangeNotifier {
       hasMore: hasMore,
       listId: resolvedListId,
     );
+  }
+
+  static bool _isValidEditableGroupId(String id) =>
+      HomeBoardsApi.isGroupId(id) && id != '0' && id != 'more';
+
+  static EditableFollowGroup? _parseEditableGroup(Object? raw) {
+    final row = asMap(raw);
+    if (row.isEmpty) return null;
+    final id =
+        '${row['idstr'] ?? row['list_id'] ?? row['gid'] ?? row['id'] ?? ''}'
+            .trim();
+    if (!_isValidEditableGroupId(id)) return null;
+    final name = plainText('${row['name'] ?? row['title'] ?? ''}').trim();
+    if (name.isEmpty) return null;
+    final mode = '${row['mode'] ?? ''}'.trim().toLowerCase();
+    final isPublic =
+        mode == 'public' || weiboFlag(row['isOpen']) == true;
+    return EditableFollowGroup(
+      listId: id,
+      name: name,
+      isSystem: mode == 'system',
+      isPublic: isPublic,
+      memberCount: integer(row['member_count'] ?? row['count']),
+      memberExists: weiboFlag(row['exist']) == true,
+    );
+  }
+
+  Future<void> _verifyWriteOwner(FollowGroupsOwner opened) async {
+    if (owner != opened || !hasDesktopCredential() || guardedPostJson == null) {
+      throw const FollowGroupsSessionUnavailable();
+    }
+    final api = HomeBoardsApi((uri) => readForOwner(opened, uri));
+    await _verifyDesktop(opened, api);
+    if (owner != opened) {
+      throw const FeedException(Copy.followGroupsAccountChanged);
+    }
+  }
+
+  void _guardBeforeSend(FollowGroupsOwner opened) {
+    if (owner != opened) {
+      throw const FeedException(Copy.followGroupsAccountChanged);
+    }
+  }
+
+  static String? _sanitizeServerMessage(Object? raw) {
+    if (raw is! String) return null;
+    final text = plainText(raw).trim();
+    if (text.isEmpty || text.length > 80) return null;
+    if (text.contains('http://') || text.contains('https://')) return null;
+    return text;
+  }
+
+  static void _requireGroupWriteSuccess(
+    Map<String, dynamic> json, {
+    bool requireDataResult = false,
+  }) {
+    final ok = json['ok'] == 1 || json['ok'] == true;
+    if (!ok) {
+      if (json['ok'] == -100 || json['url'] != null) {
+        requireSuccess(json);
+      }
+      final serverMsg =
+          _sanitizeServerMessage(json['msg'] ?? json['message']);
+      if (serverMsg != null) {
+        throw FeedException(serverMsg);
+      }
+      requireSuccess(json);
+    }
+    if (requireDataResult) {
+      final result = weiboFlag(asMap(json['data'])['result']);
+      if (result != true) {
+        final serverMsg =
+            _sanitizeServerMessage(json['msg'] ?? json['message']);
+        throw FeedException(serverMsg ?? Copy.followGroupsActionFailed);
+      }
+    }
+  }
+
+  Future<List<EditableFollowGroup>> fetchEditableGroups(
+    FollowGroupsOwner opened, {
+    String? targetUid,
+  }) async {
+    final api = HomeBoardsApi((uri) => readForOwner(opened, uri));
+    await _verifyDesktop(opened, api);
+    final query = targetUid != null
+        ? {'target_uid': targetUid, 'filterType': 'system'}
+        : {'showBilateral': '1'};
+    final response = await readForOwner(
+      opened,
+      Uri.https('weibo.com', '/ajax/profile/getGroups', query),
+    );
+    requireSuccess(response);
+    await _verifyDesktop(opened, api);
+    final rawLists = asMap(response['data'])['lists'];
+    if (rawLists is! List) {
+      throw const FormatException('Missing editable groups list');
+    }
+    final seen = <String>{};
+    final result = <EditableFollowGroup>[];
+    for (final item in rawLists) {
+      final parsed = _parseEditableGroup(item);
+      if (parsed != null && seen.add(parsed.listId)) {
+        result.add(parsed);
+      }
+    }
+    return List.unmodifiable(result);
+  }
+
+  /// Loads editable custom groups, current membership, and optional special-follow state.
+  Future<UserFollowGroupsState> loadUserGroups(
+    FollowGroupsOwner opened,
+    String targetUid,
+  ) async {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(targetUid) || targetUid == opened.$1) {
+      throw const FeedException(Copy.unableToReadUserDetails);
+    }
+    final api = HomeBoardsApi((uri) => readForOwner(opened, uri));
+    await _verifyDesktop(opened, api);
+    final groupsFuture = fetchEditableGroups(opened, targetUid: targetUid);
+    final listFuture = readForOwner(
+      opened,
+      Uri.https('weibo.com', '/ajax/profile/getGroupList', {'uid': targetUid}),
+    ).catchError((Object _) => const <String, dynamic>{});
+    final specialFuture = readForOwner(
+      opened,
+      Uri.https('weibo.com', '/ajax/profile/info', {'uid': targetUid}),
+    ).catchError((Object _) => const <String, dynamic>{});
+
+    final groups = await groupsFuture;
+    final listJson = await listFuture;
+    final specialJson = await specialFuture;
+    if (owner != opened) throw const FollowGroupsSessionUnavailable();
+
+    final editableIds = {
+      for (final g in groups)
+        if (g.isEditable) g.listId,
+    };
+    final memberIds = <String>{
+      for (final g in groups)
+        if (g.isEditable && g.memberExists) g.listId,
+    };
+    if (listJson['ok'] == 1 || listJson['ok'] == true) {
+      final rows = listJson['data'];
+      if (rows is List) {
+        for (final raw in rows) {
+          final row = asMap(raw);
+          final id = '${row['idstr'] ?? row['list_id'] ?? row['id'] ?? ''}';
+          if (editableIds.contains(id)) memberIds.add(id);
+        }
+      }
+    }
+
+    bool? isSpecialFollow;
+    if (specialJson['ok'] == 1 || specialJson['ok'] == true) {
+      final user = asMap(asMap(specialJson['data'])['user']);
+      if ('${user['idstr'] ?? user['id'] ?? ''}' == targetUid) {
+        isSpecialFollow = weiboFlag(user['special_follow']);
+      }
+    }
+    return (
+      groups: List<EditableFollowGroup>.unmodifiable(
+          groups.where((g) => g.isEditable)),
+      memberListIds: Set<String>.unmodifiable(memberIds),
+      isSpecialFollow: isSpecialFollow,
+    );
+  }
+
+  Future<EditableFollowGroup> createGroup(
+    FollowGroupsOwner opened,
+    String name, {
+    bool isPublic = false,
+  }) async {
+    final trimmed = name.trim();
+    final err = followGroupNameError(trimmed);
+    if (err != null) {
+      throw FeedException(err == FollowGroupNameError.empty
+          ? Copy.followGroupsNameEmpty
+          : Copy.followGroupsNameTooLong);
+    }
+    await _verifyWriteOwner(opened);
+    final response = await guardedPostJson!(
+      Uri.https('weibo.com', '/ajax/profile/createGroup'),
+      {'name': trimmed, 'isOpen': isPublic},
+      () => _guardBeforeSend(opened),
+    );
+    _requireGroupWriteSuccess(response);
+    final created = _parseEditableGroup(response['data']);
+    if (created == null) {
+      throw const FeedException(Copy.followGroupsActionFailed);
+    }
+    await _syncAfterGroupMutation(opened);
+    return created;
+  }
+
+  Future<void> updateGroup(
+    FollowGroupsOwner opened,
+    String listId,
+    String name, {
+    bool isPublic = false,
+  }) async {
+    final trimmed = name.trim();
+    final err = followGroupNameError(trimmed);
+    if (err != null) {
+      throw FeedException(err == FollowGroupNameError.empty
+          ? Copy.followGroupsNameEmpty
+          : Copy.followGroupsNameTooLong);
+    }
+    if (!_isValidEditableGroupId(listId)) {
+      throw const FeedException(Copy.followGroupsActionFailed);
+    }
+    await _verifyWriteOwner(opened);
+    final response = await guardedPostJson!(
+      Uri.https('weibo.com', '/ajax/profile/updateGroup'),
+      {'list_id': listId, 'name': trimmed, 'isOpen': isPublic},
+      () => _guardBeforeSend(opened),
+    );
+    _requireGroupWriteSuccess(response);
+    await _syncAfterGroupMutation(opened);
+  }
+
+  Future<void> destroyGroup(
+    FollowGroupsOwner opened,
+    String listId,
+  ) async {
+    if (!_isValidEditableGroupId(listId)) {
+      throw const FeedException(Copy.followGroupsActionFailed);
+    }
+    await _verifyWriteOwner(opened);
+    final response = await guardedPostJson!(
+      Uri.https('weibo.com', '/ajax/profile/destroyGroup'),
+      {'list_id': listId},
+      () => _guardBeforeSend(opened),
+    );
+    _requireGroupWriteSuccess(response);
+    await _syncAfterGroupMutation(opened);
+  }
+
+  Future<void> updateGroupOrder(
+    FollowGroupsOwner opened,
+    List<String> orderedCustomListIds,
+  ) async {
+    await _verifyWriteOwner(opened);
+    final currentGroups = await fetchEditableGroups(opened);
+    final systemIds = <String>[
+      for (final g in currentGroups)
+        if (g.isSystem) g.listId,
+    ];
+    final existingCustom = <String>[
+      for (final g in currentGroups)
+        if (g.isEditable) g.listId,
+    ];
+    final validCustomSet = existingCustom.toSet();
+    final orderedCustom = <String>[];
+    final seen = <String>{...systemIds};
+    for (final id in orderedCustomListIds) {
+      if (validCustomSet.contains(id) && seen.add(id)) {
+        orderedCustom.add(id);
+      }
+    }
+    for (final id in existingCustom) {
+      if (seen.add(id)) orderedCustom.add(id);
+    }
+    final allIds = [...systemIds, ...orderedCustom];
+    if (allIds.isEmpty) {
+      throw const FeedException(Copy.followGroupsActionFailed);
+    }
+    final response = await guardedPostJson!(
+      Uri.https('weibo.com', '/ajax/profile/updateGroupOrder'),
+      {'list_ids': allIds.join(',')},
+      () => _guardBeforeSend(opened),
+    );
+    _requireGroupWriteSuccess(response);
+    await _syncAfterGroupMutation(opened, preferredCustomOrder: orderedCustom);
+  }
+
+  Future<void> setUserGroups(
+    FollowGroupsOwner opened, {
+    required List<String> uids,
+    required List<String> listIds,
+    required List<String> originListIds,
+  }) async {
+    final validUids = [
+      for (final u in uids)
+        if (RegExp(r'^[1-9]\d*$').hasMatch(u) && u != opened.$1) u,
+    ];
+    if (validUids.isEmpty) {
+      throw const FeedException(Copy.unableToReadUserDetails);
+    }
+    final cleanTargetIds = [
+      for (final id in listIds)
+        if (_isValidEditableGroupId(id)) id,
+    ];
+    final cleanOriginIds = [
+      for (final id in originListIds)
+        if (_isValidEditableGroupId(id)) id,
+    ];
+    await _verifyWriteOwner(opened);
+    final response = await guardedPostJson!(
+      Uri.https('weibo.com', '/ajax/profile/setGroup'),
+      {
+        'uids': validUids.join(','),
+        'list_ids': cleanTargetIds.join(','),
+        'list_name': '',
+        'origin_list_ids': cleanOriginIds.join(','),
+      },
+      () => _guardBeforeSend(opened),
+    );
+    _requireGroupWriteSuccess(response, requireDataResult: true);
+    await _syncAfterGroupMutation(opened);
+  }
+
+  Future<void> addMembersToGroup(
+    FollowGroupsOwner opened,
+    String listId,
+    List<String> uids,
+  ) async {
+    if (!_isValidEditableGroupId(listId)) {
+      throw const FeedException(Copy.followGroupsActionFailed);
+    }
+    await _batchSetGroup(
+      opened,
+      uids: uids,
+      listIds: [listId],
+      originListIds: const [],
+    );
+  }
+
+  Future<void> removeMembersFromGroup(
+    FollowGroupsOwner opened,
+    String listId,
+    List<String> uids,
+  ) async {
+    if (!_isValidEditableGroupId(listId)) {
+      throw const FeedException(Copy.followGroupsActionFailed);
+    }
+    await _batchSetGroup(
+      opened,
+      uids: uids,
+      listIds: const [],
+      originListIds: [listId],
+    );
+  }
+
+  Future<void> _batchSetGroup(
+    FollowGroupsOwner opened, {
+    required List<String> uids,
+    required List<String> listIds,
+    required List<String> originListIds,
+  }) async {
+    const chunkSize = 20;
+    final cleanUids = <String>[
+      for (final u in uids.toSet())
+        if (RegExp(r'^[1-9]\d*$').hasMatch(u) && u != opened.$1) u,
+    ];
+    if (cleanUids.isEmpty) {
+      throw const FeedException(Copy.unableToReadUserDetails);
+    }
+    await _verifyWriteOwner(opened);
+    var mutated = false;
+    for (var i = 0; i < cleanUids.length; i += chunkSize) {
+      final chunk = cleanUids.sublist(
+        i,
+        i + chunkSize > cleanUids.length ? cleanUids.length : i + chunkSize,
+      );
+      final response = await guardedPostJson!(
+        Uri.https('weibo.com', '/ajax/profile/setGroup'),
+        {
+          'uids': chunk.join(','),
+          'list_ids': listIds.join(','),
+          'list_name': '',
+          'origin_list_ids': originListIds.join(','),
+        },
+        () => _guardBeforeSend(opened),
+      );
+      _requireGroupWriteSuccess(response, requireDataResult: true);
+      mutated = true;
+    }
+    if (mutated) {
+      await _syncAfterGroupMutation(opened);
+    }
+  }
+
+  Future<void> setSpecialFollow(
+    FollowGroupsOwner opened,
+    String targetUid,
+    bool enabled,
+  ) async {
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(targetUid) || targetUid == opened.$1) {
+      throw const FeedException(Copy.unableToReadUserDetails);
+    }
+    if (owner != opened || !hasDesktopCredential() || guardedPostForm == null) {
+      throw const FollowGroupsSessionUnavailable();
+    }
+    final api = HomeBoardsApi((uri) => readForOwner(opened, uri));
+    await _verifyDesktop(opened, api);
+    final response = await guardedPostForm!(
+      Uri.https(
+        'weibo.com',
+        enabled
+            ? '/ajax/friendships/specialAdd'
+            : '/ajax/friendships/specialDestory',
+      ),
+      {'touid': targetUid},
+      () => _guardBeforeSend(opened),
+    );
+    _requireGroupWriteSuccess(response);
+    if (weiboFlag(response['result']) != true) {
+      throw const FeedException(Copy.followGroupsActionFailed);
+    }
+  }
+
+  Future<void> _syncAfterGroupMutation(
+    FollowGroupsOwner opened, {
+    List<String>? preferredCustomOrder,
+  }) async {
+    try {
+      final editable = await fetchEditableGroups(opened);
+      if (owner != opened || _disposed) return;
+      final existing = _groups ?? const <FollowGroup>[];
+      final defaults = [
+        for (final g in existing)
+          if (g.isDefault) g,
+      ];
+      final existingByMemberId = <String, FollowGroup>{};
+      for (final g in existing) {
+        if (g.isDefault) continue;
+        if (g.memberId != null) existingByMemberId[g.memberId!] = g;
+        existingByMemberId.putIfAbsent(g.board.target, () => g);
+      }
+      var customList = [
+        for (final item in editable)
+          if (item.isEditable)
+            () {
+              final prev = existingByMemberId[item.listId];
+              final gid = prev?.board.target ?? item.listId;
+              final usesDesktop = prev?.board.usesDesktop ?? true;
+              final prefix = usesDesktop ? 'desktop' : 'mobile';
+              final source = usesDesktop
+                  ? HomeSource.desktopGroup
+                  : HomeSource.mobileGroup;
+              return FollowGroup(
+                HomeBoard('$prefix-group:$gid', item.name, source, gid),
+                isDefault: false,
+                memberId: item.listId,
+              );
+            }(),
+      ];
+      if (preferredCustomOrder != null && preferredCustomOrder.isNotEmpty) {
+        final orderIndex = {
+          for (var i = 0; i < preferredCustomOrder.length; i++)
+            preferredCustomOrder[i]: i,
+        };
+        customList.sort((a, b) {
+          final ia = orderIndex[a.memberId ?? a.board.target];
+          final ib = orderIndex[b.memberId ?? b.board.target];
+          if (ia != null && ib != null) return ia.compareTo(ib);
+          if (ia != null) return -1;
+          if (ib != null) return 1;
+          return 0;
+        });
+      }
+      final updated = List<FollowGroup>.unmodifiable([...defaults, ...customList]);
+      _groups = updated;
+      _failed = false;
+      notifyListeners();
+      await _persistGroupsCache(opened, updated, () => owner == opened && !_disposed);
+    } catch (_) {
+      // Keep mutation success even if background directory refresh fails transiently.
+    }
+    if (owner == opened && !_disposed) {
+      onGroupsChanged?.call();
+    }
   }
 
   @override

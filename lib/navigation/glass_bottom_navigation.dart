@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ui/app_pressable.dart';
+
 /// Conservative cold-start adaptive quality policy for LiquidGlass surfaces.
 ///
 /// Starts directly in runtime hysteresis at [GlassQuality.standard]
@@ -181,6 +183,15 @@ class _PlainNavButton extends StatelessWidget {
     final icon = selected
         ? (destination.selectedIcon ?? destination.icon)
         : destination.icon;
+    final centeredIcon = Center(
+      child: IconTheme(
+        data: IconThemeData(
+          size: 26,
+          color: selected ? activeColor : inactiveColor,
+        ),
+        child: icon,
+      ),
+    );
     return Semantics(
       button: true,
       selected: selected,
@@ -188,21 +199,21 @@ class _PlainNavButton extends StatelessWidget {
       onTap: onTap ?? onLongPress,
       child: Tooltip(
         message: destination.label,
-        child: InkResponse(
-          onTap: onTap,
-          onLongPress: onLongPress,
-          containedInkWell: true,
-          highlightShape: BoxShape.rectangle,
-          child: Center(
-            child: IconTheme(
-              data: IconThemeData(
-                size: 26,
-                color: selected ? activeColor : inactiveColor,
+        triggerMode: onLongPress != null ? TooltipTriggerMode.manual : null,
+        child: onLongPress != null
+            ? AppPressable(
+                onPressed: onTap,
+                onLongPress: onLongPress,
+                enableFeedback: false,
+                child: SizedBox.expand(child: centeredIcon),
+              )
+            : InkResponse(
+                onTap: onTap,
+                onLongPress: null,
+                containedInkWell: true,
+                highlightShape: BoxShape.rectangle,
+                child: centeredIcon,
               ),
-              child: icon,
-            ),
-          ),
-        ),
       ),
     );
   }

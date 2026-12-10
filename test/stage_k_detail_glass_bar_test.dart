@@ -318,23 +318,39 @@ void main() {
   });
 
   testWidgets(
-      'detail action bar repost and comment require long press when enabled',
+      'detail action bar repost, comment, and like require long press when enabled',
       (tester) async {
-    await FeedActionsSettings.setLongPressRepostComment(true);
-    addTearDown(() => FeedActionsSettings.setLongPressRepostComment(false));
-    await _openDetail(tester);
+    FlutterSecureStorage.setMockInitialValues({});
+    await FeedActionsSettings.load();
+    await FeedActionsSettings.setLongPressActions(true);
+    addTearDown(() async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await FeedActionsSettings.load();
+    });
+    final writes = <String>[];
+    await _openDetail(tester, writes: writes);
 
     final repost = _inCapsule(find.byKey(const ValueKey('action-repost')));
     final comment = _inCapsule(find.byKey(const ValueKey('action-comment')));
+    final like = _inCapsule(find.byKey(const ValueKey('action-like')));
 
     await tester.tap(repost);
     await tester.pump();
     expect(find.byType(ActionComposer), findsNothing);
-    expect(find.text('请长按转发或评论'), findsOneWidget);
+    expect(find.text('请长按转发、评论或点赞'), findsOneWidget);
 
     await tester.tap(comment);
     await tester.pump();
     expect(find.byType(ActionComposer), findsNothing);
+
+    await tester.tap(like);
+    await tester.pump();
+    expect(writes, isEmpty);
+    expect(find.text('请长按转发、评论或点赞'), findsOneWidget);
+
+    await tester.longPress(like);
+    await tester.pumpAndSettle();
+    expect(writes, ['/api/attitudes/create']);
 
     await tester.longPress(repost);
     await tester.pumpAndSettle();
@@ -350,6 +366,8 @@ void main() {
   testWidgets(
       'quick empty exit from detail action bar offers to enable long-press repost & comment',
       (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await FeedActionsSettings.load();
     addTearDown(() async {
       FlutterSecureStorage.setMockInitialValues({});
       await FeedActionsSettings.load();
@@ -366,10 +384,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-        find.text('误点了转发或评论？可开启“长按才触发转发和评论”'), findsOneWidget);
+        find.text('误点了转发或评论？可开启“长按才触发转评赞”'), findsOneWidget);
     await tester.tap(find.text('开启'));
     await tester.pumpAndSettle();
     expect(find.text('已开启'), findsOneWidget);
-    expect(FeedActionsSettings.longPressRepostComment.value, isTrue);
+    expect(FeedActionsSettings.longPressActions.value, isTrue);
   });
 }

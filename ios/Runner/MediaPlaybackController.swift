@@ -34,8 +34,11 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   }
 
   private var detachedLayers: [DetachedPlayerLayer] = []
+  private var autoPipEnabled = false
   private var isPipActive: Bool {
-    pipController?.isPictureInPictureActive == true || pipAutoStartPending
+    pipController?.isPictureInPictureActive == true ||
+      pipAutoStartPending ||
+      autoPipController?.isPictureInPictureActive == true
   }
 
   deinit {
@@ -50,6 +53,12 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private var pipPossibleObservation: NSKeyValueObservation?
   private var pipAutoStartPending = false
   private var pipStartTimeoutWork: DispatchWorkItem?
+
+  // Automatic background-exit PiP host reusing Flutter's AVPlayer
+  private var autoPipHostView: UIView?
+  private weak var autoPipPlayer: AVPlayer?
+  private var autoPipPlayerLayer: AVPlayerLayer?
+  private var autoPipController: AVPictureInPictureController?
 
   func register(messenger: FlutterBinaryMessenger) {
     let ch = FlutterMethodChannel(name: Self.channelName, binaryMessenger: messenger)
@@ -91,7 +100,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   }
 
   @objc private func handleDidEnterBackground() {
-    guard backgroundPlaybackAllowed && !mixWithOthers && !isPipActive else { return }
+    guard backgroundPlaybackAllowed && !mixWithOthers && !isPipActive && !autoPipEnabled else { return }
     configureAudioSession(active: true)
     detachFlutterPlayerLayersForBackground()
   }
@@ -120,6 +129,8 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       if let avLayer = layer as? AVPlayerLayer,
          avLayer !== pipPlayerLayer,
          avLayer.superlayer !== pipHostView?.layer,
+         avLayer !== autoPipPlayerLayer,
+         avLayer.superlayer !== autoPipHostView?.layer,
          let player = avLayer.player {
         if !detachedLayers.contains(where: { $0.layer === avLayer }) {
           detachedLayers.append(DetachedPlayerLayer(layer: avLayer, player: player))
@@ -249,7 +260,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       if mix && wasExclusive {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
       }
-      configureAudioSession(active: !mix && backgroundPlaybackAllowed)
+      configureAudioSession(active: (!mix && backgroundPlaybackAllowed) || autoPipEnabled)
       result(nil)
 
     case "updateNowPlaying":
@@ -270,6 +281,11 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
           configureAudioSession(active: !mixWithOthers)
           registerRemoteCommandsIfNeeded()
         }
+        if autoPipEnabled {
+          DispatchQueue.main.async { [weak self] in
+            self?.syncAutoPipController()
+          }
+        }
         let center = MPRemoteCommandCenter.shared()
         center.skipForwardCommand.isEnabled = !isLive
         center.skipBackwardCommand.isEnabled = !isLive
@@ -288,14 +304,31 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     case "clearNowPlaying":
       lastIsPlaying = false
       lastIsLive = false
+      autoPipEnabled = false
       interruptedWhilePlaying = false
       restoreDetachedPlayerLayers()
+      DispatchQueue.main.async { [weak self] in
+        if self?.autoPipController?.isPictureInPictureActive != true {
+          self?.cleanupAutoPip()
+        }
+      }
       MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
       unregisterRemoteCommands()
       result(nil)
 
     case "setAutoPip":
-      // On iOS, native PiP starts when entering PiP explicitly or while native AVPlayerLayer is active.
+      let args = call.arguments as? [String: Any]
+      let enabled = (args?["enabled"] as? Bool) ?? false
+      if let isLive = args?["isLive"] as? Bool {
+        lastIsLive = isLive
+      }
+      if let isPlaying = args?["isPlaying"] as? Bool {
+        lastIsPlaying = isPlaying
+      }
+      autoPipEnabled = enabled
+      DispatchQueue.main.async { [weak self] in
+        self?.syncAutoPipController()
+      }
       result(nil)
 
     case "enterPictureInPicture":
@@ -352,8 +385,10 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private func configureAudioSession(active: Bool) {
     let session = AVAudioSession.sharedInstance()
     do {
-      if mixWithOthers {
+      if mixWithOthers && !autoPipEnabled {
         try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+      } else if mixWithOthers {
+        try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
       } else {
         try session.setCategory(.playback, mode: .moviePlayback, options: [])
       }
@@ -362,6 +397,110 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       }
     } catch {
       // Best-effort audio session configuration.
+    }
+  }
+
+  private func findActiveFlutterPlayer() -> AVPlayer? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    var roots: [CALayer] = []
+    for scene in scenes {
+      for window in scene.windows {
+        roots.append(window.layer)
+        if let rootLayer = window.rootViewController?.viewIfLoaded?.layer,
+           !roots.contains(where: { $0 === rootLayer }) {
+          roots.append(rootLayer)
+        }
+      }
+    }
+    var visited = Set<ObjectIdentifier>()
+    var fallbackPlayer: AVPlayer?
+    func walk(_ layer: CALayer, depth: Int) -> AVPlayer? {
+      guard depth <= 6 else { return nil }
+      let oid = ObjectIdentifier(layer)
+      guard visited.insert(oid).inserted else { return nil }
+      if let avLayer = layer as? AVPlayerLayer,
+         avLayer !== pipPlayerLayer,
+         avLayer.superlayer !== pipHostView?.layer,
+         avLayer !== autoPipPlayerLayer,
+         avLayer.superlayer !== autoPipHostView?.layer,
+         let player = avLayer.player,
+         player.currentItem != nil {
+        if player.rate > 0.01 {
+          return player
+        }
+        if fallbackPlayer == nil {
+          fallbackPlayer = player
+        }
+      }
+      if let sublayers = layer.sublayers {
+        for sub in sublayers {
+          if let found = walk(sub, depth: depth + 1) {
+            return found
+          }
+        }
+      }
+      return nil
+    }
+    for root in roots {
+      if let found = walk(root, depth: 0) {
+        return found
+      }
+    }
+    return fallbackPlayer
+  }
+
+  private func cleanupAutoPip() {
+    autoPipPlayerLayer?.player = nil
+    autoPipPlayerLayer?.removeFromSuperlayer()
+    autoPipPlayerLayer = nil
+    autoPipHostView?.removeFromSuperview()
+    autoPipHostView = nil
+    autoPipController?.delegate = nil
+    autoPipController = nil
+    autoPipPlayer = nil
+  }
+
+  private func syncAutoPipController() {
+    guard autoPipEnabled,
+          AVPictureInPictureController.isPictureInPictureSupported() else {
+      if autoPipController?.isPictureInPictureActive != true {
+        cleanupAutoPip()
+      }
+      return
+    }
+    configureAudioSession(active: lastIsPlaying)
+    guard let activePlayer = findActiveFlutterPlayer() else {
+      if autoPipController?.isPictureInPictureActive != true {
+        cleanupAutoPip()
+      }
+      return
+    }
+    if autoPipPlayer !== activePlayer || autoPipController == nil {
+      if autoPipController?.isPictureInPictureActive == true {
+        return
+      }
+      guard let window = activeKeyWindow() else { return }
+      cleanupAutoPip()
+      let host = UIView(frame: CGRect(x: 0, y: 0, width: 160, height: 90))
+      host.alpha = 0.01
+      host.isUserInteractionEnabled = false
+      let layer = AVPlayerLayer(player: activePlayer)
+      layer.frame = host.bounds
+      layer.videoGravity = .resizeAspect
+      host.layer.addSublayer(layer)
+      window.addSubview(host)
+      guard let controller = AVPictureInPictureController(playerLayer: layer) else {
+        host.removeFromSuperview()
+        return
+      }
+      controller.delegate = self
+      autoPipHostView = host
+      autoPipPlayer = activePlayer
+      autoPipPlayerLayer = layer
+      autoPipController = controller
+    }
+    if #available(iOS 14.2, *) {
+      autoPipController?.canStartPictureInPictureAutomaticallyFromInline = autoPipEnabled && lastIsPlaying
     }
   }
 
@@ -586,7 +725,15 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     DispatchQueue.main.async { [weak self] in
-      self?.cleanupPip(notifyFlutter: true)
+      guard let self = self else { return }
+      if pictureInPictureController === self.autoPipController {
+        self.channel?.invokeMethod("onPipChanged", arguments: false)
+        if !self.autoPipEnabled {
+          self.cleanupAutoPip()
+        }
+        return
+      }
+      self.cleanupPip(notifyFlutter: true)
     }
   }
 

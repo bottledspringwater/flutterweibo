@@ -190,6 +190,7 @@ abstract final class MediaSystemControl {
     int aspectWidth = 16,
     int aspectHeight = 9,
     bool isLive = false,
+    bool isPlaying = false,
   }) async {
     ensureInitialized();
     try {
@@ -198,6 +199,7 @@ abstract final class MediaSystemControl {
         'aspectWidth': aspectWidth,
         'aspectHeight': aspectHeight,
         'isLive': isLive,
+        'isPlaying': isPlaying,
       });
     } catch (_) {}
   }
