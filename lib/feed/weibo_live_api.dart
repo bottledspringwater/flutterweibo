@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../session/weibo_site.dart';
 import 'feed_data.dart';
 
 enum WeiboLiveState { live, replay, restricted, ended, unavailable }
@@ -61,8 +62,6 @@ class WeiboLiveApi {
   }) : _clientFactory = clientFactory ?? (() => HttpClient()..connectionTimeout = _timeout);
 
   static const _timeout = Duration(seconds: 8);
-  static const _defaultUserAgent =
-      'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15';
 
   final Future<Map<String, dynamic>> Function(Uri)? getDesktopJson;
   final HttpClient Function() _clientFactory;
@@ -128,6 +127,8 @@ class WeiboLiveApi {
       try {
         final json = await readDesktop(uri).timeout(_timeout);
         if (json.isNotEmpty) return json;
+      } on FeedException catch (error) {
+        if (error.rateLimited) return null;
       } catch (_) {
         // Fall back to direct unauthenticated fetch for public live rooms.
       }
@@ -136,8 +137,12 @@ class WeiboLiveApi {
     try {
       final request = await client.getUrl(uri).timeout(_timeout);
       request.followRedirects = false;
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      request.headers.set(HttpHeaders.userAgentHeader, _defaultUserAgent);
+      request.headers.set(
+          HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
+      request.headers
+          .set(HttpHeaders.userAgentHeader, WeiboSite.desktopUserAgent);
+      request.headers
+          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
       request.headers.set('Referer', referer);
       request.headers.set('X-Requested-With', 'XMLHttpRequest');
       final response = await request.close().timeout(_timeout);
@@ -306,7 +311,11 @@ class WeiboLiveApi {
         if (!seen.add(current)) return null;
         final request = await client.getUrl(current).timeout(_timeout);
         request.followRedirects = false;
-        request.headers.set(HttpHeaders.userAgentHeader, _defaultUserAgent);
+        request.headers
+            .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
+        request.headers
+            .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
+        request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
         final response = await request.close().timeout(_timeout);
         const redirects = {301, 302, 303, 307, 308};
         final location = response.headers.value(HttpHeaders.locationHeader);

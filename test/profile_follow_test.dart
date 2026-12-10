@@ -98,4 +98,126 @@ void main() {
       expect(find.byKey(const ValueKey('profile-follow')), findsNothing);
     }
   });
+
+  testWidgets(
+      'mutual follow shows 互相关注 and unfollowing follower shows 回关 and 关注了你',
+      (tester) async {
+    var following = true;
+    Future<Map<String, dynamic>> get(Uri uri) async {
+      if (uri.path == '/api/config') {
+        return {
+          'ok': 1,
+          'data': {'uid': '7', 'login': true, 'st': 't'}
+        };
+      }
+      if (uri.host == 'weibo.com') return {'ok': 0};
+      return {
+        'ok': 1,
+        'data': {
+          'userInfo': {
+            'id': '12',
+            'screen_name': '互关好友',
+            'following': following,
+            'follow_me': true,
+          }
+        }
+      };
+    }
+
+    final actions = PostActionsApi(
+      getJson: get,
+      postForm: (_, __) async {
+        following = !following;
+        return {'ok': 1};
+      },
+    );
+
+    await tester.pumpWidget(PostActions(
+      api: actions,
+      child: MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: ProfilePage(uid: '12', getJson: get),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const ValueKey('profile-follow'));
+    expect(find.descendant(of: button, matching: find.text('互相关注')),
+        findsOneWidget);
+    expect(find.byIcon(Icons.swap_horiz_rounded), findsOneWidget);
+    expect(find.byKey(const ValueKey('profile-follows-you')), findsNothing);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消关注'));
+    await tester.pumpAndSettle();
+
+    expect(find.descendant(of: button, matching: find.text('回关')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('profile-follows-you')), findsOneWidget);
+    expect(find.text('关注了你'), findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(find.descendant(of: button, matching: find.text('互相关注')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('profile-follows-you')), findsNothing);
+  });
+
+  testWidgets(
+      'desktop follow_me fallback upgrades 已关注 to 互相关注 when mobile omits follow_me',
+      (tester) async {
+    Future<Map<String, dynamic>> get(Uri uri) async {
+      if (uri.path == '/api/config') {
+        return {
+          'ok': 1,
+          'data': {'uid': '7', 'login': true, 'st': 't'}
+        };
+      }
+      if (uri.path == '/ajax/profile/info') {
+        return {
+          'ok': 1,
+          'data': {
+            'user': {'id': 12, 'following': true, 'follow_me': true},
+            'tabList': <Object>[],
+          }
+        };
+      }
+      if (uri.path == '/ajax/profile/detail') {
+        return {'ok': 1, 'data': <String, dynamic>{}};
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'userInfo': {
+            'id': '12',
+            'screen_name': '桌面互关',
+            'following': true,
+          }
+        }
+      };
+    }
+
+    await tester.pumpWidget(PostActions(
+      api: PostActionsApi(getJson: get, postForm: (_, __) async => {'ok': 1}),
+      child: MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: ProfilePage(uid: '12', getJson: get),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('互相关注'), findsOneWidget);
+  });
 }

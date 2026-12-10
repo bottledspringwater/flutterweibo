@@ -7,7 +7,9 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/detail/action_composer.dart';
 import 'package:flutterweibo/detail/original_post_draft.dart';
+import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
+import 'package:flutterweibo/feed/feed_actions_settings.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/ui_text.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
@@ -16,6 +18,7 @@ import 'package:flutterweibo/navigation/home_board_navigation.dart';
 import 'package:flutterweibo/navigation/home_top_bar_glass_settings.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
 import 'package:flutterweibo/messages/notification_category_selector.dart';
+import 'package:flutterweibo/reading/reading_position.dart';
 import 'package:flutterweibo/search/search_api.dart';
 import 'package:flutterweibo/search/search_page.dart';
 import 'package:flutterweibo/ui/app_glass.dart';
@@ -161,6 +164,59 @@ void main() {
     _expectMessageTab(tester, MessageKind.comments, filter: '收到的评论');
     await _swipePage(tester, _messagePages, next: true);
     _expectMessageTab(tester, MessageKind.likes);
+  });
+
+  testWidgets(
+      'message swipe smoothly interpolates top bar highlight and indicator during drag',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({..._messagesLayout});
+    final opened = <MessageKind?>{};
+    await _pumpShell(tester, onMessagePageBuilt: opened.add);
+    await tester.tap(_bottomTab('消息'));
+    await tester.pumpAndSettle();
+    _expectMessageTab(tester, MessageKind.reposts, filter: '@我的微博');
+
+    final theme = Theme.of(tester.element(find.byType(HomeStyleTabs<MessageKind?>)));
+    final onSurface = theme.colorScheme.onSurface;
+    final onSurfaceVariant = theme.colorScheme.onSurfaceVariant;
+
+    Color labelColor(String label) => tester
+        .widget<Text>(find.descendant(
+          of: find.byType(HomeStyleTabs<MessageKind?>),
+          matching: find.text(label),
+        ))
+        .style!
+        .color!;
+
+    final page = find.byKey(_messagePages);
+    final width = tester.getSize(page).width;
+    final gesture = await tester.startGesture(tester.getCenter(page));
+    await gesture.moveBy(Offset(-width * 0.45, 0));
+    await tester.pump();
+
+    expect(opened.contains(MessageKind.comments), isFalse);
+    final atColor = labelColor('@我的');
+    final cmtColor = labelColor('评论');
+    expect(atColor, isNot(equals(onSurface)));
+    expect(atColor, isNot(equals(onSurfaceVariant)));
+    expect(cmtColor, isNot(equals(onSurface)));
+    expect(cmtColor, isNot(equals(onSurfaceVariant)));
+
+    final sliding = find.byKey(const ValueKey('messages-active-sliding'));
+    expect(sliding, findsOneWidget);
+    final atCenter = tester.getCenter(find.text('@我的')).dx;
+    final cmtCenter = tester.getCenter(find.text('评论')).dx;
+    final slidingCenter = tester.getCenter(sliding).dx;
+    expect(slidingCenter, greaterThan(atCenter));
+    expect(slidingCenter, lessThan(cmtCenter));
+
+    await gesture.moveBy(Offset(-width * 0.25, 0));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    _expectMessageTab(tester, MessageKind.comments, filter: '收到的评论');
+    expect(sliding, findsNothing);
+    expect(opened, contains(MessageKind.comments));
   });
 
   testWidgets('swipe switches disable gestures, keep taps and persist',
@@ -333,6 +389,97 @@ void main() {
     await _leaveComposer(tester);
     expect(find.text(_hint), findsNothing);
   });
+
+  testWidgets(
+      'single-tap bottom scroll-to-top followed by return pill prompts double-tap-only switch',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await _pumpShell(
+      tester,
+      feedBuilder: (boardId, scroll) => boardId == 3
+          ? Builder(
+              builder: (context) => ListView(
+                controller: scroll,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(top: 160),
+                    child: ElevatedButton(
+                      onPressed: BottomTabTapGuardScope.maybeOf(context),
+                      child: const Text('回到刚才触发'),
+                    ),
+                  ),
+                  const SizedBox(height: 1600),
+                ],
+              ),
+            )
+          : const SizedBox.shrink(),
+    );
+
+    await tester.drag(find.byType(ListView), const Offset(0, -100));
+    await tester.pumpAndSettle();
+
+    await tester.tap(_bottomTab('首页'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('回到刚才触发'));
+    await tester.pumpAndSettle();
+
+    const prompt = '误触底栏回顶了吗？可设为“仅双击回顶”';
+    expect(find.text(prompt), findsOneWidget);
+    await tester.tap(find.text('切换为仅双击回顶'));
+    await tester.pumpAndSettle();
+
+    final saved = await tester.runAsync<String?>(
+      () => const FlutterSecureStorage(
+        aOptions: AndroidOptions(storageNamespace: 'weibo_ui'),
+      ).read(key: 'weibo.appearance.bottom_double_tap_top_only'),
+    );
+    expect(saved, 'true');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'settings interaction gestures expose long-press feed like and comment reply button only',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await FeedActionsSettings.load();
+    addTearDown(() async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await FeedActionsSettings.load();
+    });
+    final actions = PostActionsApi(
+      getJson: (_) async => {'ok': 1},
+      postForm: (_, __) async => {'ok': 1},
+    );
+    await _pumpShell(tester, actions: actions);
+
+    await tester.tap(_bottomTab('我的'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+
+    final likeTitle = find.text('信息流长按点赞');
+    await tester.scrollUntilVisible(likeTitle, 180,
+        scrollable: find.byType(Scrollable).first);
+    await Scrollable.ensureVisible(tester.element(likeTitle), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(actions.longPressFeedLike.value, isFalse);
+    await tester.tap(likeTitle);
+    await tester.pumpAndSettle();
+    expect(actions.longPressFeedLike.value, isTrue);
+
+    final replyTitle = find.text('仅点回复按钮才回复评论');
+    await tester.scrollUntilVisible(replyTitle, 180,
+        scrollable: find.byType(Scrollable).first);
+    await Scrollable.ensureVisible(tester.element(replyTitle), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(FeedActionsSettings.commentReplyButtonOnly.value, isFalse);
+    await tester.tap(replyTitle);
+    await tester.pumpAndSettle();
+    expect(FeedActionsSettings.commentReplyButtonOnly.value, isTrue);
+  });
 }
 
 Finder _bottomTab(String label) => find.descendant(
@@ -365,18 +512,13 @@ void _expectMessageTab(WidgetTester tester, MessageKind? kind,
 
 Future<void> _pumpShell(WidgetTester tester,
     {OriginalPostDraft? draft,
-    ValueChanged<MessageKind?>? onMessagePageBuilt}) async {
+    ValueChanged<MessageKind?>? onMessagePageBuilt,
+    Widget Function(int, ScrollController)? feedBuilder,
+    PostActionsApi? actions}) async {
   Future<Map<String, dynamic>> get(Uri _) async => {'ok': 0};
-  await tester.pumpWidget(MaterialApp(
-    locale: const Locale('zh'),
-    supportedLocales: AppLocalizations.supportedLocales,
-    localizationsDelegates: const [
-      AppLocalizations.delegate,
-      ...GlobalMaterialLocalizations.delegates,
-    ],
-    home: Builder(
-        builder: (context) => ClientShell(
-              feedBuilder: (_, __) => const SizedBox.shrink(),
+  final shell = Builder(
+      builder: (context) => ClientShell(
+            feedBuilder: feedBuilder ?? (_, __) => const SizedBox.shrink(),
               onFeedSelected: (_) {},
               accountStatus: '',
               authenticated: true,
@@ -411,7 +553,15 @@ Future<void> _pumpShell(WidgetTester tester,
                 ));
                 return empty;
               },
-            )),
+            ));
+  await tester.pumpWidget(MaterialApp(
+    locale: const Locale('zh'),
+    supportedLocales: AppLocalizations.supportedLocales,
+    localizationsDelegates: const [
+      AppLocalizations.delegate,
+      ...GlobalMaterialLocalizations.delegates,
+    ],
+    home: actions == null ? shell : PostActions(api: actions, child: shell),
   ));
   await tester.pumpAndSettle();
 }

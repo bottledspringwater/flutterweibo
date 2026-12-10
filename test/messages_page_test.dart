@@ -1,10 +1,17 @@
+import 'dart:io';
+
+import 'package:flutterweibo/emoji/emoji_text.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/post_embed_cards.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/text/mention_links.dart';
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
 import 'package:flutterweibo/messages/messages_page.dart';
 import 'package:flutterweibo/messages/messages_controller.dart';
+import 'package:flutterweibo/messages/message_cache.dart';
 
 void main() {
   for (final (needsSession, allowed) in [
@@ -242,5 +249,489 @@ void main() {
     await controller.more();
     expect(controller.hasMore, false);
     controller.dispose();
+  });
+
+  group('visibleNotificationBody', () {
+    test('strips matching 回复@<replyAuthor>: prefix and returns trimOffset',
+        () {
+      const entry = MessageEntry(
+        id: '1:1',
+        author: '断网的土豆君',
+        text: '回复@仛仛-YUMEHANABI:没事哒 @小王 https://example.org',
+        reply: '能在这个暖冬有豆陪伴真开心',
+        replyAuthor: '仛仛-YUMEHANABI',
+      );
+      final trimmed = visibleNotificationBody(entry);
+      expect(trimmed.text, '没事哒 @小王 https://example.org');
+      expect(trimmed.trimOffset, '回复@仛仛-YUMEHANABI:'.length);
+
+      const fullWidthColon = MessageEntry(
+        id: '2:1',
+        author: '绿恶魔魔魔midorii',
+        text: '回复 @酒井喵酱 ： 喵酱[兔兔]',
+        reply: '老婆',
+        replyAuthor: '酒井喵酱',
+      );
+      final trimmedFull = visibleNotificationBody(fullWidthColon);
+      expect(trimmedFull.text, '喵酱[兔兔]');
+      expect(trimmedFull.trimOffset, '回复 @酒井喵酱 ： '.length);
+    });
+
+    test('keeps prefix when reply is empty, author mismatches, or text-only',
+        () {
+      const noReply = MessageEntry(
+        id: '3:1',
+        author: 'A',
+        text: '回复@B:你好',
+        replyAuthor: 'B',
+      );
+      expect(visibleNotificationBody(noReply), (text: '回复@B:你好', trimOffset: 0));
+
+      const mismatch = MessageEntry(
+        id: '4:1',
+        author: 'A',
+        text: '回复@Other:你好',
+        reply: '原评论',
+        replyAuthor: 'B',
+      );
+      expect(
+          visibleNotificationBody(mismatch), (text: '回复@Other:你好', trimOffset: 0));
+
+      const textOnlyPrefix = MessageEntry(
+        id: '5:1',
+        author: 'A',
+        text: '回复@B:',
+        reply: '原评论',
+        replyAuthor: 'B',
+      );
+      expect(visibleNotificationBody(textOnlyPrefix),
+          (text: '回复@B:', trimOffset: 0));
+    });
+
+    test('strips pure prefix when reply carries images', () {
+      const imageReply = MessageEntry(
+        id: '6:1',
+        author: 'A',
+        text: '回复@B:',
+        reply: '原评论',
+        replyAuthor: 'B',
+        images: [
+          PostImage(
+            thumbnailUrl: 'https://wx1.sinaimg.cn/thumb/a.jpg',
+            fullUrl: 'https://wx1.sinaimg.cn/large/a.jpg',
+          ),
+        ],
+      );
+      expect(visibleNotificationBody(imageReply), (text: '', trimOffset: 5));
+    });
+  });
+
+  testWidgets(
+      'comment reply moves parent comment into gray context card and removes redundant prefixes',
+      (tester) async {
+    final openedMentions = <String>[];
+    final openedUrls = <Uri>[];
+    final parentComment = List.filled(20, '能在这个暖冬有豆陪伴真开心').join(' ');
+    const originalPost = '首先祝我们最可爱的仛栗鼠三周年快乐呀，上周也是难得的两天都见面了。';
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      builder: (_, child) => MentionLinkScope(
+        onOpen: (target) => openedMentions.add('${target.name}:${target.uid}'),
+        child: PostEmbedScope(
+          onOpenWeb: (_, uri) => openedUrls.add(uri),
+          child: child!,
+        ),
+      ),
+      home: MessagesPage(
+        kind: MessageKind.comments,
+        embedded: true,
+        onLogin: () async {},
+        sessionGeneration: () => 0,
+        api: MessagesApi(
+          getDesktopJson: (_) async => throw StateError('unused'),
+          getJson: (_) async => {
+            'ok': 1,
+            'data': {
+              'maxPage': 1,
+              'data': [
+                {
+                  'idstr': '1001',
+                  'text':
+                      '回复@仛仛-YUMEHANABI:没事哒 <a href="/u/555">@朋友</a> https://example.org/docs',
+                  'created_at': 'Sat Jan 20 12:00:00 +0000 2024',
+                  'user': {'idstr': '10', 'screen_name': '断网的土豆君'},
+                  'reply_comment': {
+                    'idstr': '999',
+                    'text': parentComment,
+                    'user': {'idstr': '20', 'screen_name': '仛仛-YUMEHANABI'},
+                  },
+                  'status': {
+                    'idstr': '888',
+                    'text': originalPost,
+                    'user': {'idstr': '10', 'screen_name': '断网的土豆君'},
+                  },
+                },
+              ],
+            },
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('回复@仛仛-YUMEHANABI:'), findsNothing);
+    expect(find.textContaining('回复：'), findsNothing);
+
+    final contextCard =
+        find.byKey(const ValueKey('notification-context-card-1001:10'));
+    expect(contextCard, findsOneWidget);
+
+    final quotedEmoji = tester.widget<EmojiText>(
+      find.descendant(
+        of: contextCard,
+        matching: find.byWidgetPredicate(
+            (w) => w is EmojiText && w.text.startsWith('仛仛-YUMEHANABI：')),
+      ),
+    );
+    expect(quotedEmoji.maxLines, 3);
+
+    expect(find.textContaining(originalPost), findsNothing);
+
+    final bodyEmoji = tester.widget<EmojiText>(
+      find.byWidgetPredicate(
+          (w) => w is EmojiText && w.text.startsWith('没事哒 ')),
+    );
+    expect(bodyEmoji.mentionOffset, -'回复@仛仛-YUMEHANABI:'.length);
+    expect(bodyEmoji.linkOffset, -'回复@仛仛-YUMEHANABI:'.length);
+  });
+
+  testWidgets(
+      'liked comment renders inside gray context card without 回复 prefix and handles reply without post',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: MessagesPage(
+        kind: MessageKind.likes,
+        onLogin: () async {},
+        sessionGeneration: () => 0,
+        api: MessagesApi(
+          getDesktopJson: (_) async => throw StateError('unused'),
+          getJson: (_) async => {
+            'ok': 1,
+            'data': {
+              'maxPage': 1,
+              'data': [
+                {
+                  'idstr': '2001',
+                  'user': {'idstr': '11', 'screen_name': '点赞者'},
+                  'comment': {
+                    'idstr': '3001',
+                    'text': '被赞的评论正文',
+                    'status': {
+                      'idstr': '4001',
+                      'text': '原博内容',
+                      'user': {'idstr': '12', 'screen_name': '博主'},
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final likeCard =
+        find.byKey(const ValueKey('notification-context-card-2001:11'));
+    expect(likeCard, findsOneWidget);
+    expect(
+      find.descendant(of: likeCard, matching: find.text('被赞的评论正文')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('回复：'), findsNothing);
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: MessagesPage(
+        kind: MessageKind.comments,
+        onLogin: () async {},
+        sessionGeneration: () => 0,
+        api: MessagesApi(
+          getDesktopJson: (_) async => throw StateError('unused'),
+          getJson: (_) async => {
+            'ok': 1,
+            'data': {
+              'maxPage': 1,
+              'data': [
+                {
+                  'idstr': '5001',
+                  'text': '回复@原主:新评论内容',
+                  'user': {'idstr': '15', 'screen_name': '路人'},
+                  'reply_comment': {
+                    'idstr': '5000',
+                    'text': '原主评论内容',
+                    'user': {'idstr': '16', 'screen_name': '原主'},
+                  },
+                },
+              ],
+            },
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final replyOnlyCard =
+        find.byKey(const ValueKey('notification-context-card-5001:15'));
+    expect(replyOnlyCard, findsOneWidget);
+    expect(
+      find.descendant(of: replyOnlyCard, matching: find.text('原主：原主评论内容')),
+      findsOneWidget,
+    );
+    expect(find.text('新评论内容'), findsOneWidget);
+    expect(find.textContaining('回复@原主:'), findsNothing);
+  });
+
+  testWidgets(
+      'top-level comment on main post renders original post inside gray context card',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: MessagesPage(
+        kind: MessageKind.comments,
+        embedded: true,
+        onLogin: () async {},
+        sessionGeneration: () => 0,
+        api: MessagesApi(
+          getDesktopJson: (_) async => throw StateError('unused'),
+          getJson: (_) async => {
+            'ok': 1,
+            'data': {
+              'maxPage': 1,
+              'data': [
+                {
+                  'idstr': '6001',
+                  'text': '直接评论主帖的内容',
+                  'user': {'idstr': '21', 'screen_name': '路人甲'},
+                  'status': {
+                    'idstr': '6002',
+                    'text': '主帖正文内容',
+                    'user': {'idstr': '22', 'screen_name': '作者'},
+                  },
+                },
+              ],
+            },
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final postCard =
+        find.byKey(const ValueKey('notification-context-card-6001:21'));
+    expect(postCard, findsOneWidget);
+    final postEmoji = tester.widget<EmojiText>(
+      find.descendant(
+        of: postCard,
+        matching: find.byWidgetPredicate(
+            (w) => w is EmojiText && w.text == '作者：主帖正文内容'),
+      ),
+    );
+    expect(postEmoji.maxLines, 3);
+    expect(find.text('直接评论主帖的内容'), findsOneWidget);
+  });
+
+  testWidgets(
+      'MessagesPage auto-refreshes when revisited after staleness window or unread increase',
+      (tester) async {
+    var fetchCount = 0;
+    var items = [
+      {
+        'idstr': '1',
+        'text': '初始通知',
+        'user': {'idstr': '11', 'screen_name': '发件人'},
+      },
+    ];
+    final api = MessagesApi(
+      getDesktopJson: (_) async => throw StateError('unused'),
+      getJson: (_) async {
+        fetchCount++;
+        return {
+          'ok': 1,
+          'data': {'maxPage': 1, 'data': items},
+        };
+      },
+    );
+
+    Widget buildHost({required bool visible, int unreadCount = 0}) =>
+        MaterialApp(
+          locale: const Locale('zh'),
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localizationsDelegates: [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: TickerMode(
+            enabled: visible,
+            child: MessagesPage(
+              kind: MessageKind.comments,
+              embedded: true,
+              unreadCount: unreadCount,
+              onLogin: () async {},
+              sessionGeneration: () => 0,
+              api: api,
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(buildHost(visible: true));
+    await tester.pumpAndSettle();
+    expect(fetchCount, 1);
+    expect(find.text('初始通知'), findsOneWidget);
+
+    // Returning within 90s does not duplicate-fetch.
+    await tester.pumpWidget(buildHost(visible: false));
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpWidget(buildHost(visible: true));
+    await tester.pumpAndSettle();
+    expect(fetchCount, 1);
+
+    // Returning after >= 90s triggers silent background sync.
+    await tester.pumpWidget(buildHost(visible: false));
+    await tester.pump(const Duration(seconds: 95));
+    items = [
+      {
+        'idstr': '2',
+        'text': '重回页面新通知',
+        'user': {'idstr': '12', 'screen_name': '新发件人'},
+      },
+      ...items,
+    ];
+    await tester.pumpWidget(buildHost(visible: true));
+    await tester.pumpAndSettle();
+    expect(fetchCount, 2);
+    expect(find.text('重回页面新通知'), findsOneWidget);
+
+    // Unread count increase while visible syncs immediately even < 90s later.
+    await tester.pump(const Duration(seconds: 5));
+    items = [
+      {
+        'idstr': '3',
+        'text': '未读角标新通知',
+        'user': {'idstr': '13', 'screen_name': '第三人'},
+      },
+      ...items,
+    ];
+    await tester.pumpWidget(buildHost(visible: true, unreadCount: 1));
+    await tester.pumpAndSettle();
+    expect(fetchCount, 3);
+    expect(find.text('未读角标新通知'), findsOneWidget);
+
+    // Clearing unread resets baseline so a later 0 -> 1 triggers again.
+    await tester.pumpWidget(buildHost(visible: true, unreadCount: 0));
+    await tester.pump();
+    expect(fetchCount, 3);
+    await tester.pumpWidget(buildHost(visible: true, unreadCount: 1));
+    await tester.pumpAndSettle();
+    expect(fetchCount, 4);
+  });
+
+  testWidgets(
+      'MessagesPage retries on revisit after failed silent initial sync',
+      (tester) async {
+    await tester.runAsync(() async {
+      final tempDir =
+          await Directory.systemTemp.createTemp('msg-retry-cache-');
+      addTearDown(() => tempDir.delete(recursive: true));
+      final cache = MessageCache(directory: () async => tempDir);
+      await cache
+          .notifications('1', MessageKind.reposts, MentionCategory.posts)
+          .write([
+        const MessageEntry(id: 'c1', author: '缓存作者', text: '缓存转发通知'),
+      ]);
+
+      var failNext = true;
+      var fetchCount = 0;
+      final api = MessagesApi(
+        getDesktopJson: (_) async => throw StateError('unused'),
+        getJson: (_) async {
+          fetchCount++;
+          if (failNext) throw FeedException('Network glitch');
+          return {
+            'ok': 1,
+            'data': {
+              'maxPage': 1,
+              'data': [
+                {
+                  'idstr': 'm2',
+                  'text': '恢复后最新转发',
+                  'user': {'idstr': '20', 'screen_name': '在线作者'},
+                },
+              ],
+            },
+          };
+        },
+      );
+
+      Widget buildHost({required bool visible}) => MaterialApp(
+            locale: const Locale('zh'),
+            supportedLocales: const [Locale('zh'), Locale('en')],
+            localizationsDelegates: [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            home: TickerMode(
+              enabled: visible,
+              child: MessagesPage(
+                kind: MessageKind.reposts,
+                mentionsOnly: true,
+                embedded: true,
+                cache: cache,
+                cacheUid: '1',
+                onLogin: () async {},
+                sessionGeneration: () => 0,
+                api: api,
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(buildHost(visible: true));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      final fetchesBeforeRevisit = fetchCount;
+      expect(fetchesBeforeRevisit, greaterThanOrEqualTo(1));
+      expect(find.text('缓存转发通知'), findsOneWidget);
+      expect(find.text('恢复后最新转发'), findsNothing);
+
+      failNext = false;
+      await tester.pumpWidget(buildHost(visible: false));
+      await tester.pump();
+      await tester.pumpWidget(buildHost(visible: true));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await tester.pumpAndSettle();
+      expect(fetchCount, greaterThan(fetchesBeforeRevisit));
+      expect(find.text('恢复后最新转发'), findsOneWidget);
+    });
   });
 }

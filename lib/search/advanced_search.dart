@@ -318,8 +318,16 @@ bool _isNextPage(Element link) {
           .any((label) => labels.contains(label?.trim().toLowerCase()));
 }
 
-int? _pageParameter(String? href) =>
-    href == null ? null : integer(Uri.tryParse(href)?.queryParameters['page']);
+int? _pageParameter(String? href) {
+  if (href == null) return null;
+  try {
+    return integer(Uri.tryParse(href)?.queryParameters['page']);
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
+  }
+}
 
 bool _hasAncestor(Element element, bool Function(Element) matches) {
   for (Element? node = element; node != null; node = node.parent) {

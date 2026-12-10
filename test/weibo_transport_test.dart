@@ -1,8 +1,127 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' as io;
+
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/search/hot_search_api.dart';
+import 'package:flutterweibo/session/web_session.dart';
 import 'package:flutterweibo/session/weibo_transport.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
+
+class _TestCookieStore extends SessionCookieStore {
+  _TestCookieStore(this.site);
+
+  final WeiboSite site;
+
+  @override
+  Future<List<Cookie>> read(InAppWebViewController? controller) async {
+    final domain = site == WeiboSite.mobile ? '.weibo.cn' : '.weibo.com';
+    return [
+      Cookie(name: 'SUB', value: 'synthetic-session', domain: domain),
+      Cookie(name: 'XSRF-TOKEN', value: 'xsrf-1', domain: domain),
+    ];
+  }
+
+  @override
+  Future<String> userAgent() async => 'test-ua';
+
+  @override
+  Future<void> write(io.Cookie cookie) async {}
+
+  @override
+  Future<bool> clear() async => true;
+}
+
+class _TestHeaders implements io.HttpHeaders {
+  final values = <String, Object>{};
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {
+    values[name] = value;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TestRequest implements io.HttpClientRequest {
+  _TestRequest(this._onClose);
+
+  final Future<io.HttpClientResponse> Function(_TestRequest) _onClose;
+  final body = StringBuffer();
+  final rawHeaders = _TestHeaders();
+  @override
+  io.HttpHeaders get headers => rawHeaders;
+  @override
+  bool followRedirects = false;
+
+  @override
+  void write(Object? object) => body.write(object);
+
+  @override
+  void abort([Object? exception, StackTrace? stackTrace]) {}
+
+  @override
+  Future<io.HttpClientResponse> close() => _onClose(this);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TestResponse extends Stream<List<int>> implements io.HttpClientResponse {
+  _TestResponse(this.statusCode, this._body);
+
+  @override
+  final int statusCode;
+  final String _body;
+
+  @override
+  List<io.Cookie> get cookies => const [];
+
+  @override
+  StreamSubscription<List<int>> listen(void Function(List<int>)? onData,
+          {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
+      Stream.value(utf8.encode(_body)).listen(onData,
+          onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TestHttpClient implements io.HttpClient {
+  _TestHttpClient(this._handler);
+
+  final Future<io.HttpClientResponse> Function(String, Uri, _TestRequest)
+      _handler;
+  final calls = <(String, Uri, _TestRequest)>[];
+
+  @override
+  Duration? connectionTimeout;
+
+  @override
+  Future<io.HttpClientRequest> getUrl(Uri uri) async {
+    late final _TestRequest req;
+    req = _TestRequest((r) => _handler('GET', uri, r));
+    calls.add(('GET', uri, req));
+    return req;
+  }
+
+  @override
+  Future<io.HttpClientRequest> postUrl(Uri uri) async {
+    late final _TestRequest req;
+    req = _TestRequest((r) => _handler('POST', uri, r));
+    calls.add(('POST', uri, req));
+    return req;
+  }
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   test('official settings reads remain limited to desktop credentials', () {
@@ -114,5 +233,326 @@ void main() {
               site: WeiboSite.desktop),
           isFalse);
     }
+  });
+
+  test(
+      'coordinator coalesces concurrent GETs, caches identity within generation, and honors bypassCache',
+      () async {
+    var uidCalls = 0;
+    var mobileConfigCalls = 0;
+    final gate = Completer<void>();
+    final client = _TestHttpClient((method, uri, req) async {
+      if (uri.host == 'weibo.com' && uri.path == '/ajax/statuses/config') {
+        uidCalls++;
+        await gate.future;
+        return _TestResponse(200, '{"ok":1,"data":"12345"}');
+      }
+      if (uri.host == 'm.weibo.cn' && uri.path == '/api/config') {
+        mobileConfigCalls++;
+        return _TestResponse(
+            200, '{"ok":1,"data":{"login":true,"uid":"12345","st":"abc"}}');
+      }
+      throw StateError('Unexpected $method $uri');
+    });
+
+    await io.HttpOverrides.runZoned(() async {
+      final desktopSession = WebSession(
+          site: WeiboSite.desktop,
+          store: _TestCookieStore(WeiboSite.desktop));
+      final desktopA = WeiboTransport(desktopSession);
+      final desktopB = WeiboTransport(desktopSession);
+      final mobileSession = WebSession(
+          site: WeiboSite.mobile, store: _TestCookieStore(WeiboSite.mobile));
+      final mobile = WeiboTransport(mobileSession);
+      addTearDown(desktopSession.dispose);
+      addTearDown(desktopA.close);
+      addTearDown(desktopB.close);
+      addTearDown(mobileSession.dispose);
+      addTearDown(mobile.close);
+
+      final f1 = desktopA.getJson(
+          Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+      final f2 = desktopB.getJson(Uri.https('weibo.com',
+          '/ajax/statuses/config', {'type': 'uid', 'loginUid': '12345'}));
+      await Future<void>.delayed(Duration.zero);
+      gate.complete();
+      final r1 = await f1;
+      final r2 = await f2;
+      expect(uidCalls, 1);
+      expect(r1['data'], '12345');
+      expect(r2['data'], '12345');
+      r1['mutated'] = true;
+
+      // Subsequent identity check within 30s uses cloned cache entry.
+      final r3 = await desktopA.getJson(
+          Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+      expect(uidCalls, 1);
+      expect(r3.containsKey('mutated'), isFalse);
+
+      // Mobile /api/config sets MWeibo-Pwa header, caches, and respects bypassCache.
+      final m1 = await mobile.getJson(Uri.https('m.weibo.cn', '/api/config'));
+      final m2 = await mobile.getJson(Uri.https('m.weibo.cn', '/api/config'));
+      expect(m1['data']['uid'], '12345');
+      expect(m2['data']['uid'], '12345');
+      expect(mobileConfigCalls, 1);
+      expect(
+          client.calls
+              .firstWhere((c) => c.$2.path == '/api/config')
+              .$3
+              .rawHeaders
+              .values['MWeibo-Pwa'],
+          '1');
+
+      await mobile.getJson(Uri.https('m.weibo.cn', '/api/config'),
+          bypassCache: true);
+      expect(mobileConfigCalls, 2);
+
+      // Session generation change invalidates identity cache.
+      await mobileSession.beginWebFlow();
+      mobileSession.endWebFlow();
+      await mobile.getJson(Uri.https('m.weibo.cn', '/api/config'));
+      expect(mobileConfigCalls, 3);
+    }, createHttpClient: (_) => client);
+  });
+
+  test('coordinator invalidates identity cache on ok:-100 and limits concurrency to 2',
+      () async {
+    var configCalls = 0;
+    var active = 0;
+    var maxActive = 0;
+    final gates = <Completer<void>>[];
+    final client = _TestHttpClient((method, uri, req) async {
+      if (uri.path == '/api/config') {
+        configCalls++;
+        return _TestResponse(
+            200,
+            configCalls == 1
+                ? '{"ok":1,"data":{"login":true,"uid":"123"}}'
+                : '{"ok":-100,"url":"https://passport.weibo.cn/signin"}');
+      }
+      if (uri.path == '/statuses/show') {
+        active++;
+        if (active > maxActive) maxActive = active;
+        final gate = Completer<void>();
+        gates.add(gate);
+        await gate.future;
+        active--;
+        return _TestResponse(200, '{"ok":1,"data":{"id":"${uri.queryParameters['id']}"}}');
+      }
+      throw StateError('Unexpected $uri');
+    });
+
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.mobile, store: _TestCookieStore(WeiboSite.mobile));
+      final t1 = WeiboTransport(session);
+      final t2 = WeiboTransport(session);
+      addTearDown(session.dispose);
+      addTearDown(t1.close);
+      addTearDown(t2.close);
+
+      // 5 distinct concurrent requests share the same WebSession gate (max 2).
+      final pending = <Future<Map<String, dynamic>>>[
+        for (var i = 1; i <= 3; i++)
+          t1.getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '$i'})),
+        for (var i = 4; i <= 5; i++)
+          t2.getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '$i'})),
+      ];
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        if (gates.length == 2) break;
+      }
+      expect(gates, hasLength(2));
+      expect(maxActive, 2);
+
+      for (var i = 0; i < 2; i++) {
+        gates[i].complete();
+      }
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        if (gates.length >= 4) break;
+      }
+      expect(gates.length, greaterThanOrEqualTo(4));
+      for (var i = 2; i < gates.length; i++) {
+        gates[i].complete();
+      }
+      for (var i = 0; i < 6; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        if (gates.length == 5) break;
+      }
+      if (gates.length == 5) {
+        gates[4].complete();
+      }
+      await Future.wait(pending);
+      expect(maxActive, 2);
+
+      // Cache ok:1, then bypassCache sees ok:-100 which invalidates the cache.
+      await t1.getJson(Uri.https('m.weibo.cn', '/api/config'));
+      expect(configCalls, 1);
+      await t1.getJson(Uri.https('m.weibo.cn', '/api/config'),
+          bypassCache: true);
+      expect(configCalls, 2);
+      await t1.getJson(Uri.https('m.weibo.cn', '/api/config'));
+      expect(configCalls, 3);
+    }, createHttpClient: (_) => client);
+  });
+
+  test('/ajax/message/remind uses form encoding on both postForm and postJson',
+      () async {
+    final client = _TestHttpClient(
+        (_, __, ___) async => _TestResponse(200, '{"ok":1,"data":{"result":true}}'));
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.desktop, store: _TestCookieStore(WeiboSite.desktop));
+      final transport = WeiboTransport(session);
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      final uri = Uri.https('weibo.com', '/ajax/message/remind');
+      await transport.postForm(uri, {'type': 'cmt', 'value': '0'});
+      await transport.postJson(uri, {'type': 'attitude', 'value': 0});
+    }, createHttpClient: (_) => client);
+
+    expect(client.calls, hasLength(2));
+    expect(
+      client.calls[0].$3.rawHeaders.values[io.HttpHeaders.contentTypeHeader],
+      'application/x-www-form-urlencoded; charset=UTF-8',
+    );
+    expect(Uri.splitQueryString(client.calls[0].$3.body.toString()),
+        {'type': 'cmt', 'value': '0'});
+    expect(
+      client.calls[1].$3.rawHeaders.values[io.HttpHeaders.contentTypeHeader],
+      'application/x-www-form-urlencoded; charset=UTF-8',
+    );
+    expect(Uri.splitQueryString(client.calls[1].$3.body.toString()),
+        {'type': 'attitude', 'value': '0'});
+  });
+
+  test('rate-limit responses mark rateLimited, avoid 418 needsSession, and guard getSearchHtml',
+      () async {
+    for (final status in [418, 429, 432]) {
+      expect(
+        () => decodeWeiboJson(status, ''),
+        throwsA(isA<FeedException>()
+            .having((e) => e.rateLimited, 'rateLimited', isTrue)
+            .having((e) => e.needsSession, 'needsSession', isFalse)),
+      );
+    }
+    expect(
+      () => decodeWeiboJson(403, ''),
+      throwsA(isA<FeedException>()
+          .having((e) => e.rateLimited, 'rateLimited', isTrue)
+          .having((e) => e.needsSession, 'needsSession', isTrue)),
+    );
+
+    final client = _TestHttpClient((method, uri, req) async {
+      if (uri.host == 's.weibo.com') {
+        return _TestResponse(429, 'rate limited');
+      }
+      return _TestResponse(200, '{"ok":1,"data":{}}');
+    });
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.desktop, store: _TestCookieStore(WeiboSite.desktop));
+      final transport = WeiboTransport(session);
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      await expectLater(
+        transport.getSearchHtml(Uri.https('s.weibo.com', '/weibo', {'q': 'x'})),
+        throwsA(isA<FeedException>()
+            .having((e) => e.rateLimited, 'rateLimited', isTrue)),
+      );
+      expect(transport.isRateLimited, isTrue);
+      expect(
+        client.calls.single.$3.rawHeaders.values[io.HttpHeaders.acceptLanguageHeader],
+        WeiboSite.acceptLanguage,
+      );
+    }, createHttpClient: (_) => client);
+  });
+
+  test('single 418 rate-limit does not double-count and background fails fast while foreground takes priority',
+      () async {
+    final started = <String>[];
+    final firstGate = Completer<void>();
+    final secondGate = Completer<void>();
+    var statusCalls = 0;
+    var rateLimitHits = 0;
+    final client = _TestHttpClient((method, uri, req) async {
+      if (uri.path == '/statuses/show') {
+        statusCalls++;
+        final id = uri.queryParameters['id'] ?? '';
+        started.add('status:$id');
+        if (id == '1') await firstGate.future;
+        if (id == '2') await secondGate.future;
+        return _TestResponse(200, '{"ok":1,"data":{"id":"$id"}}');
+      }
+      if (uri.path == '/api/remind/unread') {
+        started.add('bg:${uri.queryParameters['n']}');
+        return _TestResponse(200, '{"ok":1,"data":{"uid":"1","cmt":0}}');
+      }
+      if (uri.path == '/feed/friends') {
+        rateLimitHits++;
+        return _TestResponse(418, '');
+      }
+      throw StateError('Unexpected $uri');
+    });
+
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.mobile, store: _TestCookieStore(WeiboSite.mobile));
+      final transport = WeiboTransport(session);
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      // Fill both concurrent slots, then enqueue a background request and a foreground request.
+      final f1 =
+          transport.getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '1'}));
+      final f2 =
+          transport.getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '2'}));
+      for (var i = 0; i < 6 && statusCalls < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(statusCalls, 2);
+
+      final bgQueued = transport.getJson(
+        Uri.https('m.weibo.cn', '/api/remind/unread', {'n': '1'}),
+        background: true,
+      );
+      final fgQueued =
+          transport.getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '3'}));
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      firstGate.complete();
+      await f1;
+      await fgQueued;
+      secondGate.complete();
+      await f2;
+      await bgQueued;
+
+      expect(
+        started.indexOf('status:3'),
+        lessThan(started.indexOf('bg:1')),
+      );
+
+      // Trigger one HTTP 418 rate limit and measure cooldown without blocking.
+      await expectLater(
+        transport.getJson(Uri.https('m.weibo.cn', '/feed/friends')),
+        throwsA(isA<FeedException>().having((e) => e.rateLimited, 'rateLimited', isTrue)),
+      );
+      expect(rateLimitHits, 1);
+      expect(transport.isRateLimited, isTrue);
+
+      // Background request fails fast while rate-limited without hitting HTTP.
+      final callsBeforeBg = client.calls.length;
+      await expectLater(
+        transport.getJson(
+          Uri.https('m.weibo.cn', '/api/remind/unread', {'n': '2'}),
+          background: true,
+        ),
+        throwsA(isA<FeedException>().having((e) => e.rateLimited, 'rateLimited', isTrue)),
+      );
+      expect(client.calls.length, callsBeforeBg);
+    }, createHttpClient: (_) => client);
   });
 }

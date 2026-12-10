@@ -44,13 +44,15 @@ class MediaCache {
       {Future<MediaResponse> Function(Uri)? fetch,
       Future<MediaResponse> Function(Uri, String)? attachmentFetch,
       StreamTransfer? streamTransfer})
-      : _streamTransfer = streamTransfer ?? StreamTransfer(),
-        _attachmentFetch = attachmentFetch,
-        _fetch = fetch ?? _network;
+      : _streamTransfer = streamTransfer ?? _defaultStreamTransfer,
+        _attachmentFetch = attachmentFetch {
+    _fetch = fetch ?? ((uri) => _network(uri, _streamTransfer));
+  }
+  static final _defaultStreamTransfer = StreamTransfer();
   final ReadingStore store;
   final StreamTransfer _streamTransfer;
   final Future<MediaResponse> Function(Uri, String)? _attachmentFetch;
-  final Future<MediaResponse> Function(Uri) _fetch;
+  late final Future<MediaResponse> Function(Uri) _fetch;
   final _pending = <(String, String, bool, bool, int), _MediaJob>{};
   static const _thumbnailLimit = 6;
   var _activeThumbnails = 0;
@@ -94,6 +96,7 @@ class MediaCache {
       (!uri.hasPort || uri.port == 443) &&
       [
         'sinaimg.cn',
+        'sinajs.cn',
         'weibocdn.com',
         'sina.com.cn',
         'sina.cn',
@@ -161,9 +164,7 @@ class MediaCache {
           current.reportFraction,
           (file) => current.lease = store.retainMedia(file),
           () => current.active && store.isCurrent(uid, generation));
-      job.future = thumbnail && !video && !attachment
-          ? _queueThumbnail(download)
-          : download();
+      job.future = !video && !attachment ? _queueThumbnail(download) : download();
     } else {
       job.consumers.add(consumer);
     }
@@ -259,10 +260,17 @@ class MediaCache {
       final mime = response.contentType.split(';').first.trim().toLowerCase();
       final effectiveUri = response.uri ?? uri;
       final lowerPath = effectiveUri.path.toLowerCase();
-      final hasVideoQueryHint = effectiveUri.queryParameters.values.any((v) {
-        final lower = v.toLowerCase();
-        return lower.endsWith('.mov') || lower.endsWith('.mp4');
-      });
+      var hasVideoQueryHint = false;
+      try {
+        hasVideoQueryHint = effectiveUri.queryParameters.values.any((v) {
+          final lower = v.toLowerCase();
+          return lower.endsWith('.mov') || lower.endsWith('.mp4');
+        });
+      } on FormatException {
+        hasVideoQueryHint = false;
+      } on ArgumentError {
+        hasVideoQueryHint = false;
+      }
       final videoOctet = video &&
           (mime.isEmpty ||
               mime == 'application/octet-stream' ||
@@ -333,8 +341,9 @@ class MediaCache {
     }
   }
 
-  static Future<MediaResponse> _network(Uri uri) async {
-    final response = await StreamTransfer().fetch(uri);
+  static Future<MediaResponse> _network(
+      Uri uri, StreamTransfer transfer) async {
+    final response = await transfer.fetch(uri);
     return MediaResponse(
         bytes: response.bytes,
         contentType: response.contentType,

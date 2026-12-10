@@ -1,10 +1,14 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/detail/action_composer.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/feed/feed_actions_settings.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 
@@ -468,5 +472,180 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('取消赞'), findsNothing);
     expect(find.text('点赞').last, findsOneWidget);
+  });
+
+  testWidgets('post detail and comment menus copy full text to clipboard',
+      (tester) async {
+    final copied = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    const fullPostText = '这是一段需要复制的完整微博正文\n包含第二行内容';
+    final writes = <String>[];
+    await mount(tester, writes, detailText: fullPostText);
+
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制全文'));
+    await tester.pumpAndSettle();
+    expect(copied, [fullPostText]);
+    expect(find.text('已复制'), findsOneWidget);
+
+    await tester.ensureVisible(find.byTooltip('评论操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('评论操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('复制全文'));
+    await tester.pumpAndSettle();
+    expect(copied, [fullPostText, '评论正文']);
+  });
+
+  testWidgets('sub-comment menu copies full text to clipboard', (tester) async {
+    final copied = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await tester.pumpWidget(PostActions(
+      api: PostActionsApi(
+        getJson: (_) async => {
+          'ok': 1,
+          'data': {'login': true, 'uid': '7', 'st': 'token'}
+        },
+        postForm: (_, __) async => {'ok': 1},
+      ),
+      child: MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: PostDetailPage(
+          initial: const WeiboPost(id: '123', author: '原帖作者', text: '原帖'),
+          focusParentCommentId: '456',
+          focusCommentId: '789',
+          api: PostDetailApi(
+              getJson: (_) async => {
+                    'ok': 1,
+                    'data': [
+                      {
+                        'idstr': '789',
+                        'text': '子评论完整正文',
+                        'liked': false,
+                        'user': {'idstr': '8', 'screen_name': '回复者'},
+                      },
+                    ],
+                  }),
+          focusParent:
+              const DetailEntry(id: '456', text: '主评论正文', author: '作者'),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('comment-menu-789')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+        of: find.byType(BottomSheet), matching: find.text('复制全文')));
+    await tester.pumpAndSettle();
+    expect(copied, ['子评论完整正文']);
+  });
+
+  testWidgets(
+      'comment row accidental tap prompt enables reply-button-only mode and hides body tap reply',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await FeedActionsSettings.load();
+    addTearDown(() async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await FeedActionsSettings.load();
+    });
+
+    await tester.pumpWidget(PostActions(
+      api: PostActionsApi(
+        getJson: (_) async => {
+          'ok': 1,
+          'data': {'login': true, 'uid': '7', 'st': 'token'},
+        },
+        postForm: (_, __) async => {'ok': 1},
+      ),
+      child: MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: PostDetailPage(
+          initial: const WeiboPost(id: '123', author: '原帖作者', text: '原帖'),
+          focusParentCommentId: '456',
+          focusCommentId: '789',
+          api: PostDetailApi(
+            getJson: (_) async => {
+              'ok': 1,
+              'data': [
+                {
+                  'idstr': '789',
+                  'text': '子评论测试正文',
+                  'liked': false,
+                  'user': {'idstr': '8', 'screen_name': '回复者'},
+                },
+              ],
+            },
+          ),
+          focusParent:
+              const DetailEntry(id: '456', text: '主评论测试正文', author: '作者'),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // Tapping main comment body opens composer and quick empty exit offers prompt.
+    await tester.tap(find.text('主评论测试正文'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionComposer), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byType(AppBar), matching: find.byIcon(Icons.close)));
+    await tester.pumpAndSettle();
+    const prompt = '只是浏览评论吗？可开启“仅点回复按钮才回复评论”';
+    expect(find.text(prompt), findsOneWidget);
+
+    await tester.tap(find.text('开启'));
+    await tester.pumpAndSettle();
+    expect(FeedActionsSettings.commentReplyButtonOnly.value, isTrue);
+
+    // Body taps no longer open composer for either main comment or sub-comment.
+    await tester.tap(find.text('主评论测试正文'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionComposer), findsNothing);
+    await tester.tap(find.text('子评论测试正文'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionComposer), findsNothing);
+
+    // Explicit 回复 buttons still open composer.
+    final replyButtons = find.widgetWithText(TextButton, '回复');
+    expect(replyButtons, findsNWidgets(2));
+    await tester.tap(replyButtons.first);
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionComposer), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byType(AppBar), matching: find.byIcon(Icons.close)));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
   });
 }

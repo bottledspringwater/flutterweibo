@@ -5,7 +5,9 @@ import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_card.dart';
+import 'package:flutterweibo/profile/profile_api.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
+import 'package:flutterweibo/profile/profile_people_page.dart';
 import 'package:flutterweibo/profile/profile_tab_swipe_settings.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/navigation/home_board_navigation.dart';
@@ -999,5 +1001,196 @@ void _selfProfileTests() {
     await tester.dragFrom(const Offset(400, 500), const Offset(-220, 0));
     await tester.pumpAndSettle();
     expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'newVideo');
+  });
+
+  testWidgets(
+      'profile shows followed-by summary row for other users and opens 共同关注 tab',
+      (tester) async {
+    Future<Map<String, dynamic>> json(Uri uri) async {
+      if (uri.path == '/ajax/profile/info') {
+        return {
+          'ok': 1,
+          'data': {
+            'user': {'id': 2, 'following': false, 'follow_me': true},
+            'tabList': <Object>[],
+          },
+        };
+      }
+      if (uri.path == '/ajax/profile/detail') {
+        return {
+          'ok': 1,
+          'data': {
+            'followers': {
+              'total_number': 6,
+              'users': [
+                {'idstr': '101', 'screen_name': '张三'},
+                {'idstr': '102', 'screen_name': '李四'},
+              ],
+            },
+          },
+        };
+      }
+      if (uri.path == '/api/container/getIndex') {
+        final cid = uri.queryParameters['containerid'];
+        if (cid == null) {
+          return {
+            'ok': 1,
+            'data': {
+              'userInfo': {
+                'id': 2,
+                'screen_name': '对方账号',
+                'follow_count': 8,
+                'followers_count': 9,
+              },
+              'tabsInfo': {
+                'tabs': [
+                  {'tab_type': 'weibo', 'containerid': 'posts'},
+                ],
+              },
+            },
+          };
+        }
+        if (cid == '231051_-_followers_-_2') {
+          return {
+            'ok': 1,
+            'data': {
+              'cards': [
+                {
+                  'card_type': 11,
+                  'title': '共同关注(1)',
+                  'card_group': [
+                    {
+                      'card_type': 10,
+                      'user': {'idstr': '201', 'screen_name': '共同关注博主'},
+                    },
+                  ],
+                },
+              ],
+            },
+          };
+        }
+        if (cid == '231051_-_fans_-_2') {
+          return {'ok': 1, 'data': {'cards': <Object>[]}};
+        }
+      }
+      return {'ok': 1, 'data': {'cards': <Object>[]}};
+    }
+
+    await tester.pumpWidget(_localized(ProfilePage(uid: '2', getJson: json)));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('profile-follows-you')), findsOneWidget);
+    expect(find.text('关注了你'), findsOneWidget);
+    final summary = find.byKey(const ValueKey('profile-common-follows'));
+    expect(summary, findsOneWidget);
+    expect(find.text('我关注的 @张三、@李四 等 6 人也关注了TA'), findsOneWidget);
+
+    await tester.tap(summary);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ProfilePeoplePage), findsOneWidget);
+    expect(find.text('共同关注'), findsOneWidget);
+    expect(find.text('我和TA共同关注的人 (1)'), findsOneWidget);
+    expect(find.text('共同关注博主'), findsOneWidget);
+    expect(find.text('我关注的人也关注了TA (6)'), findsOneWidget);
+    expect(find.text('张三'), findsOneWidget);
+    expect(find.text('李四'), findsOneWidget);
+  });
+
+  testWidgets(
+      'common follows streams seeded desktop followers without blocking spinner and hides LinearProgressIndicator once profile loads',
+      (tester) async {
+    ProfileRelationCache.clear();
+    addTearDown(ProfileRelationCache.clear);
+    final pendingMobileMutual = Completer<Map<String, dynamic>>();
+    final pendingDesktopInfo = Completer<Map<String, dynamic>>();
+
+    await tester.pumpWidget(_localized(ProfilePeoplePage(
+      uid: '2',
+      initialKind: ProfilePeopleKind.common,
+      showCommon: true,
+      cacheOwner: '7',
+      initialRelation: const ProfileDetailRelation(
+        followedByFollowing: ProfileRelationGroup(
+          users: [ProfileRelationUser(uid: '101', name: '预加载关注者')],
+          total: 2,
+        ),
+      ),
+      getJson: (uri) async {
+        if (uri.queryParameters['containerid'] == '231051_-_followers_-_2') {
+          return pendingMobileMutual.future;
+        }
+        return {'ok': 1, 'data': {'cards': <Object>[]}};
+      },
+    )));
+    await tester.pump();
+
+    // Seeded desktop followers appear immediately without any loading spinner.
+    expect(find.text('我关注的人也关注了TA (2)'), findsOneWidget);
+    expect(find.text('预加载关注者'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    pendingMobileMutual.complete({
+      'ok': 1,
+      'data': {
+        'cards': [
+          {
+            'card_type': 11,
+            'title': '共同关注(1)',
+            'card_group': [
+              {
+                'card_type': 10,
+                'user': {'idstr': '201', 'screen_name': '流式共同关注'},
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await tester.pumpAndSettle();
+
+    expect(find.text('我和TA共同关注的人 (1)'), findsOneWidget);
+    expect(find.text('流式共同关注'), findsOneWidget);
+
+    // ProfilePage hides LinearProgressIndicator as soon as main profile loads,
+    // even while desktop info is still in flight.
+    await tester.pumpWidget(_localized(ProfilePage(
+      uid: '2',
+      getJson: (uri) async {
+        if (uri.path == '/ajax/profile/info') {
+          return pendingDesktopInfo.future;
+        }
+        if (uri.path == '/api/container/getIndex' &&
+            uri.queryParameters['containerid'] == null) {
+          return {
+            'ok': 1,
+            'data': {
+              'userInfo': {'id': 2, 'screen_name': '秒开主页'},
+              'tabsInfo': {
+                'tabs': [
+                  {'tab_type': 'weibo', 'containerid': 'posts'},
+                ],
+              },
+            },
+          };
+        }
+        return {'ok': 1, 'data': {'cards': <Object>[]}};
+      },
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.text('秒开主页'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+
+    pendingDesktopInfo.complete({
+      'ok': 1,
+      'data': {
+        'user': {'id': 2},
+        'tabList': <Object>[],
+      },
+    });
+    await tester.pumpAndSettle();
   });
 }

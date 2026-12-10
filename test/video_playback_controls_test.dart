@@ -239,4 +239,127 @@ void main() {
         mediaCalls.where((c) => c.method == 'enterPictureInPicture').toList();
     expect(pipCalls, hasLength(1));
   });
+
+  testWidgets(
+      'default autoPlayVideo plays on open and hides center play button',
+      (tester) async {
+    VideoPlaybackSettings.resetForTest();
+    await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+    await tester.pumpAndSettle();
+
+    expect(nativeVideo.playCount, 1);
+    expect(find.byKey(const ValueKey('video-center-play-button')), findsNothing);
+  });
+
+  testWidgets(
+      'disabling autoPlayVideo waits for manual play without hijacking audio',
+      (tester) async {
+    VideoPlaybackSettings.resetForTest(autoPlayVideo: false);
+    await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+    await tester.pumpAndSettle();
+
+    expect(nativeVideo.playCount, 0);
+    expect(
+      mediaCalls.where((c) =>
+          c.method == 'updateNowPlaying' ||
+          c.method == 'setAudioMixWithOthers'),
+      isEmpty,
+    );
+    final centerPlay = find.byKey(const ValueKey('video-center-play-button'));
+    expect(centerPlay, findsOneWidget);
+
+    await tester.tap(centerPlay);
+    await tester.pumpAndSettle();
+
+    expect(nativeVideo.playCount, 1);
+    expect(centerPlay, findsNothing);
+    expect(
+      mediaCalls.where((c) => c.method == 'setAudioMixWithOthers'),
+      isNotEmpty,
+    );
+    expect(
+      mediaCalls.where((c) => c.method == 'updateNowPlaying'),
+      isNotEmpty,
+    );
+  });
+
+  testWidgets(
+      'FloatingVideoHost keeps InheritedWidget dependents mounted across minimize, audio-only, and expand transitions',
+      (tester) async {
+    final navKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: navKey,
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        builder: (context, child) => FloatingVideoHost(
+          navigatorKey: navKey,
+          child: _ProbeInheritedScope(child: child!),
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              _ProbeInheritedScope.of(context);
+              return Center(
+                child: GestureDetector(
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const VideoViewer(video: video),
+                    ),
+                  ),
+                  child: const Text('打开视频'),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('打开视频'));
+    await tester.pumpAndSettle();
+
+    // Minimize to floating window.
+    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_rounded));
+    await tester.pumpAndSettle();
+    expect(FloatingVideoManager.instance.isActive, isTrue);
+    expect(tester.takeException(), isNull);
+
+    // Toggle audio-only pill inside floating window.
+    await tester.tap(find.byIcon(Icons.headphones_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('floating-audio-pill')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Tap audio pill to expand back to fullscreen.
+    await tester.tap(find.byKey(const ValueKey('floating-audio-pill')));
+    await tester.pumpAndSettle();
+    expect(FloatingVideoManager.instance.isActive, isFalse);
+    expect(find.byType(VideoViewer), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Minimize again and close cleanly.
+    await tester.tap(find.byIcon(Icons.picture_in_picture_alt_rounded));
+    await tester.pumpAndSettle();
+    expect(FloatingVideoManager.instance.isActive, isTrue);
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+    expect(FloatingVideoManager.instance.isActive, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _ProbeInheritedScope extends InheritedWidget {
+  const _ProbeInheritedScope({required super.child});
+
+  static _ProbeInheritedScope? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_ProbeInheritedScope>();
+
+  @override
+  bool updateShouldNotify(_ProbeInheritedScope oldWidget) => false;
 }

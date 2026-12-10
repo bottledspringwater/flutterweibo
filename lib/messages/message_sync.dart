@@ -8,6 +8,7 @@ import '../l10n/ui_text.dart';
 /// Retry while an open message page is visible, including after app resume.
 mixin MessageSync<T extends StatefulWidget> on State<T> {
   static const messageSyncInterval = Duration(minutes: 2);
+  static const _connectivityCooldown = Duration(seconds: 30);
 
   /// Whether the periodic foreground retry timer is currently scheduled.
   @visibleForTesting
@@ -18,6 +19,9 @@ mixin MessageSync<T extends StatefulWidget> on State<T> {
   StreamSubscription<List<ConnectivityResult>>? _messageConnectivity;
   Listenable? _messageSession;
   VoidCallback? _messageSessionListener;
+  DateTime? _lastConnectivitySync;
+  int _periodicTicks = 0;
+  int _consecutiveFailures = 0;
 
   bool get messageViewVisible =>
       mounted &&
@@ -32,10 +36,24 @@ mixin MessageSync<T extends StatefulWidget> on State<T> {
       if (messageViewVisible) sync();
     }
 
+    void onPeriodicTick() {
+      if (!messageViewVisible) return;
+      if (hasFailed?.call() == true) {
+        _consecutiveFailures++;
+        final stride = (1 << (_consecutiveFailures - 1).clamp(0, 2));
+        _periodicTicks++;
+        if (_periodicTicks % stride != 0) return;
+      } else {
+        _consecutiveFailures = 0;
+        _periodicTicks = 0;
+      }
+      sync();
+    }
+
     void startTimer() {
       _messageSyncTimer?.cancel();
       _messageSyncTimer =
-          Timer.periodic(messageSyncInterval, (_) => whileVisible());
+          Timer.periodic(messageSyncInterval, (_) => onPeriodicTick());
     }
 
     void stopTimer() {
@@ -74,7 +92,14 @@ mixin MessageSync<T extends StatefulWidget> on State<T> {
           final recovered =
               isOnline && (!wasOnline || hasFailed?.call() == true);
           wasOnline = isOnline;
-          if (recovered) sync();
+          if (!recovered) return;
+          final now = DateTime.now();
+          if (_lastConnectivitySync != null &&
+              now.difference(_lastConnectivitySync!) < _connectivityCooldown) {
+            return;
+          }
+          _lastConnectivitySync = now;
+          sync();
         },
         onError: (Object _) {},
       );

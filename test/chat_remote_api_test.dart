@@ -35,6 +35,7 @@ Map<String, dynamic> _group({
 
 class _Server {
   Map<String, dynamic> group = _group();
+  Map<String, dynamic> groupMessages = {'messages': <Object>[]};
   Map<String, dynamic> search = {
     'contacts': {'contact_result_list': <Object>[]},
     'groups': {
@@ -68,6 +69,7 @@ class _Server {
     reads.add((path, Map.of(args)));
     return switch (path) {
       _query => Map.of(group),
+      '/webim/groupchat/query_message.json' => Map.of(groupMessages),
       _membership => Map.of(membership),
       _search => Map.of(search),
       '/webim/query_bilateral_friends.json' => Map.of(friends),
@@ -631,5 +633,42 @@ void main() {
         throwsA(isA<ChatRemoteException>()
             .having((e) => e.unconfirmed, 'unconfirmed', true)));
     expect(server.writes.length, 1);
+  });
+
+  test('queryGroupMessageLinks extracts nested WebIM group card URLs by mid',
+      () async {
+    final server = _Server()
+      ..groupMessages = {
+        'messages': [
+          {
+            'mid': '501',
+            'content': '分享内容',
+            'url_objects': [
+              {
+                'info': {
+                  'url_short': 'https://t.cn/A6test',
+                  'url_long': 'https://weibo.com/12/5101234567890123',
+                  'title': '原博分享',
+                },
+              },
+            ],
+          },
+          {
+            'mid': '502',
+            'content': '普通文本无链接',
+          },
+        ],
+      };
+    final linksById = await server.api().queryGroupMessageLinks('90', count: 40);
+    expect(
+      server.reads.last,
+      _call('/webim/groupchat/query_message.json',
+          {'id': '90', 'convert_emoji': '1', 'count': '40'}),
+    );
+    expect(linksById.keys, ['501']);
+    expect(
+      linksById['501'],
+      [(url: 'https://weibo.com/12/5101234567890123', title: '原博分享')],
+    );
   });
 }

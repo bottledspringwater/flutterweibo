@@ -10,6 +10,7 @@ abstract final class VideoPlaybackSettings {
     iOptions: IOSOptions(accountName: 'weibo_ui'),
   );
 
+  static const _autoPlayVideoKey = 'weibo.media.auto_play_video';
   static const _muteVideoKey = 'weibo.media.mute_video';
   static const _muteLivePhotoKey = 'weibo.media.mute_live_photo';
   static const _loopVideoKey = 'weibo.media.loop_video';
@@ -17,21 +18,42 @@ abstract final class VideoPlaybackSettings {
   static const _backgroundPlaybackKey = 'weibo.media.background_playback';
   static const _autoPipKey = 'weibo.media.auto_pip';
 
+  static final _autoPlayVideo = ValueNotifier<bool>(true);
   static final _muteVideo = ValueNotifier<bool>(false);
   static final _muteLivePhoto = ValueNotifier<bool>(false);
   static final _loopVideo = ValueNotifier<bool>(false);
   static final _gesturesEnabled = ValueNotifier<bool>(true);
   static final _backgroundPlayback = ValueNotifier<bool>(false);
   static final _autoPipOnBackground = ValueNotifier<bool>(false);
+  static int _quickMuteStreak = 0;
+  static bool _showedMuteVideoHint = false;
 
+  static ValueListenable<bool> get autoPlayVideo => _autoPlayVideo;
   static ValueListenable<bool> get muteVideo => _muteVideo;
   static ValueListenable<bool> get muteLivePhoto => _muteLivePhoto;
   static ValueListenable<bool> get loopVideo => _loopVideo;
   static ValueListenable<bool> get gesturesEnabled => _gesturesEnabled;
   static ValueListenable<bool> get backgroundPlayback => _backgroundPlayback;
   static ValueListenable<bool> get autoPipOnBackground => _autoPipOnBackground;
+  static bool get showedMuteVideoHint => _showedMuteVideoHint;
+
+  /// Records a quick manual mute after playback starts and returns true once
+  /// when two consecutive videos are muted quickly while default mute is off.
+  static bool recordQuickVideoMute() {
+    if (_muteVideo.value || _showedMuteVideoHint) return false;
+    _quickMuteStreak++;
+    if (_quickMuteStreak < 2) return false;
+    _showedMuteVideoHint = true;
+    return true;
+  }
+
+  static void resetQuickMuteStreak() {
+    _quickMuteStreak = 0;
+  }
 
   static Future<void> load() async {
+    _quickMuteStreak = 0;
+    _showedMuteVideoHint = false;
     Future<bool> readBool(String key, {required bool fallback}) async {
       try {
         final raw =
@@ -50,6 +72,7 @@ abstract final class VideoPlaybackSettings {
       readBool(_gesturesEnabledKey, fallback: true),
       readBool(_backgroundPlaybackKey, fallback: false),
       readBool(_autoPipKey, fallback: false),
+      readBool(_autoPlayVideoKey, fallback: true),
     ]);
     _muteVideo.value = values[0];
     _muteLivePhoto.value = values[1];
@@ -57,6 +80,13 @@ abstract final class VideoPlaybackSettings {
     _gesturesEnabled.value = values[3];
     _backgroundPlayback.value = values[4];
     _autoPipOnBackground.value = values[5];
+    _autoPlayVideo.value = values[6];
+  }
+
+  static Future<void> setAutoPlayVideo(bool value) async {
+    await AppPreferencesStore.instance
+        .write(_autoPlayVideoKey, '$value', legacy: _storage);
+    _autoPlayVideo.value = value;
   }
 
   static Future<void> setMuteVideo(bool value) async {
@@ -97,6 +127,7 @@ abstract final class VideoPlaybackSettings {
 
   @visibleForTesting
   static void resetForTest({
+    bool autoPlayVideo = true,
     bool muteVideo = false,
     bool muteLivePhoto = false,
     bool loopVideo = false,
@@ -104,11 +135,14 @@ abstract final class VideoPlaybackSettings {
     bool backgroundPlayback = false,
     bool autoPipOnBackground = false,
   }) {
+    _autoPlayVideo.value = autoPlayVideo;
     _muteVideo.value = muteVideo;
     _muteLivePhoto.value = muteLivePhoto;
     _loopVideo.value = loopVideo;
     _gesturesEnabled.value = gesturesEnabled;
     _backgroundPlayback.value = backgroundPlayback;
     _autoPipOnBackground.value = autoPipOnBackground;
+    _quickMuteStreak = 0;
+    _showedMuteVideoHint = false;
   }
 }

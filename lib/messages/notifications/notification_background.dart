@@ -35,14 +35,23 @@ void notificationCallbackDispatcher() {
         localizations: () => notificationLocalizations(store));
     final reader = NotificationUnreadReader();
     var stopSchedule = false;
+    Directory backoffDir;
+    try {
+      backoffDir = await getApplicationSupportDirectory();
+    } catch (_) {
+      backoffDir = Directory.systemTemp;
+    }
     final runner = activeRunner = NotificationBackgroundRunner(
         store: store,
         delivery: delivery,
-        load: reader.read,
+        load: (identity) async {
+          final prefs = await store.read();
+          return reader.read(identity, enabledKinds: prefs.kinds);
+        },
         diagnostics: DiagnosticLog.app,
         onCancel: reader.close,
         backoff: FileBackgroundBackoffStore(() => File(
-            '${Directory.systemTemp.path}/weibo-notification-backoff.json')),
+            '${backoffDir.path}/weibo-notification-backoff.json')),
         // Cancelling here would tear down this very task before diagnostics
         // are flushed, so the cancel happens in `finally`.
         stopSchedule: () async => stopSchedule = true,

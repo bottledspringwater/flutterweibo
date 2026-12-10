@@ -117,6 +117,7 @@ class WebSession extends ChangeNotifier {
   int _webFlows = 0;
   int _clearRevision = 0;
   bool _requiresClear = false;
+  bool _needsRestore = true;
   bool _disposed = false;
   bool restoreFailed = false;
   Future<void> _writes = Future.value();
@@ -124,6 +125,13 @@ class WebSession extends ChangeNotifier {
 
   bool get hasCookies => _cookies.isNotEmpty;
   bool get canOpenContent => !_disposed && !_requiresClear && _webFlows == 0;
+  bool get isReadyForRequests =>
+      _hydrated &&
+      !_needsRestore &&
+      !restoreFailed &&
+      canOpenContent &&
+      hasCookies &&
+      _userAgent != null;
   String? get loginFingerprint => canOpenContent ? fingerprint(_cookies) : null;
 
   static String? fingerprint(Iterable<Cookie> cookies) {
@@ -203,6 +211,7 @@ class WebSession extends ChangeNotifier {
     if (_webFlows == 0) return;
     _webFlows--;
     _generation++;
+    _needsRestore = true;
     if (deferNotification) {
       scheduleMicrotask(() {
         if (!_disposed) notifyListeners();
@@ -242,6 +251,7 @@ class WebSession extends ChangeNotifier {
         _cookies = cookies;
         _knownCookies = cookies;
         _userAgent = userAgent;
+        _needsRestore = false;
         restoreFailed = false;
         persistenceFailed = false;
         var saveFailed = false;
@@ -344,6 +354,7 @@ class WebSession extends ChangeNotifier {
       if (current() && changed) {
         final latest = _withKnownMetadata(await _store.read(null));
         if (current()) {
+          _cookies = latest;
           _knownCookies = latest;
           var saveFailed = false;
           try {
@@ -368,6 +379,7 @@ class WebSession extends ChangeNotifier {
     final revision = ++_clearRevision;
     _generation++;
     _requiresClear = true;
+    _needsRestore = true;
     _cookies = [];
     _knownCookies = [];
     _hydrated = true;

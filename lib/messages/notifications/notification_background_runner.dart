@@ -242,12 +242,13 @@ class NotificationBackgroundRunner {
       span.finish(DiagnosticOutcome.timedOut);
       completed = false;
     } on FeedException catch (error) {
+      final expired = error.needsSession && !error.rateLimited;
       _terminal = BackgroundCheckState.failed;
-      _reason = error.needsSession
+      _reason = expired
           ? BackgroundCheckReason.sessionExpired
           : BackgroundCheckReason.network;
-      _networkFailed = !error.needsSession;
-      span.finish(error.needsSession
+      _networkFailed = !expired;
+      span.finish(expired
           ? DiagnosticOutcome.needsSession
           : DiagnosticOutcome.failed);
     } on SocketException {

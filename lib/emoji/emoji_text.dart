@@ -144,13 +144,15 @@ class _EmojiTextState extends State<EmojiText> {
             ? segmentMentions(value,
                 links: widget.mentions, offset: widget.mentionOffset - start)
             : [(text: value, target: null)];
-    final segments = catalog.segment(text, observed: observed);
     if (!widget.highlightReferences &&
         trailing == null &&
         links.isEmpty &&
-        !(onOpenTopic != null && _topics.hasMatch(text)) &&
-        !mentions(text, 0).any((s) => s.target != null) &&
-        !segments.any((part) => part.emoji != null)) {
+        observed.isEmpty &&
+        widget.mentions.isEmpty &&
+        !text.contains('[') &&
+        !text.contains('→_→') &&
+        !text.contains('@') &&
+        !text.contains('#')) {
       return Text(text,
           style: textStyle,
           strutStyle: widget.strutStyle,
@@ -164,6 +166,7 @@ class _EmojiTextState extends State<EmojiText> {
     final spans = <InlineSpan>[];
     final accent = Theme.of(context).colorScheme.primary;
     final actionStyle = TextStyle(color: accent, fontWeight: FontWeight.w500);
+    var hasRich = links.isNotEmpty || trailing != null;
     TapGestureRecognizer? recognize(VoidCallback? onTap) {
       if (onTap == null) return null;
       final recognizer = TapGestureRecognizer()..onTap = onTap;
@@ -189,6 +192,7 @@ class _EmojiTextState extends State<EmojiText> {
       if (start == end) return;
       for (final mention in mentions(text.substring(start, end), start)) {
         if (mention.target case final target?) {
+          hasRich = true;
           TapGestureRecognizer? recognizer;
           if (onOpen != null) {
             recognizer = TapGestureRecognizer()..onTap = () => onOpen(target);
@@ -196,12 +200,13 @@ class _EmojiTextState extends State<EmojiText> {
           }
           spans.add(TextSpan(
               text: mention.text,
-              style: TextStyle(color: Theme.of(context).colorScheme.primary),
+              style: TextStyle(color: accent),
               recognizer: recognizer));
         } else {
           for (final part
               in catalog.segment(mention.text, observed: observed)) {
             if (part.emoji case final emoji?) {
+              hasRich = true;
               spans.add(WidgetSpan(
                   alignment: PlaceholderAlignment.middle,
                   child: widget.emojiBuilder?.call(part.text, emoji, size) ??
@@ -209,6 +214,7 @@ class _EmojiTextState extends State<EmojiText> {
             } else if (widget.highlightReferences || onOpenTopic != null) {
               var cursorPos = 0;
               for (final topic in _topics.allMatches(part.text)) {
+                hasRich = true;
                 spans.add(
                     TextSpan(text: part.text.substring(cursorPos, topic.start)));
                 final topicText = topic[0]!;
@@ -269,6 +275,14 @@ class _EmojiTextState extends State<EmojiText> {
         recognizer: recognize(trailing.onTap),
       ));
       appendText(trailing.end, text.length);
+    }
+    if (!hasRich && _recognizers.isEmpty) {
+      return Text(text,
+          style: textStyle,
+          strutStyle: widget.strutStyle,
+          textScaler: scaler,
+          maxLines: maxLines,
+          overflow: overflow);
     }
     return Text.rich(
       TextSpan(children: spans),

@@ -515,18 +515,40 @@ class MessagesApi {
   /// Use the desktop reminder reset. The mobile unread endpoint is the
   /// authority for whether the interaction badges actually cleared.
   Future<void> clearNotificationReminders(
-      Future<Map<String, dynamic>> Function(Uri, Map<String, dynamic>)
-          post) async {
+    Future<Map<String, dynamic>> Function(Uri, Map<String, dynamic>) post, {
+    UnreadCounts? current,
+  }) async {
     final identity = _identity;
     final uri = Uri.https('weibo.com', '/ajax/message/remind');
-    const reminders = {
-      'mention_status': DiagnosticTarget.mentionedPosts,
-      'all_mention_cmt': DiagnosticTarget.mentionedComments,
-      'mention_cmt': DiagnosticTarget.mentionedComments,
-      'cmt': DiagnosticTarget.receivedComments,
-      'attitude': DiagnosticTarget.likes,
+    final needMentionPosts = current == null ||
+        !current.completeMentions ||
+        (current.mentionPosts ?? current.mentions ?? 1) > 0;
+    final needMentionComments = current == null ||
+        !current.completeMentions ||
+        (current.mentionComments ?? current.mentions ?? 1) > 0;
+    final needComments = current == null || (current.comments ?? 1) > 0;
+    final needLikes = current == null || (current.likes ?? 1) > 0;
+    final reminders = <String, DiagnosticTarget>{
+      if (needMentionPosts) ...{
+        'mention_status': DiagnosticTarget.mentionedPosts,
+        'attention_mention_status': DiagnosticTarget.mentionedPosts,
+      },
+      if (needMentionComments) ...{
+        'all_mention_cmt': DiagnosticTarget.mentionedComments,
+        'mention_cmt': DiagnosticTarget.mentionedComments,
+        'attention_mention_cmt': DiagnosticTarget.mentionedComments,
+      },
+      if (needComments) ...{
+        'cmt': DiagnosticTarget.receivedComments,
+        'attention_cmt': DiagnosticTarget.receivedComments,
+      },
+      if (needLikes) 'attitude': DiagnosticTarget.likes,
     };
-    await Future.wait(reminders.entries.map((reminder) async {
+    if (reminders.isEmpty) {
+      _ensureCurrent(identity);
+      return;
+    }
+    for (final reminder in reminders.entries) {
       final span =
           diagnostics?.begin(DiagnosticEvent.messages, target: reminder.value);
       try {
@@ -538,12 +560,15 @@ class MessagesApi {
         }
         span?.finish(DiagnosticOutcome.succeeded,
             source: DiagnosticSource.desktop);
+      } on FeedException catch (error) {
+        _finishFailure(span, error);
+        if (error.rateLimited) break;
       } catch (error) {
         // Try every category and let the caller reconcile even if a response
         // was lost or only some of the resets succeeded.
         _finishFailure(span, error);
       }
-    }));
+    }
     _ensureCurrent(identity);
   }
 
@@ -563,7 +588,7 @@ class MessagesApi {
     final needComments = (current.comments ?? 1) > 0;
     final needLikes = (current.likes ?? 1) > 0;
 
-    final tasks = <Future<void>>[];
+    final tasks = <Future<void> Function()>[];
     void enqueue(
       Future<Map<String, dynamic>> Function(Uri)? read,
       Uri uri,
@@ -578,10 +603,13 @@ class MessagesApi {
           final json = await read(uri);
           requireSuccess(json);
           span?.finish(DiagnosticOutcome.succeeded, source: source);
+        } on FeedException catch (error) {
+          _finishFailure(span, error);
+          if (error.rateLimited) rethrow;
         } catch (error) {
           _finishFailure(span, error);
         }
-      }());
+      });
     }
 
     if (needMentionPosts) {
@@ -641,8 +669,13 @@ class MessagesApi {
       );
     }
 
-    if (tasks.isNotEmpty) {
-      await Future.wait(tasks);
+    for (var i = 0; i < tasks.length; i += 2) {
+      final batch = tasks.skip(i).take(2).map((task) => task());
+      try {
+        await Future.wait(batch);
+      } on FeedException catch (error) {
+        if (error.rateLimited) break;
+      }
     }
     _ensureCurrent(identity);
   }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -187,6 +188,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   StreamSubscription<MediaRemoteCommand>? _remoteSub;
   DateTime _lastNowPlayingSync = DateTime.fromMillisecondsSinceEpoch(0);
   bool _lastSyncedPlaying = false;
+  DateTime? _playbackStartedAt;
+  bool _clearedQuickMuteStreak = false;
 
   AppLocalizations get _strings =>
       AppLocalizations.of(context) ??
@@ -290,6 +293,16 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     }
   }
 
+  void _checkUnmutedWatchStreak() {
+    if (_clearedQuickMuteStreak || _muted) return;
+    final startedAt = _playbackStartedAt;
+    if (startedAt == null) return;
+    if (clock.now().difference(startedAt) > const Duration(seconds: 3)) {
+      _clearedQuickMuteStreak = true;
+      VideoPlaybackSettings.resetQuickMuteStreak();
+    }
+  }
+
   Future<void> _toggleMute() async {
     final player = _controller;
     if (player == null || !_canPlay) return;
@@ -299,7 +312,32 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
     if (_muted) {
       unawaited(MediaSystemControl.clearNowPlaying());
+      final startedAt = _playbackStartedAt;
+      if (startedAt != null &&
+          clock.now().difference(startedAt) <= const Duration(seconds: 3)) {
+        if (VideoPlaybackSettings.recordQuickVideoMute() && mounted) {
+          showAppToast(
+            context,
+            _strings.videoMuteHabitPrompt,
+            actionLabel: _strings.composeGuardEnable,
+            persist: false,
+            onAction: () {
+              unawaited(VideoPlaybackSettings.setMuteVideo(true));
+              if (mounted) {
+                showAppToast(
+                  context,
+                  _strings.settingsEnabled,
+                  tone: AppToastTone.success,
+                );
+              }
+            },
+          );
+        }
+      } else {
+        VideoPlaybackSettings.resetQuickMuteStreak();
+      }
     } else {
+      VideoPlaybackSettings.resetQuickMuteStreak();
       _syncNowPlaying(force: true);
     }
   }
@@ -553,6 +591,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     final player = _controller;
     if (player == null || !player.value.isInitialized) return;
     final playing = player.value.isPlaying;
+    if (playing) {
+      _playbackStartedAt ??= clock.now();
+      _checkUnmutedWatchStreak();
+    }
     final now = DateTime.now();
     if (playing != _lastSyncedPlaying ||
         now.difference(_lastNowPlayingSync).inMilliseconds >= 1000) {
@@ -599,6 +641,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (player == null || !_canPlay || _handedOffToFloating) return;
     switch (command.action) {
       case MediaRemoteAction.play:
+        unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
         unawaited(_applyVideoChange(() => player.play()));
       case MediaRemoteAction.pause:
         unawaited(_applyVideoChange(() => player.pause()));
@@ -703,6 +746,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     _baseSpeed = session.speed;
     _muted = session.muted;
     _audioOnly = session.audioOnly;
+    _clearedQuickMuteStreak = false;
+    _playbackStartedAt =
+        session.controller.value.isPlaying ? clock.now() : null;
     session.controller.addListener(_onControllerTick);
     _syncAutoPip();
     _syncNowPlaying(force: true);
@@ -767,7 +813,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         return;
       }
       _localVideo = local;
-      unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
+      final autoPlay = VideoPlaybackSettings.autoPlayVideo.value;
+      if (autoPlay) {
+        unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
+      }
       final options = VideoPlayerOptions(
         mixWithOthers: _muted,
         allowBackgroundPlayback: true,
@@ -791,9 +840,15 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         await controller.setPlaybackSpeed(_baseSpeed);
       }
       await controller.setVolume(_muted ? 0.0 : 1.0);
-      if (_isCurrent(attempt) && _foreground) await controller.play();
+      if (_isCurrent(attempt) && _foreground && autoPlay) {
+        await controller.play();
+        _playbackStartedAt = clock.now();
+        _clearedQuickMuteStreak = false;
+      }
       _syncAutoPip();
-      _syncNowPlaying(force: true);
+      if (controller.value.isPlaying) {
+        _syncNowPlaying(force: true);
+      }
     } catch (_) {
       if (!_isCurrent(attempt)) return;
       if (!refreshed && widget.refresh != null) {
@@ -817,6 +872,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   void _stop() {
     _attempt++;
     _clearGestureState();
+    _playbackStartedAt = null;
+    _clearedQuickMuteStreak = false;
     if (_handedOffToFloating) return;
     final controller = _controller, lease = _localVideo;
     controller?.removeListener(_onControllerTick);
@@ -869,7 +926,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         }
         if (_isCurrent(attempt) &&
             (_foreground || allowBackground || _effectiveBackgroundPlayback)) {
+          unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
           await controller.play();
+          _playbackStartedAt ??= clock.now();
+          _clearedQuickMuteStreak = false;
         }
       }
       _syncNowPlaying(force: true);
@@ -882,6 +942,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   @override
   void dispose() {
+    _checkUnmutedWatchStreak();
     _remoteSub?.cancel();
     MediaSystemControl.isInPictureInPicture.removeListener(_onPipChanged);
     VideoPlaybackSettings.loopVideo.removeListener(_onSettingsChanged);
@@ -994,43 +1055,81 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         });
   }
 
+  Widget _centerPlayButton(BuildContext context) => Semantics(
+        button: true,
+        label: ui(context, Copy.playVideo),
+        child: AppPressable(
+          key: const ValueKey('video-center-play-button'),
+          borderRadius: BorderRadius.circular(32),
+          onPressed: _toggle,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: .56),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: Colors.white.withValues(alpha: .22),
+                width: 1,
+              ),
+            ),
+            child: const SizedBox.square(
+              dimension: 64,
+              child: Icon(
+                Icons.play_arrow_rounded,
+                color: Colors.white,
+                size: 38,
+              ),
+            ),
+          ),
+        ),
+      );
+
   Widget _gestureSurface(VideoPlayerValue value) => LayoutBuilder(
         builder: (context, constraints) {
           final width = constraints.maxWidth, height = constraints.maxHeight;
           final gesturesOn = _gesturesEnabled;
-          return MediaViewerGestureRegion(
-            controller: _chrome,
-            canDismiss: (start, size) =>
-                !gesturesOn ||
-                (!_boosting && _edge(start.dx, size.width) == null),
-            child: GestureDetector(
-              key: const ValueKey('video-gesture-surface'),
-              behavior: HitTestBehavior.opaque,
-              onTap: _chrome.toggleControls,
-              onDoubleTapDown: gesturesOn
-                  ? (event) => _seekStart = event.localPosition.dx
-                  : null,
-              onDoubleTap:
-                  gesturesOn ? () => _seek(_edge(_seekStart, width)) : null,
-              onLongPressStart: gesturesOn ? (_) => _boostSpeed() : null,
-              onLongPressEnd: gesturesOn ? (_) => _endBoost() : null,
-              onLongPressCancel: gesturesOn ? _endBoost : null,
-              dragStartBehavior: DragStartBehavior.down,
-              onVerticalDragStart: gesturesOn
-                  ? (event) =>
-                      _startLevelDrag(_edge(event.localPosition.dx, width))
-                  : null,
-              onVerticalDragUpdate: gesturesOn
-                  ? (event) => _changeLevel(event.primaryDelta ?? 0, height)
-                  : null,
-              onVerticalDragEnd: gesturesOn ? (_) => _finishLevelDrag() : null,
-              onVerticalDragCancel: gesturesOn ? _finishLevelDrag : null,
-              child: Stack(fit: StackFit.expand, children: [
-                _canvas(value, true),
-                IgnorePointer(child: _gestureHud()),
-              ]),
+          return Stack(fit: StackFit.expand, children: [
+            MediaViewerGestureRegion(
+              controller: _chrome,
+              canDismiss: (start, size) =>
+                  !gesturesOn ||
+                  (!_boosting && _edge(start.dx, size.width) == null),
+              child: GestureDetector(
+                key: const ValueKey('video-gesture-surface'),
+                behavior: HitTestBehavior.opaque,
+                onTap: _chrome.toggleControls,
+                onDoubleTapDown: gesturesOn
+                    ? (event) => _seekStart = event.localPosition.dx
+                    : null,
+                onDoubleTap:
+                    gesturesOn ? () => _seek(_edge(_seekStart, width)) : null,
+                onLongPressStart: gesturesOn ? (_) => _boostSpeed() : null,
+                onLongPressEnd: gesturesOn ? (_) => _endBoost() : null,
+                onLongPressCancel: gesturesOn ? _endBoost : null,
+                dragStartBehavior: DragStartBehavior.down,
+                onVerticalDragStart: gesturesOn
+                    ? (event) =>
+                        _startLevelDrag(_edge(event.localPosition.dx, width))
+                    : null,
+                onVerticalDragUpdate: gesturesOn
+                    ? (event) => _changeLevel(event.primaryDelta ?? 0, height)
+                    : null,
+                onVerticalDragEnd:
+                    gesturesOn ? (_) => _finishLevelDrag() : null,
+                onVerticalDragCancel: gesturesOn ? _finishLevelDrag : null,
+                child: Stack(fit: StackFit.expand, children: [
+                  _canvas(value, true),
+                  IgnorePointer(child: _gestureHud()),
+                ]),
+              ),
             ),
-          );
+            if (!value.isPlaying && !value.isBuffering && !_audioOnly)
+              Center(
+                child: MediaViewerControlRegion(
+                  controller: _chrome,
+                  child: _centerPlayButton(context),
+                ),
+              ),
+          ]);
         },
       );
 

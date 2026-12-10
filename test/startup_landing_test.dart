@@ -11,6 +11,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/main.dart';
+import 'package:flutterweibo/feed/feed_refresh_settings.dart';
 import 'package:flutterweibo/detail/action_composer.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
@@ -371,5 +372,83 @@ void main() {
       expect(find.byTooltip('Me'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     }, createHttpClient: (_) => _DraftTestClient());
+  });
+
+  testWidgets('cold start respects autoRefreshOnColdStart preference',
+      (tester) async {
+    addTearDown(FeedRefreshSettings.resetForTest);
+    FlutterSecureStorage.setMockInitialValues({});
+    FeedRefreshSettings.resetForTest(autoRefreshOnColdStart: false);
+    final session = WebSession(store: MemoryCookieStore());
+    final desktop =
+        WebSession(store: MemoryCookieStore(), site: WeiboSite.desktop);
+    addTearDown(session.dispose);
+    addTearDown(desktop.dispose);
+    var timelineRequests = 0;
+    Object? respond(Uri uri) {
+      switch (uri.path) {
+        case '/ajax/statuses/config':
+          return {'ok': 1, 'data': '123'};
+        case '/ajax/feed/friendstimeline':
+          timelineRequests++;
+          return {
+            'ok': 1,
+            'statuses': [
+              {
+                'idstr': '901',
+                'text_raw': 'Cold start latest post',
+                'created_at': '2026-12-09T10:00:00+08:00',
+                'user': {'idstr': '2', 'screen_name': 'Tester'},
+              }
+            ],
+          };
+      }
+      return null;
+    }
+
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: FeedProbePage(session: session, desktopSession: desktop),
+      ));
+      await tester.pumpAndSettle();
+      expect(timelineRequests, 0);
+      expect(find.text('准备好了'), findsOneWidget);
+
+      await tester.tap(find.text('刷新'));
+      await tester.pumpAndSettle();
+      expect(timelineRequests, 1);
+      expect(find.text('Cold start latest post'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }, createHttpClient: (_) => _DraftTestClient(respond));
+
+    // When enabled (default), cold start fetches automatically.
+    FeedRefreshSettings.resetForTest(autoRefreshOnColdStart: true);
+    timelineRequests = 0;
+    final autoSession = WebSession(store: MemoryCookieStore());
+    final autoDesktop =
+        WebSession(store: MemoryCookieStore(), site: WeiboSite.desktop);
+    addTearDown(autoSession.dispose);
+    addTearDown(autoDesktop.dispose);
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: FeedProbePage(session: autoSession, desktopSession: autoDesktop),
+      ));
+      await tester.pumpAndSettle();
+      expect(timelineRequests, 1);
+      expect(find.text('Cold start latest post'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }, createHttpClient: (_) => _DraftTestClient(respond));
   });
 }

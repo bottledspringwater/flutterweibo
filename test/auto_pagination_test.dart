@@ -148,4 +148,33 @@ void main() {
     expect(find.text('connection interrupted'), findsNothing);
     expect(find.text('existing content'), findsOneWidget);
   });
+
+  testWidgets('auto pagination caps consecutive automatic loads at 2 until user scrolls',
+      (tester) async {
+    var requests = 0;
+    var cursor = 1;
+    late StateSetter update;
+    await tester.pumpWidget(
+        MaterialApp(home: StatefulBuilder(builder: (context, setState) {
+      update = setState;
+      return Scaffold(
+          body: AutoPagination(
+        enabled: true,
+        progress: cursor,
+        onLoadMore: () async {
+          requests++;
+          update(() => cursor++);
+        },
+        child: ListView(children: const [Text('filtered empty page')]),
+      ));
+    })));
+    await tester.pumpAndSettle();
+    expect(requests, AutoPagination.maxConsecutiveAutoLoads);
+    expect(requests, 2);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -100));
+    await tester.pumpAndSettle();
+    // Scrolling resets the auto-load budget for at most 2 more consecutive loads.
+    expect(requests, 4);
+  });
 }

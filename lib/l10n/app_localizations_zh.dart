@@ -3851,6 +3851,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsVideoMedia => '视频与媒体播放';
 
   @override
+  String get settingsAutoPlayVideo => '点进视频自动播放';
+
+  @override
   String get settingsMuteVideo => '视频默认静音播放';
 
   @override
@@ -3951,4 +3954,65 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get videoAudioOnlyDisabledToast => '已切回视频画面';
+
+  @override
+  String get copyFullText => '复制全文';
+
+  @override
+  String get longPressToRepostAndComment => '长按才触发转发和评论';
+
+  @override
+  String get longPressToRepostAndCommentHint => '请长按转发或评论';
+
+  @override
+  String get repostCommentAccidentalTap => '误点了转发或评论？可开启“长按才触发转发和评论”';
+
+  @override
+  String get feedLikeAccidentalTap => '误点赞了吗？可开启“信息流长按点赞”';
+
+  @override
+  String get bottomTabTopAccidentalTap => '误触底栏回顶了吗？可设为“仅双击回顶”';
+
+  @override
+  String get bottomTabTopGuardSwitch => '切换为仅双击回顶';
+
+  @override
+  String get videoMuteHabitPrompt => '已连续静音播放？可开启“视频默认静音播放”';
+
+  @override
+  String get commentReplyButtonOnly => '仅点回复按钮才回复评论';
+
+  @override
+  String get commentReplyAccidentalTap => '只是浏览评论吗？可开启“仅点回复按钮才回复评论”';
+
+  @override
+  String get followsYouBadge => '关注了你';
+
+  @override
+  String get followBackUser => '回关';
+
+  @override
+  String get commonFollowsTab => '共同关注';
+
+  @override
+  String followedByFollowingSummary(String names, int count) {
+    return '我关注的 $names 等 $count 人也关注了TA';
+  }
+
+  @override
+  String followedByFollowingSummaryExact(String names) {
+    return '我关注的 $names 也关注了TA';
+  }
+
+  @override
+  String get commonFollowsSectionMutual => '我和TA共同关注的人';
+
+  @override
+  String get commonFollowsSectionKnownFollowers => '我关注的人也关注了TA';
+
+  @override
+  String get commonFollowsEmpty => '暂无共同关注';
+
+  @override
+  String get settingsAutoRefreshOnColdStart => '冷启动自动刷新';
 }

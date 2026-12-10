@@ -33,7 +33,8 @@ class SubscriptionsPage extends StatefulWidget {
       this.tabController,
       this.isCurrentSession,
       this.store,
-      this.detailApi});
+      this.detailApi,
+      this.autoRefreshOnInit = true});
   final SubscriptionsApi api;
   final bool embedded;
   final ScrollController? scrollController;
@@ -42,6 +43,7 @@ class SubscriptionsPage extends StatefulWidget {
   final bool Function()? isCurrentSession;
   final SubscriptionStore? store;
   final PostDetailApi? detailApi;
+  final bool autoRefreshOnInit;
   @override
   State<SubscriptionsPage> createState() => _SubscriptionsPageState();
 }
@@ -122,8 +124,12 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         _initialError = null;
       });
       _configure();
-      _feedStale = false;
-      await _feed.refresh();
+      if (widget.autoRefreshOnInit) {
+        _feedStale = false;
+        await _feed.refresh();
+      } else {
+        _feedStale = true;
+      }
     } catch (_) {
       if (mounted)
         setState(() {
@@ -470,6 +476,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       child: AutoPagination(
           enabled: !_initializing &&
               !_feed.loading &&
+              _feed.attempted &&
               _feed.error == null &&
               _feed.hasMore,
           progress: (_feed.pages, _feed.posts.length),
@@ -494,6 +501,42 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                       timelineImages: true,
                       onOpen: () => _openPost(post),
                       onOpenRetweet: _openPost);
+                }
+                if (!_initializing &&
+                    !_feed.loading &&
+                    !_feed.attempted &&
+                    _initialError == null &&
+                    _feed.error == null &&
+                    _feed.posts.isEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(32, 64, 32, 32),
+                    child: Column(children: [
+                      Icon(Icons.view_timeline_outlined,
+                          size: 44,
+                          color: Theme.of(context).colorScheme.primary),
+                      const SizedBox(height: 12),
+                      UiText(Copy.readyToBrowse,
+                          style: Theme.of(context).textTheme.titleMedium,
+                          textAlign: TextAlign.center),
+                      const SizedBox(height: 6),
+                      UiText(Copy.pullDownToLoadNewPosts,
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodyMedium
+                              ?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                          textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        onPressed: _refreshTimeline,
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const UiText(Copy.refresh),
+                      ),
+                    ]),
+                  );
                 }
                 return PaginationFooter(
                     loading: _initializing || _feed.loading,

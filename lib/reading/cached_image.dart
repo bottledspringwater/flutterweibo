@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
+import '../session/weibo_site.dart';
 import 'reading_history.dart';
 import 'media_cache.dart';
 import 'reading_store.dart';
@@ -24,6 +25,8 @@ class CachedAvatar extends StatelessWidget {
               child: CachedImage(url!,
                   width: 2 * (radius ?? 20),
                   height: 2 * (radius ?? 20),
+                  cacheWidth: ((radius ?? 20) * 6).round().clamp(64, 240),
+                  thumbnail: true,
                   fit: BoxFit.cover,
                   errorBuilder: (_, __, ___) =>
                       child ?? const Icon(Icons.person_outline))));
@@ -35,7 +38,11 @@ Map<String, String>? cachedImageHeaders(String url) {
   if (MediaCache.allowed(uri) ||
       uri.host == 'sinaimg.com' ||
       uri.host.endsWith('.sinaimg.com')) {
-    return const {'Referer': 'https://m.weibo.cn/'};
+    return const {
+      'Referer': 'https://m.weibo.cn/',
+      'User-Agent': WeiboSite.mobileUserAgent,
+      'Accept-Language': WeiboSite.acceptLanguage,
+    };
   }
   return null;
 }
@@ -183,7 +190,7 @@ class _CachedImageState extends State<CachedImage> {
   (ReadingStore, String, int)? _scope;
   ((ReadingStore, String, int), String, int)? _request;
   File? _lastFile;
-  bool _failed = false, _checkingScroll = false;
+  bool _failed = false, _fallbackNetwork = false, _checkingScroll = false;
   int _imageAttempt = 0;
   ValueNotifier<bool>? _scrolling;
   String? _boundOwner;
@@ -216,6 +223,7 @@ class _CachedImageState extends State<CachedImage> {
     if (oldWidget.url != widget.url) {
       _request = null;
       _failed = false;
+      _fallbackNetwork = false;
     }
     if (oldWidget.retryGeneration != widget.retryGeneration) {
       final store = widget.cacheStore ?? ReadingScope.of(context);
@@ -229,6 +237,7 @@ class _CachedImageState extends State<CachedImage> {
       _request = null;
       _lastFile = null;
       _failed = false;
+      _fallbackNetwork = false;
       _imageAttempt++;
     }
   }
@@ -272,12 +281,20 @@ class _CachedImageState extends State<CachedImage> {
     super.dispose();
   }
 
+  static bool _isRemoteMediaError(Object error) =>
+      error is HttpException ||
+      error is SocketException ||
+      error is TimeoutException ||
+      error is HandshakeException ||
+      error is FormatException;
+
   void _load(ReadingStore store, String owner, int revision) {
     final url = widget.url;
     final scope = (store, owner, revision);
     final request = (scope, url, _imageAttempt);
     _request = request;
     _failed = false;
+    _fallbackNetwork = false;
     bool active() => mounted && _request == request && widget.url == url;
 
     unawaited(store.media
@@ -286,12 +303,28 @@ class _CachedImageState extends State<CachedImage> {
       if (!active()) return;
       _lastFile = file;
       _failed = file == null;
+      _fallbackNetwork = false;
       if (_defer()) return;
       setState(() {});
-    }, onError: (Object _) {
+    }, onError: (Object error) {
+      if (error is MediaCacheCancelled) {
+        if (mounted && _request == request) {
+          _request = null;
+          _failed = false;
+          _fallbackNetwork = false;
+          if (!_defer()) setState(() {});
+        }
+        return;
+      }
       if (!active()) return;
       _lastFile = null;
-      _failed = true;
+      if (_isRemoteMediaError(error)) {
+        _failed = true;
+        _fallbackNetwork = false;
+      } else {
+        _failed = false;
+        _fallbackNetwork = true;
+      }
       if (_defer()) return;
       setState(() {});
     }));
@@ -370,6 +403,7 @@ class _CachedImageState extends State<CachedImage> {
           _request = null;
           _lastFile = null;
           _failed = false;
+          _fallbackNetwork = false;
         }
         final known = store.knownImageFile(owner, widget.url);
         if (known != null) {
@@ -380,8 +414,14 @@ class _CachedImageState extends State<CachedImage> {
         if (_isDecoded(network, context))
           return image(network, fromNetwork: true);
         final request = (scope, widget.url, _imageAttempt);
+        if (_request == request && _fallbackNetwork) {
+          return showNetwork(context);
+        }
         if (_request == request && _failed) {
-          return widget.cacheFailure ?? showNetwork(context);
+          return widget.cacheFailure ??
+              widget.errorBuilder?.call(
+                  context, const HttpException('Media unavailable'), null) ??
+              placeholder;
         }
         if (_request != request && !_defer()) {
           _load(store, owner, revision);

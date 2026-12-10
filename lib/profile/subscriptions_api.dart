@@ -13,7 +13,7 @@ typedef SubscriptionUser = ({
 });
 
 class SubscriptionsApi {
-  const SubscriptionsApi({
+  SubscriptionsApi({
     required this.uid,
     required this.getJson,
     required this.post,
@@ -22,6 +22,8 @@ class SubscriptionsApi {
   final String uid;
   final Future<Map<String, dynamic>> Function(Uri) getJson;
   final Future<Map<String, dynamic>> Function(Uri, Map<String, String>) post;
+  final _specialStatusCache = <String, ({bool special, DateTime expiresAt})>{};
+  static const _specialCacheTtl = Duration(minutes: 5);
 
   Future<void> _verifyAccount() async {
     final json = await getJson(
@@ -105,7 +107,13 @@ class SubscriptionsApi {
     return special;
   }
 
-  Future<bool> _readSpecialStatus(String target) async {
+  Future<bool> _readSpecialStatus(String target, {bool allowCache = false}) async {
+    if (allowCache) {
+      final cached = _specialStatusCache[target];
+      if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
+        return cached.special;
+      }
+    }
     final json = await getJson(
         Uri.https('weibo.com', '/ajax/profile/info', {'uid': target}));
     requireSuccess(json);
@@ -114,6 +122,10 @@ class SubscriptionsApi {
     if ('${user['idstr'] ?? user['id']}' != target || special == null) {
       throw const FeedException(Copy.unableToReadUserDetails);
     }
+    _specialStatusCache[target] = (
+      special: special,
+      expiresAt: DateTime.now().add(_specialCacheTtl),
+    );
     return special;
   }
 
@@ -134,6 +146,10 @@ class SubscriptionsApi {
     if (weiboFlag(result['result']) != true) {
       throw const FeedException(Copy.actionFailedCheckYourLoginOrComplete);
     }
+    _specialStatusCache[target] = (
+      special: enabled,
+      expiresAt: DateTime.now().add(_specialCacheTtl),
+    );
   }
 
   /// Reads the author's existing web profile feed; never changes follow state.
@@ -155,13 +171,14 @@ class SubscriptionsApi {
 
   /// Resolves the signed-in account's existing Special Follow group dynamically.
   Future<FeedPage> specialPosts(FeedCursor? cursor) async {
+    if (cursor == null) _specialStatusCache.clear();
     await _verifyAccount();
     final result =
         await HomeBoardsApi(getJson).fetch(homeBoards[4]!, cursor, uid: uid);
     // A group response alone is not proof of current Special Follow membership.
     // Confirm each outer author's current relationship before exposing any row.
-    // Deduplicate within a page, but do not retain relationship decisions across
-    // refreshes: another client may have removed an author from Special Follows.
+    // Reuse verified results across pagination rounds within a short TTL;
+    // fresh cursor==null refreshes always revalidate live from the server.
     final authors = result.posts
         .map((post) => post.authorUid)
         .whereType<String>()
@@ -173,12 +190,14 @@ class SubscriptionsApi {
     Future<void> worker() async {
       while (index < authors.length) {
         final author = authors[index++];
-        if (await _readSpecialStatus(author)) allowed.add(author);
+        if (await _readSpecialStatus(author, allowCache: cursor != null)) {
+          allowed.add(author);
+        }
       }
     }
 
     await Future.wait(
-        [for (var i = 0; i < authors.length && i < 4; i++) worker()]);
+        [for (var i = 0; i < authors.length && i < 2; i++) worker()]);
     await _verifyAccount();
     return FeedPage(
         posts: result.posts

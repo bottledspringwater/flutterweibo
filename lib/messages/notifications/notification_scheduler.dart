@@ -55,12 +55,12 @@ class SystemNotificationScheduler implements NotificationScheduler {
     await Workmanager().registerPeriodicTask(
         notificationWorkName, notificationWorkName,
         frequency: const Duration(minutes: 15),
-        initialDelay: const Duration(minutes: 15),
+        initialDelay: const Duration(minutes: 5),
         existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
         constraints: Constraints(
             networkType:
                 prefs.wifiOnly ? NetworkType.unmetered : NetworkType.connected,
-            requiresBatteryNotLow: true));
+            requiresBatteryNotLow: false));
     _configuration = configuration;
   }
 }

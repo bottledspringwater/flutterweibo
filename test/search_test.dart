@@ -370,4 +370,36 @@ void main() {
     await c.retry();
     expect(pages, ['1', '2', '1', '1']);
   });
+
+  test('mobile search tabs (posts, images, videos) parse Chinese #topic# links safely',
+      () async {
+    final api = SearchApi(getJson: (uri) async {
+      return {
+        'ok': 1,
+        'data': {
+          'cards': [
+            {
+              'card_type': 9,
+              'mblog': {
+                'idstr': '5374191680881004',
+                'user': {'id': 1001, 'screen_name': '测试用户'},
+                'text':
+                    '<a href="https://m.weibo.cn/search?containerid=231522type%3D1%26t%3D10%26q%3D%23%E5%AE%9D%E6%A0%BC%E4%B8%BD%E6%82%A6%E5%9C%A8%E6%8C%87%E9%97%B4%23&extparam=%23%E5%AE%9D%E6%A0%BC%E4%B8%BD%E6%82%A6%E5%9C%A8%E6%8C%87%E9%97%B4%23&launchid=10000360-page_H5"><span class="surl-text">#宝格丽悦在指间#</span></a> 内容',
+              },
+            },
+          ],
+        },
+      };
+    });
+    for (final kind in [SearchKind.posts, SearchKind.images, SearchKind.videos]) {
+      final result = await api.search('宝格丽', kind, page: 1);
+      expect(result.posts, hasLength(1), reason: 'Failed for $kind');
+      expect(result.posts.single.text, '#宝格丽悦在指间# 内容');
+      expect(
+        result.posts.single.shortLinks.values
+            .any((url) => url.contains('containerid=231522')),
+        isFalse,
+      );
+    }
+  });
 }

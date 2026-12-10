@@ -130,6 +130,35 @@ class ChatApi {
   final Future<void> Function(ChatConversation, File, String, String)? sendFile;
   final bool Function()? isCurrent;
 
+  static int? parseGroupUnreadTotal(Map<String, dynamic> json) {
+    if (json['ok'] != 1 && json['ok'] != true) return null;
+    final data = json['data'];
+    final envelope = asMap(data);
+    final rows = data is List ? data : envelope['data'];
+    if (rows is! List) return null;
+    var total = 0;
+    for (final raw in rows) {
+      final row = asMap(raw);
+      final scheme = Uri.tryParse('${row['scheme'] ?? ''}');
+      if (scheme == null ||
+          (scheme.hasAuthority && scheme.host != 'm.weibo.cn') ||
+          scheme.path != '/message/chat') continue;
+      final Map<String, String> query;
+      try {
+        query = scheme.queryParameters;
+      } on FormatException {
+        continue;
+      } on ArgumentError {
+        continue;
+      }
+      final gid = query['gid'];
+      if (gid == null || !RegExp(r'^[1-9]\d*$').hasMatch(gid)) continue;
+      final unread = integer(row['unread']) ?? 0;
+      if (unread > 0) total += unread;
+    }
+    return total;
+  }
+
   Future<({List<ChatConversation> items, bool more})> conversations(int page,
       {bool requests = false}) async {
     final json = await getJson(Uri.https(
@@ -150,7 +179,14 @@ class ChatApi {
       if (scheme == null ||
           (scheme.hasAuthority && scheme.host != 'm.weibo.cn') ||
           scheme.path != '/message/chat') continue;
-      final query = scheme.queryParameters;
+      final Map<String, String> query;
+      try {
+        query = scheme.queryParameters;
+      } on FormatException {
+        continue;
+      } on ArgumentError {
+        continue;
+      }
       final group = query['gid'] != null;
       final id = group ? query['gid'] : query['uid'];
       if (id == null || !RegExp(r'^[1-9]\d*$').hasMatch(id)) continue;
@@ -211,32 +247,37 @@ class ChatApi {
       final member = asMap(users[sender]);
       final type = integer(row['type']) ?? 0;
       final subtype = integer(row['sub_type']);
+      final deleted = explicitlyDeleted(row);
+      final body = '${row['text'] ?? row['content'] ?? ''}';
+      final image = deleted ? null : _chatImage(row['attachment']);
+      final attachment =
+          deleted || image != null ? null : ChatFileAttachment.parse(row['attachment']);
+      final text = plainText(body);
+      final links = deleted ? const <ChatLink>[] : parseChatLinks(body, row);
       final notice = type != 0 &&
+          links.isEmpty &&
+          image == null &&
+          attachment == null &&
           (type != 321 ||
               (subtype ?? 0) > 0 ||
               (integer(row['dm_type']) == 9 && subtype == 0));
-      final body = '${row['text'] ?? row['content'] ?? ''}';
-      final image =
-          explicitlyDeleted(row) ? null : _chatImage(row['attachment']);
-      final text = plainText(body);
-      final links = parseChatLinks(body, row);
       messages.add((
         id: id,
         mine: sender == uid,
         sender: plainText(
             '${row['sender_screen_name'] ?? member['screen_name'] ?? fromUser['screen_name'] ?? ''}'),
-        deleted: explicitlyDeleted(row),
+        deleted: deleted,
         links: links,
         image: image,
-        attachment: explicitlyDeleted(row) || image != null
-            ? null
-            : ChatFileAttachment.parse(row['attachment']),
+        attachment: attachment,
         senderAvatar: imageUrl(member['profile_image_url']) ??
             imageUrl(fromUser['profile_image_url']),
         showMemberAvatar:
             chat.group && sender.isNotEmpty && sender != uid && !notice,
         isNotice: chat.group && notice,
-        text: text.isEmpty && image == null ? '此消息类型暂不支持显示' : text,
+        text: text.isEmpty && image == null && links.isEmpty && attachment == null
+            ? '此消息类型暂不支持显示'
+            : text,
       ));
     }
     if (raw.isNotEmpty && messages.isEmpty) {

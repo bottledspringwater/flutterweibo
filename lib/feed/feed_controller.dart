@@ -110,8 +110,11 @@ class FeedController extends ChangeNotifier {
       lastRefreshedAt == null ||
       (now ?? DateTime.now()).difference(lastRefreshedAt!) >= maxAge;
 
-  Future<void> refresh({bool restart = false}) =>
-      _fetch(refresh: true, restart: restart);
+  Future<void> refresh({bool restart = false, bool snapToNewestIfAtTop = false}) =>
+      _fetch(
+          refresh: true,
+          restart: restart,
+          snapToNewestIfAtTop: snapToNewestIfAtTop);
   Future<void> loadMore() => _fetch(refresh: false);
   Future<void> retry() => _fetch(refresh: _lastWasRefresh, gap: _lastGap);
 
@@ -138,7 +141,10 @@ class FeedController extends ChangeNotifier {
   }
 
   Future<void> _fetch(
-      {required bool refresh, String? gap, bool restart = false}) async {
+      {required bool refresh,
+      String? gap,
+      bool restart = false,
+      bool snapToNewestIfAtTop = false}) async {
     if (_disposed ||
         (loading && (!refresh || refreshing && !restart)) ||
         (!refresh && (gap == null ? _next : _timeline.gaps[gap]) == null))
@@ -167,8 +173,18 @@ class FeedController extends ChangeNotifier {
             ? FeedPage(posts: result.posts)
             : result;
         final previousHead = _timeline.posts.firstOrNull?.id;
+        final wasAtTop =
+            _timeline.anchor == null || _timeline.anchor == previousHead;
         if (refresh) {
           _timeline.refresh(page);
+          if (snapToNewestIfAtTop &&
+              previousHead != null &&
+              wasAtTop &&
+              _timeline.posts.isNotEmpty &&
+              _timeline.posts.first.id != previousHead) {
+            _timeline.anchor = _timeline.posts.first.id;
+            _restoreRevision++;
+          }
         } else if (gap != null) {
           _timeline.fill(gap, page);
         } else {

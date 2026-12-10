@@ -4102,6 +4102,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsVideoMedia => 'Video & media playback';
 
   @override
+  String get settingsAutoPlayVideo => 'Auto-play videos on open';
+
+  @override
   String get settingsMuteVideo => 'Mute videos by default';
 
   @override
@@ -4204,4 +4207,73 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get videoAudioOnlyDisabledToast => 'Switched back to video';
+
+  @override
+  String get copyFullText => 'Copy full text';
+
+  @override
+  String get longPressToRepostAndComment => 'Long-press to repost & comment';
+
+  @override
+  String get longPressToRepostAndCommentHint =>
+      'Long-press to repost or comment';
+
+  @override
+  String get repostCommentAccidentalTap =>
+      'Accidental tap? Enable long-press to repost & comment';
+
+  @override
+  String get feedLikeAccidentalTap =>
+      'Accidental like? Enable long-press to like in feed';
+
+  @override
+  String get bottomTabTopAccidentalTap =>
+      'Accidental scroll to top? Switch to double-tap only';
+
+  @override
+  String get bottomTabTopGuardSwitch => 'Switch to double-tap only';
+
+  @override
+  String get videoMuteHabitPrompt =>
+      'Prefer muted videos? Enable mute by default';
+
+  @override
+  String get commentReplyButtonOnly =>
+      'Reply to comments only via reply button';
+
+  @override
+  String get commentReplyAccidentalTap =>
+      'Just browsing comments? Require reply button to reply';
+
+  @override
+  String get followsYouBadge => 'Follows you';
+
+  @override
+  String get followBackUser => 'Follow back';
+
+  @override
+  String get commonFollowsTab => 'In common';
+
+  @override
+  String followedByFollowingSummary(String names, int count) {
+    return 'Followed by $names ($count you follow)';
+  }
+
+  @override
+  String followedByFollowingSummaryExact(String names) {
+    return 'Followed by $names you follow';
+  }
+
+  @override
+  String get commonFollowsSectionMutual => 'Accounts you both follow';
+
+  @override
+  String get commonFollowsSectionKnownFollowers =>
+      'Followed by people you follow';
+
+  @override
+  String get commonFollowsEmpty => 'No common follows';
+
+  @override
+  String get settingsAutoRefreshOnColdStart => 'Auto-refresh on cold start';
 }

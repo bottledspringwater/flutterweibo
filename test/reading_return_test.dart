@@ -558,4 +558,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('回到刚才'), findsNothing);
   });
+
+  testWidgets(
+      'snapToNewestIfAtTop advances top anchor on cold-start refresh while preserving mid-feed anchors',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await ReadingPositionSettings.load();
+    final directory = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('cold-snap-')))!;
+    addTearDown(() => directory.delete(recursive: true));
+    final store = ReadingStore(directory: () async => directory)
+      ..owner.value = '1';
+    var head = 30;
+    final controller =
+        FeedController(readingStore: store, load: (_) async => batch(head));
+    final scroll = ScrollController();
+    addTearDown(() {
+      controller.dispose();
+      scroll.dispose();
+    });
+
+    await tester.runAsync(() async {
+      await controller.restoreTimeline('1');
+      await controller.refresh();
+      controller.rememberPost('30');
+    });
+
+    // Without snapToNewestIfAtTop, refreshing while at head retains anchor '30'.
+    head = 32;
+    await tester.runAsync(() => controller.refresh());
+    expect(controller.readingAnchor, '30');
+
+    // Reset back to head '32' and verify snapToNewestIfAtTop jumps to '35'.
+    await tester.runAsync(() async {
+      controller.rememberPost('32');
+      head = 35;
+      await controller.refresh(snapToNewestIfAtTop: true);
+    });
+    expect(controller.readingAnchor, '35');
+
+    // Mid-feed reading anchor must still stay anchored + show 查看新微博.
+    await tester.runAsync(() async {
+      controller.rememberPost('15');
+      head = 38;
+      await controller.refresh(snapToNewestIfAtTop: true);
+    });
+    expect(controller.readingAnchor, '15');
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates
+      ],
+      home: Scaffold(
+          body: FeedList(
+              controller: controller,
+              storageKey: 'cold-snap-test',
+              hasSession: true,
+              onOpenSession: () {},
+              scrollController: scroll)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('查看新微博'), findsOneWidget);
+  });
 }

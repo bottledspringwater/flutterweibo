@@ -321,4 +321,22 @@ void main() {
     await tester.pump(const Duration(milliseconds: 220));
     expect(await cancelledFuture, isNull);
   });
+
+  test(
+      'VideoPlaybackSettings.recordQuickVideoMute prompts after 2 consecutive quick mutes and resets on unmuted streak',
+      () {
+    VideoPlaybackSettings.resetForTest();
+    expect(VideoPlaybackSettings.showedMuteVideoHint, isFalse);
+
+    expect(VideoPlaybackSettings.recordQuickVideoMute(), isFalse);
+    VideoPlaybackSettings.resetQuickMuteStreak();
+    expect(VideoPlaybackSettings.recordQuickVideoMute(), isFalse);
+    expect(VideoPlaybackSettings.recordQuickVideoMute(), isTrue);
+    expect(VideoPlaybackSettings.showedMuteVideoHint, isTrue);
+    expect(VideoPlaybackSettings.recordQuickVideoMute(), isFalse);
+
+    VideoPlaybackSettings.resetForTest(muteVideo: true);
+    expect(VideoPlaybackSettings.recordQuickVideoMute(), isFalse);
+    VideoPlaybackSettings.resetForTest();
+  });
 }

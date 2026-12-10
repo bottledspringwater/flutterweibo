@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show lerpDouble;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassAccessibilityData;
@@ -30,12 +32,14 @@ class HomeBoardTabs extends StatelessWidget {
     required this.selected,
     required this.selectedTabKey,
     required this.onSelected,
+    this.page,
   });
 
   final List<HomeBoard> boards;
   final String selected;
   final GlobalKey selectedTabKey;
   final ValueChanged<String> onSelected;
+  final ValueListenable<double?>? page;
 
   @override
   Widget build(BuildContext context) => HomeStyleTabs<String>(
@@ -46,10 +50,11 @@ class HomeBoardTabs extends StatelessWidget {
         selected: selected,
         selectedTabKey: selectedTabKey,
         onSelected: onSelected,
+        page: page,
       );
 }
 
-class HomeStyleTabs<T> extends StatelessWidget {
+class HomeStyleTabs<T> extends StatefulWidget {
   const HomeStyleTabs({
     super.key,
     required this.id,
@@ -59,6 +64,7 @@ class HomeStyleTabs<T> extends StatelessWidget {
     this.selectedTabKey,
     this.labelBuilder,
     this.compact = false,
+    this.page,
   });
 
   final String id;
@@ -68,55 +74,91 @@ class HomeStyleTabs<T> extends StatelessWidget {
   final GlobalKey? selectedTabKey;
   final Widget Function(T tab, Widget label)? labelBuilder;
   final bool compact;
+  final ValueListenable<double?>? page;
+
+  @override
+  State<HomeStyleTabs<T>> createState() => _HomeStyleTabsState<T>();
+}
+
+class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
+  final _rowKey = GlobalKey();
+  final _tabKeys = <T, GlobalKey>{};
+
+  GlobalKey _tabKeyFor(T tab) => _tabKeys.putIfAbsent(tab, GlobalKey.new);
+
+  @override
+  void didUpdateWidget(covariant HomeStyleTabs<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _tabKeys.removeWhere((tab, _) => !widget.labels.containsKey(tab));
+  }
 
   @override
   Widget build(BuildContext context) {
+    final pageListenable = widget.page;
+    if (pageListenable == null) {
+      return _buildStrip(context, null);
+    }
+    return ValueListenableBuilder<double?>(
+      valueListenable: pageListenable,
+      builder: (context, pageValue, _) => _buildStrip(context, pageValue),
+    );
+  }
+
+  Widget _buildStrip(BuildContext context, double? livePage) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final entries = widget.labels.entries.toList(growable: false);
+    final selectedIndex =
+        entries.indexWhere((entry) => entry.key == widget.selected);
+    final double? rawPage =
+        livePage ?? (selectedIndex >= 0 ? selectedIndex.toDouble() : null);
+    final double? currentPage = rawPage == null || entries.isEmpty
+        ? null
+        : rawPage.clamp(0.0, (entries.length - 1).toDouble());
+    final isSettled = currentPage == null ||
+        (currentPage - currentPage.round()).abs() < 0.001;
+    final slidingCenterX =
+        isSettled || entries.length < 2 ? null : _slidingCenter(entries, currentPage);
+
     return SizedBox(
       height: kToolbarHeight,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Stack(
           children: [
-            for (final MapEntry(key: tab, value: label) in labels.entries)
-              Semantics(
-                key: ValueKey('$id-tab-$tab'),
-                button: true,
-                selected: tab == selected,
-                child: AppPressable(
-                  key: tab == selected ? selectedTabKey : null,
-                  onPressed: () => onSelected(tab),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                        minWidth: compact ? 60 : 64, maxWidth: 168),
-                    child: Padding(
-                      padding:
-                          EdgeInsets.symmetric(horizontal: compact ? 9 : 13),
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          _label(theme, tab, label),
-                          if (tab == selected)
-                            Positioned(
-                              bottom: 1,
-                              left: 0,
-                              right: 0,
-                              child: Center(
-                                child: Container(
-                                  key: ValueKey('$id-active-$tab'),
-                                  width: 24,
-                                  height: 3,
-                                  decoration: BoxDecoration(
-                                    color: colors.primary,
-                                    borderRadius: BorderRadius.circular(2),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+            Row(
+              key: _rowKey,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < entries.length; i++)
+                  _buildTab(
+                    theme: theme,
+                    colors: colors,
+                    tab: entries[i].key,
+                    label: entries[i].value,
+                    activation: currentPage == null
+                        ? 0.0
+                        : (1.0 - (currentPage - i).abs()).clamp(0.0, 1.0),
+                    showStaticIndicator: slidingCenterX == null &&
+                        currentPage != null &&
+                        (livePage != null
+                            ? i == currentPage.round()
+                            : entries[i].key == widget.selected),
+                  ),
+              ],
+            ),
+            if (slidingCenterX != null)
+              Positioned(
+                left: slidingCenterX - 12,
+                bottom: 1,
+                child: IgnorePointer(
+                  child: Container(
+                    key: ValueKey('${widget.id}-active-sliding'),
+                    width: 24,
+                    height: 3,
+                    decoration: BoxDecoration(
+                      color: colors.primary,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
                 ),
@@ -127,20 +169,107 @@ class HomeStyleTabs<T> extends StatelessWidget {
     );
   }
 
-  Widget _label(ThemeData theme, T tab, String label) {
-    final active = tab == selected;
+  double? _slidingCenter(List<MapEntry<T, String>> entries, double page) {
+    final floor = page.floor();
+    final ceil = page.ceil();
+    if (floor < 0 || ceil >= entries.length) return null;
+    final rowBox = _rowKey.currentContext?.findRenderObject() as RenderBox?;
+    final leftBox = _tabKeys[entries[floor].key]
+        ?.currentContext
+        ?.findRenderObject() as RenderBox?;
+    final rightBox = _tabKeys[entries[ceil].key]
+        ?.currentContext
+        ?.findRenderObject() as RenderBox?;
+    if (rowBox == null ||
+        leftBox == null ||
+        rightBox == null ||
+        !rowBox.hasSize ||
+        !leftBox.hasSize ||
+        !rightBox.hasSize) {
+      return null;
+    }
+    final leftCenter = leftBox
+        .localToGlobal(Offset(leftBox.size.width / 2, 0), ancestor: rowBox)
+        .dx;
+    final rightCenter = rightBox
+        .localToGlobal(Offset(rightBox.size.width / 2, 0), ancestor: rowBox)
+        .dx;
+    return lerpDouble(leftCenter, rightCenter, page - floor);
+  }
+
+  Widget _buildTab({
+    required ThemeData theme,
+    required ColorScheme colors,
+    required T tab,
+    required String label,
+    required double activation,
+    required bool showStaticIndicator,
+  }) {
+    return Semantics(
+      key: ValueKey('${widget.id}-tab-$tab'),
+      button: true,
+      selected: tab == widget.selected,
+      child: AppPressable(
+        key: tab == widget.selected ? widget.selectedTabKey : null,
+        onPressed: () => widget.onSelected(tab),
+        child: ConstrainedBox(
+          key: _tabKeyFor(tab),
+          constraints:
+              BoxConstraints(minWidth: widget.compact ? 60 : 64, maxWidth: 168),
+          child: Padding(
+            padding:
+                EdgeInsets.symmetric(horizontal: widget.compact ? 9 : 13),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                _label(theme, tab, label, activation),
+                if (showStaticIndicator)
+                  Positioned(
+                    bottom: 1,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Container(
+                        key: ValueKey('${widget.id}-active-$tab'),
+                        width: 24,
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: colors.primary,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _label(ThemeData theme, T tab, String label, double activation) {
+    final colors = theme.colorScheme;
+    final color = activation >= 0.999
+        ? colors.onSurface
+        : activation <= 0.001
+            ? colors.onSurfaceVariant
+            : Color.lerp(colors.onSurfaceVariant, colors.onSurface, activation);
+    final weight = activation >= 0.999
+        ? FontWeight.w700
+        : activation <= 0.001
+            ? FontWeight.w500
+            : FontWeight.lerp(FontWeight.w500, FontWeight.w700, activation);
     final text = Text(
       label,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: theme.textTheme.titleSmall?.copyWith(
-        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-        color: active
-            ? theme.colorScheme.onSurface
-            : theme.colorScheme.onSurfaceVariant,
+        fontWeight: weight,
+        color: color,
       ),
     );
-    return labelBuilder?.call(tab, text) ?? text;
+    return widget.labelBuilder?.call(tab, text) ?? text;
   }
 }
 

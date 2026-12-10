@@ -20,8 +20,34 @@ class TopicLinkScope extends InheritedWidget {
 /// Extracts a searchable Weibo `#topic#` or keyword query from an ordinary
 /// topic/search URL so tapping it can open the native search page.
 String? weiboTopicQueryFromUri(Uri? uri) {
-  if (uri == null ||
-      !const {'http', 'https'}.contains(uri.scheme) ||
+  if (uri == null) return null;
+  try {
+    return _extractWeiboTopicQuery(uri);
+  } on ArgumentError {
+    return null;
+  } on FormatException {
+    return null;
+  }
+}
+
+String _safeDecodePercent(String value) {
+  if (!value.contains('%')) return value;
+  return value.replaceAllMapped(
+    RegExp(r'(?:%[0-9A-Fa-f]{2})+'),
+    (match) {
+      try {
+        return Uri.decodeComponent(match[0]!);
+      } on ArgumentError {
+        return match[0]!;
+      } on FormatException {
+        return match[0]!;
+      }
+    },
+  );
+}
+
+String? _extractWeiboTopicQuery(Uri uri) {
+  if (!const {'http', 'https'}.contains(uri.scheme) ||
       uri.userInfo.isNotEmpty) {
     return null;
   }
@@ -34,7 +60,7 @@ String? weiboTopicQueryFromUri(Uri? uri) {
     if (q != null && q.isNotEmpty) return q;
     final segments = uri.pathSegments;
     if (segments.length >= 2 && segments.first == 'weibo') {
-      final raw = Uri.decodeComponent(segments[1]).trim();
+      final raw = _safeDecodePercent(segments[1]).trim();
       if (raw.isNotEmpty) return raw;
     }
     return null;
@@ -42,7 +68,7 @@ String? weiboTopicQueryFromUri(Uri? uri) {
   if (const {'m.weibo.cn', 'weibo.com', 'www.weibo.com'}.contains(host)) {
     if (uri.path == '/k' || uri.path.startsWith('/k/')) {
       final raw = uri.pathSegments.length >= 2
-          ? Uri.decodeComponent(uri.pathSegments.sublist(1).join('/')).trim()
+          ? _safeDecodePercent(uri.pathSegments.sublist(1).join('/')).trim()
           : '';
       if (raw.isNotEmpty) {
         return raw.startsWith('#') && raw.endsWith('#') ? raw : '#$raw#';
@@ -55,7 +81,7 @@ String? weiboTopicQueryFromUri(Uri? uri) {
       if (cid.startsWith('231522')) {
         final match = RegExp(r'q=([^&]+)').firstMatch(cid);
         if (match != null) {
-          final decoded = Uri.decodeComponent(match[1]!).trim();
+          final decoded = _safeDecodePercent(match[1]!).trim();
           if (decoded.isNotEmpty) return decoded;
         }
       }

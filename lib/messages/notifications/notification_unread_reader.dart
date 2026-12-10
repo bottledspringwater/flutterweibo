@@ -8,6 +8,7 @@ import '../../session/cookie_backup.dart';
 import '../../session/web_session.dart';
 import '../../session/weibo_site.dart';
 import '../../session/weibo_transport.dart';
+import '../chat_api.dart';
 import '../unread_counts.dart';
 import 'notification_types.dart';
 
@@ -41,7 +42,10 @@ class NotificationUnreadReader {
         : sha256.convert(utf8.encode('$value')).toString();
   }
 
-  Future<UnreadCounts> read(NotificationIdentity identity) async {
+  Future<UnreadCounts> read(
+    NotificationIdentity identity, {
+    Set<NotificationKind>? enabledKinds,
+  }) async {
     if (_closed) throw StateError('Notification reader closed');
     final cookies = await backup.read();
     final session =
@@ -53,12 +57,28 @@ class NotificationUnreadReader {
             needsSession: true);
       final snapshot = session.snapshot;
       _transport = WeiboTransport(session);
-      final result = await UnreadCounts.fetch((uri) {
+      Future<Map<String, dynamic>> fetchJson(Uri uri) =>
+          request?.call(uri, snapshot) ??
+          _transport!.getJson(uri, restoreSession: false);
+      var result = await UnreadCounts.fetch((uri) {
         if (uri.host != 'm.weibo.cn' || uri.path != '/api/remind/unread')
           throw const FormatException('Unsupported notification endpoint');
-        return request?.call(uri, snapshot) ??
-            _transport!.getJson(uri, restoreSession: false);
+        return fetchJson(uri);
       }, identity.uid);
+      if (!_closed &&
+          result.groups == null &&
+          enabledKinds?.contains(NotificationKind.groups) == true) {
+        try {
+          final msglistJson = await fetchJson(
+              Uri.https('m.weibo.cn', '/message/msglist', {'page': '1'}));
+          final groupTotal = ChatApi.parseGroupUnreadTotal(msglistJson);
+          if (groupTotal != null) {
+            result = result.withGroups(groupTotal);
+          }
+        } catch (_) {
+          // Best effort: preserve primary unread counts if msglist fails.
+        }
+      }
       final saved = await backup.read();
       if (_closed || _fingerprint(saved) != identity.fingerprint)
         throw const FeedException(Copy.yourAccountHasChanged,

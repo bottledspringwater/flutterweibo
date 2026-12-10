@@ -620,7 +620,9 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
           // Cache failure does not turn a successful server read into an error.
         }
       }
-      if (current()) {
+      if (current() &&
+          reset &&
+          (_actionState == null || container == widget.containerId)) {
         unawaited(_loadActions());
       }
     } catch (error) {
@@ -748,6 +750,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
 
     final store = factory(widget.containerId);
     setState(() => _acting = true);
+    var reloaded = false;
     try {
       var draft = await store.load();
       var recoveredMotionPhoto = false;
@@ -839,6 +842,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
       ));
       requireCurrent();
       if (sent == true) {
+        reloaded = true;
         await _load(reset: true);
       }
     } catch (error) {
@@ -854,7 +858,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
           uid == widget.uid &&
           generation == widget.generation?.call()) {
         setState(() => _acting = false);
-        unawaited(_loadActions());
+        if (!reloaded) unawaited(_loadActions());
       }
     }
   }

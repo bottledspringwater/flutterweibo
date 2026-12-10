@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
+import '../feed/video_playback_settings.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/reading_store.dart';
@@ -30,7 +31,8 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
   bool _started = false,
       _loading = true,
       _exporting = false,
-      _playbackError = false;
+      _playbackError = false,
+      _foreground = true;
   Object? _error;
   bool get _current => mounted && _store?.owner.value == widget.uid;
   void _ownerChanged() {
@@ -77,6 +79,12 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
         _player = player;
         try {
           await player.initialize();
+          if (_current &&
+              _foreground &&
+              widget.attachment.kind == ChatAttachmentKind.video &&
+              VideoPlaybackSettings.autoPlayVideo.value) {
+            await player.play();
+          }
           if (_current) setState(() {});
         } catch (_) {
           if (_current) setState(() => _playbackError = true);
@@ -111,7 +119,8 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _player?.pause();
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) _player?.pause();
   }
 
   @override

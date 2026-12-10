@@ -90,7 +90,11 @@ class PostDetailApi {
     requireSuccess(json);
   }
 
-  Future<PostDetail> fetchPost(String id, {WeiboPost? initial}) async {
+  Future<PostDetail> fetchPost(
+    String id, {
+    WeiboPost? initial,
+    bool skipDesktop = false,
+  }) async {
     final json =
         await getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': id}));
     _success(json);
@@ -126,7 +130,8 @@ class PostDetailApi {
     final mobile = WeiboPost.fromJson(data);
     var post = reconcilePostMedia(mobile, initial);
     bool? liked = post.liked;
-    if (canReadDesktopMedia?.call() == true &&
+    if (!skipDesktop &&
+        canReadDesktopMedia?.call() == true &&
         (_mayHaveMoreMedia(mobile) || liked == null)) {
       final desktop = await _desktopPost(id);
       if (desktop != null) {
@@ -152,7 +157,7 @@ class PostDetailApi {
       return (liked: desktop!.liked, likes: desktop.likes);
     }
     try {
-      final detail = await fetchPost(id);
+      final detail = await fetchPost(id, skipDesktop: true);
       return (liked: detail.liked, likes: detail.post.likes);
     } catch (_) {
       return (liked: desktop?.liked, likes: desktop?.likes);
@@ -309,7 +314,7 @@ class PostDetailApi {
             chronological: true,
             subComment: true);
       } on FeedException catch (error) {
-        if (error.needsSession) rethrow;
+        if (error.needsSession || error.rateLimited) rethrow;
         // Fall back to mobile replies if desktop buildComments rejects.
       } catch (_) {
         // Fall back to mobile replies.

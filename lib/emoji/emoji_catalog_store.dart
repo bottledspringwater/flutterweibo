@@ -23,6 +23,10 @@ class EmojiCatalogStore extends ChangeNotifier {
   List<String> _recentTokens = const [];
   List<String> get recentTokens => _recentTokens;
   static const _recentLimit = 40;
+  Future<Map<String, dynamic>> Function()? desktopLoader;
+  Future<void>? _refreshTask;
+  bool _refreshing = false;
+  bool get refreshing => _refreshing;
   DateTime? _lastAttempt;
   bool _disposed = false;
   bool _initialized = false;
@@ -49,7 +53,7 @@ class EmojiCatalogStore extends ChangeNotifier {
       _recentFile = File('${directory.path}/weibo-emoji-recent-v1.json');
       final file = File('${directory.path}/weibo-emoji-catalog-v1.json');
       _cache = file;
-      if (await file.exists() && await file.length() <= 3 * 1024 * 1024) {
+      if (await file.exists() && await file.length() <= 10 * 1024 * 1024) {
         final saved = await _decode(await file.readAsString());
         if (saved != null) _publish(_catalog.restore(saved));
       }
@@ -103,7 +107,7 @@ class EmojiCatalogStore extends ChangeNotifier {
   }
 
   Future<void> observe(Map<String, String> images) async {
-    await initialize();
+    if (!_initialized) await initialize();
     if (_disposed) return;
     final next = _catalog.learn(images);
     if (identical(next, _catalog)) return;
@@ -111,16 +115,43 @@ class EmojiCatalogStore extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> ensureDesktopFresh({bool force = false}) {
+    final loader = desktopLoader;
+    if (loader == null) return Future.value();
+    return refreshDesktop(loader, force: force);
+  }
+
   Future<void> refreshDesktop(
-      Future<Map<String, dynamic>> Function() load) async {
-    await initialize();
+    Future<Map<String, dynamic>> Function() load, {
+    bool force = false,
+  }) {
+    final active = _refreshTask;
+    if (active != null) return active;
+    late final Future<void> task;
+    task = _runRefreshDesktop(load, force: force).whenComplete(() {
+      if (identical(_refreshTask, task)) _refreshTask = null;
+    });
+    _refreshTask = task;
+    return task;
+  }
+
+  Future<void> _runRefreshDesktop(
+    Future<Map<String, dynamic>> Function() load, {
+    required bool force,
+  }) async {
+    if (!_initialized) await initialize();
     if (_disposed) return;
     final now = DateTime.now();
     bool recent(DateTime? then, Duration interval) =>
         then != null && !then.isAfter(now) && now.difference(then) < interval;
-    if (recent(_catalog.updatedAt, const Duration(days: 1)) ||
-        recent(_lastAttempt, const Duration(minutes: 5))) return;
+    if (!force &&
+        (recent(_catalog.updatedAt, const Duration(days: 1)) ||
+            recent(_lastAttempt, const Duration(minutes: 5)))) {
+      return;
+    }
     _lastAttempt = now;
+    _refreshing = true;
+    notifyListeners();
     try {
       final response = await load();
       if (_disposed) return;
@@ -130,6 +161,9 @@ class EmojiCatalogStore extends ChangeNotifier {
       await _persist();
     } catch (_) {
       // The catalog is optional; a failed refresh does not affect browsing.
+    } finally {
+      _refreshing = false;
+      if (!_disposed) notifyListeners();
     }
   }
 

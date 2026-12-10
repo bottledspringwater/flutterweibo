@@ -37,6 +37,7 @@ class WeiboNotificationSettings extends ChangeNotifier {
   bool loading = false, failed = false, stale = false, _disposed = false;
   WeiboNotificationOwner? _owner;
   DateTime? _checked;
+  DateTime? _lastFailure;
   int _version = 0;
 
   void accountChanged() {
@@ -46,6 +47,7 @@ class WeiboNotificationSettings extends ChangeNotifier {
     _version++;
     _preferences = null;
     _checked = null;
+    _lastFailure = null;
     loading = failed = stale = false;
     if (!_disposed) notifyListeners();
   }
@@ -55,9 +57,17 @@ class WeiboNotificationSettings extends ChangeNotifier {
     accountChanged();
     final currentOwner = _owner;
     if (currentOwner == null || (loading && !force)) return;
+    final currentTime = _now();
     if (!force &&
         _checked != null &&
-        _now().difference(_checked!) < const Duration(hours: 6)) return;
+        !_checked!.isAfter(currentTime) &&
+        currentTime.difference(_checked!) < const Duration(hours: 6)) return;
+    if (!force &&
+        _lastFailure != null &&
+        !_lastFailure!.isAfter(currentTime) &&
+        currentTime.difference(_lastFailure!) < const Duration(minutes: 10)) {
+      return;
+    }
     final version = ++_version;
     bool current() =>
         !_disposed && version == _version && owner() == currentOwner;
@@ -79,8 +89,21 @@ class WeiboNotificationSettings extends ChangeNotifier {
                 json['settings'] is Map) {
               _preferences = WeiboNotificationPreferences.fromJson(
                   Map<String, dynamic>.from(json['settings'] as Map));
-              stale = true;
+              final rawChecked = json['checkedAt'];
+              if (rawChecked is String) {
+                _checked = DateTime.tryParse(rawChecked);
+              }
+              final checkTime = _now();
+              final fresh = !force &&
+                  _checked != null &&
+                  !_checked!.isAfter(checkTime) &&
+                  checkTime.difference(_checked!) < const Duration(hours: 6);
+              stale = !fresh;
               notifyListeners();
+              if (fresh) {
+                span.finish(DiagnosticOutcome.succeeded);
+                return;
+              }
             }
           }
         } catch (_) {/* Cache failure does not prevent a live read. */}
@@ -94,6 +117,7 @@ class WeiboNotificationSettings extends ChangeNotifier {
       if (!current()) return;
       _preferences = result;
       _checked = _now();
+      _lastFailure = null;
       stale = false;
       span.finish(DiagnosticOutcome.succeeded);
       try {
@@ -101,11 +125,13 @@ class WeiboNotificationSettings extends ChangeNotifier {
             currentOwner.$1,
             jsonEncode({
               'uid': currentOwner.$1,
+              'checkedAt': _checked!.toUtc().toIso8601String(),
               'settings': result.toJson(),
             }));
       } catch (_) {/* Keep the confirmed in-memory result. */}
     } catch (_) {
       if (!current()) return;
+      _lastFailure = _now();
       failed = true;
       stale = preferences != null;
       span.finish(DiagnosticOutcome.unavailable);

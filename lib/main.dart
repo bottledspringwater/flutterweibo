@@ -9,6 +9,7 @@ import 'reading/reading_position_settings.dart';
 import 'settings/official_profile_page.dart';
 import 'feed/repost_grouping_settings.dart';
 import 'feed/feed_actions_settings.dart';
+import 'feed/feed_refresh_settings.dart';
 import 'feed/ip_location_settings.dart';
 import 'feed/floating_video_overlay.dart';
 import 'feed/media_system_control.dart';
@@ -20,7 +21,8 @@ import 'supertopics/followed_supertopics_strip.dart';
 import 'feed/post_embed_cards.dart';
 import 'detail/article_reader_page.dart';
 import 'detail/post_detail_page.dart';
-import 'messages/chat_links.dart' show sharedWeiboPostId, sharedWeiboProfileId;
+import 'messages/chat_links.dart'
+    show sharedWeiboPostId, sharedWeiboProfileId, unwrapWeiboRedirectUrl;
 import 'session/content_web_page.dart';
 import 'settings/official_preferences_settings.dart';
 import 'settings/official_blocking.dart';
@@ -151,6 +153,7 @@ Future<void> main() async {
     AppLanguage.instance.restore(),
     AppTheme.instance.restore(),
     HomeTopBarGlassSettings.load(),
+    FeedRefreshSettings.load(),
     if (loadedSecondaryEarly) _loadSecondaryPreferences(),
   ]);
   final notifications = NotificationRuntime();
@@ -475,14 +478,46 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
     }
   }
 
+  Future<Uri?> _resolveShortLink(Uri target) async {
+    var current = target;
+    if (unwrapWeiboRedirectUrl(current.toString()) case final unwrapped?) {
+      final parsed = Uri.tryParse(unwrapped);
+      if (parsed != null) current = parsed;
+    }
+    final host = current.host.toLowerCase();
+    final isShort = host == 't.cn' ||
+        (const {'weibo.cn', 'm.weibo.cn'}.contains(host) &&
+            current.path.toLowerCase().startsWith('/sinaurl'));
+    if (isShort) {
+      final expanded = await _liveApi.resolveShortLinkRedirect(current);
+      if (expanded != null) {
+        current = expanded;
+        if (unwrapWeiboRedirectUrl(current.toString()) case final unwrapped?) {
+          final parsed = Uri.tryParse(unwrapped);
+          if (parsed != null) current = parsed;
+        }
+      } else {
+        return current == target ? null : current;
+      }
+    }
+    return current;
+  }
+
   Future<void> _openPostEmbedWeb(BuildContext context, Uri target) async {
     if (webUrl(target.toString()) == null) return;
     final generation = _embedGeneration();
     var resolved = target;
-    if (resolved.host == 't.cn') {
+    if (unwrapWeiboRedirectUrl(resolved.toString()) case final unwrapped?) {
+      final parsed = Uri.tryParse(unwrapped);
+      if (parsed != null) resolved = parsed;
+    }
+    final resolvedHost = resolved.host.toLowerCase();
+    if (resolvedHost == 't.cn' ||
+        (const {'weibo.cn', 'm.weibo.cn'}.contains(resolvedHost) &&
+            resolved.path.toLowerCase().startsWith('/sinaurl'))) {
       final expanded = await _runWithCancelableLoading<Uri?>(
         context,
-        () => _liveApi.resolveShortLinkRedirect(resolved),
+        () => _resolveShortLink(resolved),
       );
       if (!context.mounted || generation != _embedGeneration()) return;
       if (expanded != null) {
@@ -620,6 +655,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
     return PostEmbedScope(
       loadArticle: _blockTransport.getArticleHtml,
       onOpenWeb: _openPostEmbedWeb,
+      resolveShortLink: _resolveShortLink,
       sessionGeneration: _embedGeneration,
       sessionChanges: _embedSessions,
       child: content,
@@ -642,10 +678,13 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
               ...GlobalMaterialLocalizations.delegates,
             ],
             onGenerateTitle: (context) => ui(context, Copy.weibo),
-            builder: (context, child) => BackgroundBlurShield(
-              child: FloatingVideoHost(
-                navigatorKey: _navigatorKey,
-                child: _buildContentScopes(context, child),
+            builder: (context, child) => _buildContentScopes(
+              context,
+              BackgroundBlurShield(
+                child: FloatingVideoHost(
+                  navigatorKey: _navigatorKey,
+                  child: child!,
+                ),
               ),
             ),
             debugShowCheckedModeBanner: false,
@@ -914,6 +953,8 @@ class _FeedProbePageState extends State<FeedProbePage>
   Timer? _unreadTimer;
   int _unreadLifecycleRevision = 0;
   int _unreadRevision = 0;
+  int _unreadFailures = 0;
+  DateTime? _unreadRetryAfter;
   bool _markingNotificationsRead = false;
   (String, int)? _readingUnread;
 
@@ -939,16 +980,21 @@ class _FeedProbePageState extends State<FeedProbePage>
     _unreadTimer?.cancel();
     unawaited(_refreshUnread());
     _unreadTimer =
-        Timer.periodic(const Duration(seconds: 30), (_) => _refreshUnread());
+        Timer.periodic(const Duration(seconds: 60), (_) => _refreshUnread());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final runtime = widget.notifications;
-    if (runtime != null)
+    if (runtime != null) {
+      final active = state == AppLifecycleState.resumed;
+      final grace = state == AppLifecycleState.inactive && useBackgroundWork
+          ? const Duration(seconds: 5)
+          : Duration.zero;
       unawaited(runtime
-          .setForeground(state == AppLifecycleState.resumed)
+          .setForeground(active, grace: grace)
           .catchError((Object _) {}));
+    }
     if (state != AppLifecycleState.resumed) {
       _unreadLifecycleRevision++;
       _resumeWork.cancel();
@@ -1002,10 +1048,14 @@ class _FeedProbePageState extends State<FeedProbePage>
     final lifecycleRevision = _unreadLifecycleRevision;
     final unreadRevision = _unreadRevision;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final now = DateTime.now();
     if (!mounted ||
         _readingUnread == (uid, generation) ||
         _markingNotificationsRead ||
         _changingSession ||
+        _transport.isRateLimited ||
+        _desktopTransport.isRateLimited ||
+        (_unreadRetryAfter != null && now.isBefore(_unreadRetryAfter!)) ||
         (lifecycle != null && lifecycle != AppLifecycleState.resumed) ||
         !_account.isLoggedIn ||
         uid == null) return;
@@ -1017,17 +1067,23 @@ class _FeedProbePageState extends State<FeedProbePage>
       final epoch = await runtime?.store
           .read()
           .then<String?>((prefs) => prefs.epoch, onError: (Object _) => null);
-      final result = await UnreadCounts.fetch(_getJson, uid);
+      final result = await UnreadCounts.fetch(
+          (uri) => _transport.getJson(uri, background: true), uid);
+      _unreadFailures = 0;
+      _unreadRetryAfter = null;
       await seen.ready;
       if (seen.isCurrent() && unreadRevision == _unreadRevision) {
+        final merged = result.groups == null && _unread.groups != null
+            ? result.withGroups(_unread.groups)
+            : result;
         setState(() {
-          seen.observeCount(result.followers);
-          _unread = result;
+          seen.observeCount(merged.followers);
+          _unread = merged;
         });
         _newFollowersUnread.value = seen.visibleCount;
         if (runtime != null && fingerprint != null && epoch != null)
           unawaited(runtime
-              .observeForeground(result,
+              .observeForeground(merged,
                   uid: uid,
                   fingerprint: fingerprint,
                   expectedEpoch: epoch,
@@ -1039,6 +1095,9 @@ class _FeedProbePageState extends State<FeedProbePage>
               .catchError((Object _) {}));
       }
     } catch (_) {
+      _unreadFailures++;
+      final backoffMinutes = 1 << (_unreadFailures - 1).clamp(0, 3);
+      _unreadRetryAfter = DateTime.now().add(Duration(minutes: backoffMinutes));
       // Keep the last confirmed count for this account on transient failures.
     } finally {
       if (_readingUnread == request) _readingUnread = null;
@@ -1078,10 +1137,19 @@ class _FeedProbePageState extends State<FeedProbePage>
 
       if (desktopReady) {
         checkWriteOwner();
-        await _messagesApi.clearNotificationReminders((uri, fields) =>
-            _desktopTransport.postJson(uri, fields,
-                beforeSend: checkWriteOwner));
+        await _messagesApi.clearNotificationReminders(
+          (uri, fields) => _desktopTransport.postForm(
+            uri,
+            {for (final entry in fields.entries) entry.key: '${entry.value}'},
+            beforeSend: checkWriteOwner,
+          ),
+          current: previous,
+        );
         if (!current()) return null;
+        if (previous.hasInteractions || !previous.notificationsRead) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          if (!current()) return null;
+        }
       }
       var confirmed = await UnreadCounts.fetch(_getJson, uid);
       if (!current()) return null;
@@ -1160,7 +1228,27 @@ class _FeedProbePageState extends State<FeedProbePage>
         _canReadNotificationBaseline(
             identity.uid, identity.fingerprint, generation);
     if (!current()) return null;
-    final counts = await UnreadCounts.fetch(_getJson, identity.uid);
+    var counts = await UnreadCounts.fetch(_getJson, identity.uid);
+    if (counts.groups == null && current()) {
+      final runtime = widget.notifications;
+      final prefs = await runtime?.store
+          .read()
+          .then<NotificationPreferences?>((v) => v, onError: (Object _) => null);
+      if (prefs != null &&
+          prefs.kinds.contains(NotificationKind.groups) &&
+          current()) {
+        try {
+          final msglist = await _getJson(
+              Uri.https('m.weibo.cn', '/message/msglist', {'page': '1'}));
+          final groupTotal = ChatApi.parseGroupUnreadTotal(msglist);
+          if (groupTotal != null) {
+            counts = counts.withGroups(groupTotal);
+          }
+        } catch (_) {
+          // Best-effort baseline for group unread counts.
+        }
+      }
+    }
     return (counts: counts, isCurrent: current);
   }
 
@@ -1191,16 +1279,26 @@ class _FeedProbePageState extends State<FeedProbePage>
         cached.fingerprint == fingerprint) {
       return cached.verified;
     }
-    final verified = _desktopTransport
+    late final Future<bool> verified;
+    verified = _desktopTransport
         .getJson(
       Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}),
       restoreSession: false,
     )
         .then((json) {
       requireSuccess(json);
-      return '${json['data']}' == uid &&
+      final ok = '${json['data']}' == uid &&
           _desktopSession.loginFingerprint == fingerprint &&
           _desktopSession.generation == generation;
+      if (!ok && identical(_desktopAccountCheck?.verified, verified)) {
+        _desktopAccountCheck = null;
+      }
+      return ok;
+    }, onError: (Object error, StackTrace stack) {
+      if (identical(_desktopAccountCheck?.verified, verified)) {
+        _desktopAccountCheck = null;
+      }
+      Error.throwWithStackTrace(error, stack);
     });
     _desktopAccountCheck = (
       uid: uid,
@@ -1283,7 +1381,8 @@ class _FeedProbePageState extends State<FeedProbePage>
   late final _api = WeiboApi(getJson: _getJson);
   late final _account = AccountSession(
       session: _session,
-      getJson: (uri) => _transport.getJson(uri, restoreSession: false),
+      getJson: (uri) =>
+          _transport.getJson(uri, restoreSession: false, bypassCache: true),
       diagnostics: DiagnosticLog.app,
       fetchProfile: _loadAccountProfile);
 
@@ -1565,9 +1664,14 @@ class _FeedProbePageState extends State<FeedProbePage>
       }
     }
 
+    final api = force
+        ? _boardsApi
+        : HomeBoardsApi((uri) => uri.host == 'weibo.com'
+            ? _desktopTransport.getJson(uri, background: true)
+            : _transport.getJson(uri, background: true));
     final results = await Future.wait([
-      read(() => _boardsApi.discoverMobile(signedIn: true)),
-      if (canReadDesktop) read(() => _boardsApi.discoverDesktop(uid)),
+      read(() => api.discoverMobile(signedIn: true)),
+      if (canReadDesktop) read(() => api.discoverDesktop(uid)),
     ]);
     if (!mounted ||
         request != _boardDiscovery ||
@@ -1635,6 +1739,8 @@ class _FeedProbePageState extends State<FeedProbePage>
   int _homeNavigationRequest = 0;
   int _homeFeedSessionRevision = 0;
   int? _activeFeed;
+  bool _coldStartFeedPending = true;
+  int? _skippedColdStartFeed;
   int _restoreAttempt = 0;
   bool _changingSession = false;
 
@@ -1680,6 +1786,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     _session.addListener(_onSessionChanged);
     _desktopSession.addListener(_onDesktopSessionChanged);
     _account.addListener(_onAccountChanged);
+    _syncEmojiDesktopLoader();
     _session.onAuthenticationRejected = () {
       if (mounted && !_restoring && !_changingSession) {
         unawaited(_account.recheck(DiagnosticTarget.requestRejected));
@@ -1813,6 +1920,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     _officialAccountChanged();
     _bindNotificationIdentity();
     _refreshSavedAccount();
+    _syncEmojiDesktopLoader();
     _startLandingServices(attempt);
   }
 
@@ -1846,7 +1954,14 @@ class _FeedProbePageState extends State<FeedProbePage>
       if (timer != null) _startupTimers.add(timer);
     }
 
-    schedule(1200, () => unawaited(_discoverBoards()));
+    schedule(1200, () {
+      final currentUid = _messageUid;
+      if (currentUid == null ||
+          widget.shellPreferences?.needsHomeBoardCatalog(currentUid) == true ||
+          _boards.length <= homeBoards.length) {
+        unawaited(_discoverBoards());
+      }
+    });
     schedule(2500, _startLandingUnread);
     schedule(6000, () {
       if (widget.filters != null) unawaited(_officialFilters.syncAccount());
@@ -1856,7 +1971,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       _startupServicesPending = false;
       _startupTimers.clear();
       if (_unreadTimer?.isActive != true) _startLandingUnread();
-      _refreshLandingEmoji();
+      _syncEmojiDesktopLoader();
     });
   }
 
@@ -1870,14 +1985,24 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
   }
 
-  void _refreshLandingEmoji() {
+  void _syncEmojiDesktopLoader() {
     final emojiStore = widget.emojiStore;
-    if (emojiStore != null &&
-        _account.isLoggedIn &&
-        _desktopSession.hasCookies) {
-      unawaited(emojiStore.refreshDesktop(() => _desktopTransport.getJson(
-          Uri.https('weibo.com', '/ajax/statuses/config'),
-          backgroundDecode: true)));
+    if (emojiStore == null) return;
+    if (_account.isLoggedIn && _desktopSession.hasCookies) {
+      emojiStore.desktopLoader = () => _desktopTransport.getJson(
+            Uri.https('weibo.com', '/ajax/statuses/config'),
+            backgroundDecode: true,
+          );
+    } else {
+      emojiStore.desktopLoader = null;
+    }
+  }
+
+  void _refreshLandingEmoji() {
+    _syncEmojiDesktopLoader();
+    final emojiStore = widget.emojiStore;
+    if (emojiStore != null && emojiStore.desktopLoader != null) {
+      unawaited(emojiStore.ensureDesktopFresh());
     }
   }
 
@@ -1944,6 +2069,13 @@ class _FeedProbePageState extends State<FeedProbePage>
       _desktopCredentialsFingerprint = fingerprint;
       _refreshSavedAccount();
     }
+    _syncEmojiDesktopLoader();
+    if (_account.isLoggedIn &&
+        _desktopSession.hasCookies &&
+        !_startupServicesPending &&
+        !_changingSession) {
+      _refreshLandingEmoji();
+    }
     if (mounted) setState(() {});
   }
 
@@ -1978,6 +2110,8 @@ class _FeedProbePageState extends State<FeedProbePage>
       _boards = homeBoards;
       _boardCatalogResolved = false;
       _unread = const UnreadCounts();
+      _unreadFailures = 0;
+      _unreadRetryAfter = null;
       _followerSeen = null;
       _newFollowersUnread.value = null;
       for (final feed in _allFeeds) {
@@ -2000,6 +2134,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       }
     }
     _refreshSavedAccount();
+    _syncEmojiDesktopLoader();
     if (mounted) setState(() {});
   }
 
@@ -2066,12 +2201,28 @@ class _FeedProbePageState extends State<FeedProbePage>
     final feed = _boardFeed(index);
     if (!(_boardHasSession(index) || _boardAllowsGuest(index))) return;
     if (!feed.attempted) {
-      await feed.refresh();
-    } else if (allowStaleRefresh &&
-        !feed.loading &&
-        feed.isRefreshStale(_boardAutoRefreshInterval) &&
-        _isBoardNearTop(index)) {
-      await feed.refresh();
+      if (_coldStartFeedPending) {
+        _coldStartFeedPending = false;
+        if (!FeedRefreshSettings.autoRefreshOnColdStart.value) {
+          _skippedColdStartFeed = index;
+          return;
+        }
+        _skippedColdStartFeed = null;
+        await feed.refresh(snapToNewestIfAtTop: _isBoardNearTop(index));
+      } else if (_skippedColdStartFeed == index) {
+        return;
+      } else {
+        _skippedColdStartFeed = null;
+        await feed.refresh();
+      }
+    } else {
+      if (_skippedColdStartFeed == index) _skippedColdStartFeed = null;
+      if (allowStaleRefresh &&
+          !feed.loading &&
+          feed.isRefreshStale(_boardAutoRefreshInterval) &&
+          _isBoardNearTop(index)) {
+        await feed.refresh();
+      }
     }
   }
 
@@ -2107,6 +2258,8 @@ class _FeedProbePageState extends State<FeedProbePage>
 
   Future<void> _prepareAccountHandoff() {
     _resumeWork.cancel();
+    _coldStartFeedPending = false;
+    _skippedColdStartFeed = null;
     widget.reading?.owner.value = null;
     _restoreAttempt++;
     _account.invalidate();
@@ -2570,6 +2723,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     ScrollController? scrollController,
     double topContentInset = 0,
     double bottomContentInset = 0,
+    bool autoRefreshOnInit = true,
   }) {
     final uid = _account.uid;
     if (!mounted || _changingSession || uid == null || !_account.isLoggedIn) {
@@ -2601,6 +2755,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       store: _subscriptionStores.putIfAbsent(
           uid, () => SubscriptionStore(uid: uid)),
       detailApi: _detailApi,
+      autoRefreshOnInit: autoRefreshOnInit,
       api: SubscriptionsApi(
         uid: uid,
         getJson: (uri) async {
@@ -2943,11 +3098,38 @@ class _FeedProbePageState extends State<FeedProbePage>
       ));
     }
     final services = _chatServices(context)!;
+    final generation = services.generation;
+    final fingerprint = _session.loginFingerprint;
     return ChatInbox(
-      key: ValueKey((uid, services.generation)),
+      key: ValueKey((uid, generation)),
       sessionListenable: _account,
       isSessionVerified: _isMessageSessionVerified,
       onSelected: onSelected,
+      onGroupUnreadObserved: (count) {
+        if (!mounted ||
+            _changingSession ||
+            !_account.isLoggedIn ||
+            _account.verifiedUid != uid ||
+            _session.generation != generation ||
+            _session.loginFingerprint != fingerprint) {
+          return;
+        }
+        if (_unread.groups != count) {
+          setState(() => _unread = _unread.withGroups(count));
+        }
+        final runtime = widget.notifications;
+        if (runtime != null && fingerprint != null) {
+          unawaited(runtime
+              .observeForeground(
+                UnreadCounts(groups: count),
+                uid: uid,
+                fingerprint: fingerprint,
+                isCurrent: () => _canReadNotificationBaseline(
+                    uid, fingerprint, generation),
+              )
+              .catchError((Object _) {}));
+        }
+      },
       cache: _messageCache,
       draftStorage: _draftStorage,
       remote: services.remote,
@@ -3161,6 +3343,11 @@ class _FeedProbePageState extends State<FeedProbePage>
       initialCategory: initialCategory,
       onCategoryChanged: onCategoryChanged,
       enableReturnToReading: enableReturnToReading,
+      unreadCount: switch (kind) {
+        MessageKind.reposts => _unread.mentions ?? 0,
+        MessageKind.comments => _unread.comments ?? 0,
+        MessageKind.likes => _unread.likes ?? 0,
+      },
       api: _messagesApi,
       allowRelogin: !_changingSession &&
           (_account.status == AccountStatus.guest ||
@@ -3290,6 +3477,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
     widget.notifications?.pendingTap.removeListener(_notificationTapChanged);
     widget.notifications?.loadForegroundBaseline = null;
+    widget.emojiStore?.desktopLoader = null;
     _officialNotificationSettings.removeListener(_officialNotificationChanged);
     _officialNotificationSettings.dispose();
     _officialPreferences.dispose();
@@ -3347,7 +3535,18 @@ class _FeedProbePageState extends State<FeedProbePage>
           homeFeedOwner: _messageUid,
           homeBoardCatalogPending: !_boardCatalogResolved,
           onFeedSelected: (index) {
+            final previous = _activeFeed;
             _activeFeed = index;
+            if (previous != null && index != null && previous != index) {
+              _coldStartFeedPending = false;
+              _skippedColdStartFeed = null;
+            }
+            if (index == subscriptionsHomeBoardId && _coldStartFeedPending) {
+              _coldStartFeedPending = false;
+              if (!FeedRefreshSettings.autoRefreshOnColdStart.value) {
+                _skippedColdStartFeed = subscriptionsHomeBoardId;
+              }
+            }
             unawaited(_ensureLoaded());
           },
           onLogin: _openSession,
@@ -3407,8 +3606,10 @@ class _FeedProbePageState extends State<FeedProbePage>
             if (index == null) {
               await _restore();
             } else if (index == subscriptionsHomeBoardId) {
+              if (_skippedColdStartFeed == index) _skippedColdStartFeed = null;
               await _subscriptionsTab.refresh();
             } else {
+              if (_skippedColdStartFeed == index) _skippedColdStartFeed = null;
               final uid = _messageUid;
               if (_usesTimelinePersistence(index) &&
                   uid != null &&
@@ -3431,6 +3632,9 @@ class _FeedProbePageState extends State<FeedProbePage>
                 scrollController: scroll,
                 topContentInset: topContentInset,
                 bottomContentInset: bottomContentInset,
+                autoRefreshOnInit: FeedRefreshSettings.autoRefreshOnColdStart.value ||
+                    (!_coldStartFeedPending &&
+                        _skippedColdStartFeed != subscriptionsHomeBoardId),
               );
               if (page != null) return page;
             }
@@ -3439,6 +3643,7 @@ class _FeedProbePageState extends State<FeedProbePage>
               header: _followedTopicsHeader(index),
               onRefresh: () async {
                 if (index == subscriptionsHomeBoardId) return false;
+                if (_skippedColdStartFeed == index) _skippedColdStartFeed = null;
                 final uid = _messageUid;
                 if (_usesTimelinePersistence(index) &&
                     uid != null &&

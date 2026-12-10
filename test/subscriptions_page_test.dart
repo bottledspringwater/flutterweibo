@@ -281,6 +281,50 @@ void main() {
     expect(writes, 0);
   });
 
+  testWidgets(
+      'autoRefreshOnInit false defers initial subscription fetch until manual refresh',
+      (tester) async {
+    var postFetches = 0;
+    final store = SubscriptionStore(
+      uid: '1',
+      read: (_) async =>
+          '{"owner":"1","includeSpecial":false,"users":[{"id":"2","name":"小林"}]}',
+      write: (_, __) async {},
+    );
+    addTearDown(store.dispose);
+    final api = SubscriptionsApi(
+      uid: '1',
+      getJson: (uri) async {
+        if (uri.path == '/ajax/statuses/config') {
+          return {'ok': 1, 'data': '1'};
+        }
+        postFetches++;
+        return {
+          'ok': 1,
+          'data': {
+            'list': [post('10', '手动刷新后加载', '2')],
+            'bottom_tips_visible': true,
+          },
+        };
+      },
+      post: (_, __) async => fail('subscriptions are local only'),
+    );
+
+    await tester.pumpWidget(app(SubscriptionsPage(
+      api: api,
+      store: store,
+      autoRefreshOnInit: false,
+    )));
+    await tester.pumpAndSettle();
+    expect(postFetches, 0);
+    expect(find.text('准备好了'), findsOneWidget);
+
+    await tester.tap(find.text('刷新'));
+    await tester.pumpAndSettle();
+    expect(postFetches, 1);
+    expect(find.text('手动刷新后加载'), findsOneWidget);
+  });
+
   testWidgets('two mounted pages preserve shared subscriptions on refresh',
       (tester) async {
     String? saved;

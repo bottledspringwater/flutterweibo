@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:flutterweibo/detail/detail_action_bar_settings.dart';
 import 'package:flutterweibo/feed/feed_actions_settings.dart';
+import 'package:flutterweibo/feed/feed_refresh_settings.dart';
 import 'package:flutterweibo/feed/home_boards.dart';
 import 'package:flutterweibo/feed/ip_location_settings.dart';
 import 'package:flutterweibo/feed/keyword_filters.dart';
@@ -112,6 +113,7 @@ Future<void> _resetAllPreferenceSingletons() async {
     ProfileTabSwipeSettings.load(),
   ]);
   VideoPlaybackSettings.resetForTest();
+  FeedRefreshSettings.resetForTest();
 }
 
 void main() {
@@ -135,6 +137,8 @@ void main() {
     await AppHaptics.setMode(AppHapticMode.minimal);
     await RepostGroupingSettings.setEnabled(false);
     await FeedActionsSettings.setEnabled(false);
+    await FeedActionsSettings.setLongPressRepostComment(true);
+    await FeedActionsSettings.setCommentReplyButtonOnly(true);
     await IpLocationSettings.setEnabled(false);
     await ReadingPositionSettings.setEnabled(ReadingPositionOption.home, false);
     await ReadingPositionSettings.setEnabled(
@@ -144,6 +148,7 @@ void main() {
     await BackgroundBlurSettings.setEnabled(true);
     await DetailActionBarSettings.setSide(DetailActionBarSide.left);
     await ProfileTabSwipeSettings.setEnabled(true);
+    await VideoPlaybackSettings.setAutoPlayVideo(false);
     await VideoPlaybackSettings.setMuteVideo(true);
     await VideoPlaybackSettings.setMuteLivePhoto(true);
     await VideoPlaybackSettings.setLoopVideo(true);
@@ -258,6 +263,8 @@ void main() {
     expect(AppHaptics.mode.value, AppHapticMode.minimal);
     expect(RepostGroupingSettings.enabled.value, isFalse);
     expect(FeedActionsSettings.enabled.value, isFalse);
+    expect(FeedActionsSettings.longPressRepostComment.value, isTrue);
+    expect(FeedActionsSettings.commentReplyButtonOnly.value, isTrue);
     expect(IpLocationSettings.enabled.value, isFalse);
     expect(
         ReadingPositionSettings.enabled(ReadingPositionOption.home).value, isFalse);
@@ -272,6 +279,7 @@ void main() {
     expect(BackgroundBlurSettings.enabled.value, isTrue);
     expect(DetailActionBarSettings.side.value, DetailActionBarSide.left);
     expect(ProfileTabSwipeSettings.enabled.value, isTrue);
+    expect(VideoPlaybackSettings.autoPlayVideo.value, isFalse);
     expect(VideoPlaybackSettings.muteVideo.value, isTrue);
     expect(VideoPlaybackSettings.muteLivePhoto.value, isTrue);
     expect(VideoPlaybackSettings.loopVideo.value, isTrue);
@@ -693,5 +701,26 @@ void main() {
     expect(raw, isNot(contains('weibo.cookies.v1')));
     expect(raw, isNot(contains('weibo.accounts.v1')));
     expect(raw, isNot(contains('SECRET')));
+  });
+
+  test('FeedRefreshSettings defaults to true and persists false across restart',
+      () async {
+    final tempDir =
+        await Directory.systemTemp.createTemp('app-prefs-cold-refresh-');
+    addTearDown(() => tempDir.delete(recursive: true));
+    AppPreferencesStore.instance.configureForTest(directory: () async => tempDir);
+
+    await FeedRefreshSettings.load();
+    expect(FeedRefreshSettings.autoRefreshOnColdStart.value, isTrue);
+
+    await FeedRefreshSettings.setAutoRefreshOnColdStart(false);
+    expect(FeedRefreshSettings.autoRefreshOnColdStart.value, isFalse);
+
+    FlutterSecureStorage.setMockInitialValues({});
+    AppPreferencesStore.instance.configureForTest(directory: () async => tempDir);
+    FeedRefreshSettings.resetForTest(autoRefreshOnColdStart: true);
+
+    await FeedRefreshSettings.load();
+    expect(FeedRefreshSettings.autoRefreshOnColdStart.value, isFalse);
   });
 }

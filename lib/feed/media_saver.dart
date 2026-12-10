@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
+import '../session/weibo_site.dart';
 import 'stream_transfer.dart';
 
 /// Downloads complete resources before asking the platform to publish an asset.
@@ -94,10 +95,16 @@ class MediaSaver {
     if (direct != null) return direct;
     // Handle Weibo redirect/proxy URLs such as
     // https://video.weibo.com/media/play?livephoto=https%3A%2F%2F...mov
-    for (final value in uri.queryParameters.values) {
-      final nested = Uri.tryParse(value);
-      final hit = nested != null ? fromPath(nested.path) : fromPath(value);
-      if (hit != null) return hit;
+    try {
+      for (final value in uri.queryParameters.values) {
+        final nested = Uri.tryParse(value);
+        final hit = nested != null ? fromPath(nested.path) : fromPath(value);
+        if (hit != null) return hit;
+      }
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      return null;
     }
     return null;
   }
@@ -306,6 +313,10 @@ class MediaSaver {
         final request =
             await client.getUrl(uri).timeout(const Duration(seconds: 30));
         request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
+        request.headers
+            .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
+        request.headers
+            .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
         final response =
             await request.close().timeout(const Duration(seconds: 30));
         if (response.statusCode != HttpStatus.ok) {
@@ -318,6 +329,10 @@ class MediaSaver {
       final request =
           await client.getUrl(uri).timeout(const Duration(seconds: 30));
       request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
+      request.headers
+          .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
+      request.headers
+          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
       final response =
           await request.close().timeout(const Duration(seconds: 30));
       if (response.statusCode != HttpStatus.ok)

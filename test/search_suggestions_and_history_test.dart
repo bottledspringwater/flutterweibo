@@ -4,6 +4,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/identity/user_identity.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
@@ -156,12 +157,12 @@ void main() {
     await type(tester, 'first');
     await tester.pump(const Duration(milliseconds: 100));
     await type(tester, 'second');
-    await tester.pump(const Duration(milliseconds: 219));
+    await tester.pump(const Duration(milliseconds: 449));
     expect(queries, isEmpty);
     await tester.pump(const Duration(milliseconds: 1));
     expect(queries, ['second']);
     await type(tester, 'third');
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 450));
     responses['third']!.complete(suggestions('hotquery', 'current phrase'));
     await tester.pump();
     responses['second']!.complete(suggestions('hotquery', 'stale phrase'));
@@ -170,7 +171,7 @@ void main() {
     expect(find.text('stale phrase'), findsNothing);
 
     await type(tester, 'previous account');
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 450));
     generation++;
     responses['previous account']!.completeError(StateError('old session'));
     await tester.pump();
@@ -178,7 +179,7 @@ void main() {
     expect(find.text('current phrase'), findsNothing);
 
     await type(tester, 'another account');
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 450));
     generation++;
     responses['another account']!
         .complete(suggestions('hotquery', 'old account phrase'));
@@ -195,7 +196,7 @@ void main() {
         return {};
       }, kind: kind));
       await type(tester, 'scoped');
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 500));
       expect(requests, isEmpty);
     });
   }
@@ -215,7 +216,7 @@ void main() {
       };
     }, history: store, uid: '42'));
     await type(tester, 'sug');
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 450));
     await tester.pumpAndSettle();
     await tester.tap(find.text('suggested phrase'));
     await tester.pumpAndSettle();
@@ -271,7 +272,7 @@ void main() {
         ? suggestions('hotquery', 'a phrase', users: [suggestedUser])
         : {'ok': 0}));
     await type(tester, 'suggest');
-    await tester.pump(const Duration(milliseconds: 220));
+    await tester.pump(const Duration(milliseconds: 450));
     await tester.pumpAndSettle();
     expect(find.text('Account bio'), findsOneWidget);
     await tester.tap(find.text('Suggested account'));
@@ -306,5 +307,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(await store.read('1'), isEmpty);
     expect(await store.read('2'), ['other account']);
+  });
+
+  test('rateLimited desktop suggestion error skips mobile fallback', () async {
+    final requests = <Uri>[];
+    final api = SearchApi(getJson: (uri) async {
+      requests.add(uri);
+      throw const FeedException('rate limited', rateLimited: true);
+    });
+    final result = await api.suggest('weibo');
+    expect(result.isEmpty, isTrue);
+    expect(requests.map((u) => u.host), ['weibo.com']);
+  });
+
+  testWidgets('IME composing input does not trigger suggest requests',
+      (tester) async {
+    final requests = <Uri>[];
+    await tester.pumpWidget(page((uri) async {
+      requests.add(uri);
+      return suggestions('hotquery', 'ok');
+    }));
+    final field = tester.widget<TextField>(find.byType(TextField));
+    field.controller!.value = const TextEditingValue(
+      text: 'wei bo',
+      selection: TextSelection.collapsed(offset: 6),
+      composing: TextRange(start: 0, end: 6),
+    );
+    field.onChanged?.call('wei bo');
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(requests, isEmpty);
   });
 }

@@ -187,10 +187,28 @@ void main() {
       ..pages.clear()
       ..unboundedPages = true;
     await service.refresh();
-    expect(fixture.pages.length, 50);
-    expect(fixture.pages.last, '50');
-    expect(service.snapshot!.posts.length, 50);
+    expect(fixture.pages.length, 5);
+    expect(fixture.pages.last, '5');
+    expect(service.snapshot!.posts.length, 5);
     expect(service.snapshot!.partialPosts, isTrue);
+  });
+
+  test('syncAccount reuses fresh persisted cache within 6 hours without hitting network',
+      () async {
+    final first = Fixture();
+    addTearDown(first.service.dispose);
+    await first.service.syncAccount();
+    expect(first.pages, ['1', '2']);
+    expect(first.identityReads, 2);
+
+    final second = Fixture()
+      ..offline = true
+      ..cache['11'] = first.cache['11']!;
+    addTearDown(second.service.dispose);
+    await second.service.syncAccount();
+    expect(second.identityReads, 0);
+    expect(second.service.failed, isFalse);
+    expect(second.service.snapshot!.posts.keys, ['123', '124']);
   });
 
   testWidgets('a visible official keyword placeholder lifts at expiry',

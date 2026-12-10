@@ -151,6 +151,8 @@ class SearchApi {
         if (isCurrent?.call() == false) break;
         final result = SearchSuggestions.fromJson(json, desktop: desktop);
         if (!result.isEmpty) return result;
+      } on FeedException catch (error) {
+        if (desktop && error.rateLimited) break;
       } catch (_) {
         // An unavailable source should not interrupt editing or submission.
       }

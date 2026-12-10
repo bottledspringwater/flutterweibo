@@ -98,6 +98,16 @@ void main() {
     expect(stops, 0);
   });
 
+  test('rate-limited 403 or challenge keeps the periodic job and backs off',
+      () async {
+    await runner((_) async => throw const FeedException('challenge',
+        needsSession: true, rateLimited: true)).run();
+    final record = (await store.backgroundChecks()).first;
+    expect(record.reason, BackgroundCheckReason.network);
+    expect((await backoff.read()).failures, 1);
+    expect(stops, 0);
+  });
+
   test('consecutive network failures back off and success resets', () async {
     Future<UnreadCounts> offline(NotificationIdentity _) async {
       reads++;
