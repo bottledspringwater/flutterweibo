@@ -334,7 +334,12 @@ class WebSession extends ChangeNotifier {
       for (final cookie in cookies) {
         if (!site.acceptsDomain(cookie.domain)) continue;
         if (!current()) return;
-        await _store.write(cookie);
+        try {
+          await _store.write(cookie);
+        } catch (_) {
+          // A rejected or malformed Set-Cookie must not abort an already-received response.
+          continue;
+        }
         if (!current()) return;
         changed = true;
         _knownCookies.removeWhere((c) => c.name == cookie.name);

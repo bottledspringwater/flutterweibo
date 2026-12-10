@@ -146,6 +146,8 @@ Map<String, dynamic> _mediaToSnapshot(_Media media) => {
             'title': video.title,
             'page': video.pageUrl,
             'stream': video.streamUrl,
+            if (video.streamCandidates.length > 1)
+              'streams': video.streamCandidates,
             'cover': video.coverUrl,
             'duration': video.duration?.inMilliseconds,
             'object': video.objectId,
@@ -187,7 +189,14 @@ _Media _mediaFromSnapshot(Map<String, dynamic> row) {
       PostVideo(
         title: video['title'] as String,
         pageUrl: video['page'] as String?,
-        streamUrl: video['stream'] as String?,
+        streamUrl: mediaUrl(video['stream']) ?? (video['stream'] as String?),
+        streamCandidates: List.unmodifiable(
+          (video['streams'] as List?)
+                  ?.map(mediaUrl)
+                  .whereType<String>()
+                  .toList() ??
+              const [],
+        ),
         coverUrl: video['cover'] as String?,
         duration: video['duration'] is int
             ? Duration(milliseconds: video['duration'] as int)

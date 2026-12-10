@@ -202,11 +202,18 @@ class _SessionTransportCoordinator {
     _consecutiveRateLimits = 0;
   }
 
-  Future<void> waitForCooldown({bool background = false}) async {
+  Future<void> waitForCooldown({
+    bool background = false,
+    String? endpoint,
+    String? source,
+  }) async {
     if (background && isRateLimited) {
-      throw const FeedException(
-        Copy.networkRequestFailedTryAgainOrCheck,
+      throw FeedException(
+        Copy.weiboRateLimitedTryAgainLater,
         rateLimited: true,
+        kind: FeedErrorKind.rateLimited,
+        endpoint: DiagnosticLog.sanitizePath(endpoint),
+        source: source,
       );
     }
     final until = _cooldownUntil;
@@ -315,7 +322,26 @@ class WeiboTransport {
   int? lastStatusCode;
   bool get isRateLimited => _coordinator.isRateLimited;
   static const _timeout = Duration(seconds: 20);
-  final _client = HttpClient()..connectionTimeout = _timeout;
+  static const _idleTimeout = Duration(seconds: 6);
+  static HttpClient _createHttpClient() {
+    final client = HttpClient()..connectionTimeout = _timeout;
+    try {
+      client.idleTimeout = _idleTimeout;
+    } on NoSuchMethodError {
+      // Test HttpClient mocks may omit idleTimeout.
+    } on UnimplementedError {
+      // Fake HttpClient mocks may leave idleTimeout unimplemented.
+    }
+    return client;
+  }
+
+  HttpClient _client = _createHttpClient();
+
+  void _recycleHttpClient() {
+    final previous = _client;
+    _client = _createHttpClient();
+    previous.close(force: false);
+  }
 
   void _checkGeneration(int generation) {
     if (session.generation != generation) {
@@ -390,12 +416,18 @@ class WeiboTransport {
     final coordinator = _coordinator;
     final identityKey =
         _SessionTransportCoordinator.identityCacheKey(session.site, uri);
+    final sourceName =
+        session.site == WeiboSite.mobile ? 'mobile' : 'desktop';
+    final safePath = DiagnosticLog.sanitizePath(uri.path);
     if (bypassCache) {
       if (identityKey != null) coordinator.invalidateIdentityCache(identityKey);
       if (background && coordinator.isRateLimited) {
-        throw const FeedException(
-          Copy.networkRequestFailedTryAgainOrCheck,
+        throw FeedException(
+          Copy.weiboRateLimitedTryAgainLater,
           rateLimited: true,
+          kind: FeedErrorKind.rateLimited,
+          endpoint: safePath,
+          source: sourceName,
         );
       }
       return _executeGetJson(
@@ -417,9 +449,12 @@ class WeiboTransport {
       }
     }
     if (background && coordinator.isRateLimited) {
-      throw const FeedException(
-        Copy.networkRequestFailedTryAgainOrCheck,
+      throw FeedException(
+        Copy.weiboRateLimitedTryAgainLater,
         rateLimited: true,
+        kind: FeedErrorKind.rateLimited,
+        endpoint: safePath,
+        source: sourceName,
       );
     }
     final flightKey = (generation, identityKey ?? uri.toString());
@@ -472,24 +507,35 @@ class WeiboTransport {
       }
     }
 
+    final diagSource = session.site == WeiboSite.mobile
+        ? DiagnosticSource.mobile
+        : DiagnosticSource.desktop;
+    final safePath = DiagnosticLog.sanitizePath(uri.path);
     final target = _diagnosticTarget(uri.path);
-    final span = target == null
-        ? null
-        : diagnostics?.begin(
-            DiagnosticEvent.http,
-            target: target,
-            source: session.site == WeiboSite.mobile
-                ? DiagnosticSource.mobile
-                : DiagnosticSource.desktop,
-          );
+    final span = diagnostics?.begin(
+      DiagnosticEvent.http,
+      target: target,
+      source: diagSource,
+      path: safePath,
+    );
     try {
       if (restoreSession && (!session.isReadyForRequests || bypassCache)) {
         await session.restore();
       }
       _checkGeneration(generation);
       if (session.restoreFailed)
-        throw const FeedException(Copy.unableToReadYourSavedLoginTry);
-      await coordinator.waitForCooldown(background: background);
+        throw FeedException(
+          Copy.unableToReadYourSavedLoginTry,
+          needsSession: true,
+          kind: FeedErrorKind.sessionExpired,
+          endpoint: safePath,
+          source: diagSource.name,
+        );
+      await coordinator.waitForCooldown(
+        background: background,
+        endpoint: safePath,
+        source: diagSource.name,
+      );
       _checkGeneration(generation);
       await coordinator.acquire(background: background);
       acquired = true;
@@ -497,45 +543,77 @@ class WeiboTransport {
       _checkGeneration(generation);
       final snapshot = session.snapshot;
       requestGeneration = snapshot.generation;
-      final request =
-          configuring = await _openRequest(_client.getUrl(uri), generation);
-      request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
-      request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
-      request.headers
-          .set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
-      request.headers
-          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-      request.headers.set('Referer', session.site.origin);
-      request.headers.set('X-Requested-With', 'XMLHttpRequest');
-      if (session.site == WeiboSite.mobile) {
-        request.headers.set('MWeibo-Pwa', '1');
+      late final int statusCode;
+      late final String body;
+      late final List<Cookie> responseCookies;
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final request =
+              configuring = await _openRequest(_client.getUrl(uri), generation);
+          request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
+          request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
+          request.headers.set(
+              HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
+          request.headers
+              .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
+          request.headers.set('Referer', session.site.origin);
+          request.headers.set('X-Requested-With', 'XMLHttpRequest');
+          if (session.site == WeiboSite.mobile) {
+            request.headers.set('MWeibo-Pwa', '1');
+          }
+          if (snapshot.xsrfToken != null)
+            request.headers.set('X-XSRF-TOKEN', snapshot.xsrfToken!);
+          configuring = null;
+          final response = await _closeRequest(request);
+          statusCode = http = response.statusCode;
+          lastStatusCode = statusCode;
+          if (const {403, 418, 429, 432}.contains(statusCode)) {
+            recordRateLimit();
+          }
+          if (statusCode == 401) {
+            coordinator.invalidateIdentityCache();
+          }
+          if (session.generation != generation || _isRedirect(statusCode)) {
+            _discardResponse(response);
+            _checkGeneration(generation);
+            return decodeWeiboJson(statusCode, '',
+                endpoint: safePath, source: diagSource.name);
+          }
+          body = (await _readBody(response))!;
+          _checkGeneration(generation);
+          responseCookies = response.cookies;
+          break;
+        } catch (e) {
+          configuring?.abort();
+          configuring = null;
+          if (attempt == 0 &&
+              (e is HttpException ||
+                  e is SocketException ||
+                  e is HandshakeException)) {
+            _checkGeneration(generation);
+            if (background && coordinator.isRateLimited) rethrow;
+            _recycleHttpClient();
+            if (useBackgroundWork) {
+              await Future<void>.delayed(const Duration(milliseconds: 200));
+            }
+            _checkGeneration(generation);
+            continue;
+          }
+          rethrow;
+        }
       }
-      if (snapshot.xsrfToken != null)
-        request.headers.set('X-XSRF-TOKEN', snapshot.xsrfToken!);
-      configuring = null;
-      final response = await _closeRequest(request);
-      http = response.statusCode;
-      lastStatusCode = http;
-      if (const {403, 418, 429, 432}.contains(http)) {
-        recordRateLimit();
-      }
-      if (http == 401) {
-        coordinator.invalidateIdentityCache();
-      }
-      if (session.generation != generation || _isRedirect(http)) {
-        _discardResponse(response);
-        _checkGeneration(generation);
-        return decodeWeiboJson(http, '');
-      }
-      final body = (await _readBody(response))!;
-      _checkGeneration(generation);
       await session.acceptResponseCookies(
-          response.cookies, snapshot.generation);
+          responseCookies, snapshot.generation);
       _checkGeneration(generation);
       decoding = true;
       final json = backgroundDecode && body.length >= largeJsonThreshold
-          ? await decodeInBackground((http, body), _decodeResponse, large: true)
-          : decodeWeiboJson(http, body);
+          ? await decodeInBackground(
+              (statusCode, body, safePath, diagSource.name),
+              _decodeResponse,
+              large: true,
+            )
+          : decodeWeiboJson(statusCode, body,
+              endpoint: safePath, source: diagSource.name);
       _checkGeneration(generation);
       final ok = json['ok'];
       if (ok == -100 || ok == '-100') {
@@ -548,14 +626,35 @@ class WeiboTransport {
               identityKey, session.site, generation, json);
         }
       }
-      final code = DiagnosticLog.numericCode(json['error_code']) ??
+      final code = DiagnosticLog.numericCode(json['errno']) ??
+          DiagnosticLog.numericCode(json['error_code']) ??
           DiagnosticLog.numericCode(ok);
+      final isRateCode = const {418, 429, 432, 100005, 100006, 20003}
+          .contains(code);
+      if (isRateCode) {
+        recordRateLimit();
+      }
       final outcome = switch (ok) {
         -100 || '-100' => DiagnosticOutcome.needsSession,
         null || true || 1 => DiagnosticOutcome.succeeded,
+        _ when isRateCode => DiagnosticOutcome.rateLimited,
         _ => DiagnosticOutcome.failed,
       };
-      span?.finish(outcome, http: http, code: code);
+      final reason = switch (outcome) {
+        DiagnosticOutcome.needsSession => DiagnosticReason.sessionExpired,
+        DiagnosticOutcome.rateLimited => DiagnosticReason.rateLimited,
+        DiagnosticOutcome.succeeded => null,
+        _ => DiagnosticReason.invalidResponse,
+      };
+      span?.finish(
+        outcome,
+        http: http,
+        code: code,
+        reason: reason,
+        stage: outcome == DiagnosticOutcome.succeeded
+            ? null
+            : DiagnosticStage.decode,
+      );
       return json;
     } on FeedException catch (error) {
       if ((decoding && http == 200) || error.rateLimited) {
@@ -565,24 +664,102 @@ class WeiboTransport {
         coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(requestGeneration);
       }
+      final enriched =
+          error.withContext(endpoint: safePath, source: diagSource.name);
+      final outcome = enriched.effectiveKind == FeedErrorKind.wafChallenge ||
+              enriched.effectiveKind == FeedErrorKind.rateLimited ||
+              enriched.rateLimited
+          ? DiagnosticOutcome.rateLimited
+          : enriched.needsSession
+              ? DiagnosticOutcome.needsSession
+              : decoding && http == 200
+                  ? DiagnosticOutcome.invalidResponse
+                  : enriched.effectiveKind == FeedErrorKind.serverError
+                      ? DiagnosticOutcome.serverError
+                      : DiagnosticOutcome.failed;
+      final reason = switch (enriched.effectiveKind) {
+        FeedErrorKind.network => DiagnosticReason.network,
+        FeedErrorKind.timeout => DiagnosticReason.timeout,
+        FeedErrorKind.rateLimited => DiagnosticReason.rateLimited,
+        FeedErrorKind.wafChallenge => DiagnosticReason.wafChallenge,
+        FeedErrorKind.sessionExpired => DiagnosticReason.sessionExpired,
+        FeedErrorKind.serverError => DiagnosticReason.serverError,
+        FeedErrorKind.invalidResponse => DiagnosticReason.invalidResponse,
+        FeedErrorKind.parseError => DiagnosticReason.parseError,
+        FeedErrorKind.accountChanged => DiagnosticReason.accountChanged,
+        FeedErrorKind.unknown => DiagnosticReason.unknown,
+      };
       span?.finish(
-        error.needsSession
-            ? DiagnosticOutcome.needsSession
-            : decoding && http == 200
-                ? DiagnosticOutcome.invalidResponse
-                : DiagnosticOutcome.failed,
-        http: http,
+        outcome,
+        http: enriched.httpStatus ?? http,
+        code: enriched.weiboCode,
+        reason: reason,
+        stage: decoding ? DiagnosticStage.decode : DiagnosticStage.request,
+        errorType: enriched.errorType,
       );
-      rethrow;
-    } on TimeoutException {
-      span?.finish(DiagnosticOutcome.timedOut, http: http);
-      throw const FeedException(Copy.requestTimedOutCheckYourConnectionAnd);
-    } on SocketException {
-      span?.finish(DiagnosticOutcome.failed, http: http);
-      throw const FeedException(Copy.unableToConnectToWeiboCheckYour);
-    } catch (_) {
-      span?.finish(DiagnosticOutcome.failed, http: http);
-      throw const FeedException(Copy.networkRequestFailedTryAgainOrCheck);
+      if (identical(enriched, error)) rethrow;
+      throw enriched;
+    } on TimeoutException catch (e) {
+      final errType = DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ??
+          'TimeoutException';
+      span?.finish(
+        DiagnosticOutcome.timedOut,
+        http: http,
+        reason: DiagnosticReason.timeout,
+        stage: DiagnosticStage.request,
+        errorType: errType,
+      );
+      throw FeedException(
+        Copy.requestTimedOutCheckYourConnectionAnd,
+        kind: FeedErrorKind.timeout,
+        httpStatus: http,
+        endpoint: safePath,
+        source: diagSource.name,
+        errorType: errType,
+      );
+    } on IOException catch (e) {
+      if (e is! SocketException &&
+          e is! HandshakeException &&
+          e is! HttpException) {
+        rethrow;
+      }
+      final errType = DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ??
+          'SocketException';
+      span?.finish(
+        DiagnosticOutcome.failed,
+        http: http,
+        reason: DiagnosticReason.network,
+        stage: DiagnosticStage.request,
+        errorType: errType,
+      );
+      throw FeedException(
+        Copy.unableToConnectToWeiboCheckYour,
+        kind: FeedErrorKind.network,
+        httpStatus: http,
+        endpoint: safePath,
+        source: diagSource.name,
+        errorType: errType,
+      );
+    } catch (e) {
+      final errType =
+          DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ?? 'Error';
+      span?.finish(
+        decoding ? DiagnosticOutcome.parseError : DiagnosticOutcome.failed,
+        http: http,
+        reason: decoding ? DiagnosticReason.parseError : DiagnosticReason.unknown,
+        stage: decoding ? DiagnosticStage.decode : DiagnosticStage.request,
+        errorType: errType,
+      );
+      throw FeedException(
+        decoding
+            ? Copy.unableToParseResponseTryAgain
+            : Copy.networkRequestFailedTryAgainOrCheck,
+        kind: decoding ? FeedErrorKind.parseError : FeedErrorKind.unknown,
+        httpStatus: http,
+        endpoint: safePath,
+        source: diagSource.name,
+        errorType: errType,
+      );
     } finally {
       configuring?.abort();
       if (acquired) coordinator.release();
@@ -603,70 +780,208 @@ class WeiboTransport {
     final coordinator = _coordinator;
     var acquired = false;
     final target = uri.removeFragment();
+    final safePath = DiagnosticLog.sanitizePath(target.path);
+    int? http;
+    final span = diagnostics?.begin(
+      DiagnosticEvent.http,
+      source: DiagnosticSource.search,
+      path: safePath,
+    );
     try {
       if (!session.isReadyForRequests) await session.restore();
       _checkGeneration(generation);
       if (session.restoreFailed) {
-        throw const FeedException(Copy.unableToReadYourSavedLoginTry);
+        throw FeedException(
+          Copy.unableToReadYourSavedLoginTry,
+          needsSession: true,
+          kind: FeedErrorKind.sessionExpired,
+          endpoint: safePath,
+          source: 'search',
+        );
       }
-      await coordinator.waitForCooldown();
+      await coordinator.waitForCooldown(
+          endpoint: safePath, source: 'search');
       _checkGeneration(generation);
       await coordinator.acquire();
       acquired = true;
       await coordinator.pace();
       _checkGeneration(generation);
       final snapshot = session.snapshot;
-      final request = await _openRequest(_client.getUrl(target), generation);
-      request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
-      request.headers.set(
-        HttpHeaders.userAgentHeader,
-        snapshot.userAgent.isNotEmpty
-            ? snapshot.userAgent
-            : WeiboSite.desktopUserAgent,
-      );
-      request.headers.set(HttpHeaders.acceptHeader,
-          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
-      request.headers
-          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-      request.headers.set(HttpHeaders.refererHeader, 'https://s.weibo.com/');
-      final response = await _closeRequest(request);
-      final status = response.statusCode;
-      if (const {403, 418, 429, 432}.contains(status)) {
-        coordinator.noteRateLimit();
-      }
-      if (session.generation != generation || status != 200) {
-        _discardResponse(response);
-        _checkGeneration(generation);
-        final location = _isRedirect(status)
-            ? Uri.tryParse(
-                response.headers.value(HttpHeaders.locationHeader) ?? '')
-            : null;
-        if (status == 401 ||
-            status == 403 ||
-            (location != null &&
-                target.resolveUri(location).host == 'passport.weibo.com')) {
-          throw FeedException(Copy.logInToContinue,
-              needsSession: true, rateLimited: status == 403);
+      HttpClientRequest? configuringSearch;
+      late final int status;
+      late final String? body;
+      for (var attempt = 0; attempt < 2; attempt++) {
+        try {
+          final request = configuringSearch =
+              await _openRequest(_client.getUrl(target), generation);
+          request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
+          request.headers.set(
+            HttpHeaders.userAgentHeader,
+            snapshot.userAgent.isNotEmpty
+                ? snapshot.userAgent
+                : WeiboSite.desktopUserAgent,
+          );
+          request.headers.set(HttpHeaders.acceptHeader,
+              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
+          request.headers
+              .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
+          request.headers.set(HttpHeaders.refererHeader, 'https://s.weibo.com/');
+          configuringSearch = null;
+          final response = await _closeRequest(request);
+          status = http = response.statusCode;
+          if (const {403, 418, 429, 432}.contains(status)) {
+            coordinator.noteRateLimit();
+          }
+          if (session.generation != generation || status != 200) {
+            _discardResponse(response);
+            _checkGeneration(generation);
+            final location = _isRedirect(status)
+                ? Uri.tryParse(
+                    response.headers.value(HttpHeaders.locationHeader) ?? '')
+                : null;
+            if (status == 401 ||
+                status == 403 ||
+                (location != null &&
+                    target.resolveUri(location).host == 'passport.weibo.com')) {
+              throw FeedException(
+                Copy.logInToContinue,
+                needsSession: true,
+                rateLimited: status == 403,
+                kind: status == 403
+                    ? FeedErrorKind.rateLimited
+                    : FeedErrorKind.sessionExpired,
+                httpStatus: status,
+                endpoint: safePath,
+                source: 'search',
+              );
+            }
+            if (const {418, 429, 432}.contains(status)) {
+              throw FeedException(
+                Copy.weiboRateLimitedTryAgainLater,
+                rateLimited: true,
+                kind: FeedErrorKind.rateLimited,
+                httpStatus: status,
+                endpoint: safePath,
+                source: 'search',
+              );
+            }
+            throw FeedException(
+              status >= 500
+                  ? Copy.weiboServerErrorTryAgainLater
+                  : Copy.searchFailedCheckYourConnectionAndTry,
+              kind: FeedErrorKind.serverError,
+              httpStatus: status,
+              endpoint: safePath,
+              source: 'search',
+            );
+          }
+          body = await _readBody(response, limit: 4 * 1024 * 1024);
+          _checkGeneration(generation);
+          break;
+        } catch (e) {
+          configuringSearch?.abort();
+          configuringSearch = null;
+          if (attempt == 0 &&
+              (e is HttpException ||
+                  e is SocketException ||
+                  e is HandshakeException)) {
+            _checkGeneration(generation);
+            _recycleHttpClient();
+            if (useBackgroundWork) {
+              await Future<void>.delayed(const Duration(milliseconds: 200));
+            }
+            _checkGeneration(generation);
+            continue;
+          }
+          rethrow;
         }
-        if (const {418, 429, 432}.contains(status)) {
-          throw const FeedException(Copy.searchFailedCheckYourConnectionAndTry,
-              rateLimited: true);
-        }
-        throw const FeedException(Copy.searchFailedCheckYourConnectionAndTry);
       }
-      final body = await _readBody(response, limit: 4 * 1024 * 1024);
-      _checkGeneration(generation);
       if (body == null || body.isEmpty) {
-        throw const FeedException(Copy.unableToReadSearchResultsTryAgain);
+        throw FeedException(
+          Copy.unableToReadSearchResultsTryAgain,
+          kind: FeedErrorKind.invalidResponse,
+          httpStatus: status,
+          endpoint: safePath,
+          source: 'search',
+        );
       }
       coordinator.noteSuccess();
+      span?.finish(DiagnosticOutcome.succeeded, http: status);
       return body;
-    } on FeedException {
+    } on FeedException catch (error) {
+      span?.finish(
+        error.rateLimited
+            ? DiagnosticOutcome.rateLimited
+            : error.needsSession
+                ? DiagnosticOutcome.needsSession
+                : error.effectiveKind == FeedErrorKind.serverError
+                    ? DiagnosticOutcome.serverError
+                    : DiagnosticOutcome.failed,
+        http: error.httpStatus ?? http,
+        reason: switch (error.effectiveKind) {
+          FeedErrorKind.rateLimited => DiagnosticReason.rateLimited,
+          FeedErrorKind.sessionExpired => DiagnosticReason.sessionExpired,
+          FeedErrorKind.serverError => DiagnosticReason.serverError,
+          FeedErrorKind.invalidResponse => DiagnosticReason.invalidResponse,
+          _ => DiagnosticReason.unknown,
+        },
+        stage: DiagnosticStage.response,
+        errorType: error.errorType,
+      );
       rethrow;
-    } on TimeoutException {
-      throw const FeedException(Copy.requestTimedOutCheckYourConnectionAnd);
-    } catch (_) {
-      throw const FeedException(Copy.searchFailedCheckYourConnectionAndTry);
+    } on TimeoutException catch (e) {
+      final errType = DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ??
+          'TimeoutException';
+      span?.finish(DiagnosticOutcome.timedOut,
+          http: http,
+          reason: DiagnosticReason.timeout,
+          stage: DiagnosticStage.request,
+          errorType: errType);
+      throw FeedException(
+        Copy.requestTimedOutCheckYourConnectionAnd,
+        kind: FeedErrorKind.timeout,
+        httpStatus: http,
+        endpoint: safePath,
+        source: 'search',
+        errorType: errType,
+      );
+    } on IOException catch (e) {
+      if (e is! SocketException &&
+          e is! HandshakeException &&
+          e is! HttpException) {
+        rethrow;
+      }
+      final errType = DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ??
+          'SocketException';
+      span?.finish(DiagnosticOutcome.failed,
+          http: http,
+          reason: DiagnosticReason.network,
+          stage: DiagnosticStage.request,
+          errorType: errType);
+      throw FeedException(
+        Copy.unableToConnectToWeiboCheckYour,
+        kind: FeedErrorKind.network,
+        httpStatus: http,
+        endpoint: safePath,
+        source: 'search',
+        errorType: errType,
+      );
+    } catch (e) {
+      final errType =
+          DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ?? 'Error';
+      span?.finish(DiagnosticOutcome.failed,
+          http: http,
+          reason: DiagnosticReason.unknown,
+          stage: DiagnosticStage.request,
+          errorType: errType);
+      throw FeedException(
+        Copy.searchFailedCheckYourConnectionAndTry,
+        kind: FeedErrorKind.unknown,
+        httpStatus: http,
+        endpoint: safePath,
+        source: 'search',
+        errorType: errType,
+      );
     } finally {
       if (acquired) coordinator.release();
     }
@@ -891,6 +1206,15 @@ class WeiboTransport {
     final coordinator = _coordinator;
     var acquired = false;
     var submitted = false;
+    final diagSource =
+        desktop ? DiagnosticSource.desktop : DiagnosticSource.mobile;
+    final safePath = DiagnosticLog.sanitizePath(uri.path);
+    int? http;
+    final span = diagnostics?.begin(
+      DiagnosticEvent.http,
+      source: diagSource,
+      path: safePath,
+    );
     final boundary = photo == null
         ? null
         : 'weibo-${Random.secure().nextInt(1 << 32)}-${Random.secure().nextInt(1 << 32)}';
@@ -1035,16 +1359,17 @@ class WeiboTransport {
       }
       preparing = null;
       final response = await _closeRequest(request);
-      if (const {403, 418, 429, 432}.contains(response.statusCode)) {
+      http = response.statusCode;
+      if (const {403, 418, 429, 432}.contains(http)) {
         coordinator.noteRateLimit();
       }
-      if (generation != session.generation ||
-          _isRedirect(response.statusCode)) {
+      if (generation != session.generation || _isRedirect(http)) {
         _discardResponse(response);
         if (generation != session.generation) {
           throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck2);
         }
-        return decodeWeiboWriteJson(response.statusCode, '');
+        return decodeWeiboWriteJson(http, '',
+            endpoint: safePath, source: diagSource.name);
       }
       final body = (await _readBody(response))!;
       if (generation != session.generation) {
@@ -1054,26 +1379,72 @@ class WeiboTransport {
           response.cookies, snapshot.generation);
       if (generation != session.generation)
         throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck2);
-      if (response.statusCode == 401) {
+      if (http == 401) {
         coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(generation);
       }
-      final json = decodeWeiboWriteJson(response.statusCode, body);
+      final json = decodeWeiboWriteJson(http, body,
+          endpoint: safePath, source: diagSource.name);
       if (json['ok'] == -100 || json['ok'] == '-100') {
         coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(generation);
       } else if (json['ok'] == 1 || json['ok'] == true) {
         coordinator.noteSuccess();
       }
+      final code = DiagnosticLog.numericCode(json['errno']) ??
+          DiagnosticLog.numericCode(json['error_code']) ??
+          DiagnosticLog.numericCode(json['ok']);
+      span?.finish(
+        json['ok'] == -100 || json['ok'] == '-100'
+            ? DiagnosticOutcome.needsSession
+            : json['ok'] == 1 || json['ok'] == true || json['ok'] == null
+                ? DiagnosticOutcome.succeeded
+                : DiagnosticOutcome.failed,
+        http: http,
+        code: code,
+      );
       return json;
-    } on FeedException {
-      rethrow;
-    } catch (_) {
+    } on FeedException catch (error) {
+      final enriched =
+          error.withContext(endpoint: safePath, source: diagSource.name);
+      span?.finish(
+        enriched.rateLimited
+            ? DiagnosticOutcome.rateLimited
+            : enriched.needsSession
+                ? DiagnosticOutcome.needsSession
+                : DiagnosticOutcome.failed,
+        http: enriched.httpStatus ?? http,
+        code: enriched.weiboCode,
+        errorType: enriched.errorType,
+      );
+      if (identical(enriched, error)) rethrow;
+      throw enriched;
+    } catch (e) {
       // Never automatically retry a write: the server may already have accepted it.
+      final errType =
+          DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ?? 'Error';
+      span?.finish(
+        e is TimeoutException
+            ? DiagnosticOutcome.timedOut
+            : DiagnosticOutcome.failed,
+        http: http,
+        errorType: errType,
+      );
       throw FeedException(
         submitted
             ? Copy.unableToConfirmTheResultRefreshBefore
             : Copy.unableToConnectToWeiboTheAction,
+        kind: e is TimeoutException
+            ? FeedErrorKind.timeout
+            : e is SocketException ||
+                    e is HandshakeException ||
+                    e is HttpException
+                ? FeedErrorKind.network
+                : FeedErrorKind.unknown,
+        httpStatus: http,
+        endpoint: safePath,
+        source: diagSource.name,
+        errorType: errType,
       );
     } finally {
       preparing?.abort();
@@ -1084,45 +1455,88 @@ class WeiboTransport {
   void close() => _client.close(force: true);
 }
 
-Map<String, dynamic> _decodeResponse((int, String) response) =>
-    decodeWeiboJson(response.$1, response.$2);
+Map<String, dynamic> _decodeResponse((int, String, String?, String?) response) =>
+    decodeWeiboJson(response.$1, response.$2,
+        endpoint: response.$3, source: response.$4);
 
-Map<String, dynamic> decodeWeiboJson(int status, String body) {
+Map<String, dynamic> decodeWeiboJson(
+  int status,
+  String body, {
+  String? endpoint,
+  String? source,
+}) {
+  final safeEndpoint = DiagnosticLog.sanitizePath(endpoint);
   if (status != 200) {
     final rateLimited = const {403, 418, 429, 432}.contains(status);
     final needsSession =
         (status >= 300 && status < 400) || status == 401 || status == 403;
+    final kind = switch (status) {
+      403 || 418 || 429 || 432 => FeedErrorKind.rateLimited,
+      401 || >= 300 && < 400 => FeedErrorKind.sessionExpired,
+      _ => FeedErrorKind.serverError,
+    };
+    final copy = switch (status) {
+      403 || 418 || 429 || 432 => Copy.weiboRateLimitedTryAgainLater,
+      401 || >= 300 && < 400 => Copy.yourWebSessionHasExpiredPleaseLog,
+      >= 500 => Copy.weiboServerErrorTryAgainLater,
+      _ => Copy.networkRequestFailedTryAgainOrCheck,
+    };
     throw FeedException(
-      Copy.networkRequestFailedTryAgainOrCheck,
+      copy,
       needsSession: needsSession,
       rateLimited: rateLimited,
+      kind: kind,
+      httpStatus: status,
+      endpoint: safeEndpoint,
+      source: source,
     );
   }
   try {
     final json = jsonDecode(body);
-    if (json is! Map<String, dynamic>)
-      throw const FeedException(
+    if (json is! Map<String, dynamic>) {
+      throw FeedException(
         Copy.unexpectedResponseFormatExpectedAJsonObject,
+        kind: FeedErrorKind.invalidResponse,
+        httpStatus: status,
+        endpoint: safeEndpoint,
+        source: source,
       );
+    }
     return json;
-  } on FormatException {
-    throw const FeedException(
+  } on FormatException catch (e) {
+    throw FeedException(
       Copy.aWebpageWasReturnedOpenTheLogin,
       needsSession: true,
       rateLimited: true,
+      kind: FeedErrorKind.wafChallenge,
+      httpStatus: status,
+      endpoint: safeEndpoint,
+      source: source,
+      errorType: DiagnosticLog.sanitizeErrorType('${e.runtimeType}'),
     );
   }
 }
 
 // A malformed/failed HTTP response does not prove a submitted write failed.
-Map<String, dynamic> decodeWeiboWriteJson(int status, String body) {
+Map<String, dynamic> decodeWeiboWriteJson(
+  int status,
+  String body, {
+  String? endpoint,
+  String? source,
+}) {
   try {
-    return decodeWeiboJson(status, body);
+    return decodeWeiboJson(status, body, endpoint: endpoint, source: source);
   } on FeedException catch (error) {
     throw FeedException(
       Copy.unableToConfirmTheResultRefreshBefore,
       needsSession: error.needsSession,
       rateLimited: error.rateLimited,
+      kind: error.kind,
+      httpStatus: error.httpStatus,
+      weiboCode: error.weiboCode,
+      endpoint: error.endpoint,
+      source: error.source,
+      errorType: error.errorType,
     );
   }
 }

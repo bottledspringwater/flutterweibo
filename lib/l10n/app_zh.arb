@@ -1394,5 +1394,10 @@
   "commonFollowsSectionMutual": "我和TA共同关注的人",
   "commonFollowsSectionKnownFollowers": "我关注的人也关注了TA",
   "commonFollowsEmpty": "暂无共同关注",
-  "settingsAutoRefreshOnColdStart": "冷启动自动刷新"
+  "settingsAutoRefreshOnColdStart": "冷启动自动刷新",
+  "weiboRateLimitedTryAgainLater": "请求过于频繁或触发微博验证，请稍后再试",
+  "weiboServerErrorTryAgainLater": "微博服务器暂时异常，请稍后再试",
+  "unableToParseResponseTryAgain": "接口数据解析异常，请重试",
+  "copyErrorDetails": "复制诊断码",
+  "errorDetailsCopied": "已复制诊断信息"
 }

@@ -1,5 +1,6 @@
 import 'package:html/parser.dart' as html;
 
+import '../diagnostics/diagnostic_log.dart';
 import '../l10n/copy.dart';
 import '../identity/user_identity.dart';
 import '../text/mention_links.dart';
@@ -78,16 +79,64 @@ class PostDetailApi {
   final Future<Map<String, dynamic>> Function(Uri) getJson;
   final bool Function()? canReadDesktopMedia;
 
-  void _success(Map<String, dynamic> json) {
+  void _success(
+    Map<String, dynamic> json, {
+    String? endpoint,
+    String? source,
+  }) {
     if (json['ok'] == 1 || json['ok'] == true) return;
+    final errno = integer(json['errno'] ?? json['error_code']);
+    final ok = DiagnosticLog.numericCode(json['ok']);
+    final code = errno ?? ok;
+    final data = json['data'];
+    final dataUrl = data is Map ? data['url'] : null;
+    final rateLimited =
+        const {418, 429, 432, 100005, 100006, 20003}.contains(errno) ||
+            (json['ok'] == 0 && dataUrl is String && dataUrl.isNotEmpty);
     final message = plainText('${json['msg'] ?? json['message'] ?? ''}');
+    final needsSession = json['ok'] == -100 ||
+        json['ok'] == '-100' ||
+        json['url'] != null ||
+        message.contains('登录');
+    final safeEndpoint = DiagnosticLog.sanitizePath(endpoint);
     if (message.isNotEmpty) {
-      throw FeedException(message,
-          needsSession: json['ok'] == -100 ||
-              json['url'] != null ||
-              message.contains('登录'));
+      throw FeedException(
+        message,
+        needsSession: needsSession,
+        rateLimited: rateLimited,
+        kind: rateLimited
+            ? FeedErrorKind.rateLimited
+            : needsSession
+                ? FeedErrorKind.sessionExpired
+                : FeedErrorKind.invalidResponse,
+        weiboCode: code,
+        endpoint: safeEndpoint,
+        source: source,
+      );
     }
-    requireSuccess(json);
+    requireSuccess(json, endpoint: safeEndpoint, source: source);
+  }
+
+  static bool _isEmptyMobileListResponse(Map<String, dynamic> json) {
+    if (json['ok'] != 0 ||
+        json['url'] != null ||
+        json['errno'] != null ||
+        json['error_code'] != null) {
+      return false;
+    }
+    final msg = plainText('${json['msg'] ?? json['message'] ?? ''}').trim();
+    if (!const {'这里还没有内容', '还没有人转发', '还没有人赞', '还没有人评论'}.contains(msg)) {
+      return false;
+    }
+    final data = json['data'];
+    if (data == null) return true;
+    if (data is List) return data.isEmpty;
+    if (data is Map) {
+      final nested = data['data'];
+      if (nested == null && data.isEmpty) return true;
+      if (nested is List) return nested.isEmpty;
+    }
+    return false;
   }
 
   Future<PostDetail> fetchPost(
@@ -97,7 +146,7 @@ class PostDetailApi {
   }) async {
     final json =
         await getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': id}));
-    _success(json);
+    _success(json, endpoint: '/statuses/show', source: 'mobile');
     final data = Map<String, dynamic>.from(asMap(json['data']));
     if ('${data['idstr'] ?? data['id'] ?? ''}' != id) {
       throw const FeedException(Copy.unableToLoadTheRequestedPostTry);
@@ -174,7 +223,9 @@ class PostDetailApi {
     try {
       final response = await getJson(
           Uri.https('weibo.com', '/ajax/statuses/show', {'id': id}));
-      if (response.containsKey('ok')) _success(response);
+      if (response.containsKey('ok')) {
+        _success(response, endpoint: '/ajax/statuses/show', source: 'desktop');
+      }
       final row = response.containsKey('id') || response.containsKey('idstr')
           ? response
           : asMap(response['data']);
@@ -189,7 +240,7 @@ class PostDetailApi {
   Future<Object?> _longText(String id) async {
     final json =
         await getJson(Uri.https('m.weibo.cn', '/statuses/extend', {'id': id}));
-    _success(json);
+    _success(json, endpoint: '/statuses/extend', source: 'mobile');
     return asMap(json['data'])['longTextContent'];
   }
 
@@ -231,7 +282,10 @@ class PostDetailApi {
         'max_id_type': '0',
         ...?mobileCursor?.parameters,
       }));
-      _success(json);
+      if (_isEmptyMobileListResponse(json)) {
+        return const DetailEntries([], hasMore: false);
+      }
+      _success(json, endpoint: '/comments/hotflow', source: 'mobile');
       final data = asMap(json['data']);
       return _cursorEntries(data, data['data'], mobileCursor);
     }
@@ -242,7 +296,10 @@ class PostDetailApi {
     };
     final json = await getJson(
         Uri.https('m.weibo.cn', path, {'id': id, 'page': '$page'}));
-    _success(json);
+    if (_isEmptyMobileListResponse(json)) {
+      return const DetailEntries([], hasMore: false);
+    }
+    _success(json, endpoint: path, source: 'mobile');
     final data = asMap(json['data']);
     final entries = _parseEntries(data['data'], tab);
     final max = integer(data['max']);
@@ -264,7 +321,8 @@ class PostDetailApi {
       'locale': 'zh-CN',
       ...params,
     }));
-    _success(json);
+    _success(json,
+        endpoint: '/ajax/statuses/buildComments', source: 'desktop');
     return json;
   }
 
@@ -285,8 +343,16 @@ class PostDetailApi {
           }
         }
       }
-      if (flow == null)
-        throw const FeedException(Copy.timeSortingIsUnavailableForThisPost);
+      if (flow == null) {
+        final initialRows = initial['data'];
+        final maxId = '${initial['max_id_str'] ?? initial['max_id'] ?? '0'}';
+        if (initialRows is List &&
+            initialRows.isEmpty &&
+            (maxId.isEmpty || maxId == '0')) {
+          return const DetailEntries([], hasMore: false);
+        }
+        flow = '1';
+      }
     }
     final json = await _readDesktopComments(
         id, authorUid, {'flow': flow, ...?cursor?.parameters});
@@ -328,7 +394,7 @@ class PostDetailApi {
     }..remove('_source');
     final json = await getJson(
         Uri.https('m.weibo.cn', '/comments/hotFlowChild', mobileParams));
-    _success(json);
+    _success(json, endpoint: '/comments/hotFlowChild', source: 'mobile');
     return _cursorEntries(json, json['data'], cursor,
         extra: const {'_source': 'mobile'},
         chronological: true,

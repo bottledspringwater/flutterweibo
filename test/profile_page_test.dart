@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/profile/profile_api.dart';
@@ -10,6 +11,7 @@ import 'package:flutterweibo/profile/profile_page.dart';
 import 'package:flutterweibo/profile/profile_people_page.dart';
 import 'package:flutterweibo/profile/profile_tab_swipe_settings.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/navigation/home_board_navigation.dart';
 
 void main() {
@@ -1192,5 +1194,181 @@ void _selfProfileTests() {
       },
     });
     await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'profile posts fall back to desktop mymblog when mobile container fails and paginate on desktop',
+      (tester) async {
+    final paths = <String>[];
+    await tester.pumpWidget(_localized(ProfilePage(
+      uid: '12',
+      getJson: (uri) async {
+        paths.add(uri.path);
+        if (uri.path == '/ajax/profile/info') {
+          return {
+            'ok': 1,
+            'data': {
+              'user': {'id': 12},
+              'tabList': [
+                {'name': 'feed', 'tabName': '微博'},
+              ],
+            },
+          };
+        }
+        if (uri.path == '/api/container/getIndex') {
+          if (uri.queryParameters['containerid'] == 'posts') {
+            throw const FeedException(
+              Copy.weiboRateLimitedTryAgainLater,
+              rateLimited: true,
+              kind: FeedErrorKind.rateLimited,
+              httpStatus: 418,
+              endpoint: '/api/container/getIndex',
+              source: 'mobile',
+            );
+          }
+          return {
+            'ok': 1,
+            'data': {
+              'userInfo': {'id': 12, 'screen_name': '测试主页'},
+              'tabsInfo': {
+                'tabs': [
+                  {'tab_type': 'weibo', 'containerid': 'posts'},
+                ],
+              },
+            },
+          };
+        }
+        if (uri.path == '/ajax/statuses/mymblog') {
+          final page = uri.queryParameters['page'] ?? '1';
+          if (page == '1') {
+            return {
+              'ok': 1,
+              'data': {
+                'since_id': 'desk-cursor-2',
+                'list': [
+                  for (var i = 1; i <= 8; i++)
+                    {'idstr': '10$i', 'text': '桌面兜底微博 $i'},
+                ],
+              },
+            };
+          }
+          return {
+            'ok': 1,
+            'data': {
+              'since_id': '0',
+              'list': [
+                {'idstr': '201', 'text': '桌面兜底第二页'},
+              ],
+            },
+          };
+        }
+        return {'ok': 0};
+      },
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.text('桌面兜底微博 1'), findsOneWidget);
+    expect(find.text('加载失败，请检查网络后重试。'), findsNothing);
+
+    await tester.scrollUntilVisible(find.text('桌面兜底第二页'), 200);
+    await tester.pumpAndSettle();
+    expect(find.text('桌面兜底第二页'), findsOneWidget);
+    expect(
+      paths.where((p) => p == '/ajax/statuses/mymblog').length,
+      greaterThanOrEqualTo(2),
+    );
+  });
+
+  testWidgets(
+      'profile keeps primary mobile error and diagnostic tag when desktop fallback also fails',
+      (tester) async {
+    await tester.pumpWidget(_localized(ProfilePage(
+      uid: '12',
+      getJson: (uri) async {
+        if (uri.path == '/ajax/profile/info') {
+          return {
+            'ok': 1,
+            'data': {
+              'user': {'id': 12},
+              'tabList': [
+                {'name': 'feed', 'tabName': '微博'},
+              ],
+            },
+          };
+        }
+        if (uri.path == '/api/container/getIndex') {
+          if (uri.queryParameters['containerid'] == 'posts') {
+            throw const FeedException(
+              Copy.weiboRateLimitedTryAgainLater,
+              rateLimited: true,
+              kind: FeedErrorKind.rateLimited,
+              httpStatus: 418,
+              endpoint: '/api/container/getIndex',
+              source: 'mobile',
+            );
+          }
+          return {
+            'ok': 1,
+            'data': {
+              'userInfo': {'id': 12, 'screen_name': '失败主页'},
+              'tabsInfo': {
+                'tabs': [
+                  {'tab_type': 'weibo', 'containerid': 'posts'},
+                ],
+              },
+            },
+          };
+        }
+        if (uri.path == '/ajax/statuses/mymblog') {
+          throw const FeedException(
+            Copy.weiboServerErrorTryAgainLater,
+            kind: FeedErrorKind.serverError,
+            httpStatus: 500,
+            endpoint: '/ajax/statuses/mymblog',
+            source: 'desktop',
+          );
+        }
+        return {'ok': 0};
+      },
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.text('请求过于频繁或触发微博验证，请稍后再试'), findsOneWidget);
+    expect(
+      find.text('[mobile] HTTP 418 · rateLimited · /api/container/getIndex'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+      'embedded self profile skips redundant follow and block state network calls',
+      (tester) async {
+    final requestedPaths = <String>[];
+    Future<Map<String, dynamic>> trackedGet(Uri uri) {
+      requestedPaths.add(uri.path);
+      return _selfJson(uri);
+    }
+
+    final actions = PostActionsApi(
+      getJson: trackedGet,
+      postForm: (_, __) async => {'ok': 1},
+      desktopGetJson: trackedGet,
+      desktopPostForm: (_, __) async => {'ok': 1},
+    );
+
+    await tester.pumpWidget(PostActions(
+      api: actions,
+      child: _localized(ProfilePage(
+        uid: '12',
+        getJson: trackedGet,
+        selfTabs: const [
+          ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博'),
+        ],
+      )),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(requestedPaths, isNot(contains('/api/config')));
+    expect(requestedPaths, isNot(contains('/ajax/setting/getFilteredUsers')));
   });
 }

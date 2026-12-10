@@ -1,3 +1,4 @@
+import '../diagnostics/diagnostic_log.dart';
 import '../feed/media_viewer_surface.dart';
 import '../reading/cached_image.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
@@ -92,6 +93,7 @@ class _TopicListState {
   bool retryReset = true;
   int revision = 0;
   Object? error;
+  String? errorDiagnosticTag;
 }
 
 class _SuperTopicsPageState extends State<SuperTopicsPage> {
@@ -189,6 +191,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
     setState(() {
       state.loading = true;
       state.error = null;
+      state.errorDiagnosticTag = null;
       state.retryReset = reset;
     });
     try {
@@ -244,9 +247,15 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
       }
     } catch (error) {
       if (current()) {
-        setState(() => state.error = error is FeedException
-            ? error.displayMessage
-            : Copy.unableToLoadCheckYourConnectionAnd);
+        final classified = classifyUnexpectedError(
+          error,
+          fallbackMessage: Copy.unableToLoadCheckYourConnectionAnd,
+          diagnostics: DiagnosticLog.app,
+        );
+        setState(() {
+          state.error = classified.displayMessage;
+          state.errorDiagnosticTag = classified.diagnosticTag;
+        });
       }
     } finally {
       _discardChangedAccount();
@@ -360,6 +369,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
                           loading: state.loading,
                           hasMore: state.next != null,
                           error: state.error,
+                          diagnosticTag: state.errorDiagnosticTag,
                           onLoadMore: _load,
                           onRetry: () => _load(reset: state.retryReset),
                           endLabel: topics.isEmpty
@@ -430,6 +440,7 @@ class _TopicFeedState {
   bool retryReset = true;
   int revision = 0;
   Object? error;
+  String? errorDiagnosticTag;
 }
 
 class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
@@ -523,6 +534,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
     setState(() {
       state.loading = true;
       state.error = null;
+      state.errorDiagnosticTag = null;
       state.retryReset = reset;
       if (reset && !_acting) {
         _actionState = null;
@@ -627,9 +639,15 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
       }
     } catch (error) {
       if (current()) {
-        setState(() => state.error = error is FeedException
-            ? error.displayMessage
-            : Copy.unableToLoadCheckYourConnectionAnd);
+        final classified = classifyUnexpectedError(
+          error,
+          fallbackMessage: Copy.unableToLoadCheckYourConnectionAnd,
+          diagnostics: DiagnosticLog.app,
+        );
+        setState(() {
+          state.error = classified.displayMessage;
+          state.errorDiagnosticTag = classified.diagnosticTag;
+        });
       }
     } finally {
       _discardChangedAccount();
@@ -1018,6 +1036,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
                           loading: state.loading,
                           hasMore: state.next != null,
                           error: state.error,
+                          diagnosticTag: state.errorDiagnosticTag,
                           onLoadMore: _load,
                           onRetry: () => _load(reset: state.retryReset),
                           endLabel: posts.isEmpty && images.isEmpty

@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import '../diagnostics/diagnostic_log.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
@@ -440,7 +441,7 @@ class _GalleryImageState extends State<_GalleryImage>
 
   /// Initializes the clip in the background so a long press can start playing
   /// at once. At most one decoder exists per active page.
-  Future<void> _warmMotion() async {
+  Future<void> _warmMotion({bool skipCache = false}) async {
     final url = mediaUrl(widget.image.liveVideoUrl);
     if (url == null ||
         !widget.image.isLivePhoto ||
@@ -456,7 +457,7 @@ class _GalleryImageState extends State<_GalleryImage>
       _motionFailed = false;
     });
     MediaFileLease? lease;
-    if (store != null && owner != null) {
+    if (!skipCache && store != null && owner != null) {
       try {
         lease = await store.media.cachedLease(owner, url);
       } catch (_) {
@@ -479,19 +480,47 @@ class _GalleryImageState extends State<_GalleryImage>
     _motion = controller;
     try {
       await controller.initialize().timeout(const Duration(seconds: 20));
-      if (!current() || _motion != controller) return;
+      if (!current() || _motion != controller) {
+        if (_motion == controller) _releaseMotion();
+        return;
+      }
       await controller.setLooping(false);
       await controller
           .setVolume(VideoPlaybackSettings.muteLivePhoto.value ? 0.0 : 1.0);
       await controller.seekTo(Duration.zero);
-      if (!current() || _motion != controller) return;
+      if (!current() || _motion != controller) {
+        if (_motion == controller) _releaseMotion();
+        return;
+      }
       controller.addListener(_motionChanged);
       setState(() {
         _motionLoading = false;
         _motionReady = true;
       });
       if (_pressing) _beginPlayback();
-    } catch (_) {
+    } catch (error) {
+      final isActiveTarget = current() && _motion == controller;
+      final classified = classifyPlaybackFailure(error, url: url);
+      DiagnosticLog.app.record(
+        DiagnosticEvent.videoPlayback,
+        error is TimeoutException
+            ? DiagnosticOutcome.timedOut
+            : DiagnosticOutcome.failed,
+        target: DiagnosticTarget.livePhoto,
+        stage: lease != null ? DiagnosticStage.cache : DiagnosticStage.init,
+        reason: classified.reason,
+        errorType: DiagnosticLog.sanitizeErrorType(error.runtimeType.toString()),
+        http: classified.http,
+        path: url,
+      );
+      if (isActiveTarget && !skipCache && lease != null) {
+        _releaseMotion();
+        if (store != null && owner != null) {
+          unawaited(store.evictCachedMedia(owner, url));
+        }
+        await _warmMotion(skipCache: true);
+        return;
+      }
       if (mounted && _motion == controller) _failMotion();
     }
   }

@@ -164,4 +164,62 @@ void main() {
     expect(
         isWeiboApiUri(Uri.parse('https://m.weibo.cn/statuses/destroy')), false);
   });
+
+  test(
+      'empty mobile reposts/attitudes and zero-comment time sorting return empty lists without throwing',
+      () async {
+    final emptyApi = PostDetailApi(getJson: (uri) async {
+      if (uri.path == '/ajax/statuses/buildComments') {
+        return {'ok': 1, 'data': [], 'max_id': 0};
+      }
+      return {'ok': 0, 'msg': '这里还没有内容'};
+    });
+
+    final reposts = await emptyApi.fetchEntries('123', DetailTab.reposts);
+    expect(reposts.entries, isEmpty);
+    expect(reposts.hasMore, isFalse);
+
+    final likes = await emptyApi.fetchEntries('123', DetailTab.likes);
+    expect(likes.entries, isEmpty);
+    expect(likes.hasMore, isFalse);
+
+    final zeroTime = await emptyApi.fetchEntries('123', DetailTab.comments,
+        authorUid: '42', order: DetailOrder.time);
+    expect(zeroTime.entries, isEmpty);
+    expect(zeroTime.hasMore, isFalse);
+
+    final calls = <String?>[];
+    final fallbackApi = PostDetailApi(getJson: (uri) async {
+      calls.add(uri.queryParameters['flow']);
+      return {
+        'ok': 1,
+        'data': [
+          {
+            'idstr': '99',
+            'text': '评论',
+            'user': {'screen_name': '作者'},
+          }
+        ],
+        'max_id': 0,
+      };
+    });
+    final nonEmpty = await fallbackApi.fetchEntries('123', DetailTab.comments,
+        authorUid: '42', order: DetailOrder.time);
+    expect(nonEmpty.entries, hasLength(1));
+    expect(calls, [null, '1']);
+  });
+
+  test('server error preserves endpoint, source, weiboCode, and diagnosticTag',
+      () async {
+    final api = PostDetailApi(getJson: (_) async => {'ok': 0, 'errno': 100005});
+    await expectLater(
+      api.fetchEntries('123', DetailTab.reposts),
+      throwsA(isA<FeedException>()
+          .having((e) => e.effectiveKind, 'kind', FeedErrorKind.rateLimited)
+          .having((e) => e.weiboCode, 'weiboCode', 100005)
+          .having((e) => e.endpoint, 'endpoint', '/api/statuses/repostTimeline')
+          .having((e) => e.source, 'source', 'mobile')
+          .having((e) => e.diagnosticTag, 'diagnosticTag', isNotNull)),
+    );
+  });
 }

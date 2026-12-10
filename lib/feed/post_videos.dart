@@ -7,16 +7,65 @@ import 'feed_data.dart';
 import 'media_viewer_surface.dart';
 import 'video_viewer.dart';
 
+PostVideo? _matchVideo(WeiboPost post, PostVideo target, bool standalone) {
+  return post.videos.where(target.matches).firstOrNull ??
+      post.retweet?.videos.where(target.matches).firstOrNull ??
+      (standalone && post.videos.length == 1
+          ? post.videos.single
+          : standalone && (post.retweet?.videos.length ?? 0) == 1
+              ? post.retweet!.videos.single
+              : null);
+}
+
 Future<PostVideo?> refreshPostVideo(
   Future<Map<String, dynamic>> Function(Uri) getJson,
   String postId,
   PostVideo video, {
   bool standalone = false,
 }) async {
-  final refreshed =
-      (await PostDetailApi(getJson: getJson).fetchPost(postId)).post.videos;
-  return refreshed.where(video.matches).firstOrNull ??
-      (standalone && refreshed.length == 1 ? refreshed.single : null);
+  PostVideo? mobileMatch;
+  try {
+    final detail =
+        await PostDetailApi(getJson: getJson).fetchPost(postId, skipDesktop: true);
+    mobileMatch = _matchVideo(detail.post, video, standalone);
+  } catch (_) {
+    mobileMatch = null;
+  }
+
+  final mobileCandidates =
+      mobileMatch?.effectiveStreamCandidates ?? const <String>[];
+  final needsDesktopFallback = mobileMatch == null ||
+      mobileCandidates.isEmpty ||
+      (mobileCandidates.length == 1 &&
+          mobileCandidates.single == video.streamUrl &&
+          isVideoStreamUrlExpired(mobileCandidates.single));
+  if (!needsDesktopFallback) {
+    return mobileMatch;
+  }
+
+  PostVideo? desktopMatch;
+  try {
+    final response = await getJson(
+      Uri.https('weibo.com', '/ajax/statuses/show', {'id': postId}),
+    );
+    final row = response.containsKey('id') || response.containsKey('idstr')
+        ? response
+        : asMap(response['data']);
+    if ('${row['idstr'] ?? row['id'] ?? ''}' == postId) {
+      desktopMatch = _matchVideo(WeiboPost.fromJson(row), video, standalone);
+    }
+  } catch (_) {
+    desktopMatch = null;
+  }
+
+  if (mobileMatch != null && desktopMatch != null) {
+    final mobileUsable = mobileCandidates.isNotEmpty &&
+        !isVideoStreamUrlExpired(mobileCandidates.first);
+    return mobileUsable
+        ? mobileMatch.withFallback(desktopMatch)
+        : desktopMatch.withFallback(mobileMatch);
+  }
+  return desktopMatch ?? mobileMatch;
 }
 
 class PostVideos extends StatelessWidget {

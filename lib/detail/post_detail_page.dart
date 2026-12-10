@@ -1,3 +1,4 @@
+import '../diagnostics/diagnostic_log.dart';
 import '../sharing/share_content.dart';
 import '../sharing/share_menu.dart';
 import '../identity/user_name.dart';
@@ -99,6 +100,7 @@ class _EntryState {
   int requestVersion = 0;
   double offset = 0;
   Object? error;
+  String? diagnosticTag;
 }
 
 class _PostDetailPageState extends State<PostDetailPage> {
@@ -124,6 +126,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
   bool? get _liked =>
       _likedOverride ?? _detail?.liked ?? _post.liked ?? widget.initial.liked;
   Object? _error;
+  String? _errorDiagnosticTag;
   WeiboPost get _post {
     final post = _detail?.post ?? widget.initial;
     final audience = _localStore?.audiences.value[post.id];
@@ -290,6 +293,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _errorDiagnosticTag = null;
     });
     final localOwner = _localOwner;
     final likeWriteVersion = _likeWriteVersion;
@@ -328,10 +332,17 @@ class _PostDetailPageState extends State<PostDetailPage> {
           }
         });
     } catch (error) {
-      if (mounted)
-        setState(() => _error = error is FeedException
-            ? error.displayMessage
-            : Copy.unableToLoadThisPostTryAgain);
+      if (mounted) {
+        final classified = classifyUnexpectedError(
+          error,
+          fallbackMessage: Copy.unableToLoadThisPostTryAgain,
+          diagnostics: DiagnosticLog.app,
+        );
+        setState(() {
+          _error = classified.displayMessage;
+          _errorDiagnosticTag = classified.diagnosticTag;
+        });
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -345,6 +356,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     setState(() {
       state.loading = true;
       state.error = null;
+      state.diagnosticTag = null;
       state.retryRefresh = refresh;
     });
     final page = refresh ? 1 : state.page;
@@ -367,10 +379,17 @@ class _PostDetailPageState extends State<PostDetailPage> {
         state.attempted = true;
       });
     } catch (error) {
-      if (mounted && version == state.requestVersion)
-        setState(() => state.error = error is FeedException
-            ? error.displayMessage
-            : Copy.unableToLoadTheListTryAgain);
+      if (mounted && version == state.requestVersion) {
+        final classified = classifyUnexpectedError(
+          error,
+          fallbackMessage: Copy.unableToLoadTheListTryAgain,
+          diagnostics: DiagnosticLog.app,
+        );
+        setState(() {
+          state.error = classified.displayMessage;
+          state.diagnosticTag = classified.diagnosticTag;
+        });
+      }
     } finally {
       if (mounted && version == state.requestVersion)
         setState(() => state.loading = false);
@@ -563,6 +582,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
             favorited: previous?.favorited,
             warning: previous?.warning);
         _error = null;
+        _errorDiagnosticTag = null;
       });
       if (store != null) {
         unawaited(store
@@ -686,6 +706,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
             favorited: previous?.favorited,
             warning: previous?.warning);
         _error = null;
+        _errorDiagnosticTag = null;
       });
       final store = ReadingScope.of(context);
       if (store?.owner.value == owner)
@@ -1171,7 +1192,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                     if (_error ?? _detail?.warning
                                         case final message?)
                                       SliverToBoxAdapter(
-                                          child: _message(message, _loadPost)),
+                                          child: _message(message, _loadPost,
+                                              diagnosticTag: _error != null
+                                                  ? _errorDiagnosticTag
+                                                  : null)),
                                     SliverToBoxAdapter(
                                         child: _buildTabs(context)),
                                     if (focusedThread != null)
@@ -1239,6 +1263,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                         loading: state.loading,
                                         hasMore: state.hasMore,
                                         error: state.error,
+                                        diagnosticTag: state.diagnosticTag,
                                         onLoadMore: () =>
                                             _loadEntries(_selected),
                                         onRetry: () => _loadEntries(_selected,
@@ -1280,14 +1305,29 @@ class _PostDetailPageState extends State<PostDetailPage> {
     return false;
   }
 
-  Widget _message(Object text, VoidCallback retry) => Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(children: [
-        UiText(text, textAlign: TextAlign.center),
-        TextButton(
-            onPressed: _mutating ? null : retry,
-            child: const UiText(Copy.retry)),
-      ]));
+  Widget _message(Object text, VoidCallback retry, {String? diagnosticTag}) =>
+      Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(children: [
+            UiText(text, textAlign: TextAlign.center),
+            if (diagnosticTag != null && diagnosticTag.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                diagnosticTag,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurfaceVariant
+                      .withValues(alpha: 0.75),
+                ),
+              ),
+            ],
+            TextButton(
+                onPressed: _mutating ? null : retry,
+                child: const UiText(Copy.retry)),
+          ]));
 }
 
 class _DetailActionBar extends StatelessWidget {

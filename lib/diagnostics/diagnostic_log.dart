@@ -27,6 +27,7 @@ enum DiagnosticEvent {
   chatFileSend,
   postVisibility,
   postPin,
+  videoPlayback,
   http,
 }
 
@@ -37,6 +38,9 @@ enum DiagnosticOutcome {
   failed,
   timedOut,
   invalidResponse,
+  rateLimited,
+  parseError,
+  serverError,
   needsSession,
   guest,
   authenticated,
@@ -46,7 +50,35 @@ enum DiagnosticOutcome {
   expired,
 }
 
-enum DiagnosticSource { mobile, desktop }
+enum DiagnosticSource { mobile, desktop, search, webim }
+
+enum DiagnosticReason {
+  network,
+  timeout,
+  rateLimited,
+  wafChallenge,
+  sessionExpired,
+  serverError,
+  invalidResponse,
+  parseError,
+  accountChanged,
+  cancelled,
+  expired,
+  playbackError,
+  unknown,
+}
+
+enum DiagnosticStage {
+  request,
+  response,
+  decode,
+  parse,
+  fallback,
+  init,
+  runtime,
+  cache,
+  refresh,
+}
 
 enum DiagnosticTarget {
   coldStart,
@@ -73,6 +105,9 @@ enum DiagnosticTarget {
   pinPost,
   unpinPost,
   likes,
+  video,
+  liveStream,
+  livePhoto,
 }
 
 /// Only fixed tags and bounded numbers cross the logging boundary.
@@ -103,15 +138,59 @@ class DiagnosticLog {
         : null;
   }
 
+  /// Strips scheme, host, query, fragment, and numeric/hex ID segments so
+  /// diagnostic paths remain safe across exports without leaking UIDs or IDs.
+  static String? sanitizePath(String? raw) {
+    if (raw == null) return null;
+    var value = raw.trim();
+    if (value.isEmpty) return null;
+    final parsed = Uri.tryParse(value);
+    if (parsed != null && (parsed.hasScheme || parsed.host.isNotEmpty)) {
+      value = parsed.path;
+    } else {
+      final q = value.indexOf('?');
+      if (q >= 0) value = value.substring(0, q);
+      final f = value.indexOf('#');
+      if (f >= 0) value = value.substring(0, f);
+    }
+    if (!value.startsWith('/')) return null;
+    final sanitized = value
+        .split('/')
+        .map((segment) => RegExp(r'^\d{3,}$').hasMatch(segment) ||
+                RegExp(r'^[0-9a-fA-F]{16,}$').hasMatch(segment)
+            ? ':id'
+            : segment)
+        .join('/');
+    if (sanitized != '/' &&
+        !RegExp(r'^/[a-zA-Z0-9_./!:-]{1,79}$').hasMatch(sanitized)) {
+      return null;
+    }
+    return sanitized;
+  }
+
+  /// Allows only pure Dart runtime type identifiers (no exception messages).
+  static String? sanitizeErrorType(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    return RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,40}$').hasMatch(trimmed)
+        ? trimmed
+        : null;
+  }
+
   DiagnosticSpan begin(
     DiagnosticEvent event, {
     DiagnosticTarget? target,
     DiagnosticSource? source,
+    String? path,
   }) {
-    final span =
-        DiagnosticSpan._(this, event, target, source, ++_nextOperation);
+    final safePath = sanitizePath(path);
+    final span = DiagnosticSpan._(
+        this, event, target, source, safePath, ++_nextOperation);
     record(event, DiagnosticOutcome.started,
-        target: target, source: source, operation: span._operation);
+        target: target,
+        source: source,
+        path: safePath,
+        operation: span._operation);
     return span;
   }
 
@@ -120,6 +199,10 @@ class DiagnosticLog {
     DiagnosticOutcome outcome, {
     DiagnosticTarget? target,
     DiagnosticSource? source,
+    String? path,
+    DiagnosticReason? reason,
+    DiagnosticStage? stage,
+    String? errorType,
     int? operation,
     int? elapsedMs,
     int? http,
@@ -132,6 +215,10 @@ class DiagnosticLog {
       'outcome': outcome.name,
       'target': target?.name,
       'source': source?.name,
+      'path': sanitizePath(path),
+      'reason': reason?.name,
+      'stage': stage?.name,
+      'errorType': sanitizeErrorType(errorType),
       'op': operation,
       'ms': elapsedMs,
       'http': http,
@@ -190,6 +277,29 @@ class DiagnosticLog {
     return List.unmodifiable(_events);
   }
 
+  String formatRecentFailureSnippet({String? tag, int limit = 6}) {
+    final failures = snapshot()
+        .where((e) =>
+            e['outcome'] != DiagnosticOutcome.started.name &&
+            e['outcome'] != DiagnosticOutcome.succeeded.name)
+        .toList();
+    final recent = failures.length <= limit
+        ? failures
+        : failures.sublist(failures.length - limit);
+    final lines = <String>[
+      if (tag != null && tag.trim().isNotEmpty) tag.trim(),
+      for (final entry in recent)
+        jsonEncode({
+          'at': DateTime.fromMillisecondsSinceEpoch(entry['atMs'] as int,
+                  isUtc: true)
+              .toIso8601String(),
+          for (final field in entry.entries)
+            if (field.key != 'atMs') field.key: field.value,
+        }),
+    ];
+    return lines.join('\n');
+  }
+
   void _trim() {
     final cutoff = _now().subtract(_retention).millisecondsSinceEpoch;
     _events.removeWhere((entry) => (entry['atMs'] as int) < cutoff);
@@ -228,6 +338,26 @@ class DiagnosticLog {
         DiagnosticSource.values.any((tag) => tag.name == source)) {
       safe['source'] = source;
     }
+    final path = value['path'];
+    if (path is String) {
+      final safePath = sanitizePath(path);
+      if (safePath != null) safe['path'] = safePath;
+    }
+    final reason = value['reason'];
+    if (reason is String &&
+        DiagnosticReason.values.any((tag) => tag.name == reason)) {
+      safe['reason'] = reason;
+    }
+    final stage = value['stage'];
+    if (stage is String &&
+        DiagnosticStage.values.any((tag) => tag.name == stage)) {
+      safe['stage'] = stage;
+    }
+    final errorType = value['errorType'];
+    if (errorType is String) {
+      final safeType = sanitizeErrorType(errorType);
+      if (safeType != null) safe['errorType'] = safeType;
+    }
     for (final key in ['op', 'ms', 'count']) {
       final number = value[key];
       if (number is int && number >= 0 && number <= 2147483647) {
@@ -265,13 +395,14 @@ class DiagnosticLog {
 }
 
 class DiagnosticSpan {
-  DiagnosticSpan._(
-      this._log, this._event, this._target, this._source, this._operation);
+  DiagnosticSpan._(this._log, this._event, this._target, this._source,
+      this._path, this._operation);
 
   final DiagnosticLog _log;
   final DiagnosticEvent _event;
   final DiagnosticTarget? _target;
   final DiagnosticSource? _source;
+  final String? _path;
   final int _operation;
   final _elapsed = Stopwatch()..start();
   bool _finished = false;
@@ -280,6 +411,10 @@ class DiagnosticSpan {
     DiagnosticOutcome outcome, {
     DiagnosticTarget? target,
     DiagnosticSource? source,
+    String? path,
+    DiagnosticReason? reason,
+    DiagnosticStage? stage,
+    String? errorType,
     int? http,
     int? code,
     int? count,
@@ -290,6 +425,10 @@ class DiagnosticSpan {
     _log.record(_event, outcome,
         target: target ?? _target,
         source: source ?? _source,
+        path: path ?? _path,
+        reason: reason,
+        stage: stage,
+        errorType: errorType,
         operation: _operation,
         elapsedMs: _elapsed.elapsedMilliseconds,
         http: http,

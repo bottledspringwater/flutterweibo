@@ -4276,4 +4276,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsAutoRefreshOnColdStart => 'Auto-refresh on cold start';
+
+  @override
+  String get weiboRateLimitedTryAgainLater =>
+      'Weibo rate-limited this request. Try again later.';
+
+  @override
+  String get weiboServerErrorTryAgainLater =>
+      'Weibo server error. Try again later.';
+
+  @override
+  String get unableToParseResponseTryAgain =>
+      'Unable to parse response data. Try again.';
+
+  @override
+  String get copyErrorDetails => 'Copy diagnostic';
+
+  @override
+  String get errorDetailsCopied => 'Diagnostic info copied';
 }

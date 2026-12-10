@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
 import '../performance/background_work.dart';
@@ -228,9 +229,11 @@ class SubscriptionFeedController extends ChangeNotifier {
         } catch (failure) {
           if (_disposed || generation != _generation) return;
           source.failed = true;
-          _error ??= failure is FeedException
-              ? failure
-              : const FeedException(Copy.unableToLoadCheckYourConnectionAnd);
+          _error ??= classifyUnexpectedError(
+            failure,
+            fallbackMessage: Copy.unableToLoadCheckYourConnectionAnd,
+            diagnostics: DiagnosticLog.app,
+          );
         }
       }
     }

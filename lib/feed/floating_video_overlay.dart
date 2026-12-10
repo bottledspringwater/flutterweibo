@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
+import '../diagnostics/diagnostic_log.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/media_cache.dart';
@@ -28,11 +29,14 @@ class FloatingVideoSession {
     this.audioOnly = false,
     this.mediaOwner,
     this.mediaGeneration,
+    this.candidateIndex = 0,
+    this.runtimeRecoveries = 0,
+    this.lastPosition = Duration.zero,
   });
 
-  final PostVideo video;
-  final VideoPlayerController controller;
-  final MediaFileLease? localLease;
+  PostVideo video;
+  VideoPlayerController controller;
+  MediaFileLease? localLease;
   final Future<PostVideo?> Function()? refresh;
   final Future<void> Function(BuildContext)? onOpenWebFallback;
   double speed;
@@ -40,6 +44,9 @@ class FloatingVideoSession {
   bool audioOnly;
   final String? mediaOwner;
   final int? mediaGeneration;
+  int candidateIndex;
+  int runtimeRecoveries;
+  Duration lastPosition;
 }
 
 /// Coordinates the in-app floating video player, system PiP transitions, and
@@ -71,6 +78,8 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   DateTime _lastNowPlayingSync = DateTime.fromMillisecondsSinceEpoch(0);
   bool _lastSyncedPlaying = false;
   bool _pausedForNativePip = false;
+  bool _recoveringError = false;
+  int _recoveryGeneration = 0;
 
   FloatingVideoSession? get session => _session;
   bool get isActive => _session != null;
@@ -82,6 +91,11 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     }
     _session = next;
     _pausedForNativePip = false;
+    _recoveringError = false;
+    _recoveryGeneration++;
+    if (next.controller.value.isInitialized && !next.video.isLive) {
+      next.lastPosition = next.controller.value.position;
+    }
     next.controller.addListener(_onControllerTick);
     _syncAutoPip();
     _syncNowPlaying(force: true);
@@ -94,6 +108,8 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final current = _session;
     if (current == null) return null;
     _session = null;
+    _recoveringError = false;
+    _recoveryGeneration++;
     current.controller.removeListener(_onControllerTick);
     notifyListeners();
     return current;
@@ -103,6 +119,8 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final current = _session;
     if (current == null) return;
     _session = null;
+    _recoveringError = false;
+    _recoveryGeneration++;
     _detachSession(current, disposeController: true);
     unawaited(MediaSystemControl.setAutoPip(enabled: false));
     unawaited(MediaSystemControl.clearNowPlaying());
@@ -203,9 +221,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final ok = await MediaSystemControl.enterPictureInPicture(
       streamUrl: streamUrl,
       filePath: filePath,
-      headers: {
-        'Referer': s.video.isLive ? 'https://weibo.com/' : 'https://m.weibo.cn/',
-      },
+      headers: videoHttpHeaders(isLive: s.video.isLive),
       positionMs: value.position.inMilliseconds,
       speed: s.speed,
       muted: s.muted,
@@ -224,11 +240,163 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   void _onControllerTick() {
     final s = _session;
     if (s == null) return;
-    final playing = s.controller.value.isPlaying;
+    final value = s.controller.value;
+    if (value.hasError) {
+      if (_recoveringError) return;
+      _recoveringError = true;
+      final candidates = s.video.effectiveStreamCandidates
+          .map(webUrl)
+          .whereType<String>()
+          .toList();
+      final currentUrl =
+          candidates.isNotEmpty && s.candidateIndex < candidates.length
+              ? candidates[s.candidateIndex]
+              : webUrl(s.video.streamUrl);
+      final classified = classifyPlaybackFailure(
+        null,
+        description: value.errorDescription,
+        url: currentUrl,
+      );
+      DiagnosticLog.app.record(
+        DiagnosticEvent.videoPlayback,
+        DiagnosticOutcome.failed,
+        target: s.video.isLive
+            ? DiagnosticTarget.liveStream
+            : DiagnosticTarget.video,
+        stage: DiagnosticStage.runtime,
+        reason: classified.reason,
+        http: classified.http,
+        path: currentUrl,
+      );
+      if (s.localLease == null && s.runtimeRecoveries < 1) {
+        unawaited(_recoverFloatingSession(s, _recoveryGeneration));
+      } else {
+        _recoveringError = false;
+      }
+      return;
+    }
+    if (value.isInitialized && !s.video.isLive) {
+      s.lastPosition = value.position;
+    }
+    final playing = value.isPlaying;
     final now = DateTime.now();
     if (playing != _lastSyncedPlaying ||
         now.difference(_lastNowPlayingSync).inMilliseconds >= 1000) {
       _syncNowPlaying(force: true);
+    }
+  }
+
+  Future<void> _recoverFloatingSession(
+    FloatingVideoSession s,
+    int generation,
+  ) async {
+    s.runtimeRecoveries++;
+    final resumePosition = s.video.isLive
+        ? null
+        : (s.lastPosition > Duration.zero
+            ? s.lastPosition
+            : s.controller.value.position);
+    var nextVideo = s.video;
+    var candidates = nextVideo.effectiveStreamCandidates
+        .map(webUrl)
+        .whereType<String>()
+        .toList();
+    var nextIndex = s.candidateIndex + 1;
+    String? nextUrl =
+        nextIndex < candidates.length ? candidates[nextIndex] : null;
+    if (nextUrl == null && s.refresh != null) {
+      try {
+        final fresh = await s.refresh!();
+        if (!identical(_session, s) || generation != _recoveryGeneration) {
+          return;
+        }
+        if (fresh != null &&
+            fresh.effectiveStreamCandidates.any((u) => webUrl(u) != null)) {
+          nextVideo = fresh.withFallback(s.video);
+          candidates = nextVideo.effectiveStreamCandidates
+              .map(webUrl)
+              .whereType<String>()
+              .toList();
+          nextIndex = 0;
+          nextUrl = candidates.firstOrNull;
+        }
+      } catch (_) {
+        if (!identical(_session, s) || generation != _recoveryGeneration) {
+          return;
+        }
+      }
+    }
+    if (nextUrl == null) {
+      _recoveringError = false;
+      notifyListeners();
+      return;
+    }
+
+    final options = VideoPlayerOptions(
+      mixWithOthers: s.muted,
+      allowBackgroundPlayback: true,
+    );
+    final replacement = VideoPlayerController.networkUrl(
+      Uri.parse(nextUrl),
+      httpHeaders: videoHttpHeaders(isLive: nextVideo.isLive),
+      formatHint: isHlsUrl(nextUrl) ? VideoFormat.hls : null,
+      videoPlayerOptions: options,
+    );
+    try {
+      await replacement.initialize().timeout(const Duration(seconds: 20));
+      if (!identical(_session, s) || generation != _recoveryGeneration) {
+        unawaited(replacement.dispose().catchError((Object _) {}));
+        return;
+      }
+      if (!nextVideo.isLive) {
+        await replacement.setLooping(VideoPlaybackSettings.loopVideo.value);
+        await replacement.setPlaybackSpeed(s.speed);
+        if (resumePosition != null && resumePosition > Duration.zero) {
+          final dur = replacement.value.duration;
+          final target =
+              dur > Duration.zero && resumePosition > dur ? dur : resumePosition;
+          await replacement.seekTo(target);
+        }
+      }
+      await replacement.setVolume(s.muted ? 0.0 : 1.0);
+      await replacement.play();
+      if (!identical(_session, s) || generation != _recoveryGeneration) {
+        unawaited(replacement.dispose().catchError((Object _) {}));
+        return;
+      }
+      final old = s.controller;
+      old.removeListener(_onControllerTick);
+      s.video = nextVideo;
+      s.controller = replacement;
+      s.candidateIndex = nextIndex;
+      replacement.addListener(_onControllerTick);
+      _recoveringError = false;
+      _syncAutoPip();
+      _syncNowPlaying(force: true);
+      notifyListeners();
+      unawaited(old.dispose().catchError((Object _) {}));
+    } catch (error) {
+      unawaited(replacement.dispose().catchError((Object _) {}));
+      if (identical(_session, s) && generation == _recoveryGeneration) {
+        _recoveringError = false;
+        final classified = classifyPlaybackFailure(error, url: nextUrl);
+        DiagnosticLog.app.record(
+          DiagnosticEvent.videoPlayback,
+          error is TimeoutException
+              ? DiagnosticOutcome.timedOut
+              : DiagnosticOutcome.failed,
+          target: nextVideo.isLive
+              ? DiagnosticTarget.liveStream
+              : DiagnosticTarget.video,
+          stage: DiagnosticStage.runtime,
+          reason: classified.reason,
+          errorType:
+              DiagnosticLog.sanitizeErrorType(error.runtimeType.toString()),
+          http: classified.http,
+          path: nextUrl,
+        );
+        notifyListeners();
+      }
     }
   }
 

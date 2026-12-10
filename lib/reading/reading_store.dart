@@ -119,6 +119,8 @@ class ReadingStore {
       var removed = false;
       for (final path in [
         '$uid/media/$key.img',
+        '$uid/media/$key.mp4',
+        '$uid/media/$key.bin',
         '$uid/thumbnails/$key.img',
       ]) {
         final file = File('${root.path}/$path');

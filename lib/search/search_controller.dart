@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
 import '../supertopics/supertopic_api.dart';
@@ -201,9 +202,12 @@ class WeiboSearchController extends ChangeNotifier {
       state.page = nextPage;
     } catch (error) {
       if (current()) {
-        state.error = error is FeedException
-            ? error
-            : const FeedException(Copy.searchFailedCheckYourConnectionAndTry);
+        state.error = classifyUnexpectedError(
+          error,
+          fallbackMessage: Copy.searchFailedCheckYourConnectionAndTry,
+          source: 'search',
+          diagnostics: DiagnosticLog.app,
+        );
       }
     } finally {
       if (current()) {

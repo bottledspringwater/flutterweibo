@@ -26,4 +26,53 @@ class InventoryTest(unittest.TestCase):
     def test_fetch_rejects_api_urls(self):
         for url in ['https://m.weibo.cn/api/config','https://evil.com/a.js','http://h5.sinaimg.cn/a.js']:
             with self.assertRaises(ValueError):m.fetch_script(url)
+
+    def test_dart_directives_assets_and_trailing_slashes_are_ignored(self):
+        i = m.Inventory()
+        i.source(
+            """
+import '../feed/feed_controller.dart';
+export '../feed/feed_data.dart';
+final incomplete = '/api/statuses/';
+final img = '/assets/feed/pic.png';
+final ok = getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': postId}));
+""",
+            'sample.dart',
+        )
+        rows = i.export()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['host'], 'm.weibo.cn')
+        self.assertEqual(rows[0]['path'], '/statuses/show')
+        self.assertEqual(rows[0]['methods'], ['GET'])
+        self.assertEqual(rows[0]['query_parameters'], ['id'])
+        self.assertFalse(rows[0]['verified_usable'])
+
+    def test_four_hosts_dart_uri_and_probe_linking(self):
+        i = m.Inventory()
+        i.source(
+            """
+final a = getSearchHtml(Uri.https('s.weibo.com', '/weibo', {'q': kw, 'page': '1'}));
+final b = webIm.get('/webim/query_bilateral_friends.json', const {}, uid);
+final c = getJson(Uri.https('weibo.com', '/ajax_proxy/chaohua/page', {'containerid': cid}));
+final d = getJson(Uri.https('weibo.com', '/l/!/2/wblive/room/show_pc_live.json', {'live_id': lid}));
+""",
+            'sample.dart',
+        )
+        i.probe_log(
+            '\n'.join([
+                'HEALTH_PROBE {"group":"search","name":"searchHtmlSWeibo","source":"search","path":"/weibo","status":"pass","http":200,"count":1,"ms":120}',
+                'HEALTH_PROBE {"group":"messages","name":"webimBilateralFriends","source":"webim","path":"/webim/query_bilateral_friends.json","status":"empty","http":200,"count":0,"ms":200}',
+                'HEALTH_PROBE {"group":"detail","name":"emptyRepostsControl","source":"mobile","path":"/api/statuses/repostTimeline","status":"fail","weiboCode":0,"errorKind":"invalidResponse"}',
+            ]),
+            'probe.jsonl',
+            probe_date='2026-12-10',
+        )
+        rows = {(r['host'], r['path']): r for r in i.export()}
+        self.assertTrue(rows[('s.weibo.com', '/weibo')]['verified_usable'])
+        self.assertEqual(rows[('s.weibo.com', '/weibo')]['query_parameters'], ['page', 'q'])
+        self.assertTrue(rows[('api.weibo.com', '/webim/query_bilateral_friends.json')]['verified_usable'])
+        self.assertFalse(rows[('weibo.com', '/ajax_proxy/chaohua/page')]['verified_usable'])
+        self.assertFalse(rows[('m.weibo.cn', '/api/statuses/repostTimeline')]['verified_usable'])
+        self.assertIn(('weibo.com', '/l/!/2/wblive/room/show_pc_live.json'), rows)
+
 if __name__=='__main__':unittest.main()

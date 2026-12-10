@@ -1462,10 +1462,34 @@ class _FeedProbePageState extends State<FeedProbePage>
         (cursor) => _loadPublicFeed(FeedKind.recommended, cursor)),
     _feed(DiagnosticTarget.hot, DiagnosticSource.mobile,
         (cursor) => _loadPublicFeed(FeedKind.hot, cursor)),
-    _feed(DiagnosticTarget.following, DiagnosticSource.desktop,
-        (cursor) => _desktopApi.fetchFeed(latest: false, cursor: cursor)),
+    _feed(DiagnosticTarget.following, DiagnosticSource.desktop, _loadFollowing),
     _feed(DiagnosticTarget.latest, DiagnosticSource.desktop, _loadLatest),
   ];
+
+  Future<FeedPage> _loadFollowing(FeedCursor? cursor) async {
+    if (cursor != null && !cursor.parameters.containsKey('list_id')) {
+      return _api.fetchFeed(FeedKind.following, cursor);
+    }
+    try {
+      return await _desktopApi.fetchFeed(latest: false, cursor: cursor);
+    } catch (desktopError) {
+      final isAccountChanged = desktopError is FeedException &&
+          (desktopError.effectiveKind == FeedErrorKind.accountChanged ||
+              desktopError.displayMessage == Copy.yourAccountHasChanged);
+      if (cursor == null &&
+          !_changingSession &&
+          _account.isLoggedIn &&
+          _session.hasCookies &&
+          !isAccountChanged) {
+        try {
+          return await _api.fetchFeed(FeedKind.following, null);
+        } catch (_) {
+          // Preserve the primary desktop failure details when mobile fallback also fails.
+        }
+      }
+      throw desktopError;
+    }
+  }
   Future<FeedPage> _loadLatest(FeedCursor? cursor) async {
     final uid = _account.uid;
     final mobile = _session.generation, desktop = _desktopSession.generation;

@@ -116,4 +116,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('会话'), findsOneWidget);
   });
+
+  test('acceptResponseCookies ignores individual rejected cookie writes without failing',
+      () async {
+    final store = _RejectingWriteStore();
+    final session = WebSession(store: store);
+    addTearDown(session.dispose);
+    await session.restore();
+
+    await session.acceptResponseCookies([
+      io.Cookie('BAD', 'v1')..domain = '.weibo.cn',
+      io.Cookie('SUB', 'fresh-sub')..domain = '.weibo.cn',
+    ], session.generation);
+
+    expect(store.writes, ['SUB']);
+    expect(session.hasCookies, isTrue);
+  });
+}
+
+class _RejectingWriteStore extends MemoryCookieStore {
+  @override
+  Future<void> write(io.Cookie cookie) async {
+    if (cookie.name == 'BAD') {
+      throw const FeedException('cookie write rejected');
+    }
+    await super.write(cookie);
+  }
 }

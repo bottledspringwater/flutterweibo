@@ -528,6 +528,11 @@ enum Copy {
   writeSomething,
   yesterday0,
   twoDaysAgo0,
+  weiboRateLimitedTryAgainLater,
+  weiboServerErrorTryAgainLater,
+  unableToParseResponseTryAgain,
+  copyErrorDetails,
+  errorDetailsCopied,
   ;
 
   String resolve(AppLocalizations strings, List<Object?> args) =>
@@ -1197,6 +1202,14 @@ enum Copy {
         Copy.writeSomething => strings.writeSomething,
         Copy.yesterday0 => strings.yesterday0(args[0].toString()),
         Copy.twoDaysAgo0 => strings.twoDaysAgo0(args[0].toString()),
+        Copy.weiboRateLimitedTryAgainLater =>
+          strings.weiboRateLimitedTryAgainLater,
+        Copy.weiboServerErrorTryAgainLater =>
+          strings.weiboServerErrorTryAgainLater,
+        Copy.unableToParseResponseTryAgain =>
+          strings.unableToParseResponseTryAgain,
+        Copy.copyErrorDetails => strings.copyErrorDetails,
+        Copy.errorDetailsCopied => strings.errorDetailsCopied,
       };
 }
 
