@@ -1,9 +1,11 @@
 import 'dart:ui' show Tristate;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/navigation/glass_bottom_navigation.dart';
+import 'package:flutterweibo/ui/system_long_press.dart';
 
 void main() {
   testWidgets('bar is a plain flush icon-only strip without glass or labels', (
@@ -105,6 +107,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(activations, isEmpty);
     expect(holds, [2]);
+    expect(hints, [2]);
+  });
+
+  testWidgets(
+      'long-press destination reads SystemLongPressTimeout and ignores short holds or drags',
+      (tester) async {
+    const channel = MethodChannel('weibo/device_info');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => call.method == 'longPressTimeoutMs' ? 400 : null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      SystemLongPressTimeout.resetForTest();
+    });
+
+    await SystemLongPressTimeout.load();
+    expect(SystemLongPressTimeout.current, const Duration(milliseconds: 400));
+
+    final activations = <int>[];
+    final holds = <int>[];
+    final hints = <int>[];
+    await _pumpBar(
+      tester,
+      count: 4,
+      onSelected: activations.add,
+      onLongPress: {2: () => holds.add(2)},
+      onLongPressShortTap: {2: () => hints.add(2)},
+    );
+    final compose = tester.getCenter(find.bySemanticsLabel(_labels[2]));
+
+    // 250ms press and release triggers short-tap hint only (threshold is 400ms).
+    final quick = await tester.startGesture(compose);
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(holds, isEmpty);
+    await quick.up();
+    await tester.pumpAndSettle();
+    expect(holds, isEmpty);
+    expect(hints, [2]);
+
+    // Dragging >30px cancels long press and does not trigger hint.
+    final drag = await tester.startGesture(compose);
+    await tester.pump(const Duration(milliseconds: 60));
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump(const Duration(milliseconds: 360));
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(holds, isEmpty);
+    expect(hints, [2]);
+
+    // 410ms hold (matching mocked 400ms system timeout) fires long-press.
+    final hold = await tester.startGesture(compose);
+    await tester.pump(const Duration(milliseconds: 410));
+    expect(holds, [2]);
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(activations, isEmpty);
     expect(hints, [2]);
   });
 

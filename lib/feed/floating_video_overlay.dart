@@ -58,8 +58,13 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     _remoteSub = MediaSystemControl.remoteCommands.listen(_onRemoteCommand);
     MediaSystemControl.isInPictureInPicture.addListener(_onPipStateChanged);
     VideoPlaybackSettings.loopVideo.addListener(_syncLooping);
-    VideoPlaybackSettings.backgroundPlayback.addListener(_syncNowPlaying);
-    VideoPlaybackSettings.autoPipOnBackground.addListener(_syncAutoPip);
+    VideoPlaybackSettings.backgroundExitBehavior
+        .addListener(_onBackgroundSettingChanged);
+  }
+
+  void _onBackgroundSettingChanged() {
+    _syncAutoPip();
+    _syncNowPlaying(force: true);
   }
 
   void _syncLooping() {
@@ -78,11 +83,21 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   DateTime _lastNowPlayingSync = DateTime.fromMillisecondsSinceEpoch(0);
   bool _lastSyncedPlaying = false;
   bool _pausedForNativePip = false;
+  bool _foreground = true;
+  bool _wasInPip = false;
   bool _recoveringError = false;
   int _recoveryGeneration = 0;
+  int _hostCount = 0;
 
   FloatingVideoSession? get session => _session;
   bool get isActive => _session != null;
+  bool get hasHost => _hostCount > 0;
+
+  void registerHost() => _hostCount++;
+
+  void unregisterHost() {
+    if (_hostCount > 0) _hostCount--;
+  }
 
   void minimize(FloatingVideoSession next) {
     final prev = _session;
@@ -280,8 +295,11 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     }
     final playing = value.isPlaying;
     final now = DateTime.now();
-    if (playing != _lastSyncedPlaying ||
-        now.difference(_lastNowPlayingSync).inMilliseconds >= 1000) {
+    if (playing != _lastSyncedPlaying) {
+      _lastSyncedPlaying = playing;
+      _syncAutoPip();
+      _syncNowPlaying(force: true);
+    } else if (now.difference(_lastNowPlayingSync).inMilliseconds >= 1000) {
       _syncNowPlaying(force: true);
     }
   }
@@ -403,12 +421,15 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   void _syncAutoPip() {
     final s = _session;
     if (s == null) return;
-    final size = s.controller.value.size;
+    final value = s.controller.value;
+    final size = value.size;
     unawaited(MediaSystemControl.setAutoPip(
-      enabled: !s.audioOnly && VideoPlaybackSettings.autoPipOnBackground.value,
+      enabled: VideoPlaybackSettings.backgroundExitBehavior.value ==
+          VideoExitBehavior.floatingWindow,
       aspectWidth: size.width > 0 ? size.width.round() : 16,
       aspectHeight: size.height > 0 ? size.height.round() : 9,
       isLive: s.video.isLive,
+      isPlaying: value.isPlaying,
     ));
   }
 
@@ -425,13 +446,25 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
       position: value.position,
       duration: value.duration,
       speed: s.video.isLive ? 1.0 : s.speed,
-      backgroundAllowed:
-          VideoPlaybackSettings.backgroundPlayback.value || s.audioOnly,
+      backgroundAllowed: VideoPlaybackSettings.backgroundExitBehavior.value ==
+          VideoExitBehavior.audioOnly,
       isLive: s.video.isLive,
     ));
   }
 
   void _onPipStateChanged() {
+    final inPip = MediaSystemControl.isInPictureInPicture.value;
+    final s = _session;
+    if (_wasInPip &&
+        !inPip &&
+        !_foreground &&
+        s != null &&
+        VideoPlaybackSettings.backgroundExitBehavior.value ==
+            VideoExitBehavior.floatingWindow &&
+        s.controller.value.isPlaying) {
+      unawaited(s.controller.pause());
+    }
+    _wasInPip = inPip;
     notifyListeners();
   }
 
@@ -472,14 +505,14 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
     final s = _session;
     if (s == null) return;
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      final keepPlaying = VideoPlaybackSettings.backgroundPlayback.value ||
-          s.audioOnly ||
-          MediaSystemControl.isInPictureInPicture.value ||
-          (!s.audioOnly && VideoPlaybackSettings.autoPipOnBackground.value);
+    if (!_foreground) {
+      final bg = VideoPlaybackSettings.backgroundExitBehavior.value;
+      final keepPlaying = bg == VideoExitBehavior.audioOnly ||
+          bg == VideoExitBehavior.floatingWindow ||
+          MediaSystemControl.isInPictureInPicture.value;
       if (!keepPlaying && s.controller.value.isPlaying) {
         unawaited(s.controller.pause());
       }
@@ -491,8 +524,8 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     _remoteSub?.cancel();
     MediaSystemControl.isInPictureInPicture.removeListener(_onPipStateChanged);
     VideoPlaybackSettings.loopVideo.removeListener(_syncLooping);
-    VideoPlaybackSettings.backgroundPlayback.removeListener(_syncNowPlaying);
-    VideoPlaybackSettings.autoPipOnBackground.removeListener(_syncAutoPip);
+    VideoPlaybackSettings.backgroundExitBehavior
+        .removeListener(_onBackgroundSettingChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -525,6 +558,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
   @override
   void initState() {
     super.initState();
+    FloatingVideoManager.instance.registerHost();
     FloatingVideoManager.instance.addListener(_changed);
     MediaSystemControl.isInPictureInPicture.addListener(_changed);
   }
@@ -532,6 +566,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
   @override
   void dispose() {
     _hideTimer?.cancel();
+    FloatingVideoManager.instance.unregisterHost();
     FloatingVideoManager.instance.removeListener(_changed);
     MediaSystemControl.isInPictureInPicture.removeListener(_changed);
     super.dispose();
@@ -567,16 +602,6 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
         ),
       ),
     );
-  }
-
-  Future<void> _enterPip() async {
-    final ok = await FloatingVideoManager.instance.enterSystemPip();
-    if (!ok && mounted) {
-      final ctx = widget.navigatorKey.currentContext ?? context;
-      final strings = AppLocalizations.of(ctx) ??
-          lookupAppLocalizations(Localizations.localeOf(ctx));
-      showAppToast(ctx, strings.videoPipUnavailable);
-    }
   }
 
   @override
@@ -719,12 +744,9 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
                                 ),
                                 const SizedBox(width: 4),
                                 _MiniIconButton(
-                                  tooltip: strings.videoShowVideo,
-                                  icon: Icons.videocam_outlined,
-                                  onPressed: () => unawaited(
-                                    FloatingVideoManager.instance
-                                        .toggleAudioOnly(),
-                                  ),
+                                  tooltip: strings.videoExpandFullscreen,
+                                  icon: Icons.open_in_full_rounded,
+                                  onPressed: _expandFullscreen,
                                 ),
                                 const SizedBox(width: 4),
                                 _MiniIconButton(
@@ -854,33 +876,10 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
                                       onPressed: FloatingVideoManager
                                           .instance.close,
                                     ),
-                                    Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        _MiniIconButton(
-                                          tooltip: strings.videoAudioOnly,
-                                          icon: Icons.headphones_rounded,
-                                          onPressed: () => unawaited(
-                                            FloatingVideoManager.instance
-                                                .toggleAudioOnly(),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 4),
-                                        _MiniIconButton(
-                                          tooltip:
-                                              strings.videoFloatingExternal,
-                                          icon:
-                                              Icons.picture_in_picture_rounded,
-                                          onPressed: _enterPip,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        _MiniIconButton(
-                                          tooltip:
-                                              strings.videoExpandFullscreen,
-                                          icon: Icons.open_in_full_rounded,
-                                          onPressed: _expandFullscreen,
-                                        ),
-                                      ],
+                                    _MiniIconButton(
+                                      tooltip: strings.videoExpandFullscreen,
+                                      icon: Icons.open_in_full_rounded,
+                                      onPressed: _expandFullscreen,
                                     ),
                                   ],
                                 ),

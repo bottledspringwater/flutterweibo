@@ -138,7 +138,12 @@ class PostActionButton extends StatelessWidget {
       onTap: enabled && !longPress ? activate : null,
       onLongPress: enabled && longPress ? activate : null,
       child: iconOnly
-          ? Tooltip(message: text, enableFeedback: false, child: button)
+          ? Tooltip(
+              message: text,
+              enableFeedback: false,
+              triggerMode: longPress ? TooltipTriggerMode.manual : null,
+              child: button,
+            )
           : button,
     );
   }

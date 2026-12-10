@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show kLongPressTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -9,6 +10,7 @@ import 'package:flutterweibo/detail/post_action_button.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_card.dart';
+import 'package:flutterweibo/ui/system_long_press.dart';
 
 void main() {
   testWidgets('feed cards show action buttons by default and react to settings',
@@ -118,6 +120,13 @@ void main() {
 
   testWidgets('feed like requires a long press when enabled and vibrates once',
       (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await FeedActionsSettings.load();
+    addTearDown(() async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await FeedActionsSettings.load();
+    });
+
     final writes = <String>[];
     final haptics = <Object?>[];
     var opened = 0;
@@ -139,7 +148,7 @@ void main() {
         return {'ok': 1};
       },
     );
-    actions.longPressFeedLike.value = true;
+    await FeedActionsSettings.setLongPressActions(true);
     await tester.pumpWidget(MaterialApp(
       locale: const Locale('zh'),
       supportedLocales: const [Locale('zh'), Locale('en')],
@@ -158,9 +167,12 @@ void main() {
     ));
 
     final like = find.byKey(const Key('action-like'));
-    expect(tester.getSize(like).shortestSide, greaterThanOrEqualTo(48));
+    final size = tester.getSize(like);
+    expect(size.width, greaterThanOrEqualTo(48));
+    expect(size.height, greaterThanOrEqualTo(34));
     await tester.tap(like);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    expect(find.text('请长按转发、评论或点赞'), findsOneWidget);
     expect(writes, isEmpty);
     expect(opened, 0);
 
@@ -170,7 +182,7 @@ void main() {
     expect(find.byIcon(Icons.favorite_rounded), findsOneWidget);
     expect(haptics, ['HapticFeedbackType.lightImpact']);
 
-    actions.longPressFeedLike.value = false;
+    await FeedActionsSettings.setLongPressActions(false);
     await tester.pumpAndSettle();
     await tester.tap(like);
     await tester.pumpAndSettle();
@@ -181,7 +193,8 @@ void main() {
     ]);
   });
 
-  testWidgets('feed repost and comment require a long press when enabled',
+  testWidgets(
+      'feed repost, comment, and like require a long press when enabled',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     await FeedActionsSettings.load();
@@ -190,17 +203,21 @@ void main() {
       await FeedActionsSettings.load();
     });
 
-    await FeedActionsSettings.setLongPressRepostComment(true);
+    await FeedActionsSettings.setLongPressActions(true);
     await FeedActionsSettings.load();
-    expect(FeedActionsSettings.longPressRepostComment.value, isTrue);
+    expect(FeedActionsSettings.longPressActions.value, isTrue);
 
+    final writes = <String>[];
     var opened = 0;
     final actions = PostActionsApi(
       getJson: (_) async => {
         'ok': 1,
         'data': {'login': true, 'st': 'test-token'},
       },
-      postForm: (_, __) async => {'ok': 1},
+      postForm: (uri, _) async {
+        writes.add(uri.path);
+        return {'ok': 1};
+      },
     );
     await tester.pumpWidget(MaterialApp(
       locale: const Locale('zh'),
@@ -213,7 +230,8 @@ void main() {
         api: actions,
         child: Scaffold(
           body: PostCard(
-            post: const WeiboPost(id: '1', author: '作者', text: '正文'),
+            post: const WeiboPost(
+                id: '1', author: '作者', text: '正文', liked: false),
             onOpen: () => opened++,
             showMetrics: true,
           ),
@@ -223,16 +241,23 @@ void main() {
 
     final repost = find.byKey(const ValueKey('action-repost'));
     final comment = find.byKey(const ValueKey('action-comment'));
+    final like = find.byKey(const ValueKey('action-like'));
 
     await tester.tap(repost);
     await tester.pump();
     expect(find.byType(ActionComposer), findsNothing);
-    expect(find.text('请长按转发或评论'), findsOneWidget);
+    expect(find.text('请长按转发、评论或点赞'), findsOneWidget);
     expect(opened, 0);
 
     await tester.tap(comment);
     await tester.pump();
     expect(find.byType(ActionComposer), findsNothing);
+    expect(opened, 0);
+
+    await tester.tap(like);
+    await tester.pump();
+    expect(writes, isEmpty);
+    expect(find.text('请长按转发、评论或点赞'), findsOneWidget);
     expect(opened, 0);
 
     await tester.longPress(repost);
@@ -247,7 +272,11 @@ void main() {
     Navigator.of(tester.element(find.byType(ActionComposer))).pop();
     await tester.pumpAndSettle();
 
-    await FeedActionsSettings.setLongPressRepostComment(false);
+    await tester.longPress(like);
+    await tester.pumpAndSettle();
+    expect(writes, ['/api/attitudes/create']);
+
+    await FeedActionsSettings.setLongPressActions(false);
     await tester.pumpAndSettle();
     await tester.tap(repost);
     await tester.pumpAndSettle();
@@ -289,7 +318,7 @@ void main() {
       ),
     ));
 
-    const hint = '误点了转发或评论？可开启“长按才触发转发和评论”';
+    const hint = '误点了转发或评论？可开启“长按才触发转评赞”';
     final comment = find.byKey(const ValueKey('action-comment'));
 
     await tester.tap(comment);
@@ -303,10 +332,10 @@ void main() {
     await tester.tap(find.text('开启'));
     await tester.pumpAndSettle();
     expect(find.text('已开启'), findsOneWidget);
-    expect(FeedActionsSettings.longPressRepostComment.value, isTrue);
+    expect(FeedActionsSettings.longPressActions.value, isTrue);
 
     await FeedActionsSettings.load();
-    expect(FeedActionsSettings.longPressRepostComment.value, isTrue);
+    expect(FeedActionsSettings.longPressActions.value, isTrue);
 
     await tester.tap(comment);
     await tester.pumpAndSettle();
@@ -357,7 +386,7 @@ void main() {
       ),
     ));
 
-    const hint = '误点了转发或评论？可开启“长按才触发转发和评论”';
+    const hint = '误点了转发或评论？可开启“长按才触发转评赞”';
     final repost = find.byKey(const ValueKey('action-repost'));
     final comment = find.byKey(const ValueKey('action-comment'));
 
@@ -401,18 +430,22 @@ void main() {
   });
 
   testWidgets(
-      'quick like undo within 3 seconds offers long-press feed like guard while slow undo stays quiet',
+      'quick like undo within 3 seconds offers unified long-press guard while slow undo stays quiet',
       (tester) async {
-    var enabledCallbackCalled = false;
+    FlutterSecureStorage.setMockInitialValues({});
+    await FeedActionsSettings.load();
+    addTearDown(() async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await FeedActionsSettings.load();
+    });
+
     final actions = PostActionsApi(
       getJson: (_) async => {
         'ok': 1,
         'data': {'login': true, 'st': 'test-token'},
       },
       postForm: (_, __) async => {'ok': 1},
-    )..onEnableLongPressFeedLike = () async {
-        enabledCallbackCalled = true;
-      };
+    );
 
     await tester.pumpWidget(MaterialApp(
       locale: const Locale('zh'),
@@ -438,7 +471,7 @@ void main() {
       ),
     ));
 
-    const hint = '误点赞了吗？可开启“信息流长按点赞”';
+    const hint = '误点赞了吗？可开启“长按才触发转评赞”';
     final like = find.byKey(const ValueKey('action-like'));
 
     // Slow undo (> 3s) does not prompt.
@@ -449,7 +482,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(hint), findsNothing);
 
-    // Quick undo (<= 3s) offers to enable long-press feed like.
+    // Quick undo (<= 3s) offers to enable unified long-press guard.
     await tester.tap(like);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
@@ -459,9 +492,100 @@ void main() {
 
     await tester.tap(find.text('开启'));
     await tester.pumpAndSettle();
-    expect(actions.longPressFeedLike.value, isTrue);
-    expect(enabledCallbackCalled, isTrue);
+    expect(FeedActionsSettings.longPressActions.value, isTrue);
+    await FeedActionsSettings.load();
+    expect(FeedActionsSettings.longPressActions.value, isTrue);
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
+  });
+
+  test(
+      'FeedActionsSettings inherits legacy long_press_feed_like and clears it when turned off',
+      () async {
+    FlutterSecureStorage.setMockInitialValues({
+      'weibo.appearance.long_press_feed_like': 'true',
+    });
+    await FeedActionsSettings.load();
+    expect(FeedActionsSettings.longPressActions.value, isTrue);
+
+    await FeedActionsSettings.setLongPressActions(false);
+    expect(FeedActionsSettings.longPressActions.value, isFalse);
+
+    await FeedActionsSettings.load();
+    expect(FeedActionsSettings.longPressActions.value, isFalse);
+  });
+
+  testWidgets(
+      'PostActionButton in longPress mode reads SystemLongPressTimeout and falls back to kLongPressTimeout',
+      (tester) async {
+    const channel = MethodChannel('weibo/device_info');
+    int? mockedMs = 380;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        if (call.method == 'longPressTimeoutMs') return mockedMs;
+        return null;
+      },
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      SystemLongPressTimeout.resetForTest();
+    });
+
+    await SystemLongPressTimeout.load();
+    expect(SystemLongPressTimeout.current, const Duration(milliseconds: 380));
+
+    var activated = 0;
+    var shortTapped = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(
+          body: Center(
+            child: PostActionButton(
+              action: PostAction.like,
+              iconOnly: true,
+              longPress: true,
+              onShortTap: () => shortTapped++,
+              onPressed: () => activated++,
+            ),
+          ),
+        ),
+      ),
+    );
+    final center = tester.getCenter(find.byKey(const ValueKey('action-like')));
+
+    // 200ms press and release does not activate; triggers short-tap hint only.
+    final quick = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(activated, 0);
+    await quick.up();
+    await tester.pumpAndSettle();
+    expect(activated, 0);
+    expect(shortTapped, 1);
+
+    // 390ms hold activates under mocked 380ms system timeout.
+    final hold = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 390));
+    expect(activated, 1);
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(shortTapped, 1);
+
+    // Falls back to kLongPressTimeout (500ms) when channel returns null/unavailable.
+    SystemLongPressTimeout.resetForTest();
+    mockedMs = null;
+    expect(await SystemLongPressTimeout.load(), kLongPressTimeout);
+    await tester.pump();
+
+    final holdShort = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 420));
+    expect(activated, 1);
+    await holdShort.up();
+    await tester.pumpAndSettle();
+    expect(shortTapped, 2);
   });
 }

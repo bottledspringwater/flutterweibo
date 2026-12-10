@@ -26,6 +26,7 @@ import 'package:flutterweibo/messages/notification_category_selector.dart';
 import 'package:flutterweibo/navigation/app_theme.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
 import 'package:flutterweibo/navigation/home_top_bar_glass_settings.dart';
+import 'package:flutterweibo/navigation/top_tab_double_tap_settings.dart';
 import 'package:flutterweibo/onboarding/welcome_page.dart';
 import 'package:flutterweibo/profile/new_followers_seen_store.dart';
 import 'package:flutterweibo/profile/profile_tab_swipe_settings.dart';
@@ -111,6 +112,7 @@ Future<void> _resetAllPreferenceSingletons() async {
     BackgroundBlurSettings.load(),
     DetailActionBarSettings.load(),
     ProfileTabSwipeSettings.load(),
+    TopTabDoubleTapSettings.load(),
   ]);
   VideoPlaybackSettings.resetForTest();
   FeedRefreshSettings.resetForTest();
@@ -148,13 +150,16 @@ void main() {
     await BackgroundBlurSettings.setEnabled(true);
     await DetailActionBarSettings.setSide(DetailActionBarSide.left);
     await ProfileTabSwipeSettings.setEnabled(true);
+    await TopTabDoubleTapSettings.setEnabled(false);
     await VideoPlaybackSettings.setAutoPlayVideo(false);
     await VideoPlaybackSettings.setMuteVideo(true);
     await VideoPlaybackSettings.setMuteLivePhoto(true);
     await VideoPlaybackSettings.setLoopVideo(true);
     await VideoPlaybackSettings.setGesturesEnabled(false);
-    await VideoPlaybackSettings.setBackgroundPlayback(true);
-    await VideoPlaybackSettings.setAutoPipOnBackground(true);
+    await VideoPlaybackSettings.setBackgroundExitBehavior(
+        VideoExitBehavior.audioOnly);
+    await VideoPlaybackSettings.setPageExitBehavior(
+        VideoExitBehavior.floatingWindow);
     await ClientShellPreferences.writeNotificationCategory(
         MessageKind.reposts, 3);
     await ClientShellPreferences.writeNotificationCategory(
@@ -248,6 +253,7 @@ void main() {
       BackgroundBlurSettings.load(),
       DetailActionBarSettings.load(),
       ProfileTabSwipeSettings.load(),
+      TopTabDoubleTapSettings.load(),
       VideoPlaybackSettings.load(),
       freshReadingText.initialize(),
       freshImages.initializePreferences(),
@@ -279,13 +285,18 @@ void main() {
     expect(BackgroundBlurSettings.enabled.value, isTrue);
     expect(DetailActionBarSettings.side.value, DetailActionBarSide.left);
     expect(ProfileTabSwipeSettings.enabled.value, isTrue);
+    expect(TopTabDoubleTapSettings.enabled.value, isFalse);
     expect(VideoPlaybackSettings.autoPlayVideo.value, isFalse);
     expect(VideoPlaybackSettings.muteVideo.value, isTrue);
     expect(VideoPlaybackSettings.muteLivePhoto.value, isTrue);
     expect(VideoPlaybackSettings.loopVideo.value, isTrue);
     expect(VideoPlaybackSettings.gesturesEnabled.value, isFalse);
+    expect(VideoPlaybackSettings.backgroundExitBehavior.value,
+        VideoExitBehavior.audioOnly);
+    expect(VideoPlaybackSettings.pageExitBehavior.value,
+        VideoExitBehavior.floatingWindow);
     expect(VideoPlaybackSettings.backgroundPlayback.value, isTrue);
-    expect(VideoPlaybackSettings.autoPipOnBackground.value, isTrue);
+    expect(VideoPlaybackSettings.autoPipOnBackground.value, isFalse);
     expect(
         await ClientShellPreferences.readNotificationCategory(
             MessageKind.reposts),
@@ -722,5 +733,25 @@ void main() {
 
     await FeedRefreshSettings.load();
     expect(FeedRefreshSettings.autoRefreshOnColdStart.value, isFalse);
+  });
+
+  test('VideoPlaybackSettings migrates legacy background/auto-pip flags cleanly',
+      () async {
+    AppPreferencesStore.instance.resetForTest();
+    VideoPlaybackSettings.resetForTest();
+    FlutterSecureStorage.setMockInitialValues({
+      'weibo.media.auto_pip': 'true',
+      'weibo.media.background_playback': 'true',
+    });
+    await VideoPlaybackSettings.load();
+    expect(VideoPlaybackSettings.backgroundExitBehavior.value,
+        VideoExitBehavior.floatingWindow);
+
+    FlutterSecureStorage.setMockInitialValues({
+      'weibo.media.background_playback': 'true',
+    });
+    await VideoPlaybackSettings.load();
+    expect(VideoPlaybackSettings.backgroundExitBehavior.value,
+        VideoExitBehavior.audioOnly);
   });
 }

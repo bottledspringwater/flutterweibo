@@ -3,6 +3,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../settings/app_preferences_store.dart';
 
+/// Behavior when leaving a playing video/live stream to the OS background or
+/// returning to the previous in-app page.
+enum VideoExitBehavior { off, floatingWindow, audioOnly }
+
 /// Persisted preferences for video and Live Photo playback behavior.
 abstract final class VideoPlaybackSettings {
   static const _storage = FlutterSecureStorage(
@@ -17,12 +21,19 @@ abstract final class VideoPlaybackSettings {
   static const _gesturesEnabledKey = 'weibo.media.gestures_enabled';
   static const _backgroundPlaybackKey = 'weibo.media.background_playback';
   static const _autoPipKey = 'weibo.media.auto_pip';
+  static const _backgroundExitBehaviorKey =
+      'weibo.media.background_exit_behavior';
+  static const _pageExitBehaviorKey = 'weibo.media.page_exit_behavior';
 
   static final _autoPlayVideo = ValueNotifier<bool>(true);
   static final _muteVideo = ValueNotifier<bool>(false);
   static final _muteLivePhoto = ValueNotifier<bool>(false);
   static final _loopVideo = ValueNotifier<bool>(false);
   static final _gesturesEnabled = ValueNotifier<bool>(true);
+  static final _backgroundExitBehavior =
+      ValueNotifier<VideoExitBehavior>(VideoExitBehavior.off);
+  static final _pageExitBehavior =
+      ValueNotifier<VideoExitBehavior>(VideoExitBehavior.off);
   static final _backgroundPlayback = ValueNotifier<bool>(false);
   static final _autoPipOnBackground = ValueNotifier<bool>(false);
   static int _quickMuteStreak = 0;
@@ -33,9 +44,26 @@ abstract final class VideoPlaybackSettings {
   static ValueListenable<bool> get muteLivePhoto => _muteLivePhoto;
   static ValueListenable<bool> get loopVideo => _loopVideo;
   static ValueListenable<bool> get gesturesEnabled => _gesturesEnabled;
+  static ValueListenable<VideoExitBehavior> get backgroundExitBehavior =>
+      _backgroundExitBehavior;
+  static ValueListenable<VideoExitBehavior> get pageExitBehavior =>
+      _pageExitBehavior;
   static ValueListenable<bool> get backgroundPlayback => _backgroundPlayback;
   static ValueListenable<bool> get autoPipOnBackground => _autoPipOnBackground;
   static bool get showedMuteVideoHint => _showedMuteVideoHint;
+
+  static VideoExitBehavior? _parseExitBehavior(String? raw) => switch (raw) {
+        'off' => VideoExitBehavior.off,
+        'floatingWindow' => VideoExitBehavior.floatingWindow,
+        'audioOnly' => VideoExitBehavior.audioOnly,
+        _ => null,
+      };
+
+  static void _applyBackgroundExitBehavior(VideoExitBehavior value) {
+    _backgroundExitBehavior.value = value;
+    _backgroundPlayback.value = value == VideoExitBehavior.audioOnly;
+    _autoPipOnBackground.value = value == VideoExitBehavior.floatingWindow;
+  }
 
   /// Records a quick manual mute after playback starts and returns true once
   /// when two consecutive videos are muted quickly while default mute is off.
@@ -54,18 +82,21 @@ abstract final class VideoPlaybackSettings {
   static Future<void> load() async {
     _quickMuteStreak = 0;
     _showedMuteVideoHint = false;
-    Future<bool> readBool(String key, {required bool fallback}) async {
+    Future<String?> readRaw(String key) async {
       try {
-        final raw =
-            await AppPreferencesStore.instance.read(key, legacy: _storage);
-        if (raw == null) return fallback;
-        return raw == 'true';
+        return await AppPreferencesStore.instance.read(key, legacy: _storage);
       } catch (_) {
-        return fallback;
+        return null;
       }
     }
 
-    final values = await Future.wait([
+    Future<bool> readBool(String key, {required bool fallback}) async {
+      final raw = await readRaw(key);
+      if (raw == null) return fallback;
+      return raw == 'true';
+    }
+
+    final boolValues = await Future.wait([
       readBool(_muteVideoKey, fallback: false),
       readBool(_muteLivePhotoKey, fallback: false),
       readBool(_loopVideoKey, fallback: false),
@@ -74,13 +105,27 @@ abstract final class VideoPlaybackSettings {
       readBool(_autoPipKey, fallback: false),
       readBool(_autoPlayVideoKey, fallback: true),
     ]);
-    _muteVideo.value = values[0];
-    _muteLivePhoto.value = values[1];
-    _loopVideo.value = values[2];
-    _gesturesEnabled.value = values[3];
-    _backgroundPlayback.value = values[4];
-    _autoPipOnBackground.value = values[5];
-    _autoPlayVideo.value = values[6];
+    final exitRaw = await Future.wait([
+      readRaw(_backgroundExitBehaviorKey),
+      readRaw(_pageExitBehaviorKey),
+    ]);
+    _muteVideo.value = boolValues[0];
+    _muteLivePhoto.value = boolValues[1];
+    _loopVideo.value = boolValues[2];
+    _gesturesEnabled.value = boolValues[3];
+    _autoPlayVideo.value = boolValues[6];
+
+    final legacyBg = boolValues[4];
+    final legacyPip = boolValues[5];
+    final bgBehavior = _parseExitBehavior(exitRaw[0]) ??
+        (legacyPip
+            ? VideoExitBehavior.floatingWindow
+            : legacyBg
+                ? VideoExitBehavior.audioOnly
+                : VideoExitBehavior.off);
+    _applyBackgroundExitBehavior(bgBehavior);
+    _pageExitBehavior.value =
+        _parseExitBehavior(exitRaw[1]) ?? VideoExitBehavior.off;
   }
 
   static Future<void> setAutoPlayVideo(bool value) async {
@@ -113,16 +158,41 @@ abstract final class VideoPlaybackSettings {
     _gesturesEnabled.value = value;
   }
 
-  static Future<void> setBackgroundPlayback(bool value) async {
+  static Future<void> setBackgroundExitBehavior(VideoExitBehavior value) async {
+    final bgAudio = value == VideoExitBehavior.audioOnly;
+    final bgPip = value == VideoExitBehavior.floatingWindow;
+    await Future.wait([
+      AppPreferencesStore.instance
+          .write(_backgroundExitBehaviorKey, value.name, legacy: _storage),
+      AppPreferencesStore.instance
+          .write(_backgroundPlaybackKey, '$bgAudio', legacy: _storage),
+      AppPreferencesStore.instance
+          .write(_autoPipKey, '$bgPip', legacy: _storage),
+    ]);
+    _applyBackgroundExitBehavior(value);
+  }
+
+  static Future<void> setPageExitBehavior(VideoExitBehavior value) async {
     await AppPreferencesStore.instance
-        .write(_backgroundPlaybackKey, '$value', legacy: _storage);
-    _backgroundPlayback.value = value;
+        .write(_pageExitBehaviorKey, value.name, legacy: _storage);
+    _pageExitBehavior.value = value;
+  }
+
+  static Future<void> setBackgroundPlayback(bool value) async {
+    if (value) {
+      await setBackgroundExitBehavior(VideoExitBehavior.audioOnly);
+    } else if (_backgroundExitBehavior.value == VideoExitBehavior.audioOnly) {
+      await setBackgroundExitBehavior(VideoExitBehavior.off);
+    }
   }
 
   static Future<void> setAutoPipOnBackground(bool value) async {
-    await AppPreferencesStore.instance
-        .write(_autoPipKey, '$value', legacy: _storage);
-    _autoPipOnBackground.value = value;
+    if (value) {
+      await setBackgroundExitBehavior(VideoExitBehavior.floatingWindow);
+    } else if (_backgroundExitBehavior.value ==
+        VideoExitBehavior.floatingWindow) {
+      await setBackgroundExitBehavior(VideoExitBehavior.off);
+    }
   }
 
   @visibleForTesting
@@ -132,6 +202,8 @@ abstract final class VideoPlaybackSettings {
     bool muteLivePhoto = false,
     bool loopVideo = false,
     bool gesturesEnabled = true,
+    VideoExitBehavior? backgroundExitBehavior,
+    VideoExitBehavior pageExitBehavior = VideoExitBehavior.off,
     bool backgroundPlayback = false,
     bool autoPipOnBackground = false,
   }) {
@@ -140,8 +212,14 @@ abstract final class VideoPlaybackSettings {
     _muteLivePhoto.value = muteLivePhoto;
     _loopVideo.value = loopVideo;
     _gesturesEnabled.value = gesturesEnabled;
-    _backgroundPlayback.value = backgroundPlayback;
-    _autoPipOnBackground.value = autoPipOnBackground;
+    final resolvedBg = backgroundExitBehavior ??
+        (autoPipOnBackground
+            ? VideoExitBehavior.floatingWindow
+            : backgroundPlayback
+                ? VideoExitBehavior.audioOnly
+                : VideoExitBehavior.off);
+    _applyBackgroundExitBehavior(resolvedBg);
+    _pageExitBehavior.value = pageExitBehavior;
     _quickMuteStreak = 0;
     _showedMuteVideoHint = false;
   }

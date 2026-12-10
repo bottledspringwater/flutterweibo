@@ -1179,12 +1179,6 @@ abstract class AppLocalizations {
   /// **'Double-tap the current tab to refresh'**
   String get doubleTapTheCurrentTabToRefresh;
 
-  /// No description provided for @longPressToLikeInFeeds.
-  ///
-  /// In en, this message translates to:
-  /// **'Long press to like in feeds'**
-  String get longPressToLikeInFeeds;
-
   /// No description provided for @couldNotSaveSettingsChangesApplyUntil.
   ///
   /// In en, this message translates to:
@@ -3584,12 +3578,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Posts unavailable here'**
   String get timelineGapUnavailable;
-
-  /// No description provided for @showNewerPosts.
-  ///
-  /// In en, this message translates to:
-  /// **'Show newer posts'**
-  String get showNewerPosts;
 
   /// No description provided for @timelineRefreshPageLimit.
   ///
@@ -7437,18 +7425,6 @@ abstract class AppLocalizations {
   /// **'Video gesture controls'**
   String get settingsVideoGestures;
 
-  /// No description provided for @settingsVideoBackgroundPlayback.
-  ///
-  /// In en, this message translates to:
-  /// **'Background video playback'**
-  String get settingsVideoBackgroundPlayback;
-
-  /// No description provided for @settingsVideoAutoPip.
-  ///
-  /// In en, this message translates to:
-  /// **'Auto Picture-in-Picture on home'**
-  String get settingsVideoAutoPip;
-
   /// No description provided for @videoMute.
   ///
   /// In en, this message translates to:
@@ -7461,18 +7437,6 @@ abstract class AppLocalizations {
   /// **'Unmute'**
   String get videoUnmute;
 
-  /// No description provided for @videoGesturesOn.
-  ///
-  /// In en, this message translates to:
-  /// **'Disable gestures'**
-  String get videoGesturesOn;
-
-  /// No description provided for @videoGesturesOff.
-  ///
-  /// In en, this message translates to:
-  /// **'Enable gestures'**
-  String get videoGesturesOff;
-
   /// No description provided for @videoGesturesEnabledToast.
   ///
   /// In en, this message translates to:
@@ -7484,24 +7448,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Video gestures disabled'**
   String get videoGesturesDisabledToast;
-
-  /// No description provided for @videoFloatingInApp.
-  ///
-  /// In en, this message translates to:
-  /// **'In-app floating player'**
-  String get videoFloatingInApp;
-
-  /// No description provided for @videoFloatingExternal.
-  ///
-  /// In en, this message translates to:
-  /// **'System Picture-in-Picture'**
-  String get videoFloatingExternal;
-
-  /// No description provided for @videoPipUnavailable.
-  ///
-  /// In en, this message translates to:
-  /// **'Picture-in-Picture isn’t available on this device'**
-  String get videoPipUnavailable;
 
   /// No description provided for @videoExpandFullscreen.
   ///
@@ -7599,30 +7545,6 @@ abstract class AppLocalizations {
   /// **'Audio-only mode'**
   String get videoAudioOnly;
 
-  /// No description provided for @videoShowVideo.
-  ///
-  /// In en, this message translates to:
-  /// **'Show video'**
-  String get videoShowVideo;
-
-  /// No description provided for @videoAudioOnlyBanner.
-  ///
-  /// In en, this message translates to:
-  /// **'Audio-only · Continues playing in background or when locked'**
-  String get videoAudioOnlyBanner;
-
-  /// No description provided for @videoAudioOnlyEnabledToast.
-  ///
-  /// In en, this message translates to:
-  /// **'Audio-only background playback on'**
-  String get videoAudioOnlyEnabledToast;
-
-  /// No description provided for @videoAudioOnlyDisabledToast.
-  ///
-  /// In en, this message translates to:
-  /// **'Switched back to video'**
-  String get videoAudioOnlyDisabledToast;
-
   /// No description provided for @copyFullText.
   ///
   /// In en, this message translates to:
@@ -7632,25 +7554,25 @@ abstract class AppLocalizations {
   /// No description provided for @longPressToRepostAndComment.
   ///
   /// In en, this message translates to:
-  /// **'Long-press to repost & comment'**
+  /// **'Long-press to repost, comment & like'**
   String get longPressToRepostAndComment;
 
   /// No description provided for @longPressToRepostAndCommentHint.
   ///
   /// In en, this message translates to:
-  /// **'Long-press to repost or comment'**
+  /// **'Long-press to repost, comment, or like'**
   String get longPressToRepostAndCommentHint;
 
   /// No description provided for @repostCommentAccidentalTap.
   ///
   /// In en, this message translates to:
-  /// **'Accidental tap? Enable long-press to repost & comment'**
+  /// **'Accidental tap? Enable long-press to repost, comment & like'**
   String get repostCommentAccidentalTap;
 
   /// No description provided for @feedLikeAccidentalTap.
   ///
   /// In en, this message translates to:
-  /// **'Accidental like? Enable long-press to like in feed'**
+  /// **'Accidental like? Enable long-press to repost, comment & like'**
   String get feedLikeAccidentalTap;
 
   /// No description provided for @bottomTabTopAccidentalTap.
@@ -7766,6 +7688,300 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Diagnostic info copied'**
   String get errorDetailsCopied;
+
+  /// No description provided for @followGroupsCreate.
+  ///
+  /// In en, this message translates to:
+  /// **'New group'**
+  String get followGroupsCreate;
+
+  /// No description provided for @followGroupsEdit.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit group'**
+  String get followGroupsEdit;
+
+  /// No description provided for @followGroupsRename.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit name & visibility'**
+  String get followGroupsRename;
+
+  /// No description provided for @followGroupsDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete group'**
+  String get followGroupsDelete;
+
+  /// No description provided for @followGroupsDeleteConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete group \"{name}\"? People in this group will stay followed.'**
+  String followGroupsDeleteConfirm(String name);
+
+  /// No description provided for @followGroupsNameLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Group name'**
+  String get followGroupsNameLabel;
+
+  /// No description provided for @followGroupsNameHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter name (1–8 characters)'**
+  String get followGroupsNameHint;
+
+  /// No description provided for @followGroupsNameEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a group name'**
+  String get followGroupsNameEmpty;
+
+  /// No description provided for @followGroupsNameTooLong.
+  ///
+  /// In en, this message translates to:
+  /// **'Group name must be 8 characters or fewer'**
+  String get followGroupsNameTooLong;
+
+  /// No description provided for @followGroupsPublicToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Public group'**
+  String get followGroupsPublicToggle;
+
+  /// No description provided for @followGroupsPublicHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Others can see this group on your profile'**
+  String get followGroupsPublicHint;
+
+  /// No description provided for @followGroupsPublicBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Public'**
+  String get followGroupsPublicBadge;
+
+  /// No description provided for @followGroupsReorder.
+  ///
+  /// In en, this message translates to:
+  /// **'Reorder'**
+  String get followGroupsReorder;
+
+  /// No description provided for @followGroupsReorderHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag handles to reorder custom groups'**
+  String get followGroupsReorderHint;
+
+  /// No description provided for @followGroupsReorderSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Group order saved'**
+  String get followGroupsReorderSaved;
+
+  /// No description provided for @followGroupsCreated.
+  ///
+  /// In en, this message translates to:
+  /// **'Group created'**
+  String get followGroupsCreated;
+
+  /// No description provided for @followGroupsUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Group updated'**
+  String get followGroupsUpdated;
+
+  /// No description provided for @followGroupsDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Group deleted'**
+  String get followGroupsDeleted;
+
+  /// No description provided for @followGroupsSetGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Set groups'**
+  String get followGroupsSetGroup;
+
+  /// No description provided for @followGroupsSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Groups saved'**
+  String get followGroupsSaved;
+
+  /// No description provided for @followGroupsActionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to update groups. Try again.'**
+  String get followGroupsActionFailed;
+
+  /// No description provided for @followGroupsAddMembers.
+  ///
+  /// In en, this message translates to:
+  /// **'Add members'**
+  String get followGroupsAddMembers;
+
+  /// No description provided for @followGroupsAddMembersAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Add ({count})'**
+  String followGroupsAddMembersAction(int count);
+
+  /// No description provided for @followGroupsMembersAdded.
+  ///
+  /// In en, this message translates to:
+  /// **'Added to group'**
+  String get followGroupsMembersAdded;
+
+  /// No description provided for @followGroupsRemoveMember.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from group'**
+  String get followGroupsRemoveMember;
+
+  /// No description provided for @followGroupsRemoveMemberConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove \"{name}\" from this group? They will stay followed.'**
+  String followGroupsRemoveMemberConfirm(String name);
+
+  /// No description provided for @followGroupsMemberRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed from group'**
+  String get followGroupsMemberRemoved;
+
+  /// No description provided for @followGroupsAlreadyInGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'In group'**
+  String get followGroupsAlreadyInGroup;
+
+  /// No description provided for @followGroupsSearchFollowingHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search following'**
+  String get followGroupsSearchFollowingHint;
+
+  /// No description provided for @followGroupsManage.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage group'**
+  String get followGroupsManage;
+
+  /// No description provided for @followGroupsSpecialFollow.
+  ///
+  /// In en, this message translates to:
+  /// **'Close friend'**
+  String get followGroupsSpecialFollow;
+
+  /// No description provided for @followGroupsNoCustomYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No custom groups yet. Create one below.'**
+  String get followGroupsNoCustomYet;
+
+  /// No description provided for @settingsVideoBackgroundExit.
+  ///
+  /// In en, this message translates to:
+  /// **'When leaving to background'**
+  String get settingsVideoBackgroundExit;
+
+  /// No description provided for @settingsVideoPageExit.
+  ///
+  /// In en, this message translates to:
+  /// **'When returning to previous page'**
+  String get settingsVideoPageExit;
+
+  /// No description provided for @videoExitBehaviorOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop playback'**
+  String get videoExitBehaviorOff;
+
+  /// No description provided for @videoExitBehaviorFloating.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto floating window'**
+  String get videoExitBehaviorFloating;
+
+  /// No description provided for @videoExitBehaviorAudioOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Audio-only playback'**
+  String get videoExitBehaviorAudioOnly;
+
+  /// No description provided for @videoMenuBackgroundExit.
+  ///
+  /// In en, this message translates to:
+  /// **'On background: {mode}'**
+  String videoMenuBackgroundExit(String mode);
+
+  /// No description provided for @videoMenuPageExit.
+  ///
+  /// In en, this message translates to:
+  /// **'On exit page: {mode}'**
+  String videoMenuPageExit(String mode);
+
+  /// No description provided for @videoMenuGesturesEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Gesture controls: On'**
+  String get videoMenuGesturesEnabled;
+
+  /// No description provided for @videoMenuGesturesDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Gesture controls: Off'**
+  String get videoMenuGesturesDisabled;
+
+  /// No description provided for @videoBackgroundExitToast.
+  ///
+  /// In en, this message translates to:
+  /// **'On background: {mode}'**
+  String videoBackgroundExitToast(String mode);
+
+  /// No description provided for @videoPageExitToast.
+  ///
+  /// In en, this message translates to:
+  /// **'On exit page: {mode}'**
+  String videoPageExitToast(String mode);
+
+  /// No description provided for @topTabDoubleTapToTop.
+  ///
+  /// In en, this message translates to:
+  /// **'Double-tap top tab to scroll to top'**
+  String get topTabDoubleTapToTop;
+
+  /// No description provided for @detailFoldedCommentsDivider.
+  ///
+  /// In en, this message translates to:
+  /// **'Folded comments below'**
+  String get detailFoldedCommentsDivider;
+
+  /// No description provided for @detailPossibleFoldedComments.
+  ///
+  /// In en, this message translates to:
+  /// **'Some comments may be folded'**
+  String get detailPossibleFoldedComments;
+
+  /// No description provided for @detailLoadFoldedComments.
+  ///
+  /// In en, this message translates to:
+  /// **'Try loading folded comments'**
+  String get detailLoadFoldedComments;
+
+  /// No description provided for @detailLoadingFoldedComments.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading folded comments…'**
+  String get detailLoadingFoldedComments;
+
+  /// No description provided for @detailNoFoldedCommentsFound.
+  ///
+  /// In en, this message translates to:
+  /// **'No folded comments found (they may be deleted or restricted by Weibo)'**
+  String get detailNoFoldedCommentsFound;
 }
 
 class _AppLocalizationsDelegate

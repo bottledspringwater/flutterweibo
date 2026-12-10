@@ -2,6 +2,7 @@ import '../settings/app_preferences_store.dart';
 import '../settings/background_blur_settings.dart';
 import 'package:clock/clock.dart';
 import 'home_top_bar_glass_settings.dart';
+import 'top_tab_double_tap_settings.dart';
 import '../detail/detail_action_bar_settings.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import 'tab_page_controller.dart';
@@ -15,6 +16,8 @@ import '../feed/feed_refresh_settings.dart';
 import '../feed/ip_location_settings.dart';
 import '../feed/media_system_control.dart';
 import '../feed/video_playback_settings.dart';
+import '../feed/video_viewer.dart'
+    show pickVideoExitBehavior, videoExitBehaviorLabel;
 import '../reading/reading_position_settings.dart';
 import '../reading/reading_position.dart';
 import '../messages/notifications/notification_settings.dart';
@@ -42,7 +45,6 @@ import 'package:flutter/services.dart' show SystemNavigator;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../diagnostics/diagnostic_log.dart';
-import '../detail/post_actions.dart';
 import '../diagnostics/diagnostic_report_page.dart';
 import '../messages/messages_api.dart';
 import '../messages/messages_page.dart';
@@ -206,7 +208,6 @@ enum _NavigationOption {
   bottomRefresh('bottom_double_refresh', Copy.doubleTapTheCurrentTabToRefresh),
   bottomDoubleTapTopOnly(
       'bottom_double_tap_top_only', Copy.tapTheCurrentTabToScrollTo),
-  longPressLike('long_press_feed_like', Copy.longPressToLikeInFeeds),
   searchHotFeed('search_hot_feed', Copy.showHotSearchFeed),
   homeHorizontalSwipe('home_horizontal_swipe', Copy.homeHorizontalSwipe),
   messagesHorizontalSwipe(
@@ -215,7 +216,6 @@ enum _NavigationOption {
   const _NavigationOption(this.key, this.label);
   bool get enabledByDefault =>
       this != hideBarsOnScroll &&
-      this != longPressLike &&
       this != bottomDoubleTapTopOnly;
   final String key;
   final Copy label;
@@ -646,7 +646,6 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _syncLongPressLike();
   }
 
   @override
@@ -778,18 +777,6 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   void _applyOptions(Set<_NavigationOption> options) {
     _navigationOptions.value = options;
     if (!_available(_destination)) _select(_ShellPage.home);
-    _syncLongPressLike();
-  }
-
-  void _syncLongPressLike() {
-    final api = PostActions.maybeOf(context);
-    if (api == null) return;
-    api.setLongPressFeedLike(_enabled(_NavigationOption.longPressLike));
-    api.onEnableLongPressFeedLike = () async {
-      if (mounted) {
-        _setNavigationOption(_NavigationOption.longPressLike, true);
-      }
-    };
   }
 
   bool _enabled(_NavigationOption option) =>
@@ -1180,6 +1167,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         selected: widget.boards[_currentFeed]!.key,
         selectedTabKey: _selectedTabKey,
         onSelected: _selectHomeBoard,
+        onDoubleTapSelected: _showBoardPanel ? null : _scrollToTop,
         page: _homePageProgress,
       );
 
@@ -1674,13 +1662,14 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     var pureBlack = widget.pureBlackDark;
     var savingTheme = false;
     var query = '';
-    final searchController = TextEditingController();
     final version = _appVersion();
     if (widget.readingStore case final store?) {
       unawaited(store.refreshStorage().catchError((Object _) {}));
     }
     await Navigator.of(context).push(MaterialPageRoute<void>(
-      builder: (_) => StatefulBuilder(builder: (context, update) {
+      builder: (_) => _TextControllerOwner(
+        builder: (_, searchController) =>
+            StatefulBuilder(builder: (context, update) {
         final strings = _strings(context);
         final readingText = ReadingTextScope.of(context);
         final imageSettings = TimelineImageScope.of(context);
@@ -1851,19 +1840,13 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                           ]
                         ),
                         (
-                          '${strings.longPressToRepostAndComment} long press repost comment 长按 转发 评论 误触',
+                          '${strings.longPressToRepostAndComment} long press repost comment like feed 长按 转发 评论 点赞 转评赞 信息流 误触',
                           [
                             _deviceSwitch(
                               strings.longPressToRepostAndComment,
-                              FeedActionsSettings.longPressRepostComment,
-                              FeedActionsSettings.setLongPressRepostComment,
+                              FeedActionsSettings.longPressActions,
+                              FeedActionsSettings.setLongPressActions,
                             )
-                          ]
-                        ),
-                        (
-                          '${ui(context, _NavigationOption.longPressLike.label)} long press like feed 长按 点赞 信息流 误触',
-                          [
-                            _navigationSwitch(_NavigationOption.longPressLike)
                           ]
                         ),
                         (
@@ -1903,6 +1886,16 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                         (
                           'bottom tab tap double top refresh 底栏 图标 单击 双击 返回 顶部 刷新',
                           [_bottomTabTapSetting()]
+                        ),
+                        (
+                          '${strings.topTabDoubleTapToTop} top bar tab double tap scroll to top 顶栏 顶部 导航栏 标签 tab 双击 返回 顶部 回顶',
+                          [
+                            _deviceSwitch(
+                              strings.topTabDoubleTapToTop,
+                              TopTabDoubleTapSettings.enabled,
+                              TopTabDoubleTapSettings.setEnabled,
+                            )
+                          ]
                         ),
                         (
                           'detail action bar side 详情 操作栏 左右 位置',
@@ -1963,27 +1956,63 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                           ]
                         ),
                         (
-                          '${strings.settingsVideoBackgroundPlayback} video background audio playback 视频 后台 播放 熄屏 锁屏 音频',
+                          '${strings.settingsVideoBackgroundExit} video background exit pip floating audio playback 视频 直播 退出 后台 悬浮窗 画中画 仅音频 播放 熄屏 锁屏',
                           [
-                            _deviceSwitch(
-                              strings.settingsVideoBackgroundPlayback,
-                              VideoPlaybackSettings.backgroundPlayback,
-                              (enabled) async {
-                                await VideoPlaybackSettings
-                                    .setBackgroundPlayback(enabled);
-                                await MediaSystemControl
-                                    .setBackgroundPlaybackEnabled(enabled);
-                              },
+                            ValueListenableBuilder<VideoExitBehavior>(
+                              valueListenable:
+                                  VideoPlaybackSettings.backgroundExitBehavior,
+                              builder: (context, mode, _) => AppRow(
+                                icon: mode == VideoExitBehavior.audioOnly
+                                    ? Icons.headphones_rounded
+                                    : Icons.picture_in_picture_rounded,
+                                title: strings.settingsVideoBackgroundExit,
+                                value: videoExitBehaviorLabel(strings, mode),
+                                haptic: false,
+                                onTap: () async {
+                                  final picked = await pickVideoExitBehavior(
+                                    context,
+                                    title: strings.settingsVideoBackgroundExit,
+                                    current: mode,
+                                  );
+                                  if (picked == null) return;
+                                  await VideoPlaybackSettings
+                                      .setBackgroundExitBehavior(picked);
+                                  await MediaSystemControl
+                                      .setBackgroundPlaybackEnabled(
+                                    picked == VideoExitBehavior.audioOnly,
+                                  );
+                                  if (context.mounted) update(() {});
+                                },
+                              ),
                             )
                           ]
                         ),
                         (
-                          '${strings.settingsVideoAutoPip} pip floating window 小窗 悬浮窗 画中画 桌面',
+                          '${strings.settingsVideoPageExit} video page back exit floating mini audio 视频 直播 退出 前一页 返回 悬浮窗 小窗 仅音频',
                           [
-                            _deviceSwitch(
-                                strings.settingsVideoAutoPip,
-                                VideoPlaybackSettings.autoPipOnBackground,
-                                VideoPlaybackSettings.setAutoPipOnBackground)
+                            ValueListenableBuilder<VideoExitBehavior>(
+                              valueListenable:
+                                  VideoPlaybackSettings.pageExitBehavior,
+                              builder: (context, mode, _) => AppRow(
+                                icon: mode == VideoExitBehavior.audioOnly
+                                    ? Icons.headphones_rounded
+                                    : Icons.picture_in_picture_alt_rounded,
+                                title: strings.settingsVideoPageExit,
+                                value: videoExitBehaviorLabel(strings, mode),
+                                haptic: false,
+                                onTap: () async {
+                                  final picked = await pickVideoExitBehavior(
+                                    context,
+                                    title: strings.settingsVideoPageExit,
+                                    current: mode,
+                                  );
+                                  if (picked == null) return;
+                                  await VideoPlaybackSettings
+                                      .setPageExitBehavior(picked);
+                                  if (context.mounted) update(() {});
+                                },
+                              ),
+                            )
                           ]
                         ),
                       ]
@@ -2305,8 +2334,8 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
           ),
         );
       }),
+      ),
     ));
-    searchController.dispose();
   }
 
   Widget _settingsSearchField(
@@ -2556,6 +2585,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
           kind == null ? _chatBadge(label) : _notificationBadge(kind, label),
       onCategoryChanged: (value) => _setNotificationCategory(kind, value),
       onSelected: _selectMessageTab,
+      onDoubleTapSelected: _scrollToTop,
     );
   }
 
@@ -3143,4 +3173,27 @@ class PlannedPage extends StatelessWidget {
                         onPressed: () => Navigator.of(context).pop(),
                         child: const UiText(Copy.back)),
                   ])))));
+}
+
+class _TextControllerOwner extends StatefulWidget {
+  const _TextControllerOwner({required this.builder});
+
+  final Widget Function(BuildContext context, TextEditingController controller)
+      builder;
+
+  @override
+  State<_TextControllerOwner> createState() => _TextControllerOwnerState();
+}
+
+class _TextControllerOwnerState extends State<_TextControllerOwner> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _controller);
 }

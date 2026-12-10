@@ -441,7 +441,7 @@ void main() {
   });
 
   testWidgets(
-      'settings interaction gestures expose long-press feed like and comment reply button only',
+      'settings interaction gestures expose unified long-press actions and comment reply button only',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     await FeedActionsSettings.load();
@@ -460,15 +460,17 @@ void main() {
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
 
-    final likeTitle = find.text('信息流长按点赞');
-    await tester.scrollUntilVisible(likeTitle, 180,
+    expect(find.text('信息流长按点赞'), findsNothing);
+
+    final actionsTitle = find.text('长按才触发转评赞');
+    await tester.scrollUntilVisible(actionsTitle, 180,
         scrollable: find.byType(Scrollable).first);
-    await Scrollable.ensureVisible(tester.element(likeTitle), alignment: .5);
+    await Scrollable.ensureVisible(tester.element(actionsTitle), alignment: .5);
     await tester.pumpAndSettle();
-    expect(actions.longPressFeedLike.value, isFalse);
-    await tester.tap(likeTitle);
+    expect(FeedActionsSettings.longPressActions.value, isFalse);
+    await tester.tap(actionsTitle);
     await tester.pumpAndSettle();
-    expect(actions.longPressFeedLike.value, isTrue);
+    expect(FeedActionsSettings.longPressActions.value, isTrue);
 
     final replyTitle = find.text('仅点回复按钮才回复评论');
     await tester.scrollUntilVisible(replyTitle, 180,

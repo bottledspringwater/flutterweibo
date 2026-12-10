@@ -132,7 +132,6 @@ enum Copy {
   tapTheHeaderToScrollToTop,
   tapTheCurrentTabToScrollTo,
   doubleTapTheCurrentTabToRefresh,
-  longPressToLikeInFeeds,
   couldNotSaveSettingsChangesApplyUntil,
   unableToRefreshTryAgain,
   couldNotSaveYourHomeFeedPreferences,
@@ -533,6 +532,10 @@ enum Copy {
   unableToParseResponseTryAgain,
   copyErrorDetails,
   errorDetailsCopied,
+  followGroupsAccountChanged,
+  followGroupsActionFailed,
+  followGroupsNameEmpty,
+  followGroupsNameTooLong,
   ;
 
   String resolve(AppLocalizations strings, List<Object?> args) =>
@@ -682,7 +685,6 @@ enum Copy {
         Copy.tapTheCurrentTabToScrollTo => strings.tapTheCurrentTabToScrollTo,
         Copy.doubleTapTheCurrentTabToRefresh =>
           strings.doubleTapTheCurrentTabToRefresh,
-        Copy.longPressToLikeInFeeds => strings.longPressToLikeInFeeds,
         Copy.couldNotSaveSettingsChangesApplyUntil =>
           strings.couldNotSaveSettingsChangesApplyUntil,
         Copy.unableToRefreshTryAgain => strings.unableToRefreshTryAgain,
@@ -1210,6 +1212,10 @@ enum Copy {
           strings.unableToParseResponseTryAgain,
         Copy.copyErrorDetails => strings.copyErrorDetails,
         Copy.errorDetailsCopied => strings.errorDetailsCopied,
+        Copy.followGroupsAccountChanged => strings.followGroupsAccountChanged,
+        Copy.followGroupsActionFailed => strings.followGroupsActionFailed,
+        Copy.followGroupsNameEmpty => strings.followGroupsNameEmpty,
+        Copy.followGroupsNameTooLong => strings.followGroupsNameTooLong,
       };
 }
 

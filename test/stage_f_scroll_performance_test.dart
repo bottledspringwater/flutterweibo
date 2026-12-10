@@ -129,7 +129,8 @@ void main() {
         findsNothing);
   });
 
-  testWidgets('newer button threshold keeps mounted timeline widgets intact',
+  testWidgets(
+      'scrolling anchored timeline keeps mounted widgets intact without showing newer pill',
       (tester) async {
     final store = _AnchoredStore();
     final controller = FeedController(
@@ -160,7 +161,7 @@ void main() {
     final card = tester.widget(post);
     scroll.jumpTo(scroll.position.minScrollExtent + 121);
     await tester.pump();
-    expect(find.text('查看新微博'), findsOneWidget);
+    expect(find.text('查看新微博'), findsNothing);
     expect(tester.widget(view), same(before));
     expect(tester.widget(post), same(card));
   });

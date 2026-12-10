@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/rendering.dart';
@@ -5,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
 import 'package:flutterweibo/feed/post_card.dart';
+import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:material_ui/material_ui.dart';
@@ -49,6 +52,13 @@ Future<void> _tapLabel(WidgetTester tester, Finder line, String label) async {
   final boxes = paragraph.getBoxesForSelection(
       TextSelection(baseOffset: start, extentOffset: start + label.length));
   await tester.tapAt(paragraph.localToGlobal(boxes.first.toRect().center));
+}
+
+Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
+  for (var i = 0; i < 40 && !ready(); i++) {
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -139,15 +149,13 @@ void main() {
     final label = _span(_richLine('原帖 查看图片'), '查看图片');
     expect(label.style?.color, _primary);
     expect(label.recognizer, isNotNull);
-    await HttpOverrides.runZoned(
-      () async {
-        await _tapLabel(tester, _richLine('原帖 查看图片'), '查看图片');
-        await tester.pumpAndSettle();
-        final viewer = tester.widget<ImageViewer>(find.byType(ImageViewer));
-        expect(viewer.images.single.fullUrl, _image);
-      },
-      createHttpClient: (_) => _RedirectClient(),
-    );
+    final client = _RedirectClient();
+    _overrideGlobalHttp((_) => client);
+    await _tapLabel(tester, _richLine('原帖 查看图片'), '查看图片');
+    await _pumpUntil(tester, () => find.byType(ImageViewer).evaluate().isNotEmpty);
+    expect(client.requested, contains(Uri.parse(_short)));
+    final viewer = tester.widget<ImageViewer>(find.byType(ImageViewer));
+    expect(viewer.images.single.fullUrl, _image);
   });
 
   testWidgets('long posts without a marker keep the separate full-text button',
@@ -197,16 +205,213 @@ void main() {
       expect(opened, ['123', '456']);
     });
   }
+
+  test('repost sinaurl and photo.weibo.com inline image links unwrap natively',
+      () {
+    const picId = '006B6f2Uly1h1234567890j30u0140abc';
+    final expectedPicUrl = weiboImageFromPicId(picId)!.viewerUrl;
+    final sinaurl =
+        'https://weibo.cn/sinaurl?u=${Uri.encodeComponent(_image)}';
+    final photoUrl = 'https://photo.weibo.com/h5/index/index?pic_id=$picId';
+    final post = WeiboPost.fromJson({
+      'idstr': '123',
+      'text_raw': '什么意思 查看图片 查看图片 //@读者:大佬',
+      'text': '什么意思 <a href="$sinaurl">查看图片</a> '
+          '<a href="$photoUrl">查看图片</a> //@读者:大佬',
+    });
+    expect(post.shortLinks['5:9'], _image);
+    expect(post.shortLinks['10:14'], expectedPicUrl);
+  });
+
+  test('url_struct with wrapped sinaurl or pic_ids resolves inline image', () {
+    const picId = '006B6f2Uly1h1234567890j30u0140abc';
+    final wrapped =
+        'https://weibo.cn/sinaurl?toasturl=${Uri.encodeComponent(_otherImage)}';
+    final wrappedPost = WeiboPost.fromJson({
+      'text_raw': '看图 $_short',
+      'url_struct': [
+        {'short_url': _short, 'long_url': wrapped, 'url_title': '查看图片'},
+      ],
+    });
+    expect(wrappedPost.text, '看图 查看图片');
+    expect(wrappedPost.shortLinks, {'3:7': _otherImage});
+
+    final picIdPost = WeiboPost.fromJson({
+      'text_raw': '看图 $_short',
+      'url_struct': [
+        {
+          'short_url': _short,
+          'url_title': '查看图片',
+          'pic_ids': [picId],
+        },
+      ],
+    });
+    expect(picIdPost.text, '看图 查看图片');
+    expect(picIdPost.shortLinks, {'3:7': weiboImageFromPicId(picId)!.viewerUrl});
+  });
+
+  testWidgets(
+      'wrapped sinaurl and pic_id links open ImageViewer without calling onOpenWeb',
+      (tester) async {
+    const picId = '006B6f2Uly1h1234567890j30u0140abc';
+    final sinaurl =
+        'https://weibo.cn/sinaurl?u=${Uri.encodeComponent(_image)}';
+    final photoUrl = 'https://photo.weibo.com/h5/index/index?pic_id=$picId';
+    final webCalls = <Uri>[];
+
+    await tester.pumpWidget(_app(PostEmbedScope(
+      onOpenWeb: (_, uri) async => webCalls.add(uri),
+      child: Builder(
+        builder: (context) => Column(
+          children: [
+            TextButton(
+              onPressed: () => openInlineImageLink(context, Uri.parse(sinaurl)),
+              child: const Text('sinaurl'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  openInlineImageLink(context, Uri.parse(photoUrl)),
+              child: const Text('photo'),
+            ),
+          ],
+        ),
+      ),
+    )));
+
+    await tester.tap(find.text('sinaurl'));
+    await tester.pumpAndSettle();
+    final firstViewer = find.byType(ImageViewer);
+    expect(firstViewer, findsOneWidget);
+    Navigator.of(tester.element(firstViewer)).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('photo'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ImageViewer), findsOneWidget);
+    expect(webCalls, isEmpty);
+  });
+
+  testWidgets(
+      'multi-hop t.cn -> weibo.cn/sinaurl -> photo HTML opens native ImageViewer',
+      (tester) async {
+    const hopUrl = 'https://weibo.cn/sinaurl?toast=1';
+    const htmlPage = 'https://photo.weibo.com/123/wbphoto/large/mid/456';
+    final webCalls = <Uri>[];
+
+    final client = _ScriptedClient({
+      Uri.parse(_short): _ScriptedResponse(
+        statusCode: HttpStatus.found,
+        location: hopUrl,
+      ),
+      Uri.parse(hopUrl): _ScriptedResponse(
+        statusCode: HttpStatus.found,
+        location: htmlPage,
+      ),
+      Uri.parse(htmlPage): _ScriptedResponse(
+        statusCode: HttpStatus.ok,
+        contentType: ContentType.html,
+        body: '<html><img src="$_otherImage"></html>',
+      ),
+    });
+    _overrideGlobalHttp((_) => client);
+
+    await tester.pumpWidget(_app(PostEmbedScope(
+      onOpenWeb: (_, uri) async => webCalls.add(uri),
+      child: PostBodyText(
+        post: WeiboPost(
+          id: '123',
+          author: '作者',
+          text: '原帖 查看图片',
+          shortLinks: const {'3:7': _short},
+        ),
+      ),
+    )));
+
+    await _tapLabel(tester, _richLine('原帖 查看图片'), '查看图片');
+    await _pumpUntil(tester, () => find.byType(ImageViewer).evaluate().isNotEmpty);
+
+    expect(
+      client.requested.take(3).toList(),
+      [Uri.parse(_short), Uri.parse(hopUrl), Uri.parse(htmlPage)],
+    );
+    final viewer = tester.widget<ImageViewer>(find.byType(ImageViewer));
+    expect(viewer.images.single.viewerUrl, _otherImage);
+    expect(webCalls, isEmpty);
+  });
+
+  testWidgets('non-Weibo 查看图片 anchor does not classify as image link',
+      (tester) async {
+    expect(isPostImageLink(Uri.parse('https://example.com/a')), isFalse);
+    final post = WeiboPost.fromJson({
+      'idstr': '789',
+      'text': '外链 <a href="https://example.com/a">查看图片</a>',
+    });
+    final webCalls = <Uri>[];
+    await tester.pumpWidget(_app(PostEmbedScope(
+      onOpenWeb: (_, uri) async => webCalls.add(uri),
+      child: PostCard(post: post, showMetrics: false),
+    )));
+
+    await _tapLabel(tester, _richLine('外链 查看图片'), '查看图片');
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ImageViewer), findsNothing);
+    expect(webCalls, [Uri.parse('https://example.com/a')]);
+  });
+}
+
+class _TestHttpOverrides extends HttpOverrides {
+  _TestHttpOverrides(this._factory);
+  final HttpClient Function(SecurityContext?) _factory;
+
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => _factory(context);
+}
+
+void _overrideGlobalHttp(HttpClient Function(SecurityContext?) factory) {
+  final previous = HttpOverrides.current;
+  HttpOverrides.global = _TestHttpOverrides(factory);
+  addTearDown(() => HttpOverrides.global = previous);
 }
 
 class _RedirectClient extends Fake implements HttpClient {
+  final List<Uri> requested = <Uri>[];
+
   @override
   Duration? connectionTimeout;
 
   @override
   Future<HttpClientRequest> getUrl(Uri url) async {
-    expect(url, Uri.parse(_short));
-    return _RedirectRequest();
+    requested.add(url);
+    if (url == Uri.parse(_short)) {
+      return _RedirectRequest(_RedirectResponse(
+        statusCode: HttpStatus.found,
+        location: _image,
+      ));
+    }
+    return _RedirectRequest(_RedirectResponse(statusCode: HttpStatus.notFound));
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _ScriptedClient extends Fake implements HttpClient {
+  _ScriptedClient(this.responses);
+  final Map<Uri, HttpClientResponse> responses;
+  final List<Uri> requested = <Uri>[];
+
+  @override
+  Duration? connectionTimeout;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    requested.add(url);
+    final response = responses[url];
+    if (response != null) {
+      return _RedirectRequest(response);
+    }
+    return _RedirectRequest(_RedirectResponse(statusCode: HttpStatus.notFound));
   }
 
   @override
@@ -214,23 +419,92 @@ class _RedirectClient extends Fake implements HttpClient {
 }
 
 class _RedirectRequest extends Fake implements HttpClientRequest {
+  _RedirectRequest(this._response);
+  final HttpClientResponse _response;
+
   @override
   bool followRedirects = true;
 
   @override
-  Future<HttpClientResponse> close() async => _RedirectResponse();
+  final HttpHeaders headers = _RedirectHeaders();
+
+  @override
+  Future<HttpClientResponse> close() async => _response;
 }
 
 class _RedirectResponse extends Fake implements HttpClientResponse {
-  @override
-  int get statusCode => HttpStatus.found;
+  _RedirectResponse({
+    required this.statusCode,
+    this.location,
+  });
 
   @override
-  HttpHeaders get headers => _RedirectHeaders();
+  final int statusCode;
+
+  final String? location;
+
+  @override
+  late final HttpHeaders headers = _RedirectHeaders(location: location);
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) =>
+      const Stream<List<int>>.empty().listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      );
+}
+
+class _ScriptedResponse extends Fake implements HttpClientResponse {
+  _ScriptedResponse({
+    required this.statusCode,
+    this.location,
+    this.contentType,
+    this.body = '',
+  });
+
+  @override
+  final int statusCode;
+
+  final String? location;
+  final ContentType? contentType;
+  final String body;
+
+  @override
+  late final HttpHeaders headers =
+      _RedirectHeaders(location: location, contentType: contentType);
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) =>
+      Stream<List<int>>.value(utf8.encode(body)).listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      );
 }
 
 class _RedirectHeaders extends Fake implements HttpHeaders {
+  _RedirectHeaders({this.location, this.contentType});
+  final String? location;
+  @override
+  final ContentType? contentType;
+
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+
   @override
   String? value(String name) =>
-      name == HttpHeaders.locationHeader ? _image : null;
+      name == HttpHeaders.locationHeader ? location : null;
 }

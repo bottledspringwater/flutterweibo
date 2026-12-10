@@ -53,6 +53,7 @@ class DetailEntry {
       this.webLinks = const {},
       this.images = const [],
       this.replies = const [],
+      this.folded = false,
       this.post});
   final Map<String, String> emojiImages, mentionLinks, webLinks;
   final List<PostImage> images;
@@ -65,13 +66,49 @@ class DetailEntry {
   final WeiboPost? post;
   final int? replyCount, likeCount;
   final bool? liked;
+  final bool folded;
+
+  DetailEntry withFolded(bool value) => folded == value
+      ? this
+      : DetailEntry(
+          id: id,
+          author: author,
+          identity: identity,
+          text: text,
+          avatar: avatar,
+          uid: uid,
+          time: time,
+          region: region,
+          replyCount: replyCount,
+          liked: liked,
+          likeCount: likeCount,
+          emojiImages: emojiImages,
+          mentionLinks: mentionLinks,
+          webLinks: webLinks,
+          images: images,
+          replies: replies,
+          folded: value,
+          post: post,
+        );
 }
 
 class DetailEntries {
-  const DetailEntries(this.entries, {required this.hasMore, this.cursor});
+  const DetailEntries(
+    this.entries, {
+    required this.hasMore,
+    this.cursor,
+    this.trendsText,
+    this.totalNumber,
+    this.source,
+    this.maxIdType,
+  });
   final List<DetailEntry> entries;
   final bool hasMore;
   final FeedCursor? cursor;
+  final String? trendsText;
+  final int? totalNumber;
+  final String? source;
+  final String? maxIdType;
 }
 
 class PostDetailApi {
@@ -125,7 +162,13 @@ class PostDetailApi {
       return false;
     }
     final msg = plainText('${json['msg'] ?? json['message'] ?? ''}').trim();
-    if (!const {'这里还没有内容', '还没有人转发', '还没有人赞', '还没有人评论'}.contains(msg)) {
+    const emptyPrefixes = [
+      '这里还没有内容',
+      '还没有人转发',
+      '还没有人赞',
+      '还没有人评论',
+    ];
+    if (!emptyPrefixes.any(msg.startsWith)) {
       return false;
     }
     final data = json['data'];
@@ -263,14 +306,16 @@ class PostDetailApi {
     }
     if (tab == DetailTab.comments && order == DetailOrder.hot) {
       final desktopCursor = cursor?.parameters['flow'] == '0';
-      if (authorUid != null && (cursor == null || desktopCursor)) {
+      if (authorUid != null &&
+          (cursor == null || desktopCursor) &&
+          canReadDesktopMedia?.call() != false) {
         try {
           final json = await _readDesktopComments(id, authorUid, {
             ...?cursor?.parameters,
             'flow': '0',
           });
           return _cursorEntries(json, json['data'], cursor,
-              extra: const {'flow': '0'});
+              extra: const {'flow': '0'}, source: 'desktop');
         } catch (_) {
           // Start the mobile list from its first page if desktop is unavailable.
         }
@@ -283,11 +328,11 @@ class PostDetailApi {
         ...?mobileCursor?.parameters,
       }));
       if (_isEmptyMobileListResponse(json)) {
-        return const DetailEntries([], hasMore: false);
+        return const DetailEntries([], hasMore: false, source: 'mobile');
       }
       _success(json, endpoint: '/comments/hotflow', source: 'mobile');
       final data = asMap(json['data']);
-      return _cursorEntries(data, data['data'], mobileCursor);
+      return _cursorEntries(data, data['data'], mobileCursor, source: 'mobile');
     }
     final path = switch (tab) {
       DetailTab.reposts => '/api/statuses/repostTimeline',
@@ -349,14 +394,151 @@ class PostDetailApi {
         if (initialRows is List &&
             initialRows.isEmpty &&
             (maxId.isEmpty || maxId == '0')) {
-          return const DetailEntries([], hasMore: false);
+          final rawTrends = plainText('${initial['trendsText'] ?? ''}').trim();
+          return DetailEntries(
+            const [],
+            hasMore: false,
+            trendsText: rawTrends.isEmpty ? null : rawTrends,
+            totalNumber: integer(initial['total_number']),
+            source: 'desktop',
+            maxIdType: initial['max_id_type']?.toString(),
+          );
         }
         flow = '1';
       }
     }
     final json = await _readDesktopComments(
         id, authorUid, {'flow': flow, ...?cursor?.parameters});
-    return _cursorEntries(json, json['data'], cursor, extra: {'flow': flow});
+    return _cursorEntries(json, json['data'], cursor,
+        extra: {'flow': flow}, source: 'desktop');
+  }
+
+  static bool _isFatalProbeError(Object error) =>
+      error is FeedException &&
+      (error.rateLimited ||
+          error.needsSession ||
+          error.effectiveKind == FeedErrorKind.rateLimited ||
+          error.effectiveKind == FeedErrorKind.wafChallenge ||
+          error.effectiveKind == FeedErrorKind.sessionExpired);
+
+  /// User-initiated one-shot probe for folded comments, capped at 1 desktop +
+  /// 1 mobile request with spacing and immediate abort on rate-limit/WAF/auth.
+  Future<DetailEntries> fetchFoldedComments(
+    String id, {
+    String? authorUid,
+    required DetailOrder order,
+    required Set<String> existingIds,
+    required bool desktopTried,
+    String? lastDesktopMaxIdType,
+    String? lastMobileMaxIdType,
+    Duration probeSpacing = const Duration(milliseconds: 350),
+  }) async {
+    String? latestTrendsText;
+    int? latestTotalNumber;
+    var ranDesktopProbe = false;
+
+    void captureMetadata(DetailEntries page) {
+      if (page.trendsText != null && page.trendsText!.isNotEmpty) {
+        latestTrendsText = page.trendsText;
+      }
+      if (page.totalNumber != null) {
+        latestTotalNumber = page.totalNumber;
+      }
+    }
+
+    List<DetailEntry> freshFolded(List<DetailEntry> entries) => [
+          for (final entry in entries)
+            if (!existingIds.contains(entry.id)) entry.withFolded(true),
+        ];
+
+    if (authorUid != null &&
+        authorUid.isNotEmpty &&
+        canReadDesktopMedia?.call() != false) {
+      ranDesktopProbe = true;
+      final desktopParams = !desktopTried
+          ? <String, String>{
+              'flow': order == DetailOrder.time ? '1' : '0',
+            }
+          : lastDesktopMaxIdType == '1'
+              ? <String, String>{
+                  'flow': order == DetailOrder.time ? '1' : '0',
+                  'max_id': '0',
+                  'max_id_type': '1',
+                  'is_reload': '0',
+                }
+              : order == DetailOrder.hot
+                  ? const <String, String>{'flow': '1'}
+                  : const <String, String>{
+                      'flow': '1',
+                      'max_id': '0',
+                      'max_id_type': '1',
+                      'is_reload': '0',
+                    };
+      try {
+        final json = await _readDesktopComments(id, authorUid, desktopParams);
+        final parsed =
+            _cursorEntries(json, json['data'], null, source: 'desktop');
+        captureMetadata(parsed);
+        final fresh = freshFolded(parsed.entries);
+        if (fresh.isNotEmpty) {
+          return DetailEntries(
+            fresh,
+            hasMore: false,
+            trendsText: latestTrendsText,
+            totalNumber: latestTotalNumber,
+            source: 'desktop',
+            maxIdType: parsed.maxIdType,
+          );
+        }
+      } catch (error) {
+        if (_isFatalProbeError(error)) rethrow;
+      }
+    }
+
+    if (ranDesktopProbe && probeSpacing > Duration.zero) {
+      await Future<void>.delayed(probeSpacing);
+    }
+
+    List<DetailEntry> mobileEntries = const [];
+    String? mobileMaxIdType;
+    if (lastMobileMaxIdType == '1') {
+      final json = await getJson(Uri.https('m.weibo.cn', '/comments/hotflow', {
+        'id': id,
+        'mid': id,
+        'max_id': '0',
+        'max_id_type': '1',
+      }));
+      if (!_isEmptyMobileListResponse(json)) {
+        _success(json, endpoint: '/comments/hotflow', source: 'mobile');
+        final data = asMap(json['data']);
+        final parsed = _cursorEntries(data, data['data'], null, source: 'mobile');
+        captureMetadata(parsed);
+        mobileEntries = parsed.entries;
+        mobileMaxIdType = parsed.maxIdType;
+      }
+    } else {
+      final json = await getJson(
+          Uri.https('m.weibo.cn', '/api/comments/show', {'id': id, 'page': '1'}));
+      if (!_isEmptyMobileListResponse(json)) {
+        _success(json, endpoint: '/api/comments/show', source: 'mobile');
+        final data = asMap(json['data']);
+        mobileEntries = _parseEntries(data['data'], DetailTab.comments);
+        final rawTrends = plainText('${data['trendsText'] ?? ''}').trim();
+        if (rawTrends.isNotEmpty) latestTrendsText = rawTrends;
+        final total = integer(data['total_number']);
+        if (total != null) latestTotalNumber = total;
+        mobileMaxIdType = data['max_id_type']?.toString();
+      }
+    }
+
+    return DetailEntries(
+      freshFolded(mobileEntries),
+      hasMore: false,
+      trendsText: latestTrendsText,
+      totalNumber: latestTotalNumber,
+      source: 'mobile',
+      maxIdType: mobileMaxIdType,
+    );
   }
 
   Future<DetailEntries> fetchReplies(String commentId,
@@ -405,7 +587,8 @@ class PostDetailApi {
       Map<String, dynamic> data, Object? rows, FeedCursor? previous,
       {Map<String, String> extra = const {},
       bool chronological = false,
-      bool subComment = false}) {
+      bool subComment = false,
+      String? source}) {
     String? parentId;
     String? parentAuthor;
     var parentImages = const <PostImage>[];
@@ -438,7 +621,16 @@ class PostDetailApi {
       if (data['max_id_type'] != null) 'max_id_type': '${data['max_id_type']}',
     });
     final more = max.isNotEmpty && max != '0' && !next.sameAs(previous);
-    return DetailEntries(entries, hasMore: more, cursor: more ? next : null);
+    final rawTrends = plainText('${data['trendsText'] ?? ''}').trim();
+    return DetailEntries(
+      entries,
+      hasMore: more,
+      cursor: more ? next : null,
+      trendsText: rawTrends.isEmpty ? null : rawTrends,
+      totalNumber: integer(data['total_number']),
+      source: source,
+      maxIdType: data['max_id_type']?.toString(),
+    );
   }
 
   List<DetailEntry> _previewReplies(
@@ -483,14 +675,39 @@ class PostDetailApi {
       );
     }
     final entries = <DetailEntry>[];
+    var inFoldedSection = false;
+    var sawNoticeRow = false;
     for (final raw in rows) {
       final row = asMap(raw);
       var user = asMap(row['user']);
       if (user.isEmpty && tab == DetailTab.likes) user = row;
-      final entryId = '${row['idstr'] ?? row['id'] ?? user['id'] ?? ''}';
-      if (entryId.isEmpty || user.isEmpty)
+      final entryId = '${row['idstr'] ?? row['id'] ?? user['id'] ?? ''}'.trim();
+      if (entryId.isEmpty || user.isEmpty) {
+        final looksLikeNotice = tab == DetailTab.comments &&
+            !subComment &&
+            (row['text'] != null ||
+                row['title'] != null ||
+                row['tips'] != null ||
+                row['type'] != null ||
+                row['card_type'] != null);
+        if (looksLikeNotice) {
+          sawNoticeRow = true;
+          final marker = plainText(
+              '${row['text'] ?? row['title'] ?? row['tips'] ?? ''}');
+          if (marker.contains('折叠')) {
+            inFoldedSection = true;
+          }
+          continue;
+        }
         throw const FeedException(
             Copy.theResponseIsMissingRequiredInformationTry);
+      }
+      final isFolded = tab == DetailTab.comments &&
+          !subComment &&
+          (inFoldedSection ||
+              weiboFlag(row['is_folded']) == true ||
+              weiboFlag(row['folded']) == true ||
+              integer(row['fold']) == 1);
       final emojiImages = <String, String>{};
       final images = tab == DetailTab.comments
           ? parseCommentImages(row)
@@ -547,7 +764,12 @@ class PostDetailApi {
                   parentImages: images,
                 )
               : const [],
+          folded: isFolded,
           post: tab == DetailTab.reposts ? WeiboPost.fromJson(row) : null));
+    }
+    if (rows.isNotEmpty && entries.isEmpty && !sawNoticeRow) {
+      throw const FeedException(
+          Copy.theResponseIsMissingRequiredInformationTry);
     }
     return entries;
   }
@@ -1156,37 +1378,7 @@ Iterable<String> _commentAnchorImageUrls(String markup) sync* {
   }
 }
 
-PostImage? _commentImageFromId(String id) {
-  if (!RegExp(r'^[A-Za-z0-9]{20,64}$').hasMatch(id)) return null;
-  final String Function(String) url;
-  final isModern =
-      id[9] == 'w' || id[9] == 'y' || !RegExp(r'^[0-9a-fA-F]+$').hasMatch(id);
-  if (isModern) {
-    // Match the desktop site's image shard and GIF selection for Weibo IDs.
-    var crc = 0xffffffff;
-    for (final value in id.codeUnits) {
-      crc ^= value;
-      for (var bit = 0; bit < 8; bit++) {
-        crc = (crc >>> 1) ^ ((crc & 1) != 0 ? 0xedb88320 : 0);
-      }
-    }
-    final shard = ((crc ^ 0xffffffff) & 3) + 1;
-    final host = id[9] == 'w' ? 'ww' : 'wx';
-    final extension = id.length > 21 && id[21] == 'g' ? 'gif' : 'jpg';
-    url = (size) => 'https://$host$shard.sinaimg.cn/$size/$id.$extension';
-  } else {
-    final suffix = int.tryParse(id.substring(id.length - 2), radix: 16);
-    if (suffix == null) return null;
-    final shard = (suffix & 15) + 1;
-    url = (size) => 'https://ss$shard.sinaimg.cn/$size/$id&690';
-  }
-  return PostImage(
-    thumbnailUrl: url('orj360'),
-    viewerUrl: url('large'),
-    fullUrl: url('mw2000'),
-    picId: id,
-  );
-}
+PostImage? _commentImageFromId(String id) => weiboImageFromPicId(id);
 
 /// Orders sub-comment replies strictly chronologically (oldest -> newest) so
 /// conversations read naturally regardless of parent comment sort mode.

@@ -11,6 +11,7 @@ import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/feed/latest_timeline.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
+import 'package:flutterweibo/widgets/status_bar_scroll_to_top.dart';
 import 'package:sqflite/sqflite.dart';
 
 FeedPage batch(List<int> ids, [String? cursor]) => FeedPage(
@@ -289,7 +290,7 @@ void main() {
     expect(scroll.offset, 0);
     expect(scroll.position.minScrollExtent, lessThan(0));
     expect(tester.getTopLeft(find.text('Post 5')).dy, inInclusiveRange(0, 200));
-    expect(find.text('Show newer posts'), findsOneWidget);
+    expect(find.text('Show newer posts'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     controller.dispose();
     scroll.dispose();
@@ -341,26 +342,26 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('Post 5')).dy, inInclusiveRange(0, 220));
-    expect(find.text('查看新微博'), findsOneWidget);
+    expect(find.text('查看新微博'), findsNothing);
 
-    // Tap "查看新微博" -> jumps all the way to top, capturing Post 5.
-    await tester.tap(find.text('查看新微博'));
+    // Trigger scroll-to-top -> jumps all the way to top, capturing Post 5.
+    scrollControllerToTop(scroll);
     await tester.pumpAndSettle();
     expect(find.text('Post 24'), findsOneWidget);
     expect(find.text('回到刚才'), findsOneWidget);
 
-    // Scrolling down without genuinely newer posts must NOT resurrect 查看新微博.
+    // Scrolling down without genuinely newer posts does not show 查看新微博.
     scroll.jumpTo(scroll.position.minScrollExtent + 300);
     await tester.pumpAndSettle();
     expect(find.text('查看新微博'), findsNothing);
 
-    // When genuinely newer posts arrive via refresh and user taps 查看新微博
+    // When genuinely newer posts arrive via refresh and user scrolls back to top
     // again from an intermediate position, 回到刚才 still goes back to Post 5.
     phase = 1;
     await tester.runAsync(reopened.refresh);
     await tester.pumpAndSettle();
-    expect(find.text('查看新微博'), findsOneWidget);
-    await tester.tap(find.text('查看新微博'));
+    expect(find.text('查看新微博'), findsNothing);
+    scrollControllerToTop(scroll);
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('回到刚才'));

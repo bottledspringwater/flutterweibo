@@ -62,7 +62,8 @@ void main() {
     await tester.runAsync(controller.refresh);
     await tester.pumpAndSettle();
     expect(find.text('回到刚才'), findsNothing);
-    await tester.tap(find.text('查看新微博'));
+    expect(find.text('查看新微博'), findsNothing);
+    scrollControllerToTop(scroll);
     await tester.pumpAndSettle();
     expect(find.text('回到刚才'), findsOneWidget);
     await tester.tap(find.text('回到刚才'));
@@ -74,7 +75,7 @@ void main() {
     head = 50;
     await tester.runAsync(controller.refresh);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('查看新微博'));
+    scrollControllerToTop(scroll);
     await tester.pumpAndSettle();
     expect(find.text('回到刚才'), findsOneWidget);
     var resetReady = false;
@@ -247,7 +248,7 @@ void main() {
   });
 
   testWidgets(
-      'Centered timeline scrollControllerToTop & 查看新微博 snap cleanly without overscroll bounce',
+      'Centered timeline scrollControllerToTop snaps cleanly without overscroll bounce and never shows 查看新微博',
       (tester) async {
     final directory = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('centered-snap-')))!;
@@ -327,18 +328,20 @@ void main() {
     expect(tester.getTopLeft(row10).dy, closeTo(beforeDy, 1));
     overscrolls.clear();
 
-    // 2. 查看新微博 also snaps cleanly to top (0.0) without overscroll bounce.
+    // 2. Subsequent scrollControllerToTop snaps cleanly to top (0.0) without overscroll bounce
+    // and never displays a floating 查看新微博 pill.
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -100));
     await tester.pumpAndSettle();
+    expect(find.text('查看新微博'), findsNothing);
     overscrolls.clear();
-    await tester.tap(find.text('查看新微博'));
+    scrollControllerToTop(scroll);
     await tester.pumpAndSettle();
     expect(overscrolls, isEmpty);
     expect(scroll.position.minScrollExtent, 0.0);
     expect(scroll.offset, 0.0);
 
-    // 3. After catching up to center == 0, scrolling down without new posts
-    // keeps 查看新微博 hidden; once newer posts refresh, it reappears.
+    // 3. After catching up to center == 0, scrolling down or refreshing newer
+    // posts continues to keep 查看新微博 absent.
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -240));
     await tester.pumpAndSettle();
     expect(find.text('查看新微博'), findsNothing);
@@ -346,7 +349,7 @@ void main() {
     head = 45;
     await tester.runAsync(controller.refresh);
     await tester.pumpAndSettle();
-    expect(find.text('查看新微博'), findsOneWidget);
+    expect(find.text('查看新微博'), findsNothing);
   });
 
   testWidgets(
@@ -450,7 +453,7 @@ void main() {
   });
 
   testWidgets(
-      'ReadingPositionOption.home disabled disables both 查看新微博 and 回到刚才',
+      'ReadingPositionOption.home disabled recenters to newest and disables 回到刚才',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
     await tester.runAsync(ReadingPositionSettings.load);
@@ -520,12 +523,13 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('查看新微博'), findsOneWidget);
 
     Finder persistentPost(String id) => find.descendant(
           of: find.byKey(const ValueKey('persistent-feed')),
           matching: find.byWidgetPredicate((w) => w is PostCard && w.post.id == id),
         );
+    expect(find.text('查看新微博'), findsNothing);
+    expect(persistentPost('15'), findsOneWidget);
 
     // Turn off home reading position -> immediately hides pills & recenters to newest.
     await tester.runAsync(
@@ -597,7 +601,7 @@ void main() {
     });
     expect(controller.readingAnchor, '35');
 
-    // Mid-feed reading anchor must still stay anchored + show 查看新微博.
+    // Mid-feed reading anchor must still stay anchored without showing 查看新微博.
     await tester.runAsync(() async {
       controller.rememberPost('15');
       head = 38;
@@ -621,6 +625,8 @@ void main() {
               scrollController: scroll)),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('查看新微博'), findsOneWidget);
+    expect(find.byWidgetPredicate((w) => w is PostCard && w.post.id == '15'),
+        findsOneWidget);
+    expect(find.text('查看新微博'), findsNothing);
   });
 }

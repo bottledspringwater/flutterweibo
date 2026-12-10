@@ -73,6 +73,7 @@ bool isWeiboApiUri(Uri uri, {WeiboSite site = WeiboSite.mobile}) =>
             '/ajax/profile/info',
             '/ajax/profile/detail',
             '/ajax/profile/getGroupMembers',
+            '/ajax/profile/getGroupList',
             '/ajax/profile/getGroups',
             '/ajax/setting/getFilteredUsers',
             '/ajax/setting/getFilteredWords',
@@ -1110,6 +1111,11 @@ class WeiboTransport {
           '/ajax/feed/throwbatch',
           '/ajax/feed/menuback',
           '/ajax/statuses/negativesUpdate',
+          '/ajax/profile/createGroup',
+          '/ajax/profile/updateGroup',
+          '/ajax/profile/destroyGroup',
+          '/ajax/profile/updateGroupOrder',
+          '/ajax/profile/setGroup',
         }.contains(uri.path)) {
       throw const FeedException(Copy.thisAddressIsOutsideTheCurrentWeibo);
     }
@@ -1164,6 +1170,11 @@ class WeiboTransport {
                   '/ajax_proxy/chaohua/page/checkin',
                   '/ajax/friendships/specialAdd',
                   '/ajax/friendships/specialDestory',
+                  '/ajax/profile/createGroup',
+                  '/ajax/profile/updateGroup',
+                  '/ajax/profile/destroyGroup',
+                  '/ajax/profile/updateGroupOrder',
+                  '/ajax/profile/setGroup',
                 }.contains(uri.path)
             : (isWeiboApiUri(uri) ||
                     (uri.scheme == 'https' &&

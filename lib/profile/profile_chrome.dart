@@ -37,6 +37,7 @@ class ProfileTabStrip extends StatelessWidget {
     required this.labels,
     required this.selected,
     required this.onSelected,
+    this.onDoubleTapSelected,
     this.trailing,
     this.pinnedProgress,
     this.canScroll,
@@ -47,6 +48,7 @@ class ProfileTabStrip extends StatelessWidget {
   final Map<String, String> labels;
   final String selected;
   final ValueChanged<String> onSelected;
+  final VoidCallback? onDoubleTapSelected;
   final Widget? trailing;
   final ValueListenable<double>? pinnedProgress;
   final ValueListenable<bool>? canScroll;
@@ -76,6 +78,7 @@ class ProfileTabStrip extends StatelessWidget {
                   labels: labels,
                   selected: selected,
                   onSelected: onSelected,
+                  onDoubleTapSelected: onDoubleTapSelected ?? onBackToTop,
                   compact: true,
                 ),
               ),

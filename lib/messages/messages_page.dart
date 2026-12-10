@@ -41,6 +41,7 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
     required this.hasChats,
     required this.category,
     required this.onSelected,
+    this.onDoubleTapSelected,
     required this.onCategoryChanged,
     required this.labelBuilder,
     this.selectedTabKey,
@@ -52,6 +53,7 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
   final bool hasChats;
   final int category;
   final ValueChanged<MessageKind?> onSelected;
+  final VoidCallback? onDoubleTapSelected;
   final ValueChanged<int> onCategoryChanged;
   final Widget Function(MessageKind?, Widget) labelBuilder;
   final GlobalKey? selectedTabKey;
@@ -84,6 +86,7 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
           },
           labelBuilder: labelBuilder,
           onSelected: onSelected,
+          onDoubleTapSelected: onDoubleTapSelected,
         ),
         actions: [
           if (kind != null && kind != MessageKind.likes)

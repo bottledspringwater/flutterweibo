@@ -710,4 +710,55 @@ void main() {
       expect(transport.isRateLimited, isTrue);
     }, createHttpClient: (_) => client);
   });
+
+  test('desktop follow-group GET/POST endpoints are allowed and encoded',
+      () async {
+    expect(
+      isWeiboApiUri(
+        Uri.https('weibo.com', '/ajax/profile/getGroupList', {'uid': '12'}),
+        site: WeiboSite.desktop,
+      ),
+      isTrue,
+    );
+    final requests = <(String, String, String?, String)>[];
+    final client = _TestHttpClient((method, uri, req) async {
+      final contentType =
+          req.rawHeaders.values[io.HttpHeaders.contentTypeHeader]?.toString();
+      requests.add((method, uri.path, contentType, req.body.toString()));
+      return _TestResponse(200, '{"ok":1,"data":{"result":true}}');
+    });
+
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.desktop, store: _TestCookieStore(WeiboSite.desktop));
+      final transport = WeiboTransport(session, diagnostics: DiagnosticLog());
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      for (final path in [
+        '/ajax/profile/createGroup',
+        '/ajax/profile/updateGroup',
+        '/ajax/profile/destroyGroup',
+        '/ajax/profile/updateGroupOrder',
+        '/ajax/profile/setGroup',
+      ]) {
+        await transport.postJson(
+          Uri.https('weibo.com', path),
+          {'list_id': '301', 'name': '分组'},
+        );
+      }
+      expect(requests.map((r) => r.$2).toList(), [
+        '/ajax/profile/createGroup',
+        '/ajax/profile/updateGroup',
+        '/ajax/profile/destroyGroup',
+        '/ajax/profile/updateGroupOrder',
+        '/ajax/profile/setGroup',
+      ]);
+      for (final r in requests) {
+        expect(r.$1, 'POST');
+        expect(r.$3, contains('application/json'));
+        expect(r.$4, contains('"list_id":"301"'));
+      }
+    }, createHttpClient: (_) => client);
+  });
 }

@@ -209,6 +209,16 @@ void main() {
     expect(calls, [null, '1']);
   });
 
+  test('mobile empty comment message with trailing callout returns empty list',
+      () async {
+    final api = PostDetailApi(
+      getJson: (_) async => {'ok': 0, 'msg': '还没有人评论哦~快来抢沙发！'},
+    );
+    final result = await api.fetchEntries('123', DetailTab.comments);
+    expect(result.entries, isEmpty);
+    expect(result.hasMore, isFalse);
+  });
+
   test('server error preserves endpoint, source, weiboCode, and diagnosticTag',
       () async {
     final api = PostDetailApi(getJson: (_) async => {'ok': 0, 'errno': 100005});

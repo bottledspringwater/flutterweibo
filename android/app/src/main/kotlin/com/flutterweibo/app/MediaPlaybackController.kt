@@ -289,6 +289,9 @@ class MediaPlaybackController(
                 if (args?.containsKey("isLive") == true) {
                     lastIsLive = args["isLive"] == true
                 }
+                if (args?.containsKey("isPlaying") == true) {
+                    lastIsPlaying = args["isPlaying"] == true
+                }
                 syncPipParams()
                 result.success(null)
             }
