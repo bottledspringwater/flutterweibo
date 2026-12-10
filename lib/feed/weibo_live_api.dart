@@ -16,6 +16,7 @@ class WeiboLiveRoom {
     this.coverUrl,
     this.pageUrl,
     this.streamUrl,
+    this.streamCandidates = const [],
     this.width,
     this.height,
     this.watchLimit = 0,
@@ -29,13 +30,14 @@ class WeiboLiveRoom {
   final String? coverUrl;
   final String? pageUrl;
   final String? streamUrl;
+  final List<String> streamCandidates;
   final int? width;
   final int? height;
   final int watchLimit;
   final int payLiveStatus;
 
   bool get canPlayNatively =>
-      streamUrl != null &&
+      (streamUrl != null || streamCandidates.isNotEmpty) &&
       (state == WeiboLiveState.live || state == WeiboLiveState.replay);
 
   PostVideo toPostVideo() {
@@ -44,7 +46,8 @@ class WeiboLiveRoom {
     return PostVideo(
       title: normalizedTitle,
       pageUrl: pageUrl ?? 'https://weibo.com/l/wblive/p/show/$liveId',
-      streamUrl: streamUrl,
+      streamUrl: streamUrl ?? streamCandidates.firstOrNull,
+      streamCandidates: streamCandidates,
       coverUrl: coverUrl,
       objectId: liveId,
       isLive: state == WeiboLiveState.live,
@@ -59,12 +62,16 @@ class WeiboLiveApi {
   WeiboLiveApi({
     this.getDesktopJson,
     HttpClient Function()? clientFactory,
-  }) : _clientFactory = clientFactory ?? (() => HttpClient()..connectionTimeout = _timeout);
+    bool? allowFlv,
+  })  : _clientFactory =
+            clientFactory ?? (() => HttpClient()..connectionTimeout = _timeout),
+        _allowFlv = allowFlv ?? !Platform.isIOS;
 
   static const _timeout = Duration(seconds: 8);
 
   final Future<Map<String, dynamic>> Function(Uri)? getDesktopJson;
   final HttpClient Function() _clientFactory;
+  final bool _allowFlv;
 
   Future<WeiboLiveRoom> fetchRoom(String liveId, {Uri? originalUri}) async {
     final trimmed = liveId.trim();
@@ -180,14 +187,23 @@ class WeiboLiveApi {
 
     final streamInfo = asMap(data['stream_info']);
     final pull = asMap(streamInfo['pull']);
-    final liveUrl = mediaUrl(data['live_origin_hls_url']) ??
-        mediaUrl(data['live_hls_url']) ??
-        mediaUrl(pull['live_origin_hls_url']) ??
-        mediaUrl(pull['live_hls_url']) ??
-        mediaUrl(data['live_flv_url']);
-    final replayUrl = mediaUrl(data['replay_origin_url']) ??
-        mediaUrl(data['replay_url']) ??
-        mediaUrl(data['replay_hd_url']);
+    final liveCandidates = _collectStreamCandidates([
+      data['live_origin_hls_url'],
+      data['live_hls_url'],
+      pull['live_origin_hls_url'],
+      pull['live_hls_url'],
+      if (_allowFlv) ...[
+        data['live_origin_flv_url'],
+        data['live_flv_url'],
+        pull['live_origin_flv_url'],
+        pull['live_flv_url'],
+      ],
+    ], allowFlv: _allowFlv);
+    final replayCandidates = _collectStreamCandidates([
+      data['replay_origin_url'],
+      data['replay_hd_url'],
+      data['replay_url'],
+    ], allowFlv: _allowFlv);
 
     return _buildRoom(
       liveId: liveId,
@@ -196,8 +212,8 @@ class WeiboLiveApi {
       author: author,
       coverUrl: cover,
       pageUrl: fallbackPageUrl,
-      liveUrl: liveUrl,
-      replayUrl: replayUrl,
+      liveCandidates: liveCandidates,
+      replayCandidates: replayCandidates,
       width: width,
       height: height,
       watchLimit: watchLimit,
@@ -228,11 +244,23 @@ class WeiboLiveApi {
             watchLimitInfo['pay_live_status'] ?? item['pay_live_status']) ??
         0;
     final pull = asMap(asMap(item['stream_info'])['pull']);
-    final liveUrl = mediaUrl(pull['live_origin_hls_url']) ??
-        mediaUrl(pull['live_hls_url']) ??
-        mediaUrl(item['live_origin_hls_url']);
-    final replayUrl = mediaUrl(item['replay_origin_url']) ??
-        mediaUrl(item['replay_url']);
+    final liveCandidates = _collectStreamCandidates([
+      pull['live_origin_hls_url'],
+      pull['live_hls_url'],
+      item['live_origin_hls_url'],
+      item['live_hls_url'],
+      if (_allowFlv) ...[
+        pull['live_origin_flv_url'],
+        pull['live_flv_url'],
+        item['live_origin_flv_url'],
+        item['live_flv_url'],
+      ],
+    ], allowFlv: _allowFlv);
+    final replayCandidates = _collectStreamCandidates([
+      item['replay_origin_url'],
+      item['replay_hd_url'],
+      item['replay_url'],
+    ], allowFlv: _allowFlv);
 
     return _buildRoom(
       liveId: liveId,
@@ -241,13 +269,28 @@ class WeiboLiveApi {
       author: author,
       coverUrl: cover,
       pageUrl: fallbackPageUrl,
-      liveUrl: liveUrl,
-      replayUrl: replayUrl,
+      liveCandidates: liveCandidates,
+      replayCandidates: replayCandidates,
       width: integer(item['width']),
       height: integer(item['height']),
       watchLimit: watchLimit,
       payLiveStatus: payLiveStatus,
     );
+  }
+
+  static List<String> _collectStreamCandidates(
+    Iterable<Object?> rawUrls, {
+    required bool allowFlv,
+  }) {
+    final candidates = <String>[];
+    final seen = <String>{};
+    for (final raw in rawUrls) {
+      final url = mediaUrl(raw);
+      if (url == null) continue;
+      if (!allowFlv && isFlvUrl(url)) continue;
+      if (seen.add(url)) candidates.add(url);
+    }
+    return List.unmodifiable(candidates);
   }
 
   WeiboLiveRoom _buildRoom({
@@ -257,26 +300,40 @@ class WeiboLiveApi {
     required String? author,
     required String? coverUrl,
     required String pageUrl,
-    required String? liveUrl,
-    required String? replayUrl,
+    required List<String> liveCandidates,
+    required List<String> replayCandidates,
     required int? width,
     required int? height,
     required int watchLimit,
     required int payLiveStatus,
   }) {
-    final isLive = status == 1 && liveUrl != null;
-    final isReplay = (status == 3 || status == 2) && replayUrl != null;
-    final stream = isLive
-        ? liveUrl
-        : isReplay
-            ? replayUrl
-            : (liveUrl ?? replayUrl);
+    final hasLive = liveCandidates.isNotEmpty;
+    final hasReplay = replayCandidates.isNotEmpty;
+    final isLive = status == 1 && hasLive;
+    final isReplay = (status == 3 || status == 2) && hasReplay;
+    final merged = <String>[];
+    final seen = <String>{};
+    void addAll(List<String> list) {
+      for (final url in list) {
+        if (seen.add(url)) merged.add(url);
+      }
+    }
+
+    if (isLive) {
+      addAll(liveCandidates);
+    } else if (isReplay) {
+      addAll(replayCandidates);
+    } else {
+      addAll(liveCandidates);
+      addAll(replayCandidates);
+    }
+    final stream = merged.firstOrNull;
     final WeiboLiveState state;
     if (watchLimit != 0 && payLiveStatus != 1 && stream == null) {
       state = WeiboLiveState.restricted;
-    } else if (isLive || (status == null && liveUrl != null)) {
+    } else if (isLive || (status == null && hasLive)) {
       state = WeiboLiveState.live;
-    } else if (isReplay || replayUrl != null) {
+    } else if (isReplay || hasReplay) {
       state = WeiboLiveState.replay;
     } else if (watchLimit != 0) {
       state = WeiboLiveState.restricted;
@@ -293,6 +350,7 @@ class WeiboLiveApi {
       coverUrl: coverUrl,
       pageUrl: pageUrl,
       streamUrl: stream,
+      streamCandidates: List.unmodifiable(merged),
       width: width,
       height: height,
       watchLimit: watchLimit,

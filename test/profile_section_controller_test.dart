@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/profile/profile_section_controller.dart';
 import 'package:flutterweibo/profile/profile_sections.dart';
-import 'package:flutterweibo/feed/feed_data.dart';
 
 void main() {
   test('section paging retains data on failure and retries the same cursor',
@@ -60,5 +63,15 @@ void main() {
     await state.refresh();
     await state.more();
     expect(state.hasMore, false);
+  });
+
+  test('classifies unexpected section errors with diagnosticTag', () async {
+    final state = ProfileSectionController(
+      load: (_) async => throw const HttpException('Connection reset by peer'),
+    );
+    addTearDown(state.dispose);
+    await state.refresh();
+    expect(state.error, Copy.unableToConnectToWeiboCheckYour);
+    expect(state.errorDiagnosticTag, 'network · HttpException');
   });
 }

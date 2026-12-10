@@ -4,7 +4,9 @@ import 'dart:io' as io;
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/diagnostics/diagnostic_log.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/search/hot_search_api.dart';
 import 'package:flutterweibo/session/web_session.dart';
 import 'package:flutterweibo/session/weibo_transport.dart';
@@ -553,6 +555,159 @@ void main() {
         throwsA(isA<FeedException>().having((e) => e.rateLimited, 'rateLimited', isTrue)),
       );
       expect(client.calls.length, callsBeforeBg);
+    }, createHttpClient: (_) => client);
+  });
+
+  test(
+      'decodeWeiboJson classifies status codes and logs sanitized non-core HTTP paths',
+      () async {
+    expect(
+      () => decodeWeiboJson(418, '', endpoint: '/api/config', source: 'mobile'),
+      throwsA(isA<FeedException>()
+          .having((e) => e.effectiveKind, 'kind', FeedErrorKind.rateLimited)
+          .having((e) => e.httpStatus, 'httpStatus', 418)
+          .having((e) => e.displayMessage, 'displayMessage',
+              Copy.weiboRateLimitedTryAgainLater)
+          .having((e) => e.endpoint, 'endpoint', '/api/config')),
+    );
+    expect(
+      () => decodeWeiboJson(502, '',
+          endpoint: '/ajax/statuses/show', source: 'desktop'),
+      throwsA(isA<FeedException>()
+          .having((e) => e.effectiveKind, 'kind', FeedErrorKind.serverError)
+          .having((e) => e.httpStatus, 'httpStatus', 502)
+          .having((e) => e.displayMessage, 'displayMessage',
+              Copy.weiboServerErrorTryAgainLater)),
+    );
+    expect(
+      () => decodeWeiboJson(200, '<html>challenge</html>',
+          endpoint: '/ajax/profile/info', source: 'desktop'),
+      throwsA(isA<FeedException>()
+          .having((e) => e.effectiveKind, 'kind', FeedErrorKind.wafChallenge)
+          .having((e) => e.needsSession, 'needsSession', isTrue)
+          .having((e) => e.rateLimited, 'rateLimited', isTrue)),
+    );
+
+    final log = DiagnosticLog();
+    final client = _TestHttpClient((method, uri, request) async {
+      return _TestResponse(432, '{}');
+    });
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.desktop, store: _TestCookieStore(WeiboSite.desktop));
+      final transport = WeiboTransport(session, diagnostics: log);
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      await expectLater(
+        transport.getJson(
+            Uri.https('weibo.com', '/ajax/profile/info', {'uid': '999888777'})),
+        throwsA(isA<FeedException>()
+            .having((e) => e.effectiveKind, 'kind', FeedErrorKind.rateLimited)
+            .having((e) => e.httpStatus, 'httpStatus', 432)
+            .having((e) => e.endpoint, 'endpoint', '/ajax/profile/info')
+            .having((e) => e.source, 'source', 'desktop')),
+      );
+      final events = log.snapshot();
+      final failEvent = events.last;
+      expect(failEvent['event'], 'http');
+      expect(failEvent['path'], '/ajax/profile/info');
+      expect(failEvent['http'], 432);
+      expect(failEvent['reason'], 'rateLimited');
+      expect(jsonEncode(events), isNot(contains('999888777')));
+    }, createHttpClient: (_) => client);
+  });
+
+  test(
+      'getJson retries once on transient HttpException/SocketException, classifies network failure, and _post never retries',
+      () async {
+    var getCalls = 0;
+    final retrySuccessClient = _TestHttpClient((method, uri, req) async {
+      getCalls++;
+      if (getCalls == 1) {
+        throw const io.HttpException('Connection closed before full header was received');
+      }
+      return _TestResponse(200, '{"ok":1,"data":{"items":[]}}');
+    });
+
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.mobile, store: _TestCookieStore(WeiboSite.mobile));
+      final transport = WeiboTransport(session, diagnostics: DiagnosticLog());
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      final result = await transport.getJson(Uri.https('m.weibo.cn', '/feed/friends'));
+      expect(result['ok'], 1);
+      expect(getCalls, 2);
+    }, createHttpClient: (_) => retrySuccessClient);
+
+    var failCalls = 0;
+    final failLog = DiagnosticLog();
+    final persistentFailClient = _TestHttpClient((method, uri, req) async {
+      failCalls++;
+      throw const io.HttpException('Connection reset by peer');
+    });
+
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.mobile, store: _TestCookieStore(WeiboSite.mobile));
+      final transport = WeiboTransport(session, diagnostics: failLog);
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      await expectLater(
+        transport.getJson(Uri.https('m.weibo.cn', '/feed/friends')),
+        throwsA(isA<FeedException>()
+            .having((e) => e.effectiveKind, 'kind', FeedErrorKind.network)
+            .having((e) => e.displayMessage, 'displayMessage',
+                Copy.unableToConnectToWeiboCheckYour)),
+      );
+      expect(failCalls, 2);
+      final events = failLog.snapshot();
+      expect(events.last['reason'], 'network');
+      expect(events.last['errorType'], 'HttpException');
+    }, createHttpClient: (_) => persistentFailClient);
+
+    var postCalls = 0;
+    final postClient = _TestHttpClient((method, uri, req) async {
+      postCalls++;
+      throw const io.HttpException('Write interrupted');
+    });
+
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.mobile, store: _TestCookieStore(WeiboSite.mobile));
+      final transport = WeiboTransport(session, diagnostics: DiagnosticLog());
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      await expectLater(
+        transport.postForm(Uri.https('m.weibo.cn', '/api/likes/update'),
+            {'id': '123', 'st': 'token'}),
+        throwsA(isA<FeedException>()
+            .having((e) => e.effectiveKind, 'kind', FeedErrorKind.network)),
+      );
+      expect(postCalls, 1);
+    }, createHttpClient: (_) => postClient);
+  });
+
+  test('JSON-level rate-limit errno puts transport into cooldown', () async {
+    final client = _TestHttpClient((method, uri, req) async {
+      return _TestResponse(200, '{"ok":0,"errno":100005}');
+    });
+
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.mobile, store: _TestCookieStore(WeiboSite.mobile));
+      final transport = WeiboTransport(session, diagnostics: DiagnosticLog());
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      final result =
+          await transport.getJson(Uri.https('m.weibo.cn', '/feed/friends'));
+      expect(result['errno'], 100005);
+      expect(transport.isRateLimited, isTrue);
     }, createHttpClient: (_) => client);
   });
 }

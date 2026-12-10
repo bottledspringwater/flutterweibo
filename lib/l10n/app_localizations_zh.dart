@@ -4015,4 +4015,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsAutoRefreshOnColdStart => '冷启动自动刷新';
+
+  @override
+  String get weiboRateLimitedTryAgainLater => '请求过于频繁或触发微博验证，请稍后再试';
+
+  @override
+  String get weiboServerErrorTryAgainLater => '微博服务器暂时异常，请稍后再试';
+
+  @override
+  String get unableToParseResponseTryAgain => '接口数据解析异常，请重试';
+
+  @override
+  String get copyErrorDetails => '复制诊断码';
+
+  @override
+  String get errorDetailsCopied => '已复制诊断信息';
 }

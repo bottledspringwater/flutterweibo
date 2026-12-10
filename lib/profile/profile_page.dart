@@ -1,3 +1,4 @@
+import '../diagnostics/diagnostic_log.dart';
 import '../reading/reading_position_settings.dart';
 import 'dart:convert';
 import 'package:flutter/rendering.dart'
@@ -1133,35 +1134,85 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
-  late final _feed = FeedController(load: (cursor) async {
-    if (_originalOnly) {
-      final result = await SearchApi(getJson: _getJson, profileUid: widget.uid)
-          .scopedSearch('', SearchKind.profile,
-              page: integer(cursor?.parameters['page']) ?? 1,
-              cursor: cursor,
-              profileFilters: const {'hasori': '1'});
-      return FeedPage(posts: result.posts, next: result.next);
-    }
-    if (cursor == null) unawaited(_refreshOwnPins());
-    final container = _profile?.containerId;
-    if (container == null) {
-      final section = _sections
-          .where((s) => s.isPosts && s.desktopName != null)
-          .firstOrNull;
-      if (section == null)
-        throw const FeedException(Copy.postsAreUnavailableForThisUser);
-      final page = await ProfileSectionsApi(getJson: _getJson)
-          .fetch(widget.uid, section, cursor: cursor);
-      return FeedPage(posts: page.posts, next: page.next);
-    }
-    return _api.posts(widget.uid, container, cursor);
-  });
+  bool _feedUsesDesktopFallback = false;
+  bool get _isKnownSelf =>
+      widget.embedded || (_cacheOwner != null && widget.uid == _cacheOwner);
+
+  late final _feed = FeedController(
+      diagnostics: DiagnosticLog.app,
+      diagnosticTarget: DiagnosticTarget.container,
+      diagnosticSource: DiagnosticSource.mobile,
+      load: (cursor) async {
+        if (_originalOnly) {
+          final result =
+              await SearchApi(getJson: _getJson, profileUid: widget.uid)
+                  .scopedSearch('', SearchKind.profile,
+                      page: integer(cursor?.parameters['page']) ?? 1,
+                      cursor: cursor,
+                      profileFilters: const {'hasori': '1'});
+          return FeedPage(posts: result.posts, next: result.next);
+        }
+        if (cursor == null) {
+          _feedUsesDesktopFallback = false;
+          unawaited(_refreshOwnPins());
+        }
+        Future<FeedPage> loadDesktopPosts(ProfileSection section) async {
+          final desktopSection = ProfileSection(
+            id: section.id,
+            label: section.label,
+            desktopName: section.desktopName ?? 'feed',
+          );
+          final page = await ProfileSectionsApi(getJson: _getJson)
+              .fetch(widget.uid, desktopSection, cursor: cursor);
+          return FeedPage(posts: page.posts, next: page.next);
+        }
+
+        final container = _profile?.containerId;
+        if (container == null) {
+          final section = _sections
+              .where((s) => s.isPosts && s.desktopName != null)
+              .firstOrNull;
+          if (section == null)
+            throw const FeedException(Copy.postsAreUnavailableForThisUser);
+          return loadDesktopPosts(section);
+        }
+        if (cursor != null && _feedUsesDesktopFallback) {
+          final section = _sections
+                  .where((s) => s.isPosts && s.desktopName != null)
+                  .firstOrNull ??
+              const ProfileSection(id: 'feed', label: '', desktopName: 'feed');
+          return loadDesktopPosts(section);
+        }
+        try {
+          return await _api.posts(widget.uid, container, cursor);
+        } catch (mobileError) {
+          final isAccountChanged = mobileError is FeedException &&
+              (mobileError.effectiveKind == FeedErrorKind.accountChanged ||
+                  mobileError.displayMessage == Copy.yourAccountHasChanged);
+          if (cursor == null && _isSessionCurrent && !isAccountChanged) {
+            final section = _sections
+                    .where((s) => s.isPosts && s.desktopName != null)
+                    .firstOrNull ??
+                const ProfileSection(
+                    id: 'feed', label: '', desktopName: 'feed');
+            try {
+              final fallback = await loadDesktopPosts(section);
+              _feedUsesDesktopFallback = true;
+              return fallback;
+            } catch (_) {
+              // Keep the primary mobile error when desktop fallback also fails.
+            }
+          }
+          throw mobileError;
+        }
+      });
   UserProfile? _profile;
   int? _engagement;
   bool? _desktopFollowMe;
   ProfileDetailRelation? _relation;
   int _generation = 0;
   Object? _error;
+  String? _errorDiagnosticTag;
   bool _loading = false;
   bool _blocking = false;
   bool _blocked = false;
@@ -1205,8 +1256,10 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       _blockState = null;
       _blocked = false;
       _feed.reset();
-      unawaited(_loadFollowState());
-      unawaited(_loadBlockState());
+      if (!_isKnownSelf) {
+        unawaited(_loadFollowState());
+        unawaited(_loadBlockState());
+      }
     }
   }
 
@@ -1394,7 +1447,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final filters = KeywordFilterScope.of(context);
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
-    final self = (_blockState?.owner ?? _followState?.owner) == widget.uid;
+    final self =
+        _isKnownSelf || (_blockState?.owner ?? _followState?.owner) == widget.uid;
     return GlassTopAction(
       key: const ValueKey('profile-actions'),
       tooltip: ui(context, Copy.moreOptions),
@@ -1518,6 +1572,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     setState(() {
       _loading = true;
       _error = null;
+      _errorDiagnosticTag = null;
       _engagement = null;
       if (!refresh) {
         _desktopCovers = const [];
@@ -1554,13 +1609,15 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         _updateSections();
       });
       _persistProfile();
-      if (refresh && _followActions != null) {
-        unawaited(_loadFollowState());
-      }
-      if (refresh) {
-        await _loadBlockState();
-      } else {
-        await _blockRead;
+      if (!_isKnownSelf) {
+        if (refresh && _followActions != null) {
+          unawaited(_loadFollowState());
+        }
+        if (refresh) {
+          await _loadBlockState();
+        } else {
+          await _blockRead;
+        }
       }
       if (!_isSessionCurrent || generation != _generation) return;
       if (!_restricted && !_showPosts) {
@@ -1573,10 +1630,17 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         _feed.reset();
       }
     } catch (error) {
-      if (_isSessionCurrent && generation == _generation)
-        setState(() => _error = error is FeedException
-            ? error.displayMessage
-            : Copy.unableToLoadThisProfileTryAgain2);
+      if (_isSessionCurrent && generation == _generation) {
+        final classified = classifyUnexpectedError(
+          error,
+          fallbackMessage: Copy.unableToLoadThisProfileTryAgain2,
+          diagnostics: DiagnosticLog.app,
+        );
+        setState(() {
+          _error = classified.displayMessage;
+          _errorDiagnosticTag = classified.diagnosticTag;
+        });
+      }
     } finally {
       if (_isSessionCurrent && generation == _generation)
         setState(() => _loading = false);
@@ -1881,7 +1945,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                         ),
                                       if (_error != null)
                                         SliverToBoxAdapter(
-                                            child: _message(_error!, _load)),
+                                            child: _message(_error!, _load,
+                                                diagnosticTag:
+                                                    _errorDiagnosticTag)),
                                       if (_restricted)
                                         SliverToBoxAdapter(
                                             child: _restriction(context))
@@ -1945,6 +2011,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                             loading: _feed.loading,
                                             hasMore: _feed.hasMore,
                                             error: _feed.error?.displayMessage,
+                                            diagnosticTag:
+                                                _feed.error?.diagnosticTag,
                                             onLoadMore: _feed.loadMore,
                                             onRetry: _feed.retry,
                                             showEnd: _profile != null,
@@ -2670,12 +2738,28 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             )));
   }
 
-  Widget _message(Object message, VoidCallback retry) => Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(children: [
-        UiText(message, textAlign: TextAlign.center),
-        TextButton(onPressed: retry, child: const UiText(Copy.retry)),
-      ]));
+  Widget _message(Object message, VoidCallback retry,
+          {String? diagnosticTag}) =>
+      Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(children: [
+            UiText(message, textAlign: TextAlign.center),
+            if (diagnosticTag != null && diagnosticTag.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                diagnosticTag,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context)
+                      .colorScheme
+                      .onSurfaceVariant
+                      .withValues(alpha: 0.75),
+                ),
+              ),
+            ],
+            TextButton(onPressed: retry, child: const UiText(Copy.retry)),
+          ]));
 }
 
 /// Pins its child below [topInset] once scrolled up to the status bar.

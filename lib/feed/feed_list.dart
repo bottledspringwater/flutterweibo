@@ -948,6 +948,7 @@ class _FeedListState extends State<FeedList>
         loading: false,
         hasMore: controller.hasMore,
         error: error.displayMessage,
+        diagnosticTag: error.diagnosticTag,
         onLoadMore: controller.loadMore,
         onRetry: controller.retry,
         actions: [

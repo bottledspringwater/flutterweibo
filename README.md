@@ -7,17 +7,17 @@
 
 ---
 
-## 下载安装（当前最新：v1.18）
+## 下载安装（当前最新：v1.19）
 
 直接点击下方文件名即可下载，或前往 **[GitHub Releases 全部版本](https://github.com/bottledspringwater/flutterweibo/releases/latest)** 查看：
 
 | 文件名（点击直接下载） | 适用设备 | 说明 |
 | --- | --- | --- |
-| [flutterweibo-1.18-release-arm64-v8a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.18/flutterweibo-1.18-release-arm64-v8a.apk) | **绝大多数安卓手机（推荐）** | 现代 64 位 Android 手机首选，安装包体积最小（64.7 MB） |
-| [flutterweibo-1.18-release-universal.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.18/flutterweibo-1.18-release-universal.apk) | **安卓全架构通用** | 不确定设备架构或 `arm64-v8a` 无法安装时下载此包（185.8 MB） |
-| [flutterweibo-1.18-release-armeabi-v7a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.18/flutterweibo-1.18-release-armeabi-v7a.apk) | 老旧 32 位安卓设备 | 仅旧款 32 位 Android 设备需要（70.9 MB） |
-| [flutterweibo-1.18-release-x86_64.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.18/flutterweibo-1.18-release-x86_64.apk) | 安卓模拟器 / x86 平板 | 用于 x86_64 模拟器或平板设备（70.9 MB） |
-| [flutterweibo-1.18-release-unsigned.ipa](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.18/flutterweibo-1.18-release-unsigned.ipa) | **iOS（iPhone / iPad）** | 未签名包（21.4 MB），需使用 AltStore / SideStore / Sideloadly / TrollStore 自签安装 |
+| [flutterweibo-1.19-release-arm64-v8a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.19/flutterweibo-1.19-release-arm64-v8a.apk) | **绝大多数安卓手机（推荐）** | 现代 64 位 Android 手机首选，安装包体积最小（64.8 MB） |
+| [flutterweibo-1.19-release-universal.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.19/flutterweibo-1.19-release-universal.apk) | **安卓全架构通用** | 不确定设备架构或 `arm64-v8a` 无法安装时下载此包（186.1 MB） |
+| [flutterweibo-1.19-release-armeabi-v7a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.19/flutterweibo-1.19-release-armeabi-v7a.apk) | 老旧 32 位安卓设备 | 仅旧款 32 位 Android 设备需要（71.0 MB） |
+| [flutterweibo-1.19-release-x86_64.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.19/flutterweibo-1.19-release-x86_64.apk) | 安卓模拟器 / x86 平板 | 用于 x86_64 模拟器或平板设备（70.9 MB） |
+| [flutterweibo-1.19-release-unsigned.ipa](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.19/flutterweibo-1.19-release-unsigned.ipa) | **iOS（iPhone / iPad）** | 未签名包（21.4 MB），需使用 AltStore / SideStore / Sideloadly / TrollStore 自签安装 |
 
 - **Android 官方发布签名指纹（SHA-256）**：`6F:FC:43:72:CE:67:C7:37:27:26:BF:89:75:AB:C3:F1:B6:12:D5:FB:45:84:9A:E3:D0:4D:9B:9F:30:7C:73:E9`
 - 后续官方版本均使用同一正式密钥签名，可直接覆盖升级。
@@ -42,7 +42,7 @@
 ### 媒体查看与原生播放
 - **高清大图与实况照片（Live Photo）**：支持双击/双指缩放、下拉惯性关闭、原图按需加载、Live Photo 长按流式播放及双端系统相册配对保存；支持 Live Photo 独立静音开关。
 - **原生级视频与微博直播播放器**：
-  - 支持微博直播链接一步直达原生 HLS/回放播放，点进视频支持「自动播放」偏好开关，默认静音播放与播放器内一键静音切换；
+  - 支持微博直播链接一步直达原生 HLS/回放播放，点进视频支持「自动播放」偏好开关，默认静音播放与播放器内一键静音切换；支持多候选流顺序兜底、播放中断自动重连与过期地址预检刷新；
   - 左右滑动直接调节**系统屏幕亮度**与**系统媒体音量**（退出自动还原亮度），支持双击 ±10s 与长按 2x 倍速；
   - 提供**视频手势控制手动开关**（可在设置页或播放器底栏随时开启/关闭）；
   - **应用内悬浮窗**：无缓冲缩小为可自由拖拽、自动贴边的迷你播放器（含直播/仅音频胶囊），边刷微博边看或听；
@@ -51,7 +51,7 @@
 - **长图海报分享**：支持生成包含精确发布时间（`YYYY-MM-DD HH:mm`）与适配深浅主题的原图加载分享长图。
 
 ### 互动、搜索、超话与私信
-- **完整社交交互**：支持发帖、多图/实况上传、草稿箱、点赞、转发、评论、楼中楼内联展开（按时间正序）与评论带图查看、评论灰卡引用还原、正文与评论「复制全文」、转评长按防误触、收藏标签、置顶、可见范围、屏蔽过滤；传输层采用前台优先调度与防风控退避机制。
+- **完整社交交互**：支持发帖、多图/实况上传、草稿箱、点赞、转发、评论、楼中楼内联展开（按时间正序）与评论带图查看、评论灰卡引用还原、正文与评论「复制全文」、转评长按防误触、收藏标签、置顶、可见范围、屏蔽过滤；传输层采用前台优先调度、双端自动兜底、连接回收重连与脱敏报错诊断码。
 - **一体化搜索与高级筛选**：覆盖综合、实时、热门、用户、视频、图片、超话等多分类，内置时间范围与筛选条件面板。
 - **多账号与消息通知**：支持多账号独立会话切换、私信/群聊（微博与直播等链接解析、图片/视频/语音/转发卡片）与原生后台消息提醒（含首次启动权限引导向导）。
 
@@ -87,13 +87,13 @@ flutter run -d <device_id>
 
 ```bash
 # Android 分架构 Release APK
-flutter build apk --release --split-per-abi --build-name=1.18 --build-number=21
+flutter build apk --release --split-per-abi --build-name=1.19 --build-number=22
 
 # Android 全架构通用 Release APK
-flutter build apk --release --build-name=1.18 --build-number=21
+flutter build apk --release --build-name=1.19 --build-number=22
 
 # iOS 未签名 Release 构建（需在 macOS 上执行）
-flutter build ios --release --no-codesign --build-name=1.18 --build-number=21
+flutter build ios --release --no-codesign --build-name=1.19 --build-number=22
 ```
 
 > iOS 真机安装可在 Xcode 中配置个人签名，或将构建产物打包为未签名 IPA 后通过 AltStore / Sideloadly / TrollStore 安装。

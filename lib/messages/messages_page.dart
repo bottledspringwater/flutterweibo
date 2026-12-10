@@ -1035,6 +1035,8 @@ class _MessagesPageState extends State<MessagesPage>
                                     loading: _controller.loading,
                                     hasMore: _controller.hasMore,
                                     error: _controller.error,
+                                    diagnosticTag:
+                                        _controller.errorDiagnosticTag,
                                     onLoadMore: _controller.more,
                                     onRetry: _controller.retry,
                                     endLabel: items.isEmpty

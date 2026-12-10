@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:io' show Platform;
+import 'dart:io' show Platform, SocketException;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
@@ -7,12 +7,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
+import '../diagnostics/diagnostic_log.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_history.dart';
 import '../reading/reading_store.dart';
+import '../session/weibo_site.dart';
 import '../sharing/media_share_menu.dart';
 import '../ui/app_ui.dart';
 import 'feed_data.dart';
@@ -21,6 +23,63 @@ import 'media_save_button.dart';
 import 'media_system_control.dart';
 import 'media_viewer_surface.dart';
 import 'video_playback_settings.dart';
+
+Map<String, String> videoHttpHeaders({required bool isLive}) => {
+      'Referer': isLive ? 'https://weibo.com/' : 'https://m.weibo.cn/',
+      'User-Agent':
+          isLive ? WeiboSite.desktopUserAgent : WeiboSite.mobileUserAgent,
+      'Accept-Language': WeiboSite.acceptLanguage,
+    };
+
+({DiagnosticReason reason, int? http}) classifyPlaybackFailure(
+  Object? error, {
+  String? description,
+  String? url,
+}) {
+  if (error is TimeoutException) {
+    return (reason: DiagnosticReason.timeout, http: null);
+  }
+  final text = [
+    if (description != null) description,
+    if (error != null) '$error',
+  ].join(' ');
+  final match = RegExp(r'\b(401|403|404|410|416|418|429|500|502|503|504)\b')
+      .firstMatch(text);
+  final status = match != null ? int.tryParse(match.group(1)!) : null;
+  if (status != null) {
+    if (status == 401) {
+      return (reason: DiagnosticReason.sessionExpired, http: status);
+    }
+    if (status == 403 || status == 410) {
+      return (
+        reason: isVideoStreamUrlExpired(url)
+            ? DiagnosticReason.expired
+            : DiagnosticReason.invalidResponse,
+        http: status,
+      );
+    }
+    if (status == 418 || status == 429) {
+      return (reason: DiagnosticReason.rateLimited, http: status);
+    }
+    if (status >= 500) {
+      return (reason: DiagnosticReason.serverError, http: status);
+    }
+    return (reason: DiagnosticReason.invalidResponse, http: status);
+  }
+  final lower = text.toLowerCase();
+  if (lower.contains('timed out') || lower.contains('timeout')) {
+    return (reason: DiagnosticReason.timeout, http: null);
+  }
+  if (error is SocketException ||
+      lower.contains('socketexception') ||
+      lower.contains('unable to connect') ||
+      lower.contains('httpdatasource') ||
+      lower.contains('unknownhost') ||
+      lower.contains('connection')) {
+    return (reason: DiagnosticReason.network, http: null);
+  }
+  return (reason: DiagnosticReason.playbackError, http: null);
+}
 
 class VideoViewer extends StatelessWidget {
   const VideoViewer({
@@ -171,6 +230,13 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   ReadingStore? _mediaStore;
   String? _mediaOwner;
   int? _mediaGeneration;
+  int _candidateIndex = 0;
+  final _skipCacheUrls = <String>{};
+  int _runtimeRecoveries = 0;
+  bool _recoveringRuntimeError = false;
+  bool _refreshed = false;
+  Duration _lastPosition = Duration.zero;
+  Timer? _recoveryTimer;
 
   static const _speeds = [.75, 1.0, 1.25, 1.5, 2.0];
   late double _baseSpeed = widget.initialSession?.speed ?? 1;
@@ -446,9 +512,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     final ok = await MediaSystemControl.enterPictureInPicture(
       streamUrl: webUrl(_video.streamUrl),
       filePath: _localVideo?.file.path,
-      headers: {
-        'Referer': _isLive ? 'https://weibo.com/' : 'https://m.weibo.cn/',
-      },
+      headers: videoHttpHeaders(isLive: _isLive),
       positionMs: value.position.inMilliseconds,
       speed: _baseSpeed,
       muted: _muted,
@@ -589,11 +653,135 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   void _onControllerTick() {
     final player = _controller;
-    if (player == null || !player.value.isInitialized) return;
-    final playing = player.value.isPlaying;
+    if (player == null) return;
+    final value = player.value;
+    if (value.hasError) {
+      if (_recoveringRuntimeError || !_canPlay || _handedOffToFloating) return;
+      _recoveringRuntimeError = true;
+      final resumePos = _isLive
+          ? null
+          : (_lastPosition > Duration.zero ? _lastPosition : value.position);
+      final candidates = _video.effectiveStreamCandidates
+          .map(webUrl)
+          .whereType<String>()
+          .toList();
+      final url =
+          candidates.isNotEmpty && _candidateIndex < candidates.length
+              ? candidates[_candidateIndex]
+              : null;
+      final classified = classifyPlaybackFailure(
+        null,
+        description: value.errorDescription,
+        url: url,
+      );
+      DiagnosticLog.app.record(
+        DiagnosticEvent.videoPlayback,
+        DiagnosticOutcome.failed,
+        target: _isLive ? DiagnosticTarget.liveStream : DiagnosticTarget.video,
+        stage: DiagnosticStage.runtime,
+        reason: classified.reason,
+        http: classified.http,
+        path: url,
+      );
+      if (widget.localSource == null && _runtimeRecoveries < 2) {
+        _runtimeRecoveries++;
+        final store = _mediaStore, owner = _mediaOwner;
+        final hadLocal = _localVideo != null;
+        if (hadLocal && url != null) {
+          _skipCacheUrls.add(url);
+          if (store != null && owner != null) {
+            unawaited(store.evictCachedMedia(owner, url));
+          }
+        }
+        final nextCandidateIndex =
+            (!hadLocal && _candidateIndex + 1 < candidates.length)
+                ? _candidateIndex + 1
+                : _candidateIndex;
+        final shouldRefresh = !hadLocal &&
+            nextCandidateIndex == _candidateIndex &&
+            !_refreshed &&
+            widget.refresh != null;
+        final immediate = hadLocal || nextCandidateIndex != _candidateIndex;
+        final delay = immediate
+            ? Duration.zero
+            : shouldRefresh
+                ? const Duration(milliseconds: 300)
+                : Duration(
+                    milliseconds: _runtimeRecoveries == 1 ? 400 : 1200,
+                  );
+
+        Future<void> recover() async {
+          if (!mounted || !_canPlay) return;
+          if (shouldRefresh) {
+            try {
+              final fresh = await widget.refresh!();
+              if (!mounted || !_canPlay) return;
+              if (fresh != null &&
+                  fresh.effectiveStreamCandidates
+                      .any((u) => webUrl(u) != null)) {
+                _resolved = fresh.withFallback(_video);
+                widget.onVideoRefreshed?.call(_resolved!);
+                _skipCacheUrls.clear();
+                await _start(
+                  refreshed: true,
+                  candidateIndex: 0,
+                  resumePosition: resumePos,
+                );
+                return;
+              }
+            } catch (_) {
+              if (!mounted || !_canPlay) return;
+            }
+          }
+          await _start(
+            refreshed: _refreshed,
+            candidateIndex: nextCandidateIndex,
+            resumePosition: resumePos,
+          );
+        }
+
+        _recoveryTimer?.cancel();
+        if (delay == Duration.zero) {
+          _recoveryTimer = null;
+          scheduleMicrotask(() => unawaited(recover()));
+        } else {
+          _recoveryTimer = Timer(delay, () {
+            _recoveryTimer = null;
+            unawaited(recover());
+          });
+        }
+        return;
+      }
+      player.removeListener(_onControllerTick);
+      final lease = _localVideo;
+      _localVideo = null;
+      if (mounted) {
+        setState(() {
+          _controller = null;
+          _error = Copy.unableToPlayThisVideoTryAgain;
+        });
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => unawaited(_disposeVideo(player, lease)),
+        );
+      } else {
+        _controller = null;
+        unawaited(_disposeVideo(player, lease));
+      }
+      return;
+    }
+    if (!value.isInitialized) return;
+    if (!_isLive) {
+      _lastPosition = value.position;
+    }
+    final playing = value.isPlaying;
     if (playing) {
       _playbackStartedAt ??= clock.now();
       _checkUnmutedWatchStreak();
+      if (_runtimeRecoveries > 0 &&
+          clock.now().difference(_playbackStartedAt!) >
+              const Duration(seconds: 10)) {
+        _runtimeRecoveries = 0;
+      }
     }
     final now = DateTime.now();
     if (playing != _lastSyncedPlaying ||
@@ -764,7 +952,17 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       _chrome.addListener(_chromeChanged);
       updateKeepAlive();
     }
-    if (oldWidget.video != widget.video) _resolved = null;
+    if (oldWidget.video != widget.video) {
+      _resolved = null;
+      _candidateIndex = 0;
+      _skipCacheUrls.clear();
+      _runtimeRecoveries = 0;
+      _recoveringRuntimeError = false;
+      _refreshed = false;
+      _lastPosition = Duration.zero;
+      _recoveryTimer?.cancel();
+      _recoveryTimer = null;
+    }
     if (oldWidget.active && !widget.active) {
       _stop();
     } else if ((!oldWidget.active && widget.active) ||
@@ -778,9 +976,34 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   bool _isCurrent(int attempt) => mounted && _canPlay && attempt == _attempt;
 
-  Future<void> _start({bool refreshed = false}) async {
+  void _retryFromUser() {
+    if (_error == null && _controller?.value.hasError != true) return;
+    _candidateIndex = 0;
+    _skipCacheUrls.clear();
+    _runtimeRecoveries = 0;
+    _recoveringRuntimeError = false;
+    _refreshed = false;
+    _lastPosition = Duration.zero;
+    unawaited(_start());
+  }
+
+  Future<void> _start({
+    bool refreshed = false,
+    int candidateIndex = 0,
+    Duration? resumePosition,
+  }) async {
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
     if (!_canPlay) return;
     final attempt = ++_attempt;
+    _refreshed = refreshed;
+    _candidateIndex = candidateIndex;
+    _recoveringRuntimeError = false;
+    if (resumePosition == null) {
+      _lastPosition = Duration.zero;
+    } else {
+      _lastPosition = resumePosition;
+    }
     final previous = _controller, previousLease = _localVideo;
     previous?.removeListener(_onControllerTick);
     _localVideo = null;
@@ -789,23 +1012,70 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       _controller = null;
       _error = null;
     });
-    await _disposeVideo(previous, previousLease);
+    if (previous != null || previousLease != null) {
+      unawaited(_disposeVideo(previous, previousLease));
+    }
     if (!_isCurrent(attempt)) return;
-    final url = webUrl(_video.streamUrl);
+    var candidates = _video.effectiveStreamCandidates
+        .map(webUrl)
+        .whereType<String>()
+        .toList();
     final source = widget.localSource;
-    if (url == null && source == null) {
+    if (source == null &&
+        !refreshed &&
+        widget.refresh != null &&
+        candidates.isNotEmpty &&
+        candidates.every((u) => isVideoStreamUrlExpired(u, now: clock.now()))) {
+      DiagnosticLog.app.record(
+        DiagnosticEvent.videoPlayback,
+        DiagnosticOutcome.expired,
+        target: _isLive ? DiagnosticTarget.liveStream : DiagnosticTarget.video,
+        stage: DiagnosticStage.refresh,
+        reason: DiagnosticReason.expired,
+        path: candidates.first,
+      );
+      try {
+        final fresh = await widget.refresh!();
+        if (!_isCurrent(attempt)) return;
+        if (fresh != null &&
+            fresh.effectiveStreamCandidates.any((u) => webUrl(u) != null)) {
+          _resolved = fresh.withFallback(_video);
+          widget.onVideoRefreshed?.call(_resolved!);
+          refreshed = true;
+          _refreshed = true;
+          _skipCacheUrls.clear();
+          candidateIndex = 0;
+          _candidateIndex = 0;
+          candidates = _video.effectiveStreamCandidates
+              .map(webUrl)
+              .whereType<String>()
+              .toList();
+        }
+      } catch (_) {
+        if (!_isCurrent(attempt)) return;
+      }
+    }
+    if (candidates.isEmpty && source == null) {
       setState(() => _error = Copy.thisVideoCanOnlyBeViewedOn);
       return;
     }
+    final activeIndex = source != null
+        ? 0
+        : candidateIndex.clamp(0, candidates.length - 1);
+    _candidateIndex = activeIndex;
+    final url = source != null ? null : candidates[activeIndex];
+    VideoPlayerController? controller;
+    MediaFileLease? local;
     try {
       final store = _mediaStore, owner = _mediaOwner;
-      final local = source != null
+      local = source != null
           ? await source(() => _isCurrent(attempt))
-          : store == null || owner == null
+          : (store == null || owner == null || _skipCacheUrls.contains(url!))
               ? null
-              : await store.media.cachedLease(owner, url!);
+              : await store.media.cachedLease(owner, url);
       if (!_isCurrent(attempt)) {
         local?.release();
+        local = null;
         return;
       }
       if (source != null && local == null) {
@@ -821,44 +1091,109 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         mixWithOthers: _muted,
         allowBackgroundPlayback: true,
       );
-      final controller = local != null
+      final created = local != null
           ? VideoPlayerController.file(local.file, videoPlayerOptions: options)
           : VideoPlayerController.networkUrl(
               Uri.parse(url!),
-              httpHeaders: {
-                'Referer':
-                    _isLive ? 'https://weibo.com/' : 'https://m.weibo.cn/',
-              },
+              httpHeaders: videoHttpHeaders(isLive: _isLive),
+              formatHint: isHlsUrl(url) ? VideoFormat.hls : null,
               videoPlayerOptions: options,
             );
-      setState(() => _controller = controller);
-      await controller.initialize().timeout(const Duration(seconds: 25));
-      if (!_isCurrent(attempt)) return;
-      controller.addListener(_onControllerTick);
-      if (!_isLive) {
-        await controller.setLooping(VideoPlaybackSettings.loopVideo.value);
-        await controller.setPlaybackSpeed(_baseSpeed);
+      controller = created;
+      await created.initialize().timeout(const Duration(seconds: 25));
+      if (!_isCurrent(attempt)) {
+        if (identical(_localVideo, local)) _localVideo = null;
+        unawaited(_disposeVideo(created, local));
+        return;
       }
-      await controller.setVolume(_muted ? 0.0 : 1.0);
+      setState(() => _controller = created);
+      created.addListener(_onControllerTick);
+      if (!_isLive) {
+        await created.setLooping(VideoPlaybackSettings.loopVideo.value);
+        await created.setPlaybackSpeed(_baseSpeed);
+        if (resumePosition != null && resumePosition > Duration.zero) {
+          final duration = created.value.duration;
+          final target = duration > Duration.zero && resumePosition > duration
+              ? duration
+              : resumePosition;
+          await created.seekTo(target);
+        }
+      }
+      await created.setVolume(_muted ? 0.0 : 1.0);
       if (_isCurrent(attempt) && _foreground && autoPlay) {
-        await controller.play();
+        await created.play();
         _playbackStartedAt = clock.now();
         _clearedQuickMuteStreak = false;
       }
       _syncAutoPip();
-      if (controller.value.isPlaying) {
+      if (created.value.isPlaying) {
         _syncNowPlaying(force: true);
       }
-    } catch (_) {
+    } catch (error) {
+      final failedLease = local ?? _localVideo;
+      if (identical(_controller, controller)) {
+        _controller = null;
+      }
+      if (identical(_localVideo, failedLease)) {
+        _localVideo = null;
+      }
+      if (controller != null) {
+        controller.removeListener(_onControllerTick);
+        unawaited(_disposeVideo(controller, failedLease));
+      } else {
+        failedLease?.release();
+      }
       if (!_isCurrent(attempt)) return;
+      final classified = classifyPlaybackFailure(error, url: url);
+      DiagnosticLog.app.record(
+        DiagnosticEvent.videoPlayback,
+        error is TimeoutException
+            ? DiagnosticOutcome.timedOut
+            : DiagnosticOutcome.failed,
+        target: _isLive ? DiagnosticTarget.liveStream : DiagnosticTarget.video,
+        stage:
+            failedLease != null ? DiagnosticStage.cache : DiagnosticStage.init,
+        reason: classified.reason,
+        errorType:
+            DiagnosticLog.sanitizeErrorType(error.runtimeType.toString()),
+        http: classified.http,
+        path: url,
+      );
+      final store = _mediaStore, owner = _mediaOwner;
+      if (failedLease != null && source == null && url != null) {
+        _skipCacheUrls.add(url);
+        if (store != null && owner != null) {
+          unawaited(store.evictCachedMedia(owner, url));
+        }
+        await _start(
+          refreshed: refreshed,
+          candidateIndex: activeIndex,
+          resumePosition: resumePosition,
+        );
+        return;
+      }
+      if (source == null && activeIndex + 1 < candidates.length) {
+        await _start(
+          refreshed: refreshed,
+          candidateIndex: activeIndex + 1,
+          resumePosition: resumePosition,
+        );
+        return;
+      }
       if (!refreshed && widget.refresh != null) {
         try {
           final fresh = await widget.refresh!();
           if (!_isCurrent(attempt)) return;
-          if (fresh != null && webUrl(fresh.streamUrl) != null) {
+          if (fresh != null &&
+              fresh.effectiveStreamCandidates.any((u) => webUrl(u) != null)) {
             _resolved = fresh.withFallback(_video);
             widget.onVideoRefreshed?.call(_resolved!);
-            await _start(refreshed: true);
+            _skipCacheUrls.clear();
+            await _start(
+              refreshed: true,
+              candidateIndex: 0,
+              resumePosition: resumePosition,
+            );
             return;
           }
         } catch (_) {/* Keep the existing retry and original-page actions. */}
@@ -871,6 +1206,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   void _stop() {
     _attempt++;
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
+    _recoveringRuntimeError = false;
     _clearGestureState();
     _playbackStartedAt = null;
     _clearedQuickMuteStreak = false;
@@ -1548,12 +1886,14 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.white70, height: 1.5)),
             const SizedBox(height: 16),
-            if (_video.streamUrl != null)
+            if (_video.effectiveStreamCandidates.isNotEmpty ||
+                widget.localSource != null ||
+                widget.refresh != null)
               MediaViewerControlRegion(
                   controller: _chrome,
                   child: AppPillButton(
                       prominent: true,
-                      onPressed: _start,
+                      onPressed: _retryFromUser,
                       label: const UiText(Copy.retry))),
             if (_video.pageUrl != null) ...[
               const SizedBox(height: 8),

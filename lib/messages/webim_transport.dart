@@ -44,12 +44,25 @@ class WebImTransport {
       span.finish(DiagnosticOutcome.succeeded);
       return result;
     } on FeedException catch (error) {
-      span.finish(error.needsSession
-          ? DiagnosticOutcome.needsSession
-          : DiagnosticOutcome.failed);
+      span.finish(
+        error.rateLimited
+            ? DiagnosticOutcome.rateLimited
+            : error.needsSession
+                ? DiagnosticOutcome.needsSession
+                : DiagnosticOutcome.failed,
+        path: error.endpoint,
+        http: error.httpStatus,
+        code: error.weiboCode,
+        errorType: error.errorType,
+      );
       rethrow;
-    } catch (_) {
-      span.finish(DiagnosticOutcome.failed);
+    } catch (e) {
+      span.finish(
+        e is TimeoutException
+            ? DiagnosticOutcome.timedOut
+            : DiagnosticOutcome.failed,
+        errorType: DiagnosticLog.sanitizeErrorType('${e.runtimeType}'),
+      );
       rethrow;
     }
   }
@@ -311,7 +324,14 @@ class WebImTransport {
     bool intermediate = false,
   }) async {
     final write = fields != null || multipart != null;
+    final safePath = DiagnosticLog.sanitizePath(uri.path);
+    final httpSpan = _diagnostics.begin(
+      DiagnosticEvent.http,
+      source: DiagnosticSource.webim,
+      path: safePath,
+    );
     HttpClientRequest? request;
+    int? httpStatus;
     var submitted = false;
     var acquired = false;
     try {
@@ -349,6 +369,7 @@ class WebImTransport {
       }
       // There is intentionally no automatic retry at any stage.
       final response = await request.close().timeout(_timeout);
+      httpStatus = response.statusCode;
       await _guard(context, uri);
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response.timeout(_timeout)) {
@@ -359,19 +380,43 @@ class WebImTransport {
       }
       await _guard(context, uri);
       if (response.statusCode != 200) {
-        final rateLimited =
-            const {403, 418, 429, 432}.contains(response.statusCode);
+        final status = response.statusCode;
+        final rateLimited = const {403, 418, 429, 432}.contains(status);
         if (rateLimited) {
           _noteRateLimit();
           _cachedIdentity = null;
         }
         if (write) _unconfirmed();
-        if (const {418, 429, 432}.contains(response.statusCode)) {
-          throw const FeedException(Copy.networkRequestFailedTryAgainOrCheck,
-              rateLimited: true);
+        if (const {418, 429, 432}.contains(status)) {
+          throw FeedException(
+            Copy.weiboRateLimitedTryAgainLater,
+            rateLimited: true,
+            kind: FeedErrorKind.rateLimited,
+            httpStatus: status,
+            endpoint: safePath,
+            source: 'webim',
+          );
         }
-        throw FeedException(Copy.aWebpageWasReturnedOpenTheLogin,
-            needsSession: true, rateLimited: rateLimited);
+        if (status >= 500) {
+          throw FeedException(
+            Copy.weiboServerErrorTryAgainLater,
+            kind: FeedErrorKind.serverError,
+            httpStatus: status,
+            endpoint: safePath,
+            source: 'webim',
+          );
+        }
+        throw FeedException(
+          Copy.aWebpageWasReturnedOpenTheLogin,
+          needsSession: true,
+          rateLimited: rateLimited,
+          kind: status == 403
+              ? FeedErrorKind.wafChallenge
+              : FeedErrorKind.sessionExpired,
+          httpStatus: status,
+          endpoint: safePath,
+          source: 'webim',
+        );
       }
       final decoded = jsonDecode(utf8.decode(bytes.takeBytes()));
       if (decoded is! Map<String, dynamic> ||
@@ -380,18 +425,107 @@ class WebImTransport {
       }
       if (decoded['error'] != null || decoded['error_code'] != null) {
         if (write) _unconfirmed();
-        throw const FeedException(Copy.unableToLoadConversations);
+        final code = DiagnosticLog.numericCode(decoded['error_code']) ??
+            DiagnosticLog.numericCode(decoded['errno']);
+        throw FeedException(
+          Copy.unableToLoadConversations,
+          kind: FeedErrorKind.invalidResponse,
+          httpStatus: httpStatus,
+          weiboCode: code,
+          endpoint: safePath,
+          source: 'webim',
+        );
       }
       _consecutiveRateLimits = 0;
+      httpSpan.finish(DiagnosticOutcome.succeeded, http: httpStatus);
       return decoded;
-    } on FeedException {
+    } on FeedException catch (error) {
       request?.abort();
       if (submitted) _unconfirmed();
-      rethrow;
-    } catch (_) {
+      final enriched = error.withContext(endpoint: safePath, source: 'webim');
+      httpSpan.finish(
+        enriched.rateLimited
+            ? DiagnosticOutcome.rateLimited
+            : enriched.needsSession
+                ? DiagnosticOutcome.needsSession
+                : enriched.effectiveKind == FeedErrorKind.serverError
+                    ? DiagnosticOutcome.serverError
+                    : DiagnosticOutcome.failed,
+        http: enriched.httpStatus ?? httpStatus,
+        code: enriched.weiboCode,
+        reason: switch (enriched.effectiveKind) {
+          FeedErrorKind.rateLimited => DiagnosticReason.rateLimited,
+          FeedErrorKind.wafChallenge => DiagnosticReason.wafChallenge,
+          FeedErrorKind.sessionExpired => DiagnosticReason.sessionExpired,
+          FeedErrorKind.serverError => DiagnosticReason.serverError,
+          FeedErrorKind.invalidResponse => DiagnosticReason.invalidResponse,
+          _ => DiagnosticReason.unknown,
+        },
+        stage: DiagnosticStage.response,
+        errorType: enriched.errorType,
+      );
+      if (identical(enriched, error)) rethrow;
+      throw enriched;
+    } on FormatException catch (e) {
       request?.abort();
       if (submitted) _unconfirmed();
-      throw const FeedException(Copy.unableToConnectToWeiboCheckYour);
+      final errType =
+          DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ?? 'FormatException';
+      httpSpan.finish(
+        DiagnosticOutcome.parseError,
+        http: httpStatus,
+        reason: DiagnosticReason.parseError,
+        stage: DiagnosticStage.decode,
+        errorType: errType,
+      );
+      throw FeedException(
+        Copy.unableToParseResponseTryAgain,
+        kind: FeedErrorKind.parseError,
+        httpStatus: httpStatus,
+        endpoint: safePath,
+        source: 'webim',
+        errorType: errType,
+      );
+    } on TimeoutException catch (e) {
+      request?.abort();
+      if (submitted) _unconfirmed();
+      final errType = DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ??
+          'TimeoutException';
+      httpSpan.finish(
+        DiagnosticOutcome.timedOut,
+        http: httpStatus,
+        reason: DiagnosticReason.timeout,
+        stage: DiagnosticStage.request,
+        errorType: errType,
+      );
+      throw FeedException(
+        Copy.requestTimedOutCheckYourConnectionAnd,
+        kind: FeedErrorKind.timeout,
+        httpStatus: httpStatus,
+        endpoint: safePath,
+        source: 'webim',
+        errorType: errType,
+      );
+    } catch (e) {
+      request?.abort();
+      if (submitted) _unconfirmed();
+      final errType =
+          DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ?? 'Error';
+      httpSpan.finish(
+        DiagnosticOutcome.failed,
+        http: httpStatus,
+        reason: DiagnosticReason.network,
+        stage: DiagnosticStage.request,
+        errorType: errType,
+      );
+      throw FeedException(
+        Copy.unableToConnectToWeiboCheckYour,
+        kind: FeedErrorKind.network,
+        httpStatus: httpStatus,
+        endpoint: safePath,
+        source: 'webim',
+        errorType: errType,
+      );
     } finally {
       if (acquired) _release();
     }

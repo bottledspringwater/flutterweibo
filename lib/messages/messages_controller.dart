@@ -1,5 +1,6 @@
 import 'package:clock/clock.dart';
 
+import '../diagnostics/diagnostic_log.dart';
 import '../l10n/copy.dart';
 import 'package:flutter/foundation.dart';
 import '../feed/feed_data.dart';
@@ -25,6 +26,7 @@ class MessagesController extends ChangeNotifier {
   final _seenCursors = <String>{};
   bool loading = false, hasMore = true, _disposed = false, _retryRefresh = true;
   Object? error;
+  String? errorDiagnosticTag;
   bool needsSession = false;
   int _page = 1, _epoch = 0;
   String? _cursor;
@@ -97,6 +99,7 @@ class MessagesController extends ChangeNotifier {
     loading = false;
     hasMore = true;
     error = null;
+    errorDiagnosticTag = null;
     needsSession = false;
     if (!_disposed) notifyListeners();
   }
@@ -108,6 +111,7 @@ class MessagesController extends ChangeNotifier {
     loading = true;
     if (!silent) {
       error = null;
+      errorDiagnosticTag = null;
       needsSession = false;
       _retryRefresh = refresh;
       notifyListeners();
@@ -120,6 +124,7 @@ class MessagesController extends ChangeNotifier {
       _loadedOnline = true;
       if (refresh) _lastSyncedAt = clock.now();
       error = null;
+      errorDiagnosticTag = null;
       needsSession = false;
       _retryRefresh = refresh;
       final retained = {for (final entry in items) entry.id: entry};
@@ -165,11 +170,16 @@ class MessagesController extends ChangeNotifier {
       if (_current(epoch)) await cache?.write(List.of(items));
     } catch (e) {
       if (!_current(epoch)) return;
+      final classified = classifyUnexpectedError(
+        e,
+        fallbackMessage: Copy.unableToLoadNotificationsTryAgain,
+        event: DiagnosticEvent.messages,
+        diagnostics: DiagnosticLog.app,
+      );
       if (!silent) {
-        needsSession = e is FeedException && e.needsSession;
-        error = e is FeedException
-            ? e.displayMessage
-            : Copy.unableToLoadNotificationsTryAgain;
+        needsSession = classified.needsSession;
+        error = classified.displayMessage;
+        errorDiagnosticTag = classified.diagnosticTag;
       }
       return;
     } finally {

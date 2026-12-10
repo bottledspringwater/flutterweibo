@@ -130,4 +130,52 @@ void main() {
       expect(serialized, isNot(contains(secret)));
     }
   });
+
+  test(
+      'sanitizes paths and errorType, validates reason/stage, and never leaks UID or queries',
+      () async {
+    expect(DiagnosticLog.sanitizePath('/api/container/getIndex?containerid=100808'),
+        '/api/container/getIndex');
+    expect(DiagnosticLog.sanitizePath('https://weibo.com/u/1234567890?from=home'),
+        '/u/:id');
+    expect(DiagnosticLog.sanitizePath('/ajax/profile/0123456789abcdef0123/tab'),
+        '/ajax/profile/:id/tab');
+    expect(DiagnosticLog.sanitizePath('not-a-path'), isNull);
+    expect(DiagnosticLog.sanitizeErrorType('SocketException'), 'SocketException');
+    expect(DiagnosticLog.sanitizeErrorType('Bad exception with secret body'), isNull);
+
+    final directory =
+        await Directory.systemTemp.createTemp('weibo-sanitize-report-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/events.json');
+    final now = DateTime.utc(2026, 12, 10, 8);
+    final log = DiagnosticLog(now: () => now);
+    await log.attach(file);
+    final span = log.begin(
+      DiagnosticEvent.http,
+      source: DiagnosticSource.desktop,
+      path: 'https://weibo.com/ajax/profile/987654321?secret=token123',
+    );
+    span.finish(
+      DiagnosticOutcome.rateLimited,
+      http: 432,
+      code: 100005,
+      reason: DiagnosticReason.rateLimited,
+      stage: DiagnosticStage.response,
+      errorType: 'FeedException',
+    );
+    await log.flush();
+
+    final restored = DiagnosticLog(now: () => now);
+    await restored.attach(file);
+    final entry = restored.snapshot().last;
+    expect(entry['path'], '/ajax/profile/:id');
+    expect(entry['reason'], 'rateLimited');
+    expect(entry['stage'], 'response');
+    expect(entry['errorType'], 'FeedException');
+    final snippet = restored.formatRecentFailureSnippet(tag: '[desktop] HTTP 432');
+    expect(snippet, contains('/ajax/profile/:id'));
+    expect(snippet, isNot(contains('987654321')));
+    expect(snippet, isNot(contains('token123')));
+  });
 }

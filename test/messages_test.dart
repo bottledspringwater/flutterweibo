@@ -453,4 +453,109 @@ void main() {
     expect(controller.hasMore, false);
     controller.dispose();
   });
+
+  test(
+      'first page returns empty without error when mobile has data:false and desktop confirms empty array',
+      () async {
+    final emptyDesktopApi = MessagesApi(
+      expectedUid: () => '123',
+      getJson: (_) async => {'ok': 1, 'data': false},
+      getDesktopJson: (uri) async {
+        if (uri.path == '/ajax/statuses/config') {
+          return {'ok': 1, 'data': '123'};
+        }
+        return {
+          'ok': 1,
+          'data': {'comments': [], 'attitudes': [], 'next_cursor': 0},
+        };
+      },
+    );
+
+    final sent = await emptyDesktopApi.fetch(MessageKind.comments, 1,
+        commentCategory: CommentCategory.sent);
+    expect(sent.items, isEmpty);
+    expect(sent.hasMore, isFalse);
+
+    final mentionCmt = await emptyDesktopApi.fetch(MessageKind.reposts, 1,
+        mentionCategory: MentionCategory.comments);
+    expect(mentionCmt.items, isEmpty);
+    expect(mentionCmt.hasMore, isFalse);
+
+    final likes = await emptyDesktopApi.fetch(MessageKind.likes, 1);
+    expect(likes.items, isEmpty);
+    expect(likes.hasMore, isFalse);
+
+    final realFailureApi = MessagesApi(
+      expectedUid: () => '123',
+      getJson: (_) async => throw const FeedException('timeout'),
+      getDesktopJson: (uri) async {
+        if (uri.path == '/ajax/statuses/config') {
+          return {'ok': 1, 'data': '123'};
+        }
+        return {
+          'ok': 1,
+          'data': {'comments': [], 'next_cursor': 0},
+        };
+      },
+    );
+    await expectLater(
+      realFailureApi.fetch(MessageKind.comments, 1,
+          commentCategory: CommentCategory.sent),
+      throwsA(isA<FeedException>()),
+    );
+  });
+
+  test('single malformed notification row is isolated when valid rows exist while all-malformed page fails',
+      () async {
+    final mixedApi = MessagesApi(
+      expectedUid: () => '123',
+      getDesktopJson: (uri) async {
+        if (uri.path == '/ajax/statuses/config') {
+          return {'ok': 1, 'data': '123'};
+        }
+        return {
+          'ok': 1,
+          'data': {
+            'comments': [
+              'not-a-map',
+              {
+                'idstr': '9001',
+                'text': '正常评论',
+                'created_at': 'Tue Dec 09 20:00:00 +0800 2026',
+                'user': {'idstr': '77', 'screen_name': '正常用户'},
+                'status': {'idstr': '5001', 'text': '原微博'},
+              },
+            ],
+            'next_cursor': 0,
+          },
+        };
+      },
+      getJson: (_) async => {'ok': 1, 'data': false},
+    );
+
+    final mixed = await mixedApi.fetch(MessageKind.comments, 1);
+    expect(mixed.items.map((e) => e.text), ['正常评论']);
+
+    final allBadApi = MessagesApi(
+      expectedUid: () => '123',
+      getDesktopJson: (uri) async {
+        if (uri.path == '/ajax/statuses/config') {
+          return {'ok': 1, 'data': '123'};
+        }
+        return {
+          'ok': 1,
+          'data': {
+            'comments': ['not-a-map'],
+            'next_cursor': 0,
+          },
+        };
+      },
+      getJson: (_) async => throw const FeedException('mobile down'),
+    );
+
+    await expectLater(
+      allBadApi.fetch(MessageKind.comments, 1),
+      throwsA(isA<FeedException>()),
+    );
+  });
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
 import 'profile_sections.dart';
@@ -11,6 +12,7 @@ class ProfileSectionController extends ChangeNotifier {
   ProfileSectionPage data = const ProfileSectionPage();
   bool loading = false, attempted = false;
   Object? error;
+  String? errorDiagnosticTag;
   int pages = 0, _generation = 0;
   bool _disposed = false, _lastRefresh = true;
   final _visited = <String>{};
@@ -30,6 +32,7 @@ class ProfileSectionController extends ChangeNotifier {
     loading = true;
     attempted = true;
     error = null;
+    errorDiagnosticTag = null;
     _lastRefresh = refresh;
     notifyListeners();
     try {
@@ -86,10 +89,15 @@ class ProfileSectionController extends ChangeNotifier {
         await save?.call(data);
       } catch (_) {/* Keep live results. */}
     } catch (e) {
-      if (!_disposed && generation == _generation)
-        error = e is FeedException
-            ? e.displayMessage
-            : Copy.unableToLoadThisProfileTryAgain2;
+      if (!_disposed && generation == _generation) {
+        final classified = classifyUnexpectedError(
+          e,
+          fallbackMessage: Copy.unableToLoadThisProfileTryAgain2,
+          diagnostics: DiagnosticLog.app,
+        );
+        error = classified.displayMessage;
+        errorDiagnosticTag = classified.diagnosticTag;
+      }
     } finally {
       if (!_disposed && generation == _generation) {
         loading = false;
@@ -116,6 +124,7 @@ class ProfileSectionController extends ChangeNotifier {
     loading = false;
     attempted = true;
     error = null;
+    errorDiagnosticTag = null;
     notifyListeners();
   }
 

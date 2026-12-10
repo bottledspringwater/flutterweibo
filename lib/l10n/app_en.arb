@@ -1862,5 +1862,10 @@
   "commonFollowsSectionMutual": "Accounts you both follow",
   "commonFollowsSectionKnownFollowers": "Followed by people you follow",
   "commonFollowsEmpty": "No common follows",
-  "settingsAutoRefreshOnColdStart": "Auto-refresh on cold start"
+  "settingsAutoRefreshOnColdStart": "Auto-refresh on cold start",
+  "weiboRateLimitedTryAgainLater": "Weibo rate-limited this request. Try again later.",
+  "weiboServerErrorTryAgainLater": "Weibo server error. Try again later.",
+  "unableToParseResponseTryAgain": "Unable to parse response data. Try again.",
+  "copyErrorDetails": "Copy diagnostic",
+  "errorDetailsCopied": "Diagnostic info copied"
 }

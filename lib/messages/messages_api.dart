@@ -424,8 +424,13 @@ class MessagePage {
 }
 
 class _UnavailableMobileNotifications extends FeedException {
-  const _UnavailableMobileNotifications()
-      : super(Copy.noUsableNotificationDataWasReturned);
+  const _UnavailableMobileNotifications({super.endpoint})
+      : super(
+          Copy.noUsableNotificationDataWasReturned,
+          kind: FeedErrorKind.invalidResponse,
+          source: 'mobile',
+          weiboCode: 1,
+        );
 }
 
 class MessagesApi {
@@ -435,7 +440,7 @@ class MessagesApi {
       this.expectedUid,
       this.sessionGeneration,
       this.diagnostics,
-      this.commentSourceTimeout = const Duration(seconds: 8)});
+      this.commentSourceTimeout = const Duration(seconds: 15)});
   final DiagnosticLog? diagnostics;
   final Duration commentSourceTimeout;
   // Reuse the working source; neither website has a fixed priority.
@@ -484,11 +489,64 @@ class MessagesApi {
   }
 
   void _finishFailure(DiagnosticSpan? span, Object error) {
-    span?.finish(error is TimeoutException
-        ? DiagnosticOutcome.timedOut
-        : error is FeedException && error.needsSession
-            ? DiagnosticOutcome.needsSession
-            : DiagnosticOutcome.failed);
+    if (span == null) return;
+    if (error is TimeoutException) {
+      span.finish(
+        DiagnosticOutcome.timedOut,
+        reason: DiagnosticReason.timeout,
+        errorType: DiagnosticLog.sanitizeErrorType('${error.runtimeType}'),
+      );
+      return;
+    }
+    if (error is FeedException) {
+      final kind = error.effectiveKind;
+      final outcome = error.rateLimited ||
+              kind == FeedErrorKind.rateLimited ||
+              kind == FeedErrorKind.wafChallenge
+          ? DiagnosticOutcome.rateLimited
+          : error.needsSession || kind == FeedErrorKind.sessionExpired
+              ? DiagnosticOutcome.needsSession
+              : kind == FeedErrorKind.serverError
+                  ? DiagnosticOutcome.serverError
+                  : kind == FeedErrorKind.parseError
+                      ? DiagnosticOutcome.parseError
+                      : kind == FeedErrorKind.invalidResponse
+                          ? DiagnosticOutcome.invalidResponse
+                          : kind == FeedErrorKind.timeout
+                              ? DiagnosticOutcome.timedOut
+                              : DiagnosticOutcome.failed;
+      final reason = switch (kind) {
+        FeedErrorKind.network => DiagnosticReason.network,
+        FeedErrorKind.timeout => DiagnosticReason.timeout,
+        FeedErrorKind.rateLimited => DiagnosticReason.rateLimited,
+        FeedErrorKind.wafChallenge => DiagnosticReason.wafChallenge,
+        FeedErrorKind.sessionExpired => DiagnosticReason.sessionExpired,
+        FeedErrorKind.serverError => DiagnosticReason.serverError,
+        FeedErrorKind.invalidResponse => DiagnosticReason.invalidResponse,
+        FeedErrorKind.parseError => DiagnosticReason.parseError,
+        FeedErrorKind.accountChanged => DiagnosticReason.accountChanged,
+        FeedErrorKind.unknown => DiagnosticReason.unknown,
+      };
+      span.finish(
+        outcome,
+        source: switch (error.source) {
+          'mobile' => DiagnosticSource.mobile,
+          'desktop' => DiagnosticSource.desktop,
+          _ => null,
+        },
+        path: error.endpoint,
+        reason: reason,
+        http: error.httpStatus,
+        code: error.weiboCode,
+        errorType: error.errorType,
+      );
+      return;
+    }
+    span.finish(
+      DiagnosticOutcome.failed,
+      reason: DiagnosticReason.unknown,
+      errorType: DiagnosticLog.sanitizeErrorType('${error.runtimeType}'),
+    );
   }
 
   Future<MessagePage> fetch(MessageKind kind, int page,
@@ -758,7 +816,18 @@ class MessagesApi {
         }
       }
     }
-    if (merged.isEmpty && failure != null) throw failure!;
+    final desktop = pages.last.$2;
+    if (merged.isEmpty && failure != null) {
+      if (cursor == null &&
+          desktop != null &&
+          desktop.items.isEmpty &&
+          !desktop.hasMore &&
+          failure is _UnavailableMobileNotifications) {
+        return const MessagePage([],
+            source: 'desktop', sourceIds: [], hasMore: false);
+      }
+      throw failure!;
+    }
     final ordered = merged.values.indexed.map((item) {
       final (index, entry) = item;
       final time = parseWeiboTime(entry.time)?.millisecondsSinceEpoch;
@@ -919,7 +988,17 @@ class MessagesApi {
             includePostMetadata: comments || mentions);
       }
     }
+    final mobile = results.first.$2;
+    final desktop = results.last.$2;
     if (merged.isEmpty && failure != null) {
+      if (cursor == null &&
+          desktop != null &&
+          desktop.items.isEmpty &&
+          !desktop.hasMore &&
+          failure is _UnavailableMobileNotifications) {
+        return const MessagePage([],
+            source: 'desktop', sourceIds: [], hasMore: false);
+      }
       throw failure is FeedException
           ? failure!
           : const FeedException(Copy.unableToLoadNotificationsTryAgain);
@@ -935,8 +1014,6 @@ class MessagesApi {
       for (final (source, _, position) in results)
         if (position != null) source: position
     };
-    final mobile = results.first.$2;
-    final desktop = results.last.$2;
     final desktopCoveredMobile = mentions &&
         (cursor == null || positions['desktop'] != '') &&
         next.containsKey('mobile') &&
@@ -1111,15 +1188,26 @@ class MessagesApi {
           '/ajax/statuses/config',
           {'type': 'uid', 'loginUid': expected ?? ''}));
       _ensureCurrent(identity);
-      requireSuccess(account);
+      requireSuccess(account,
+          endpoint: '/ajax/statuses/config', source: 'desktop');
       final uid = '${account['data'] ?? ''}';
       if (!RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
-        throw const FeedException(Copy.yourWebSessionHasExpiredPleaseLog,
-            needsSession: true);
+        throw const FeedException(
+          Copy.yourWebSessionHasExpiredPleaseLog,
+          needsSession: true,
+          kind: FeedErrorKind.sessionExpired,
+          endpoint: '/ajax/statuses/config',
+          source: 'desktop',
+        );
       }
       if (expected != null && uid != expected) {
-        throw const FeedException(Copy.theWebSessionsBelongToDifferentAccounts,
-            needsSession: true);
+        throw const FeedException(
+          Copy.theWebSessionsBelongToDifferentAccounts,
+          needsSession: true,
+          kind: FeedErrorKind.sessionExpired,
+          endpoint: '/ajax/statuses/config',
+          source: 'desktop',
+        );
       }
     }
     final commentMention = category is MentionCategory && category.isComment;
@@ -1152,16 +1240,17 @@ class MessagesApi {
             if (cursor != null) 'max_id': cursor,
           }
         : {'page': '$page'};
+    final sourceName = desktop ? 'desktop' : 'mobile';
     final uri = Uri.https(desktop ? 'weibo.com' : 'm.weibo.cn', path,
         query.isEmpty ? null : query);
     final json = await (desktop ? getDesktopJson(uri) : getJson(uri));
     _ensureCurrent(identity);
-    requireSuccess(json);
+    requireSuccess(json, endpoint: path, source: sourceName);
     final data = json['data'];
     // A false payload is not a parsed message list; try the other source.
     if (!desktop && data == false) {
-      span?.finish(DiagnosticOutcome.invalidResponse);
-      throw const _UnavailableMobileNotifications();
+      span?.finish(DiagnosticOutcome.invalidResponse, path: path);
+      throw _UnavailableMobileNotifications(endpoint: path);
     }
     final envelope = asMap(data);
     final rows = desktop
@@ -1174,123 +1263,148 @@ class MessagesApi {
             ? data
             : envelope['data'];
     if (rows is! List) {
-      span?.finish(DiagnosticOutcome.invalidResponse);
-      throw const FeedException(Copy.unableToReadNotificationsPleaseTryAgain);
+      span?.finish(DiagnosticOutcome.invalidResponse, path: path);
+      throw FeedException(
+        Copy.unableToReadNotificationsPleaseTryAgain,
+        kind: FeedErrorKind.invalidResponse,
+        endpoint: path,
+        source: sourceName,
+      );
     }
     final entries = <MessageEntry>[];
     final sourceIds = <String>[];
     final targetsComment = kind == MessageKind.comments || commentMention;
+    Object? firstRowError;
     for (final raw in rows) {
-      if (raw is! Map)
-        throw const FeedException(Copy.unableToReadThisNotification);
-      final row = asMap(raw);
-      final user = asMap(row['user']);
-      final deleted = explicitlyDeleted(row);
-      final postDeleted = targetsComment &&
-          (weiboFlag(row['postDeleted']) == true ||
-              weiboFlag(row['post_deleted']) == true);
-      final likedComment = kind == MessageKind.likes
-          ? asMap(row['comment'])
-          : const <String, dynamic>{};
-      final status = asMap(row['status']);
-      final likedCommentStatus = asMap(likedComment['status']);
-      final id = '${row['idstr'] ?? row['id'] ?? row['mid'] ?? ''}';
-      if (id.isEmpty ||
-          (!deleted && !postDeleted && user['screen_name'] is! String)) {
-        throw const FeedException(
-            Copy.thisNotificationIsMissingRequiredInformation);
-      }
-      // Include actor in identity: likes can refer to the same target post.
-      final uid = '${user['idstr'] ?? user['id'] ?? ''}';
-      final key = '$id:$uid';
-      sourceIds.add(key);
-      // Mentions include original posts, reposts and (in their own tabs) comments.
-      final target = kind == MessageKind.reposts && !commentMention
-          ? row
-          : likedCommentStatus.isNotEmpty
-              ? likedCommentStatus
-              : status;
-      final targetId =
-          '${target['idstr'] ?? target['id'] ?? target['mid'] ?? ''}';
-      final emojiImages = <String, String>{};
-      final imageAnchors = <(int, int), String>{};
-      final webAnchors = <(int, int), String>{};
-      final rawBody = '${row['text'] ?? ''}';
-      final text = plainText(
-        rawBody,
-        emojiImages: emojiImages,
-        imageAnchors: imageAnchors,
-        webAnchors: webAnchors,
-      );
-      final webLinks = combineTextLinks(
-        text,
-        imageAnchors: imageAnchors,
-        webAnchors: webAnchors,
-      );
-      final replyTarget =
-          likedComment.isNotEmpty ? likedComment : asMap(row['reply_comment']);
-      final reply =
-          plainText('${replyTarget['text'] ?? ''}', emojiImages: emojiImages);
-      final numericId = RegExp(r'^[1-9]\d*$');
-      final replyId =
-          '${replyTarget['idstr'] ?? replyTarget['id'] ?? replyTarget['mid'] ?? ''}';
-      final replyUser = asMap(replyTarget['user']);
-      final replyUid = '${replyUser['idstr'] ?? replyUser['id'] ?? ''}';
-      final root = [
-        row['rootidstr'],
-        row['rootid'],
-        replyTarget['rootidstr'],
-        replyTarget['rootid'],
-      ].map((value) => '${value ?? ''}').firstWhere(
-            numericId.hasMatch,
-            orElse: () => '',
+      try {
+        if (raw is! Map) {
+          throw FeedException(
+            Copy.unableToReadThisNotification,
+            kind: FeedErrorKind.invalidResponse,
+            endpoint: path,
+            source: sourceName,
           );
-      entries.add(MessageEntry(
-        id: key,
-        targetEntryId:
-            kind != MessageKind.likes && numericId.hasMatch(id) ? id : null,
-        rootCommentId: targetsComment && root.isNotEmpty ? root : null,
-        author: plainText('${user['screen_name'] ?? '微博用户'}'),
-        identity: UserIdentity.fromJson(user),
-        uid: RegExp(r'^\d+$').hasMatch(uid) ? uid : null,
-        avatar: imageUrl(user['profile_image_url']),
-        systemText: text.isEmpty,
-        text: text.isNotEmpty
-            ? text
-            : switch (kind) {
-                MessageKind.likes =>
-                  likedComment.isNotEmpty ? '赞了你的评论' : '赞了你的微博',
-                MessageKind.reposts => commentMention ? '在评论中提及了你' : '在微博中提及了你',
-                MessageKind.comments => '发来一条评论',
-              },
-        time: '${row['created_at'] ?? ''}',
-        reply: reply,
-        replyId: numericId.hasMatch(replyId) ? replyId : null,
-        replyAuthor: replyUser['screen_name'] is String
-            ? plainText(replyUser['screen_name'] as String)
-            : null,
-        replyAuthorUid: numericId.hasMatch(replyUid) ? replyUid : null,
-        replyAuthorAvatar: imageUrl(replyUser['profile_image_url']) ??
-            imageUrl(replyUser['avatar_hd']),
-        imageDataKnown: row.containsKey('pic') || row.containsKey('pics'),
-        images: kind == MessageKind.comments || commentMention
-            ? parseCommentImages(row)
-            : const [],
-        emojiImages: Map.unmodifiable(emojiImages),
-        mentionLinks: parseMentionLinks('${row['text'] ?? ''}'),
-        replyMentionLinks: parseMentionLinks('${replyTarget['text'] ?? ''}'),
-        webLinks: webLinks,
-        urlObjects:
-            targetsComment ? _commentUrlObjects(row['url_objects']) : const [],
-        hasDesktopCommentContext: targetsComment && desktop,
-        deleted: deleted,
-        postDeleted: postDeleted ||
-            explicitlyDeleted(target) ||
-            explicitlyDeleted(asMap(target['retweeted_status'])),
-        post: targetId.isEmpty || explicitlyDeleted(target)
-            ? null
-            : WeiboPost.fromJson({...target, 'idstr': targetId}),
-      ));
+        }
+        final row = asMap(raw);
+        final user = asMap(row['user']);
+        final deleted = explicitlyDeleted(row);
+        final postDeleted = targetsComment &&
+            (weiboFlag(row['postDeleted']) == true ||
+                weiboFlag(row['post_deleted']) == true);
+        final likedComment = kind == MessageKind.likes
+            ? asMap(row['comment'])
+            : const <String, dynamic>{};
+        final status = asMap(row['status']);
+        final likedCommentStatus = asMap(likedComment['status']);
+        final id = '${row['idstr'] ?? row['id'] ?? row['mid'] ?? ''}';
+        if (id.isEmpty ||
+            (!deleted && !postDeleted && user['screen_name'] is! String)) {
+          throw FeedException(
+            Copy.thisNotificationIsMissingRequiredInformation,
+            kind: FeedErrorKind.invalidResponse,
+            endpoint: path,
+            source: sourceName,
+          );
+        }
+        // Include actor in identity: likes can refer to the same target post.
+        final uid = '${user['idstr'] ?? user['id'] ?? ''}';
+        final key = '$id:$uid';
+        // Mentions include original posts, reposts and (in their own tabs) comments.
+        final target = kind == MessageKind.reposts && !commentMention
+            ? row
+            : likedCommentStatus.isNotEmpty
+                ? likedCommentStatus
+                : status;
+        final targetId =
+            '${target['idstr'] ?? target['id'] ?? target['mid'] ?? ''}';
+        final emojiImages = <String, String>{};
+        final imageAnchors = <(int, int), String>{};
+        final webAnchors = <(int, int), String>{};
+        final rawBody = '${row['text'] ?? ''}';
+        final text = plainText(
+          rawBody,
+          emojiImages: emojiImages,
+          imageAnchors: imageAnchors,
+          webAnchors: webAnchors,
+        );
+        final webLinks = combineTextLinks(
+          text,
+          imageAnchors: imageAnchors,
+          webAnchors: webAnchors,
+        );
+        final replyTarget =
+            likedComment.isNotEmpty ? likedComment : asMap(row['reply_comment']);
+        final reply =
+            plainText('${replyTarget['text'] ?? ''}', emojiImages: emojiImages);
+        final numericId = RegExp(r'^[1-9]\d*$');
+        final replyId =
+            '${replyTarget['idstr'] ?? replyTarget['id'] ?? replyTarget['mid'] ?? ''}';
+        final replyUser = asMap(replyTarget['user']);
+        final replyUid = '${replyUser['idstr'] ?? replyUser['id'] ?? ''}';
+        final root = [
+          row['rootidstr'],
+          row['rootid'],
+          replyTarget['rootidstr'],
+          replyTarget['rootid'],
+        ].map((value) => '${value ?? ''}').firstWhere(
+              numericId.hasMatch,
+              orElse: () => '',
+            );
+        entries.add(MessageEntry(
+          id: key,
+          targetEntryId:
+              kind != MessageKind.likes && numericId.hasMatch(id) ? id : null,
+          rootCommentId: targetsComment && root.isNotEmpty ? root : null,
+          author: plainText('${user['screen_name'] ?? '微博用户'}'),
+          identity: UserIdentity.fromJson(user),
+          uid: RegExp(r'^\d+$').hasMatch(uid) ? uid : null,
+          avatar: imageUrl(user['profile_image_url']),
+          systemText: text.isEmpty,
+          text: text.isNotEmpty
+              ? text
+              : switch (kind) {
+                  MessageKind.likes =>
+                    likedComment.isNotEmpty ? '赞了你的评论' : '赞了你的微博',
+                  MessageKind.reposts =>
+                    commentMention ? '在评论中提及了你' : '在微博中提及了你',
+                  MessageKind.comments => '发来一条评论',
+                },
+          time: '${row['created_at'] ?? ''}',
+          reply: reply,
+          replyId: numericId.hasMatch(replyId) ? replyId : null,
+          replyAuthor: replyUser['screen_name'] is String
+              ? plainText(replyUser['screen_name'] as String)
+              : null,
+          replyAuthorUid: numericId.hasMatch(replyUid) ? replyUid : null,
+          replyAuthorAvatar: imageUrl(replyUser['profile_image_url']) ??
+              imageUrl(replyUser['avatar_hd']),
+          imageDataKnown: row.containsKey('pic') || row.containsKey('pics'),
+          images: kind == MessageKind.comments || commentMention
+              ? parseCommentImages(row)
+              : const [],
+          emojiImages: Map.unmodifiable(emojiImages),
+          mentionLinks: parseMentionLinks('${row['text'] ?? ''}'),
+          replyMentionLinks: parseMentionLinks('${replyTarget['text'] ?? ''}'),
+          webLinks: webLinks,
+          urlObjects: targetsComment
+              ? _commentUrlObjects(row['url_objects'])
+              : const [],
+          hasDesktopCommentContext: targetsComment && desktop,
+          deleted: deleted,
+          postDeleted: postDeleted ||
+              explicitlyDeleted(target) ||
+              explicitlyDeleted(asMap(target['retweeted_status'])),
+          post: targetId.isEmpty || explicitlyDeleted(target)
+              ? null
+              : WeiboPost.fromJson({...target, 'idstr': targetId}),
+        ));
+        sourceIds.add(key);
+      } catch (rowError) {
+        firstRowError ??= rowError;
+      }
+    }
+    if (entries.isEmpty && rows.isNotEmpty && firstRowError != null) {
+      throw firstRowError;
     }
     final maxPage = integer(envelope['maxPage']);
     final nextValue = envelope['next_cursor_str'] ?? envelope['next_cursor'];
@@ -1298,7 +1412,12 @@ class MessagesApi {
         nextValue != null &&
         nextValue is! String &&
         nextValue is! int) {
-      throw const FeedException(Copy.unableToLoadTheNextPageTry);
+      throw FeedException(
+        Copy.unableToLoadTheNextPageTry,
+        kind: FeedErrorKind.invalidResponse,
+        endpoint: path,
+        source: sourceName,
+      );
     }
     final next = '${nextValue ?? ''}';
     final nextCursor = desktop && next.isNotEmpty && next != '0' ? next : null;

@@ -177,4 +177,33 @@ void main() {
     // Scrolling resets the auto-load budget for at most 2 more consecutive loads.
     expect(requests, 4);
   });
+
+  testWidgets('PaginationFooter renders and copies diagnosticTag without crashing',
+      (tester) async {
+    var retried = false;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: PaginationFooter(
+          loading: false,
+          hasMore: true,
+          error: '请求失败',
+          diagnosticTag: '[desktop] HTTP 432 · rateLimited · /ajax/profile/info',
+          onLoadMore: () {},
+          onRetry: () => retried = true,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('[desktop] HTTP 432 · rateLimited · /ajax/profile/info'),
+        findsOneWidget);
+    await tester.tap(
+        find.text('[desktop] HTTP 432 · rateLimited · /ajax/profile/info'));
+    await tester.pumpAndSettle();
+    expect(retried, isFalse);
+
+    await tester.tap(find.byType(TextButton));
+    await tester.pumpAndSettle();
+    expect(retried, isTrue);
+  });
 }

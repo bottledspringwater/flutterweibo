@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:io';
+
+import '../diagnostics/diagnostic_log.dart';
 import '../identity/user_identity.dart';
 import '../supertopics/supertopic_link.dart';
 import '../text/mention_links.dart';
@@ -13,11 +17,30 @@ import '../emoji/emoji_catalog.dart';
 
 enum FeedKind { following, recommended, hot }
 
+enum FeedErrorKind {
+  network,
+  timeout,
+  rateLimited,
+  wafChallenge,
+  sessionExpired,
+  serverError,
+  invalidResponse,
+  parseError,
+  accountChanged,
+  unknown,
+}
+
 class FeedException implements Exception {
   const FeedException(
     this.displayMessage, {
     this.needsSession = false,
     this.rateLimited = false,
+    this.kind,
+    this.httpStatus,
+    this.weiboCode,
+    this.endpoint,
+    this.source,
+    this.errorType,
   });
 
   final Object displayMessage;
@@ -26,6 +49,62 @@ class FeedException implements Exception {
       resolveCopy(displayMessage, lookupAppLocalizations(const Locale('zh')));
   final bool needsSession;
   final bool rateLimited;
+  final FeedErrorKind? kind;
+  final int? httpStatus;
+  final int? weiboCode;
+  final String? endpoint;
+  final String? source;
+  final String? errorType;
+
+  FeedErrorKind get effectiveKind =>
+      kind ??
+      (rateLimited
+          ? FeedErrorKind.rateLimited
+          : needsSession
+              ? FeedErrorKind.sessionExpired
+              : FeedErrorKind.unknown);
+
+  String? get diagnosticTag {
+    if (kind == null &&
+        httpStatus == null &&
+        weiboCode == null &&
+        endpoint == null &&
+        errorType == null &&
+        !rateLimited &&
+        !needsSession) {
+      return null;
+    }
+    final kindLabel = errorType != null && effectiveKind == FeedErrorKind.parseError
+        ? '${effectiveKind.name} ($errorType)'
+        : effectiveKind.name;
+    final parts = <String>[
+      if (httpStatus != null) 'HTTP $httpStatus',
+      if (weiboCode != null) 'code=$weiboCode',
+      kindLabel,
+      if (errorType != null && effectiveKind != FeedErrorKind.parseError)
+        errorType!,
+      if (endpoint != null) endpoint!,
+    ];
+    final prefix = source != null && source!.isNotEmpty ? '[$source] ' : '';
+    return '$prefix${parts.join(' · ')}';
+  }
+
+  FeedException withContext({String? endpoint, String? source}) {
+    final nextEndpoint = this.endpoint ?? DiagnosticLog.sanitizePath(endpoint);
+    final nextSource = this.source ?? source;
+    if (nextEndpoint == this.endpoint && nextSource == this.source) return this;
+    return FeedException(
+      displayMessage,
+      needsSession: needsSession,
+      rateLimited: rateLimited,
+      kind: kind,
+      httpStatus: httpStatus,
+      weiboCode: weiboCode,
+      endpoint: nextEndpoint,
+      source: nextSource,
+      errorType: errorType,
+    );
+  }
 
   @override
   String toString() => message;
@@ -670,6 +749,7 @@ class PostVideo {
     required this.title,
     this.pageUrl,
     this.streamUrl,
+    this.streamCandidates = const [],
     this.coverUrl,
     this.duration,
     this.objectId,
@@ -681,12 +761,28 @@ class PostVideo {
   final String title;
   final String? pageUrl;
   final String? streamUrl;
+  final List<String> streamCandidates;
   final String? coverUrl;
   final Duration? duration;
   final String? objectId;
   final String? coverPicId;
   final bool isLive;
   final String? liveId;
+
+  List<String> get effectiveStreamCandidates {
+    final result = <String>[];
+    final seen = <String>{};
+    void add(String? url) {
+      if (url == null || url.isEmpty) return;
+      if (seen.add(url)) result.add(url);
+    }
+
+    add(streamUrl);
+    for (final candidate in streamCandidates) {
+      add(candidate);
+    }
+    return List.unmodifiable(result);
+  }
 
   bool get hasSource =>
       pageUrl != null ||
@@ -712,17 +808,28 @@ class PostVideo {
   PostVideo withCover(String url) =>
       withFallback(PostVideo(title: '微博视频', coverUrl: url));
 
-  PostVideo withFallback(PostVideo other) => PostVideo(
-        title: title == '微博视频' ? other.title : title,
-        pageUrl: pageUrl ?? other.pageUrl,
-        streamUrl: streamUrl ?? other.streamUrl,
-        coverUrl: coverUrl ?? other.coverUrl,
-        duration: duration ?? other.duration,
-        objectId: objectId ?? other.objectId,
-        coverPicId: coverPicId ?? other.coverPicId,
-        isLive: isLive || other.isLive,
-        liveId: liveId ?? other.liveId,
-      );
+  PostVideo withFallback(PostVideo other) {
+    final merged = <String>[];
+    final seen = <String>{};
+    for (final candidate in effectiveStreamCandidates) {
+      if (seen.add(candidate)) merged.add(candidate);
+    }
+    for (final candidate in other.effectiveStreamCandidates) {
+      if (seen.add(candidate)) merged.add(candidate);
+    }
+    return PostVideo(
+      title: title == '微博视频' ? other.title : title,
+      pageUrl: pageUrl ?? other.pageUrl,
+      streamUrl: merged.firstOrNull,
+      streamCandidates: List.unmodifiable(merged),
+      coverUrl: coverUrl ?? other.coverUrl,
+      duration: duration ?? other.duration,
+      objectId: objectId ?? other.objectId,
+      coverPicId: coverPicId ?? other.coverPicId,
+      isLive: isLive || other.isLive,
+      liveId: liveId ?? other.liveId,
+    );
+  }
 }
 
 List<PostVideo> parsePostVideos(Map<String, dynamic> json) {
@@ -826,38 +933,80 @@ List<PostVideo> parsePostVideos(Map<String, dynamic> json) {
                   .toString()
               : null),
       streamUrl: video.streamUrl,
+      streamCandidates: video.streamCandidates,
       coverUrl: video.coverUrl,
       duration: video.duration,
       objectId: video.objectId,
-      coverPicId: video.coverPicId)));
+      coverPicId: video.coverPicId,
+      isLive: video.isLive,
+      liveId: video.liveId)));
 }
 
 PostVideo _pageVideo(Map<String, dynamic> page) {
   final media = asMap(page['media_info']);
   final goto =
       media['goto'] == true || media['goto'] == 1 || media['goto'] == '1';
-  String? stream;
+  final candidates = <String>[];
+  final seenCandidates = <String>{};
+  void addCandidate(Object? raw, {List<String>? into}) {
+    final url = mediaUrl(raw);
+    if (url == null || _isVideoPage(url) || isFlvUrl(url)) return;
+    if (seenCandidates.add(url)) {
+      (into ?? candidates).add(url);
+    }
+  }
+
   if (!goto) {
     for (final key in [
       'mp4_720p_mp4',
       'mp4_hd_url',
       'mp4_sd_url',
       'stream_url_hd',
-      'stream_url'
+      'stream_url',
     ]) {
-      final url = webUrl(media[key]);
-      if (url != null && !_isVideoPage(url)) {
-        final uri = Uri.parse(url);
-        // Weibo's CDN supports HTTPS; leave the signed query untouched.
-        stream = uri.scheme == 'http' &&
-                (uri.host.endsWith('.weibocdn.com') ||
-                    uri.host.endsWith('.sinaimg.cn'))
-            ? uri.replace(scheme: 'https').toString()
-            : url;
-        break;
+      addCandidate(media[key]);
+    }
+    final urlsMap = asMap(media['urls']);
+    if (urlsMap.isNotEmpty) {
+      for (final key in ['mp4_720p_mp4', 'mp4_hd_mp4', 'mp4_ld_mp4']) {
+        addCandidate(urlsMap[key]);
+      }
+      for (final entry in urlsMap.entries) {
+        if (entry.key.toLowerCase().contains('mp4')) {
+          addCandidate(entry.value);
+        }
       }
     }
+    final playbackList = media['playback_list'];
+    if (playbackList is List) {
+      final avcCandidates = <String>[];
+      final hevcCandidates = <String>[];
+      for (final raw in playbackList) {
+        final playInfo = asMap(asMap(raw)['play_info']);
+        if (playInfo.isEmpty) continue;
+        final mime = '${playInfo['mime'] ?? ''}'.trim().toLowerCase();
+        if (mime.isNotEmpty &&
+            !mime.startsWith('video/') &&
+            !mime.contains('mpegurl')) {
+          continue;
+        }
+        if (mime.contains('flv')) continue;
+        final codecMeta =
+            '${playInfo['video_codecs'] ?? ''} ${playInfo['label'] ?? ''}'
+                .toLowerCase();
+        final isHevc = codecMeta.contains('hev') ||
+            codecMeta.contains('hvc') ||
+            codecMeta.contains('265');
+        addCandidate(
+          playInfo['url'],
+          into: isHevc ? hevcCandidates : avcCandidates,
+        );
+      }
+      candidates.addAll(avcCandidates);
+      candidates.addAll(hevcCandidates);
+    }
   }
+  final stream = candidates.firstOrNull;
   final pageUrl = webUrl(page['page_url']) ??
       webUrl(media['h5_url']) ??
       (goto ? webUrl(media['stream_url']) : null);
@@ -881,6 +1030,7 @@ PostVideo _pageVideo(Map<String, dynamic> page) {
     title: _videoTitle(title),
     pageUrl: pageUrl,
     streamUrl: stream,
+    streamCandidates: List.unmodifiable(candidates),
     coverUrl: imageUrl(pic is String ? pic : asMap(pic)['url']) ??
         imageUrl(asMap(picInfo['pic_middle'])['url']) ??
         imageUrl(asMap(picInfo['pic_small'])['url']) ??
@@ -1091,6 +1241,42 @@ bool isLikelyLivePhotoVideoUrl(String? url) {
       uri.path.toLowerCase().endsWith('.mov');
 }
 
+bool isHlsUrl(String? url) =>
+    url != null &&
+    Uri.tryParse(url)?.path.toLowerCase().endsWith('.m3u8') == true;
+
+bool isFlvUrl(String? url) =>
+    url != null &&
+    Uri.tryParse(url)?.path.toLowerCase().endsWith('.flv') == true;
+
+bool isVideoStreamUrlExpired(
+  String? rawUrl, {
+  DateTime? now,
+  Duration margin = const Duration(seconds: 30),
+}) {
+  if (rawUrl == null || rawUrl.isEmpty) return false;
+  final uri = Uri.tryParse(rawUrl);
+  if (uri == null) return false;
+  try {
+    String? rawExpires;
+    for (final entry in uri.queryParameters.entries) {
+      if (entry.key.toLowerCase() == 'expires') {
+        rawExpires = entry.value.trim();
+        break;
+      }
+    }
+    if (rawExpires == null || rawExpires.isEmpty) return false;
+    final epochSeconds = int.tryParse(rawExpires);
+    if (epochSeconds == null || epochSeconds <= 0) return false;
+    final currentSeconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    return epochSeconds <= currentSeconds + margin.inSeconds;
+  } on FormatException {
+    return false;
+  } on ArgumentError {
+    return false;
+  }
+}
+
 bool _isGifUrl(String? url) =>
     url != null && Uri.tryParse(url)?.path.toLowerCase().endsWith('.gif') == true;
 
@@ -1184,21 +1370,139 @@ class FeedPage {
   }
 }
 
-void requireSuccess(Map<String, dynamic> json) {
+void requireSuccess(
+  Map<String, dynamic> json, {
+  String? endpoint,
+  String? source,
+}) {
   if (json['ok'] == 1 || json['ok'] == true) return;
   final data = json['data'];
   final dataUrl = data is Map ? data['url'] : null;
   final errno = integer(json['errno'] ?? json['error_code']);
+  final ok = DiagnosticLog.numericCode(json['ok']);
+  final code = errno ?? ok;
   final rateLimited =
       const {418, 429, 432, 100005, 100006, 20003}.contains(errno) ||
           (json['ok'] == 0 && dataUrl is String && dataUrl.isNotEmpty);
-  final needsSession = json['ok'] == -100 || json['url'] != null;
+  final needsSession =
+      json['ok'] == -100 || json['ok'] == '-100' || json['url'] != null;
+  final safeEndpoint = DiagnosticLog.sanitizePath(endpoint);
+  final kind = rateLimited
+      ? FeedErrorKind.rateLimited
+      : needsSession
+          ? FeedErrorKind.sessionExpired
+          : FeedErrorKind.invalidResponse;
   throw FeedException(
     needsSession
         ? Copy.pleaseLogInAgainOrCompleteVerification
-        : Copy.noUsableContentReturnedTryAgainLater,
+        : rateLimited
+            ? Copy.weiboRateLimitedTryAgainLater
+            : Copy.noUsableContentReturnedTryAgainLater,
     needsSession: needsSession,
     rateLimited: rateLimited,
+    kind: kind,
+    weiboCode: code,
+    endpoint: safeEndpoint,
+    source: source,
+  );
+}
+
+FeedException classifyUnexpectedError(
+  Object error, {
+  required Object fallbackMessage,
+  String? endpoint,
+  String? source,
+  DiagnosticLog? diagnostics,
+  DiagnosticEvent event = DiagnosticEvent.feed,
+  DiagnosticTarget? target,
+}) {
+  if (error is FeedException) {
+    return error.withContext(endpoint: endpoint, source: source);
+  }
+  final safeEndpoint = DiagnosticLog.sanitizePath(endpoint);
+  final safeType =
+      DiagnosticLog.sanitizeErrorType('${error.runtimeType}') ?? 'Error';
+  final diagSource = switch (source) {
+    'mobile' => DiagnosticSource.mobile,
+    'desktop' => DiagnosticSource.desktop,
+    'search' => DiagnosticSource.search,
+    'webim' => DiagnosticSource.webim,
+    _ => null,
+  };
+  if (error is TimeoutException) {
+    diagnostics?.record(
+      event,
+      DiagnosticOutcome.timedOut,
+      target: target,
+      source: diagSource,
+      path: safeEndpoint,
+      reason: DiagnosticReason.timeout,
+      stage: DiagnosticStage.request,
+      errorType: safeType,
+    );
+    return FeedException(
+      Copy.requestTimedOutCheckYourConnectionAnd,
+      kind: FeedErrorKind.timeout,
+      endpoint: safeEndpoint,
+      source: source,
+      errorType: safeType,
+    );
+  }
+  if (error is SocketException ||
+      error is HandshakeException ||
+      error is HttpException) {
+    diagnostics?.record(
+      event,
+      DiagnosticOutcome.failed,
+      target: target,
+      source: diagSource,
+      path: safeEndpoint,
+      reason: DiagnosticReason.network,
+      stage: DiagnosticStage.request,
+      errorType: safeType,
+    );
+    return FeedException(
+      Copy.unableToConnectToWeiboCheckYour,
+      kind: FeedErrorKind.network,
+      endpoint: safeEndpoint,
+      source: source,
+      errorType: safeType,
+    );
+  }
+  if (error is FormatException || error is Error) {
+    diagnostics?.record(
+      event,
+      DiagnosticOutcome.parseError,
+      target: target,
+      source: diagSource,
+      path: safeEndpoint,
+      reason: DiagnosticReason.parseError,
+      stage: DiagnosticStage.parse,
+      errorType: safeType,
+    );
+    return FeedException(
+      Copy.unableToParseResponseTryAgain,
+      kind: FeedErrorKind.parseError,
+      endpoint: safeEndpoint,
+      source: source,
+      errorType: safeType,
+    );
+  }
+  diagnostics?.record(
+    event,
+    DiagnosticOutcome.failed,
+    target: target,
+    source: diagSource,
+    path: safeEndpoint,
+    reason: DiagnosticReason.unknown,
+    errorType: safeType,
+  );
+  return FeedException(
+    fallbackMessage,
+    kind: FeedErrorKind.unknown,
+    endpoint: safeEndpoint,
+    source: source,
+    errorType: safeType,
   );
 }
 

@@ -1110,6 +1110,7 @@ class _SearchPageState extends State<SearchPage> {
       loading: state.loading,
       hasMore: state.hasMore,
       error: state.error?.displayMessage,
+      diagnosticTag: state.error?.diagnosticTag,
       onLoadMore: _controller.loadMore,
       onRetry: _controller.retry,
       endLabel: count == 0 ? Copy.noResultsFound : Copy.youReAllCaughtUp,

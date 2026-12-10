@@ -239,14 +239,36 @@ class FeedController extends ChangeNotifier {
     } on FeedException catch (failure) {
       if (!_disposed && generation == _generation) {
         error = failure;
-        span?.finish(failure.needsSession
-            ? DiagnosticOutcome.needsSession
-            : DiagnosticOutcome.failed);
+        span?.finish(
+          failure.rateLimited
+              ? DiagnosticOutcome.rateLimited
+              : failure.needsSession
+                  ? DiagnosticOutcome.needsSession
+                  : DiagnosticOutcome.failed,
+          path: failure.endpoint,
+          http: failure.httpStatus,
+          code: failure.weiboCode,
+          errorType: failure.errorType,
+        );
       }
-    } catch (_) {
+    } catch (e) {
       if (!_disposed && generation == _generation) {
-        span?.finish(DiagnosticOutcome.failed);
-        error = const FeedException(Copy.unableToLoadCheckYourConnectionAnd);
+        final classified = classifyUnexpectedError(
+          e,
+          fallbackMessage: Copy.unableToLoadCheckYourConnectionAnd,
+          diagnostics: diagnostics ?? DiagnosticLog.app,
+          event: DiagnosticEvent.feed,
+          target: diagnosticTarget,
+        );
+        error = classified;
+        span?.finish(
+          classified.effectiveKind == FeedErrorKind.timeout
+              ? DiagnosticOutcome.timedOut
+              : classified.effectiveKind == FeedErrorKind.parseError
+                  ? DiagnosticOutcome.parseError
+                  : DiagnosticOutcome.failed,
+          errorType: classified.errorType,
+        );
       }
     } finally {
       span?.finish(DiagnosticOutcome.cancelled);

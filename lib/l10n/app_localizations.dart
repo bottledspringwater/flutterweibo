@@ -7736,6 +7736,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Auto-refresh on cold start'**
   String get settingsAutoRefreshOnColdStart;
+
+  /// No description provided for @weiboRateLimitedTryAgainLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo rate-limited this request. Try again later.'**
+  String get weiboRateLimitedTryAgainLater;
+
+  /// No description provided for @weiboServerErrorTryAgainLater.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo server error. Try again later.'**
+  String get weiboServerErrorTryAgainLater;
+
+  /// No description provided for @unableToParseResponseTryAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to parse response data. Try again.'**
+  String get unableToParseResponseTryAgain;
+
+  /// No description provided for @copyErrorDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy diagnostic'**
+  String get copyErrorDetails;
+
+  /// No description provided for @errorDetailsCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Diagnostic info copied'**
+  String get errorDetailsCopied;
 }
 
 class _AppLocalizationsDelegate

@@ -1,6 +1,10 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../diagnostics/diagnostic_log.dart';
+import '../feed/feed_data.dart';
 import '../l10n/ui_text.dart';
+import '../ui/app_toast.dart';
 
 /// Shared by forward lists and reverse chat lists. In both cases extentAfter
 /// measures the remaining distance towards the next page.
@@ -134,6 +138,7 @@ class PaginationFooter extends StatelessWidget {
     required this.hasMore,
     required this.onLoadMore,
     this.error,
+    this.diagnosticTag,
     this.onRetry,
     this.endLabel = Copy.youReAllCaughtUp,
     this.actions = const [],
@@ -142,45 +147,97 @@ class PaginationFooter extends StatelessWidget {
 
   final bool loading, hasMore, showEnd;
   final Object? error;
+  final String? diagnosticTag;
   final VoidCallback onLoadMore;
   final VoidCallback? onRetry;
   final Object endLabel;
   final List<Widget> actions;
 
+  Future<void> _copyDiagnostic(BuildContext context, String tag) async {
+    final snippet = DiagnosticLog.app.formatRecentFailureSnippet(tag: tag);
+    await Clipboard.setData(
+        ClipboardData(text: snippet.isEmpty ? tag : snippet));
+    if (context.mounted) {
+      showAppToast(context, ui(context, Copy.errorDetailsCopied),
+          tone: AppToastTone.success);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Center(
-            child: loading
-                ? const SizedBox.square(
-                    dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : error != null
-                    ? Column(mainAxisSize: MainAxisSize.min, children: [
-                        UiText(error!, textAlign: TextAlign.center),
-                        TextButton(
-                            onPressed: onRetry,
-                            child: const UiText(Copy.retry)),
-                        ...actions,
-                      ])
-                    : hasMore
-                        ? TextButton(
-                            onPressed: onLoadMore,
-                            child: const UiText(Copy.loadMore))
-                        : showEnd
-                            ? UiText(endLabel,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .onSurfaceVariant))
-                            : const SizedBox.shrink(),
-          ),
+  Widget build(BuildContext context) {
+    final resolvedTag = diagnosticTag ??
+        (error is FeedException ? (error as FeedException).diagnosticTag : null);
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Center(
+          child: loading
+              ? const SizedBox.square(
+                  dimension: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : error != null
+                  ? Column(mainAxisSize: MainAxisSize.min, children: [
+                      UiText(error!, textAlign: TextAlign.center),
+                      if (resolvedTag != null && resolvedTag.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Semantics(
+                          button: true,
+                          label: ui(context, Copy.copyErrorDetails),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: () => _copyDiagnostic(context, resolvedTag),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      resolvedTag,
+                                      textAlign: TextAlign.center,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: colors.onSurfaceVariant
+                                            .withValues(alpha: 0.75),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.copy_rounded,
+                                    size: 12,
+                                    color: colors.onSurfaceVariant
+                                        .withValues(alpha: 0.75),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      TextButton(
+                          onPressed: onRetry, child: const UiText(Copy.retry)),
+                      ...actions,
+                    ])
+                  : hasMore
+                      ? TextButton(
+                          onPressed: onLoadMore,
+                          child: const UiText(Copy.loadMore))
+                      : showEnd
+                          ? UiText(endLabel,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: colors.onSurfaceVariant))
+                          : const SizedBox.shrink(),
         ),
-      );
+      ),
+    );
+  }
 }
