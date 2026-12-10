@@ -14,13 +14,18 @@ import '../emoji/emoji_catalog.dart';
 enum FeedKind { following, recommended, hot }
 
 class FeedException implements Exception {
-  const FeedException(this.displayMessage, {this.needsSession = false});
+  const FeedException(
+    this.displayMessage, {
+    this.needsSession = false,
+    this.rateLimited = false,
+  });
 
   final Object displayMessage;
 
   String get message =>
       resolveCopy(displayMessage, lookupAppLocalizations(const Locale('zh')));
   final bool needsSession;
+  final bool rateLimited;
 
   @override
   String toString() => message;
@@ -78,9 +83,18 @@ class PostImage {
       return this;
     }
     final uri = Uri.tryParse(thumbnailUrl);
-    if (uri == null ||
-        !uri.host.endsWith('.sinaimg.cn') ||
-        uri.pathSegments.length < 2 ||
+    if (uri == null || !uri.host.endsWith('.sinaimg.cn')) {
+      return this;
+    }
+    final List<String> segments;
+    try {
+      segments = uri.pathSegments;
+    } on FormatException {
+      return this;
+    } on ArgumentError {
+      return this;
+    }
+    if (segments.length < 2 ||
         !const {
           'thumb150',
           'thumb180',
@@ -93,11 +107,11 @@ class PostImage {
           'mw690',
           'wap360',
           'wap720',
-        }.contains(uri.pathSegments.first)) {
+        }.contains(segments.first)) {
       return this;
     }
     final large =
-        thumbnailUrl.replaceFirst('/${uri.pathSegments.first}/', '/large/');
+        thumbnailUrl.replaceFirst('/${segments.first}/', '/large/');
     return PostImage(
       thumbnailUrl: thumbnailUrl,
       viewerUrl: large,
@@ -220,9 +234,18 @@ String? _picId(Object? value) => switch (value) {
 
 String? _mediaAsset(String? url) {
   final uri = url == null ? null : Uri.tryParse(url);
-  if (uri == null || uri.pathSegments.isEmpty) return null;
+  if (uri == null) return null;
+  final List<String> segments;
+  try {
+    segments = uri.pathSegments;
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
+  }
+  if (segments.isEmpty) return null;
   if (uri.host.endsWith('.sinaimg.cn') || uri.host.endsWith('.sinaimg.com')) {
-    final last = uri.pathSegments.last;
+    final last = segments.last;
     if (uri.hasQuery && !last.contains('.') && last.length < 16) {
       return 'sinaimg:${uri.path}?${uri.query}';
     }
@@ -1082,10 +1105,18 @@ bool _isVideoPage(String url) {
 String? _videoObjectId(String? url) {
   if (url == null || !_isVideoPage(url)) return null;
   final uri = Uri.parse(url);
-  final value = uri.queryParameters['fid'] ??
-      uri.queryParameters['object_id'] ??
-      (uri.path.startsWith('/tv/show/') ? uri.pathSegments.last : null);
-  return value != null && value.isNotEmpty ? value : null;
+  try {
+    final value = uri.queryParameters['fid'] ??
+        uri.queryParameters['object_id'] ??
+        (uri.path.startsWith('/tv/show/') && uri.pathSegments.isNotEmpty
+            ? uri.pathSegments.last
+            : null);
+    return value != null && value.isNotEmpty ? value : null;
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
+  }
 }
 
 class FeedPage {
@@ -1103,6 +1134,7 @@ class FeedPage {
       throw const FeedException(Copy.unableToFindPostsInTheResponse);
     }
     final posts = <String, WeiboPost>{};
+    Object? firstParseError;
     void collect(Object? value) {
       if (value is List) {
         for (final item in value) {
@@ -1115,8 +1147,13 @@ class FeedPage {
           collect(mblog);
         } else if ((item['id'] != null || item['idstr'] != null) &&
             (item['text'] != null || item['text_raw'] != null)) {
-          final post = WeiboPost.fromJson(item);
-          if (post.id.isNotEmpty) posts.putIfAbsent(post.id, () => post);
+          try {
+            final post = WeiboPost.fromJson(item);
+            if (post.id.isNotEmpty) posts.putIfAbsent(post.id, () => post);
+          } catch (error) {
+            if (error is FeedException) rethrow;
+            firstParseError ??= error;
+          }
         } else {
           collect(item['card_group']);
           collect(item['feeds']);
@@ -1126,6 +1163,9 @@ class FeedPage {
 
     collect(data['trends']);
     collect(data['cards'] ?? data['statuses']);
+    if (posts.isEmpty && firstParseError != null) {
+      throw firstParseError!;
+    }
     final info = asMap(data['cardlistInfo']);
     final since = '${info['since_id'] ?? ''}';
     final page = integer(data['page'] ?? info['page']);
@@ -1146,12 +1186,19 @@ class FeedPage {
 
 void requireSuccess(Map<String, dynamic> json) {
   if (json['ok'] == 1 || json['ok'] == true) return;
+  final data = json['data'];
+  final dataUrl = data is Map ? data['url'] : null;
+  final errno = integer(json['errno'] ?? json['error_code']);
+  final rateLimited =
+      const {418, 429, 432, 100005, 100006, 20003}.contains(errno) ||
+          (json['ok'] == 0 && dataUrl is String && dataUrl.isNotEmpty);
   final needsSession = json['ok'] == -100 || json['url'] != null;
   throw FeedException(
     needsSession
         ? Copy.pleaseLogInAgainOrCompleteVerification
         : Copy.noUsableContentReturnedTryAgainLater,
     needsSession: needsSession,
+    rateLimited: rateLimited,
   );
 }
 
@@ -1410,7 +1457,13 @@ String? articleIdFromUrl(Uri? uri) {
       uri.userInfo.isNotEmpty) return null;
   if (const {'weibo.com', 'www.weibo.com', 'm.weibo.cn'}.contains(uri.host) &&
       uri.path == '/ttarticle/p/show') {
-    return _articleId(uri.queryParameters['id']);
+    try {
+      return _articleId(uri.queryParameters['id']);
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      return null;
+    }
   }
   if (uri.host == 'card.weibo.com') {
     final match = RegExp(r'^/article/m/show/id/([0-9]+)$').firstMatch(uri.path);
@@ -1601,29 +1654,35 @@ String? weiboLiveIdFromUrl(String? raw) {
 String? weiboLiveIdFromUri(Uri? uri) {
   if (uri == null || uri.userInfo.isNotEmpty) return null;
   String? candidate;
-  if (uri.scheme == 'sinaweibo' && uri.host == 'wblive') {
-    candidate = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
-  } else if (const {'http', 'https'}.contains(uri.scheme) &&
-      (!uri.hasPort || uri.port == (uri.scheme == 'https' ? 443 : 80)) &&
-      const {
-        'weibo.com',
-        'www.weibo.com',
-        'm.weibo.cn',
-        'live.weibo.com',
-      }.contains(uri.host.toLowerCase())) {
-    final path = uri.path;
-    final showMatch = RegExp(
-      '^/l/wblive/(?:[pm]/)?show/($_liveIdPattern)/?\$',
-    ).firstMatch(path);
-    if (showMatch != null) {
-      candidate = showMatch[1];
-    } else if (path.startsWith('/l/wblive') || path == '/l/pc/anchor/live') {
+  try {
+    if (uri.scheme == 'sinaweibo' && uri.host == 'wblive') {
       candidate = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
-    } else if (uri.host.toLowerCase() == 'live.weibo.com') {
-      candidate = uri.queryParameters['live_id'] ??
-          uri.queryParameters['id'] ??
-          (uri.pathSegments.length == 1 ? uri.pathSegments.first : null);
+    } else if (const {'http', 'https'}.contains(uri.scheme) &&
+        (!uri.hasPort || uri.port == (uri.scheme == 'https' ? 443 : 80)) &&
+        const {
+          'weibo.com',
+          'www.weibo.com',
+          'm.weibo.cn',
+          'live.weibo.com',
+        }.contains(uri.host.toLowerCase())) {
+      final path = uri.path;
+      final showMatch = RegExp(
+        '^/l/wblive/(?:[pm]/)?show/($_liveIdPattern)/?\$',
+      ).firstMatch(path);
+      if (showMatch != null) {
+        candidate = showMatch[1];
+      } else if (path.startsWith('/l/wblive') || path == '/l/pc/anchor/live') {
+        candidate = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
+      } else if (uri.host.toLowerCase() == 'live.weibo.com') {
+        candidate = uri.queryParameters['live_id'] ??
+            uri.queryParameters['id'] ??
+            (uri.pathSegments.length == 1 ? uri.pathSegments.first : null);
+      }
     }
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
   }
   if (candidate == null) return null;
   final trimmed = candidate.trim();

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show Queue;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -10,6 +11,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart' as web;
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
 import '../diagnostics/diagnostic_log.dart';
+import '../performance/background_work.dart';
 import '../session/web_session.dart';
 import '../session/weibo_site.dart';
 
@@ -54,6 +56,17 @@ class WebImTransport {
 
   bool _disposed = false;
   static const _timeout = Duration(seconds: 20);
+  static const _maxConcurrent = 2;
+  static const _identityCacheTtl = Duration(minutes: 5);
+  static const _rateLimitBase = Duration(seconds: 5);
+  static const _rateLimitMax = Duration(seconds: 120);
+  static const _minSpacing = Duration(milliseconds: 120);
+  int _active = 0;
+  final _waiters = Queue<Completer<void>>();
+  DateTime? _cooldownUntil;
+  DateTime? _lastRequestAt;
+  int _consecutiveRateLimits = 0;
+  ({_Context context, DateTime expiresAt})? _cachedIdentity;
   static const _identityPath = '/webim/query_primary_info.json';
   static const _source = '209678993';
   static const _maxFileBytes = 100 * 1024 * 1024;
@@ -62,6 +75,7 @@ class WebImTransport {
     '/webim/query_group.json',
     '/webim/query_bilateral_friends.json',
     '/webim/groupchat/query.json',
+    '/webim/groupchat/query_message.json',
     '/webim/groupchat/query_nick.json',
     '/webim/groupchat/is_members.json',
   };
@@ -80,6 +94,58 @@ class WebImTransport {
   static Future<List<web.Cookie>> _nativeCookies(Uri uri) =>
       web.CookieManager.instance().getCookies(url: web.WebUri(uri.toString()));
 
+  Future<void> _acquire() async {
+    if (_active < _maxConcurrent) {
+      _active++;
+      return;
+    }
+    final waiter = Completer<void>();
+    _waiters.addLast(waiter);
+    await waiter.future;
+  }
+
+  void _release() {
+    if (_waiters.isNotEmpty) {
+      _waiters.removeFirst().complete();
+      return;
+    }
+    if (_active > 0) _active--;
+  }
+
+  void _noteRateLimit() {
+    _consecutiveRateLimits++;
+    final delay = Duration(
+      milliseconds: min(
+        _rateLimitMax.inMilliseconds,
+        _rateLimitBase.inMilliseconds *
+            pow(3, (_consecutiveRateLimits - 1).clamp(0, 4)).toInt(),
+      ),
+    );
+    final target = DateTime.now().add(delay);
+    if (_cooldownUntil == null || target.isAfter(_cooldownUntil!)) {
+      _cooldownUntil = target;
+    }
+  }
+
+  Future<void> _waitForCooldown() async {
+    final until = _cooldownUntil;
+    if (until != null) {
+      final remaining = until.difference(DateTime.now());
+      if (remaining > Duration.zero) {
+        await Future<void>.delayed(remaining);
+      }
+    }
+    if (useBackgroundWork && _lastRequestAt != null) {
+      final elapsed = DateTime.now().difference(_lastRequestAt!);
+      if (elapsed < _minSpacing) {
+        await Future<void>.delayed(_minSpacing - elapsed);
+      }
+    }
+    if (useBackgroundWork) {
+      _lastRequestAt = DateTime.now();
+    }
+  }
+
   /// Revalidates the WebIM identity before a separately guarded private read.
   Future<void> verifyAccount(String uid) async {
     await _identify(uid);
@@ -93,7 +159,7 @@ class WebImTransport {
       _operation(DiagnosticEvent.chatDirectory, () async {
         _allow(path, _readPaths);
         final uri = _getUri(path, params);
-        final context = await _identify(uid);
+        final context = await _identify(uid, allowCache: true);
         return _request(context, uri);
       });
 
@@ -138,7 +204,7 @@ class WebImTransport {
     }
   }
 
-  Future<_Context> _identify(String uid) async {
+  Future<_Context> _identify(String uid, {bool allowCache = false}) async {
     if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) ||
         _owner() != uid ||
         _disposed ||
@@ -146,7 +212,9 @@ class WebImTransport {
       throw const FeedException(Copy.yourLoginHasChangedTryAgain2);
     }
     final generation = session.generation;
-    await session.restore();
+    if (!session.isReadyForRequests) {
+      await session.restore();
+    }
     _current(uid, generation);
     if (session.restoreFailed) {
       throw const FeedException(Copy.unableToReadYourSavedLoginTry);
@@ -155,14 +223,27 @@ class WebImTransport {
     final identityUri = _getUri(_identityPath, const {});
     final jar = await _jar(identityUri);
     _current(uid, generation);
+    final cached = allowCache ? _cachedIdentity : null;
+    if (cached != null &&
+        DateTime.now().isBefore(cached.expiresAt) &&
+        cached.context.uid == uid &&
+        cached.context.generation == generation &&
+        cached.context.jar.fingerprint == jar.fingerprint) {
+      return cached.context;
+    }
     final context = _Context(uid, generation, jar, snapshot.userAgent);
     final result = await _request(context, identityUri);
     final profile = result['profile'];
     if (profile is! Map || '${profile['id']}' != uid) {
+      _cachedIdentity = null;
       throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
           needsSession: true);
     }
     await _guard(context, identityUri);
+    _cachedIdentity = (
+      context: context,
+      expiresAt: DateTime.now().add(_identityCacheTtl),
+    );
     return context;
   }
 
@@ -232,7 +313,11 @@ class WebImTransport {
     final write = fields != null || multipart != null;
     HttpClientRequest? request;
     var submitted = false;
+    var acquired = false;
     try {
+      await _acquire();
+      acquired = true;
+      await _waitForCooldown();
       await _guard(context, uri);
       request = await (write ? _client.postUrl(uri) : _client.getUrl(uri))
           .timeout(_timeout);
@@ -242,7 +327,10 @@ class WebImTransport {
       request.followRedirects = false;
       request.headers.set(HttpHeaders.cookieHeader, context.jar.header);
       request.headers.set(HttpHeaders.userAgentHeader, context.userAgent);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers
+          .set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
+      request.headers
+          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
       request.headers
           .set(HttpHeaders.refererHeader, 'https://api.weibo.com/chat/');
       request.headers.set('X-Requested-With', 'XMLHttpRequest');
@@ -271,9 +359,19 @@ class WebImTransport {
       }
       await _guard(context, uri);
       if (response.statusCode != 200) {
+        final rateLimited =
+            const {403, 418, 429, 432}.contains(response.statusCode);
+        if (rateLimited) {
+          _noteRateLimit();
+          _cachedIdentity = null;
+        }
         if (write) _unconfirmed();
-        throw const FeedException(Copy.aWebpageWasReturnedOpenTheLogin,
-            needsSession: true);
+        if (const {418, 429, 432}.contains(response.statusCode)) {
+          throw const FeedException(Copy.networkRequestFailedTryAgainOrCheck,
+              rateLimited: true);
+        }
+        throw FeedException(Copy.aWebpageWasReturnedOpenTheLogin,
+            needsSession: true, rateLimited: rateLimited);
       }
       final decoded = jsonDecode(utf8.decode(bytes.takeBytes()));
       if (decoded is! Map<String, dynamic> ||
@@ -284,6 +382,7 @@ class WebImTransport {
         if (write) _unconfirmed();
         throw const FeedException(Copy.unableToLoadConversations);
       }
+      _consecutiveRateLimits = 0;
       return decoded;
     } on FeedException {
       request?.abort();
@@ -293,6 +392,8 @@ class WebImTransport {
       request?.abort();
       if (submitted) _unconfirmed();
       throw const FeedException(Copy.unableToConnectToWeiboCheckYour);
+    } finally {
+      if (acquired) _release();
     }
   }
 

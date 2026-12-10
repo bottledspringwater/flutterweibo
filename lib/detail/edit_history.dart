@@ -62,24 +62,26 @@ class EditHistoryEntry {
         .replaceAll(RegExp(r'[ \t]+'), ' ')
         .trim();
     final imgs = images;
+    String? lastPathSegment(String rawUrl) {
+      final uri = Uri.tryParse(rawUrl);
+      if (uri == null) return null;
+      try {
+        return uri.pathSegments.isNotEmpty ? uri.pathSegments.last : null;
+      } on FormatException {
+        return null;
+      } on ArgumentError {
+        return null;
+      }
+    }
+
     final imageKeys = imgs.isNotEmpty
         ? imgs.map((img) {
             if (img.picId != null && img.picId!.isNotEmpty) {
               return img.picId!;
             }
-            final uri = Uri.tryParse(img.fullUrl);
-            if (uri != null && uri.pathSegments.isNotEmpty) {
-              return uri.pathSegments.last;
-            }
-            return img.fullUrl;
+            return lastPathSegment(img.fullUrl) ?? img.fullUrl;
           })
-        : imageUrls.map((url) {
-            final uri = Uri.tryParse(url);
-            if (uri != null && uri.pathSegments.isNotEmpty) {
-              return uri.pathSegments.last;
-            }
-            return url;
-          });
+        : imageUrls.map((url) => lastPathSegment(url) ?? url);
     return '$normalizedText\u0000${imageKeys.join('\u0001')}';
   }
 
@@ -287,6 +289,7 @@ class EditHistoryStore extends ChangeNotifier {
   static final EditHistoryStore instance = EditHistoryStore._();
 
   static const _maxArchivedPosts = 500;
+  static const _maxLastSeenSnapshots = 250;
   static const _fileName = 'weibo_edit_history.json';
 
   final Map<String, List<EditHistoryEntry>> _archive = {};
@@ -457,10 +460,7 @@ class EditHistoryStore extends ChangeNotifier {
     required Future<List<EditHistoryEntry>> Function(String postId) fetcher,
   }) {
     if (post.id.isEmpty) return;
-    final current = EditHistoryEntry.fromPost(post);
     final previous = _lastSeenSnapshot[post.id];
-    _lastSeenSnapshot[post.id] = current;
-
     if (post.editCount <= 0) {
       if (_archive.containsKey(post.id) && !_verified.contains(post.id)) {
         _archive.remove(post.id);
@@ -468,6 +468,22 @@ class EditHistoryStore extends ChangeNotifier {
         _scheduleSave();
         scheduleMicrotask(notifyListeners);
       }
+      if (previous != null &&
+          previous.text == post.text &&
+          previous.images.length == post.images.length) {
+        _lastSeenSnapshot.remove(post.id);
+        _lastSeenSnapshot[post.id] = previous;
+        return;
+      }
+    }
+    final current = EditHistoryEntry.fromPost(post);
+    _lastSeenSnapshot.remove(post.id);
+    _lastSeenSnapshot[post.id] = current;
+    while (_lastSeenSnapshot.length > _maxLastSeenSnapshots) {
+      _lastSeenSnapshot.remove(_lastSeenSnapshot.keys.first);
+    }
+
+    if (post.editCount <= 0) {
       return;
     }
 

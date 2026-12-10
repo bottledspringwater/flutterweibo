@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../feed/feed_data.dart';
 import '../l10n/ui_text.dart';
@@ -9,7 +10,7 @@ import 'post_actions.dart';
 import 'post_detail_api.dart';
 import '../ui/app_ui.dart';
 
-enum _CommentChoice { like, translate }
+enum _CommentChoice { like, copyFullText, translate }
 
 /// Each menu targets its own comment, including replies.
 
@@ -100,18 +101,41 @@ class _CommentLikeMenuState extends State<CommentLikeMenu> {
                 liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
             label: ui(context, liked ? Copy.unlike : Copy.like),
           ),
-        if (widget.entry.text.trim().isNotEmpty)
+        if (widget.entry.text.trim().isNotEmpty) ...[
+          AppSheetAction(
+            value: _CommentChoice.copyFullText,
+            icon: Icons.content_copy_outlined,
+            label: strings.copyFullText,
+          ),
           AppSheetAction(
             value: _CommentChoice.translate,
             icon: Icons.translate,
             label: strings.translateText,
           ),
+        ],
       ],
     );
     if (!mounted ||
         widget.entry.id != id ||
         actions?.generation?.call() != generation) return;
-    if (value == _CommentChoice.translate) {
+    if (value == _CommentChoice.copyFullText) {
+      try {
+        await Clipboard.setData(ClipboardData(text: widget.entry.text));
+        if (mounted &&
+            widget.entry.id == id &&
+            actions?.generation?.call() == generation) {
+          showAppToast(context, strings.shareCopied, tone: AppToastTone.success);
+        }
+      } catch (_) {
+        if (mounted) {
+          showAppToast(
+            context,
+            ui(context, Copy.actionFailedCheckTheResultBeforeTrying),
+            tone: AppToastTone.error,
+          );
+        }
+      }
+    } else if (value == _CommentChoice.translate) {
       await showTextTranslation(context, widget.entry.text);
     } else if (value == _CommentChoice.like &&
         widget.enabled &&

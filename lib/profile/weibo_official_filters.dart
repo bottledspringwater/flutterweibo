@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
+import '../performance/background_work.dart';
 import '../settings/app_preferences_store.dart';
 import 'weibo_official_settings.dart';
 
@@ -158,7 +159,9 @@ class WeiboOfficialFilters extends ChangeNotifier {
 
   static const _storage = FlutterSecureStorage();
   static String _key(String uid) => 'settings.official_filters.v1.$uid';
-  static const _maxPostPages = 50;
+  static const _maxPostPages = 5;
+  static const syncTtl = Duration(hours: 6);
+  static const _failureCooldown = Duration(minutes: 10);
 
   final OfficialSettingsOwner? Function() owner;
   final bool Function() hasDesktopCredential;
@@ -170,6 +173,8 @@ class WeiboOfficialFilters extends ChangeNotifier {
 
   OfficialSettingsOwner? _owner;
   OfficialFilterSnapshot? _snapshot;
+  DateTime? _syncedAt;
+  DateTime? _lastFailure;
   Future<void> _cacheWrites = Future.value();
   Timer? _expiry;
   int _revision = 0;
@@ -191,6 +196,8 @@ class WeiboOfficialFilters extends ChangeNotifier {
     _revision++;
     _expiry?.cancel();
     _snapshot = null;
+    _syncedAt = null;
+    _lastFailure = null;
     _ruleRevision++;
     _loading = _failed = _awaitingDesktopCredential = false;
     notifyListeners();
@@ -207,6 +214,8 @@ class WeiboOfficialFilters extends ChangeNotifier {
       _revision++;
       _expiry?.cancel();
       _snapshot = null;
+      _syncedAt = null;
+      _lastFailure = null;
       _ruleRevision++;
       _loading = _failed = _awaitingDesktopCredential = false;
       notifyListeners();
@@ -238,11 +247,56 @@ class WeiboOfficialFilters extends ChangeNotifier {
     });
   }
 
-  Future<void> syncAccount() async {
-    if (owner() != _owner ||
-        (_awaitingDesktopCredential && hasDesktopCredential())) {
-      await refresh();
+  Future<bool> _loadCached(
+    OfficialSettingsOwner account,
+    bool Function() current,
+  ) async {
+    if (_snapshot != null) return true;
+    try {
+      await _cacheWrites;
+      if (!current()) return false;
+      final saved = await _readCache(account.$1);
+      if (!current() || saved == null) return false;
+      final data = asMap(jsonDecode(saved));
+      if (data['uid'] == account.$1) {
+        final rawSyncedAt = data['syncedAt'];
+        if (rawSyncedAt is String) {
+          _syncedAt = DateTime.tryParse(rawSyncedAt);
+        }
+        _publish(OfficialFilterSnapshot.fromJson(asMap(data['filters'])));
+        return true;
+      }
+    } catch (_) {
+      // An invalid cache does not prevent a live read.
     }
+    return false;
+  }
+
+  Future<void> syncAccount() async {
+    accountChanged();
+    final account = _owner;
+    if (_disposed || account == null) return;
+    final revision = _revision;
+    bool current() => !_disposed && revision == _revision && owner() == account;
+    await _loadCached(account, current);
+    if (!current()) return;
+    final currentTime = now();
+    final fresh = _snapshot != null &&
+        _syncedAt != null &&
+        !_syncedAt!.isAfter(currentTime) &&
+        currentTime.difference(_syncedAt!) < syncTtl;
+    if (fresh && !_awaitingDesktopCredential) return;
+    if (_lastFailure != null &&
+        !_lastFailure!.isAfter(currentTime) &&
+        currentTime.difference(_lastFailure!) < _failureCooldown &&
+        !_awaitingDesktopCredential) {
+      return;
+    }
+    if (!hasDesktopCredential()) {
+      _awaitingDesktopCredential = true;
+      return;
+    }
+    await refresh();
   }
 
   Future<void> refresh({bool supersede = false}) async {
@@ -260,22 +314,8 @@ class WeiboOfficialFilters extends ChangeNotifier {
       source: DiagnosticSource.desktop,
     );
     try {
-      if (_snapshot == null) {
-        try {
-          await _cacheWrites;
-          if (!current()) return;
-          final saved = await _readCache(account.$1);
-          if (!current()) return;
-          if (saved != null) {
-            final data = asMap(jsonDecode(saved));
-            if (data['uid'] == account.$1) {
-              _publish(OfficialFilterSnapshot.fromJson(asMap(data['filters'])));
-            }
-          }
-        } catch (_) {
-          // An invalid cache does not prevent a live read.
-        }
-      }
+      await _loadCached(account, current);
+      if (!current()) return;
 
       void verifySession() {
         if (!current()) throw StateError('Official filters session changed');
@@ -307,6 +347,10 @@ class WeiboOfficialFilters extends ChangeNotifier {
       final cursors = <String>{};
       var partialPosts = false;
       for (var page = 1; page <= _maxPostPages; page++) {
+        if (page > 1 && useBackgroundWork) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+          if (!current()) return;
+        }
         final response =
             await read('/ajax/setting/getFilteredStatus', {'page': '$page'});
         final cards = _cards(response);
@@ -360,6 +404,7 @@ class WeiboOfficialFilters extends ChangeNotifier {
             _cursor(assistant['next_cursor'], allowUnknown: true) != null,
         partialPosts: partialPosts,
       );
+      final syncedAt = now().toUtc();
       try {
         await _queueCache(() async {
           if (!current()) return;
@@ -367,6 +412,7 @@ class WeiboOfficialFilters extends ChangeNotifier {
               account.$1,
               jsonEncode({
                 'uid': account.$1,
+                'syncedAt': syncedAt.toIso8601String(),
                 'filters': result.toJson(),
               }));
         });
@@ -374,10 +420,13 @@ class WeiboOfficialFilters extends ChangeNotifier {
         // A confirmed live snapshot can still be used when storage is unavailable.
       }
       if (!current()) return;
+      _syncedAt = syncedAt;
+      _lastFailure = null;
       _publish(result);
       span.finish(DiagnosticOutcome.succeeded);
     } catch (_) {
       if (!current()) return;
+      _lastFailure = now();
       _failed = true;
       span.finish(DiagnosticOutcome.unavailable);
     } finally {

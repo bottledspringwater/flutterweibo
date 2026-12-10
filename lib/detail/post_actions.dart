@@ -247,8 +247,8 @@ class PostActionsApi {
       throw const FeedException(Copy.invalidUserId);
     final session = await _blockSession();
     session.check();
-    final json = await desktopGetJson!(Uri.https(
-        'weibo.com', '/ajax/profile/info', {'uid': uid, 'scene': 'profile'}));
+    final json = await desktopGetJson!(
+        Uri.https('weibo.com', '/ajax/profile/info', {'uid': uid}));
     session.check();
     requireSuccess(json);
     final data = asMap(json['data']);
@@ -358,7 +358,24 @@ class PostActionsApi {
   }
 
   final longPressFeedLike = ValueNotifier(false);
+  Future<void> Function()? onEnableLongPressFeedLike;
+  bool _showedLongPressLikeHint = false;
   bool _sending = false;
+
+  bool get showedLongPressLikeHint => _showedLongPressLikeHint;
+
+  void markLongPressLikeHintShown() => _showedLongPressLikeHint = true;
+
+  void setLongPressFeedLike(bool value) {
+    if (longPressFeedLike.value != value) {
+      longPressFeedLike.value = value;
+    }
+  }
+
+  Future<void> enableLongPressFeedLike() async {
+    setLongPressFeedLike(true);
+    await onEnableLongPressFeedLike?.call();
+  }
 
   Future<void> sendChat(String id, String text,
       {required bool group, File? photo, String? expectedUid}) async {

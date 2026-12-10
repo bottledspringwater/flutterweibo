@@ -253,6 +253,7 @@ class _FeedListState extends State<FeedList>
   }
 
   Future<void> _returnToReading() async {
+    BottomTabTapGuardScope.maybeOf(context)?.call();
     final saved = _returnPosition, controller = widget.controller;
     if (saved == null || _returning) return;
     unawaited(AppHaptics.light(context));
@@ -694,7 +695,6 @@ class _FeedListState extends State<FeedList>
     double clampedPixels,
   ) {
     if (pixels <= prev) return false;
-    final posts = widget.controller.posts;
     if (widget.controller.readingOwner != null &&
         _postIndexes.containsKey(saved.id)) {
       if (_centerPost == saved.id) {
@@ -709,10 +709,11 @@ class _FeedListState extends State<FeedList>
           return start <= saved.leading + _returnClearTolerance;
         }
       }
-      for (final post in posts) {
-        if (!_readingViewport.isVisible(_scroll, post.id)) continue;
-        final visibleIndex = _postIndexes[post.id];
-        if (visibleIndex != null && visibleIndex > savedIndex) {
+      for (final entry in _postKeys.entries) {
+        if (entry.value.currentContext == null) continue;
+        final visibleIndex = _postIndexes[entry.key];
+        if (visibleIndex == null || visibleIndex <= savedIndex) continue;
+        if (_readingViewport.isVisible(_scroll, entry.key)) {
           return true;
         }
       }

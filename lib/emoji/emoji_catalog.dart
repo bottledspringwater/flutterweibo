@@ -13,7 +13,7 @@ class EmojiCatalog {
       : entries = Map.unmodifiable(entries);
 
   static final empty = EmojiCatalog._({});
-  static const maxEntries = 4000;
+  static const maxEntries = 12000;
   // The archived mobile picker inserts this one code without brackets.
   static final _token = RegExp(r'\[[^\[\]\r\n]{1,32}\]|→_→');
   static final _asset = RegExp(r'^assets/weibo_emoji/[a-f0-9]{64}\.png$');
@@ -51,25 +51,31 @@ class EmojiCatalog {
 
   /// Accept only CDN image paths used for Weibo emoji, with no URL credentials.
   static String? allowedUrl(Object? value) {
-    if (value is! String || value.length > 512) return null;
-    final uri = Uri.tryParse(value.startsWith('//') ? 'https:$value' : value);
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    if (trimmed.isEmpty || trimmed.length > 512) return null;
+    final uri =
+        Uri.tryParse(trimmed.startsWith('//') ? 'https:$trimmed' : trimmed);
     if (uri == null ||
         !['https', 'http'].contains(uri.scheme) ||
         uri.hasPort ||
-        uri.hasQuery ||
         uri.hasFragment ||
         uri.userInfo.isNotEmpty ||
         !RegExp(r'\.(png|gif|webp|jpe?g)$', caseSensitive: false)
             .hasMatch(uri.path)) {
       return null;
     }
+    final host = uri.host;
     final path = uri.path;
-    final allowed = switch (uri.host) {
-      'h5.sinaimg.cn' => path.startsWith('/m/emoticon/icon/'),
-      'face.t.sinajs.cn' => path.startsWith('/t4/appstyle/expression/'),
-      'img.t.sinajs.cn' => path.startsWith('/t4/appstyle/expression/') ||
-          path.startsWith('/t6/style/images/face/'),
-      _ => false,
+    final hasEmojiSegment = path.contains('/emoticon/') ||
+        path.contains('/expression/') ||
+        path.contains('/face/');
+    final allowed = switch (host) {
+      'face.t.sinajs.cn' => true,
+      'h5.sinaimg.cn' => path.startsWith('/m/emoticon/') || hasEmojiSegment,
+      'img.t.sinajs.cn' => hasEmojiSegment,
+      _ => (host.endsWith('.sinaimg.cn') || host.endsWith('.sinajs.cn')) &&
+          hasEmojiSegment,
     };
     return allowed ? uri.replace(scheme: 'https').toString() : null;
   }
@@ -79,9 +85,10 @@ class EmojiCatalog {
       final data = jsonDecode(encoded);
       if (data is! Map || data['version'] != 1) return null;
       final rows = data['entries'];
-      if (rows is! List || rows.length > maxEntries) return null;
+      if (rows is! List) return null;
       final entries = <String, EmojiEntry>{};
       for (final row in rows) {
+        if (entries.length >= maxEntries) break;
         if (row is! Map || !isToken(row['token'])) continue;
         final url = allowedUrl(row['url']);
         if (url == null) continue;
@@ -122,18 +129,42 @@ class EmojiCatalog {
       });
 
   EmojiCatalog restore(EmojiCatalog cache) {
-    final merged = <String, EmojiEntry>{
-      for (final item in entries.entries)
-        item.key: cache.updatedAt == null
-            ? item.value
-            : EmojiEntry._(item.value.url, false, item.value.asset),
-      for (final item in cache.entries.entries)
-        item.key: EmojiEntry._(item.value.url, item.value.visible,
-            entries[item.key]?.asset, item.value.category),
-    };
-    return merged.length <= maxEntries
-        ? EmojiCatalog._(merged, updatedAt: cache.updatedAt)
-        : this;
+    final merged = <String, EmojiEntry>{};
+    for (final item in cache.entries.entries) {
+      if (!item.value.visible) continue;
+      if (merged.length >= maxEntries) break;
+      merged[item.key] = EmojiEntry._(
+        item.value.url,
+        true,
+        entries[item.key]?.asset,
+        item.value.category,
+      );
+    }
+    for (final item in entries.entries) {
+      if (item.value.asset == null || merged.containsKey(item.key)) continue;
+      if (merged.length >= maxEntries) break;
+      merged[item.key] = cache.updatedAt == null
+          ? item.value
+          : EmojiEntry._(item.value.url, false, item.value.asset);
+    }
+    for (final item in cache.entries.entries) {
+      if (merged.containsKey(item.key)) continue;
+      if (merged.length >= maxEntries) break;
+      merged[item.key] = EmojiEntry._(
+        item.value.url,
+        item.value.visible,
+        entries[item.key]?.asset,
+        item.value.category,
+      );
+    }
+    for (final item in entries.entries) {
+      if (merged.containsKey(item.key)) continue;
+      if (merged.length >= maxEntries) break;
+      merged[item.key] = cache.updatedAt == null
+          ? item.value
+          : EmojiEntry._(item.value.url, false, item.value.asset);
+    }
+    return EmojiCatalog._(merged, updatedAt: cache.updatedAt);
   }
 
   EmojiCatalog learn(Map<String, String> observed) {
@@ -149,63 +180,151 @@ class EmojiCatalog {
         : EmojiCatalog._({...entries, ...additions}, updatedAt: updatedAt);
   }
 
+  static void _collectEmojiRows(
+    Object? node,
+    List<Map<Object?, Object?>> out, {
+    int depth = 0,
+  }) {
+    if (depth > 8 || node == null) return;
+    if (node is List) {
+      for (final item in node) {
+        _collectEmojiRows(item, out, depth: depth + 1);
+      }
+      return;
+    }
+    if (node is Map) {
+      if (isToken(node['phrase'] ?? node['value'])) {
+        out.add(node);
+        return;
+      }
+      for (final value in node.values) {
+        _collectEmojiRows(value, out, depth: depth + 1);
+      }
+    }
+  }
+
   EmojiCatalog? updateDesktop(Map<String, dynamic> response, DateTime now) {
-    if (response['ok'] != 1 && response['ok'] != true) return null;
+    if (response['ok'] != 1 && response['ok'] != true && response['ok'] != '1') {
+      return null;
+    }
     final data = response['data'];
     final emoticon = data is Map ? data['emoticon'] : null;
-    final groups = emoticon is Map ? emoticon['ZH_CN'] : null;
-    if (groups is! Map || groups.isEmpty) return null;
+    if (emoticon is! Map || emoticon.isEmpty) return null;
+
+    Object? rawGroups = emoticon['ZH_CN'] ??
+        emoticon['zh_cn'] ??
+        emoticon['ZH_TW'] ??
+        emoticon['zh_tw'];
+    if (rawGroups is! Map) {
+      if (emoticon.values.any((value) => value is List)) {
+        rawGroups = emoticon;
+      } else {
+        rawGroups = emoticon.values.whereType<Map>().firstOrNull;
+      }
+    }
+    if (rawGroups is! Map || rawGroups.isEmpty) return null;
 
     final incoming = <String, EmojiEntry>{};
-    for (final group in groups.entries) {
-      final rows = group.value;
-      final name = group.key;
-      final category =
-          name is String && name.isNotEmpty && name.length <= 40 ? name : null;
-      if (rows is! List || rows.length > maxEntries) return null;
+    for (final group in rawGroups.entries) {
+      if (group.key == '仅解析') continue;
+      final rawName = group.key;
+      final String category;
+      if (rawName is String) {
+        final trimmed = rawName.trim();
+        category = trimmed.isEmpty
+            ? '常用'
+            : (trimmed.length <= 40 ? trimmed : trimmed.substring(0, 40));
+      } else {
+        category = '常用';
+      }
+      final rows = <Map<Object?, Object?>>[];
+      _collectEmojiRows(group.value, rows);
       for (final row in rows) {
-        if (row is! Map || !isToken(row['phrase'])) continue;
-        final token = row['phrase'] as String;
-        final url = allowedUrl(row['url']) ?? entries[token]?.url;
+        final rawToken = row['phrase'] ?? row['value'];
+        if (!isToken(rawToken)) continue;
+        final token = rawToken as String;
+        final url = allowedUrl(row['url'] ?? row['icon']) ?? entries[token]?.url;
         if (url == null) continue;
         final previous = incoming[token];
-        final visible = name != '仅解析';
+        if (previous == null && incoming.length >= maxEntries) continue;
         incoming[token] = EmojiEntry._(
           previous?.url ?? url,
-          visible || previous?.visible == true,
+          true,
           entries[token]?.asset,
-          previous?.category ?? (visible ? category : null),
+          previous?.category ?? category,
         );
-        if (incoming.length > maxEntries) return null;
       }
     }
     if (!incoming.values.any((entry) => entry.visible)) return null;
+
     final overrides = (data as Map)['emoticonRender'];
     if (overrides is Map) {
-      if (overrides.length > maxEntries) return null;
       for (final item in overrides.entries) {
         if (!isToken(item.key)) continue;
-        final url = allowedUrl(item.value);
+        final rawUrl = item.value is Map
+            ? ((item.value as Map)['url'] ?? (item.value as Map)['icon'])
+            : item.value;
+        final url = allowedUrl(rawUrl);
         if (url == null) continue;
         final token = item.key as String;
-        incoming[token] = EmojiEntry._(url, incoming[token]?.visible ?? false,
-            entries[token]?.asset, incoming[token]?.category);
+        final existing = incoming[token];
+        if (existing == null && incoming.length >= maxEntries) continue;
+        incoming[token] = EmojiEntry._(
+          url,
+          existing?.visible ?? false,
+          entries[token]?.asset,
+          existing?.category,
+        );
       }
     }
-    final merged = <String, EmojiEntry>{
-      for (final item in entries.entries)
-        item.key: EmojiEntry._(item.value.url, false, item.value.asset),
-      ...incoming,
-    };
-    return merged.length <= maxEntries
-        ? EmojiCatalog._(merged, updatedAt: now)
-        : null;
+
+    for (final group in rawGroups.entries) {
+      if (group.key != '仅解析') continue;
+      final rows = <Map<Object?, Object?>>[];
+      _collectEmojiRows(group.value, rows);
+      for (final row in rows) {
+        if (incoming.length >= maxEntries) break;
+        final rawToken = row['phrase'] ?? row['value'];
+        if (!isToken(rawToken)) continue;
+        final token = rawToken as String;
+        if (incoming.containsKey(token)) continue;
+        final url = allowedUrl(row['url'] ?? row['icon']) ?? entries[token]?.url;
+        if (url == null) continue;
+        incoming[token] = EmojiEntry._(url, false, entries[token]?.asset);
+      }
+    }
+
+    final merged = <String, EmojiEntry>{};
+    for (final item in incoming.entries) {
+      if (!item.value.visible) continue;
+      if (merged.length >= maxEntries) break;
+      merged[item.key] = item.value;
+    }
+    for (final item in entries.entries) {
+      if (item.value.asset == null || merged.containsKey(item.key)) continue;
+      if (merged.length >= maxEntries) break;
+      merged[item.key] = EmojiEntry._(item.value.url, false, item.value.asset);
+    }
+    for (final item in incoming.entries) {
+      if (merged.containsKey(item.key)) continue;
+      if (merged.length >= maxEntries) break;
+      merged[item.key] = item.value;
+    }
+    for (final item in entries.entries) {
+      if (merged.containsKey(item.key)) continue;
+      if (merged.length >= maxEntries) break;
+      merged[item.key] = EmojiEntry._(item.value.url, false, null);
+    }
+    return EmojiCatalog._(merged, updatedAt: now);
   }
 
   List<({String text, EmojiEntry? emoji})> segment(
     String text, {
     Map<String, String> observed = const {},
   }) {
+    if (!text.contains('[') && !text.contains('→_→')) {
+      return text.isEmpty ? const [] : [(text: text, emoji: null)];
+    }
     final segments = <({String text, EmojiEntry? emoji})>[];
     var offset = 0;
     for (final match in _token.allMatches(text)) {

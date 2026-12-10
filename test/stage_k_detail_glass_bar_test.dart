@@ -5,10 +5,12 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutterweibo/detail/action_composer.dart';
 import 'package:flutterweibo/detail/detail_action_bar_settings.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/feed/feed_actions_settings.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
@@ -103,6 +105,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
     await AppHaptics.load();
     await DetailActionBarSettings.load();
+    await FeedActionsSettings.load();
   });
 
   testWidgets('detail AppBar keeps Back, Share and More with no title',
@@ -312,5 +315,61 @@ void main() {
       (widget) => widget is Semantics && widget.properties.label == '转发',
     )));
     expect(repost.properties.enabled, isFalse);
+  });
+
+  testWidgets(
+      'detail action bar repost and comment require long press when enabled',
+      (tester) async {
+    await FeedActionsSettings.setLongPressRepostComment(true);
+    addTearDown(() => FeedActionsSettings.setLongPressRepostComment(false));
+    await _openDetail(tester);
+
+    final repost = _inCapsule(find.byKey(const ValueKey('action-repost')));
+    final comment = _inCapsule(find.byKey(const ValueKey('action-comment')));
+
+    await tester.tap(repost);
+    await tester.pump();
+    expect(find.byType(ActionComposer), findsNothing);
+    expect(find.text('请长按转发或评论'), findsOneWidget);
+
+    await tester.tap(comment);
+    await tester.pump();
+    expect(find.byType(ActionComposer), findsNothing);
+
+    await tester.longPress(repost);
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionComposer), findsOneWidget);
+    Navigator.of(tester.element(find.byType(ActionComposer))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.longPress(comment);
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionComposer), findsOneWidget);
+  });
+
+  testWidgets(
+      'quick empty exit from detail action bar offers to enable long-press repost & comment',
+      (tester) async {
+    addTearDown(() async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await FeedActionsSettings.load();
+    });
+    await _openDetail(tester);
+
+    final repost = _inCapsule(find.byKey(const ValueKey('action-repost')));
+    await tester.tap(repost);
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionComposer), findsOneWidget);
+
+    await tester.tap(find.descendant(
+        of: find.byType(AppBar), matching: find.byIcon(Icons.close)));
+    await tester.pumpAndSettle();
+
+    expect(
+        find.text('误点了转发或评论？可开启“长按才触发转发和评论”'), findsOneWidget);
+    await tester.tap(find.text('开启'));
+    await tester.pumpAndSettle();
+    expect(find.text('已开启'), findsOneWidget);
+    expect(FeedActionsSettings.longPressRepostComment.value, isTrue);
   });
 }

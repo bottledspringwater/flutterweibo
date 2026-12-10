@@ -1792,6 +1792,7 @@
   "settingsSetupWizard": "Setup wizard",
   "settingsSetupWizardSubtitle": "Reopen onboarding to configure sign-in, notifications, and permissions",
   "settingsVideoMedia": "Video & media playback",
+  "settingsAutoPlayVideo": "Auto-play videos on open",
   "settingsMuteVideo": "Mute videos by default",
   "settingsMuteLivePhoto": "Mute Live Photos",
   "settingsVideoGestures": "Video gesture controls",
@@ -1825,5 +1826,41 @@
   "videoShowVideo": "Show video",
   "videoAudioOnlyBanner": "Audio-only · Continues playing in background or when locked",
   "videoAudioOnlyEnabledToast": "Audio-only background playback on",
-  "videoAudioOnlyDisabledToast": "Switched back to video"
+  "videoAudioOnlyDisabledToast": "Switched back to video",
+  "copyFullText": "Copy full text",
+  "longPressToRepostAndComment": "Long-press to repost & comment",
+  "longPressToRepostAndCommentHint": "Long-press to repost or comment",
+  "repostCommentAccidentalTap": "Accidental tap? Enable long-press to repost & comment",
+  "feedLikeAccidentalTap": "Accidental like? Enable long-press to like in feed",
+  "bottomTabTopAccidentalTap": "Accidental scroll to top? Switch to double-tap only",
+  "bottomTabTopGuardSwitch": "Switch to double-tap only",
+  "videoMuteHabitPrompt": "Prefer muted videos? Enable mute by default",
+  "commentReplyButtonOnly": "Reply to comments only via reply button",
+  "commentReplyAccidentalTap": "Just browsing comments? Require reply button to reply",
+  "followsYouBadge": "Follows you",
+  "followBackUser": "Follow back",
+  "commonFollowsTab": "In common",
+  "followedByFollowingSummary": "Followed by {names} ({count} you follow)",
+  "@followedByFollowingSummary": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "followedByFollowingSummaryExact": "Followed by {names} you follow",
+  "@followedByFollowingSummaryExact": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "commonFollowsSectionMutual": "Accounts you both follow",
+  "commonFollowsSectionKnownFollowers": "Followed by people you follow",
+  "commonFollowsEmpty": "No common follows",
+  "settingsAutoRefreshOnColdStart": "Auto-refresh on cold start"
 }

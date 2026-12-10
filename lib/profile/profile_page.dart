@@ -583,7 +583,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   bool _observeReading(ScrollNotification notification) {
     if (notification.depth != 0 || notification.metrics.axis != Axis.vertical)
       return false;
-    _scheduleRecordSeen();
     if ((notification is ScrollStartNotification &&
             notification.dragDetails != null) ||
         (notification is UserScrollNotification &&
@@ -593,13 +592,17 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       _hasBrowsed = true;
     }
     if (_readingGesture && !_restoringReading) {
-      _captureReading();
       _readingTimer?.cancel();
-      _readingTimer = Timer(const Duration(milliseconds: 300), _commitReading);
+      _readingTimer = Timer(const Duration(milliseconds: 300), () {
+        _captureReading();
+        _commitReading();
+      });
     }
     if (notification is ScrollEndNotification) {
       _readingGesture = false;
+      _captureReading();
       _commitReading();
+      _scheduleRecordSeen();
     }
     return false;
   }
@@ -863,6 +866,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   bool _originalOnly = false;
   List<ProfileSection> _sections = const [], _desktopSections = const [];
   String _sectionId = 'feed';
+  int? _videoFiltersLoadedGeneration;
   final _filters = <String, String>{};
   final _sectionStates = <String, ProfileSectionController>{};
   final _sectionOffsets = <String, double>{};
@@ -948,6 +952,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       _sectionId = id;
       if (filter != null) _filters[id] = filter;
     });
+    _ensureVideoFiltersIfNeeded(_generation);
     if (!_showPosts) _showBackToTop.value = false;
     final state = _sectionState;
     if (state != null && !state.attempted) unawaited(state.refresh());
@@ -1153,6 +1158,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   });
   UserProfile? _profile;
   int? _engagement;
+  bool? _desktopFollowMe;
+  ProfileDetailRelation? _relation;
   int _generation = 0;
   Object? _error;
   bool _loading = false;
@@ -1505,11 +1512,28 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     if (!_isSessionCurrent || _loading || _changingFollow) return;
     final refresh = _profile != null;
     final generation = ++_generation;
+    final cachedRelation = refresh
+        ? null
+        : ProfileRelationCache.readDetail(_relationCacheOwner, widget.uid);
     setState(() {
       _loading = true;
       _error = null;
       _engagement = null;
+      if (!refresh) {
+        _desktopCovers = const [];
+        _desktopFollowMe = null;
+        _relation =
+            cachedRelation?.hasSummary == true ? cachedRelation : null;
+      }
     });
+    // Start optional desktop enrichment in parallel with mobile profile fetch
+    // so the header appears in a single RTT.
+    unawaited(_loadEngagement(
+      generation,
+      loadDetail: !widget.embedded &&
+          !_restricted &&
+          (refresh || cachedRelation == null),
+    ));
     try {
       final cache = _cache;
       if (_profile == null && cache != null) {
@@ -1527,11 +1551,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       if (!_isSessionCurrent || generation != _generation) return;
       setState(() {
         _profile = profile;
-        _desktopCovers = const [];
         _updateSections();
       });
       _persistProfile();
-      unawaited(_loadEngagement(generation));
       if (refresh && _followActions != null) {
         unawaited(_loadFollowState());
       }
@@ -1561,7 +1583,10 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _loadEngagement(int generation) async {
+  String? get _relationCacheOwner =>
+      _followState?.owner ?? _blockState?.owner ?? _cacheOwner;
+
+  Future<void> _loadEngagement(int generation, {bool loadDetail = false}) async {
     try {
       final desktop = await _api.fetchDesktop(widget.uid);
       if (_isSessionCurrent && generation == _generation) {
@@ -1570,13 +1595,15 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           _desktopCovers = desktop.covers;
           _desktopIpLocation = desktop.ipLocation;
           _desktopSections = desktop.sections;
+          _desktopFollowMe = desktop.followMe;
           _updateSections();
         });
         _persistProfile();
-        if (desktop.sections.any((s) => s.desktopName == 'newVideo')) {
-          unawaited(_loadVideoFilters(generation));
+        _ensureVideoFiltersIfNeeded(generation);
+        if (loadDetail && !widget.embedded && !_restricted) {
+          unawaited(_loadDetailRelation(generation));
         }
-        if (!_restricted) {
+        if (!_restricted && !_loading) {
           final state = _sectionState;
           if (state != null && !state.attempted) unawaited(state.refresh());
           if (_showPosts && !_feed.attempted && _sections.any((s) => s.isPosts))
@@ -1586,6 +1613,33 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     } catch (_) {
       // Optional desktop metrics must not hide the mobile profile or timeline.
     }
+  }
+
+  Future<void> _loadDetailRelation(int generation) async {
+    try {
+      final relation = await _api.fetchDesktopDetail(widget.uid);
+      if (_isSessionCurrent && generation == _generation) {
+        final owner = _relationCacheOwner;
+        if (owner != null && owner != widget.uid) {
+          ProfileRelationCache.writeDetail(owner, widget.uid, relation);
+        }
+        _changeReadingGeometry(() {
+          _relation = relation.hasSummary ? relation : null;
+        });
+      }
+    } catch (_) {
+      // Optional relationship summary must not block profile loading.
+    }
+  }
+
+  void _ensureVideoFiltersIfNeeded(int generation) {
+    if (_sectionId != 'newVideo' ||
+        _videoFiltersLoadedGeneration == generation ||
+        !_desktopSections.any((s) => s.desktopName == 'newVideo')) {
+      return;
+    }
+    _videoFiltersLoadedGeneration = generation;
+    unawaited(_loadVideoFilters(generation));
   }
 
   Future<void> _loadVideoFilters(int generation) async {
@@ -1814,9 +1868,17 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                     slivers: [
                                       SliverToBoxAdapter(
                                           child: _header(context)),
-                                      if (_loading)
-                                        const SliverToBoxAdapter(
-                                            child: LinearProgressIndicator()),
+                                      if (_loading && _profile == null)
+                                        SliverToBoxAdapter(
+                                          child: LinearProgressIndicator(
+                                            minHeight: 1.5,
+                                            backgroundColor: Colors.transparent,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .primary
+                                                .withValues(alpha: 0.45),
+                                          ),
+                                        ),
                                       if (_error != null)
                                         SliverToBoxAdapter(
                                             child: _message(_error!, _load)),
@@ -2177,6 +2239,10 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final showMessage =
         message != null && owner != null && owner != widget.uid && !_restricted;
     final following = follow?.profile.isFollowing == true;
+    final followMe =
+        follow?.profile.followMe ?? _profile?.followMe ?? _desktopFollowMe;
+    final isMutual = following && followMe == true;
+    final followsMeOnly = !following && followMe == true;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       if (showMessage)
         SizedBox.square(
@@ -2227,7 +2293,20 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             onPressed: _changingFollow || _blocking || _loading
                 ? null
                 : _changeFollow,
-            child: UiText(following ? Copy.followingUser : Copy.followUser),
+            child: isMutual
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.swap_horiz_rounded, size: 16),
+                      const SizedBox(width: 4),
+                      const UiText(Copy.mutualFollows),
+                    ],
+                  )
+                : following
+                    ? const UiText(Copy.followingUser)
+                    : followsMeOnly
+                        ? Text(strings.followBackUser)
+                        : const UiText(Copy.followUser),
           ),
         ),
     ]);
@@ -2247,6 +2326,17 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         color: colors.onSurfaceVariant, size: _avatarSize * .5);
     final self = widget.embedded;
     final newFollowers = self && widget.newFollowers > 0;
+    final owner = _blockState?.owner ?? _followState?.owner;
+    final isOwnProfile = self || (owner != null && owner == widget.uid);
+    final following =
+        _followState?.profile.isFollowing ?? _profile?.isFollowing;
+    final followMe =
+        _followState?.profile.followMe ?? _profile?.followMe ?? _desktopFollowMe;
+    final showFollowsYou = !isOwnProfile &&
+        !_restricted &&
+        followMe == true &&
+        following != true;
+    final relation = !isOwnProfile && !_restricted ? _relation : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
         height: coverHeight + ringSize / 2 + 6,
@@ -2308,13 +2398,37 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       Padding(
         padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 10),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          UserName(
-              name: profile?.name ??
-                  widget.initialName ??
-                  ui(context, Copy.weiboUser),
-              identity: profile?.identity ?? const UserIdentity(),
-              style: theme.textTheme.titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w800)),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              UserName(
+                  name: profile?.name ??
+                      widget.initialName ??
+                      ui(context, Copy.weiboUser),
+                  identity: profile?.identity ?? const UserIdentity(),
+                  style: theme.textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w800)),
+              if (showFollowsYou)
+                Container(
+                  key: const ValueKey('profile-follows-you'),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    strings.followsYouBadge,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+            ],
+          ),
           if (profile?.verifiedReason case final reason? when reason.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 2),
@@ -2388,9 +2502,112 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 ),
               ),
           ]),
+          if (relation != null && relation.hasSummary)
+            _commonFollowsSummary(context, relation),
         ]),
       ),
     ]);
+  }
+
+  Widget _commonFollowsSummary(
+      BuildContext context, ProfileDetailRelation relation) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final strings = _strings(context);
+    final group = relation.followedByFollowing;
+    final preview = group.users.take(3).toList();
+    final total = group.total ?? preview.length;
+    final separator =
+        Localizations.localeOf(context).languageCode == 'zh' ? '、' : ', ';
+    final names = preview.map((user) => '@${user.name}').join(separator);
+    final summary = preview.isNotEmpty
+        ? (total > preview.length
+            ? strings.followedByFollowingSummary(names, total)
+            : strings.followedByFollowingSummaryExact(names))
+        : relation.friendInfo;
+    if (summary.isEmpty) return const SizedBox.shrink();
+    const avatarSize = 20.0;
+    const overlap = 13.0;
+    final stackWidth =
+        preview.isEmpty ? 0.0 : avatarSize + (preview.length - 1) * overlap;
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: InkWell(
+        key: const ValueKey('profile-common-follows'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => _openPeople(ProfilePeopleKind.common),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+          child: Row(
+            children: [
+              if (preview.isNotEmpty) ...[
+                SizedBox(
+                  width: stackWidth,
+                  height: avatarSize,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      for (var i = preview.length - 1; i >= 0; i--)
+                        PositionedDirectional(
+                          start: i * overlap,
+                          top: 0,
+                          child: Container(
+                            width: avatarSize,
+                            height: avatarSize,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: colors.surfaceContainerHighest,
+                              border: Border.all(
+                                color: theme.scaffoldBackgroundColor,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: ClipOval(
+                              child: preview[i].avatar == null
+                                  ? Icon(Icons.person_outline,
+                                      size: 12, color: colors.onSurfaceVariant)
+                                  : CachedImage(
+                                      preview[i].avatar!,
+                                      width: avatarSize,
+                                      height: avatarSize,
+                                      fit: BoxFit.cover,
+                                      cacheWidth: 60,
+                                      errorBuilder: (_, __, ___) => Icon(
+                                        Icons.person_outline,
+                                        size: 12,
+                                        color: colors.onSurfaceVariant,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ] else ...[
+                Icon(Icons.people_outline_rounded,
+                    size: 16, color: colors.onSurfaceVariant),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Text(
+                  summary,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              Icon(Icons.chevron_right_rounded,
+                  size: 16, color: colors.onSurfaceVariant),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _metric(BuildContext context, Copy label, Object? count,
@@ -2440,9 +2657,17 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       open(kind);
       return;
     }
+    final owner = _blockState?.owner ?? _followState?.owner;
+    final showCommon = !widget.embedded && (owner == null || owner != widget.uid);
     Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => ProfilePeoplePage(
-            uid: widget.uid, getJson: _getJson, initialKind: kind)));
+              uid: widget.uid,
+              getJson: _getJson,
+              initialKind: kind,
+              showCommon: showCommon,
+              initialRelation: _relation,
+              cacheOwner: _relationCacheOwner,
+            )));
   }
 
   Widget _message(Object message, VoidCallback retry) => Padding(

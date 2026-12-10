@@ -283,6 +283,7 @@ class _SectionContent {
   final posts = <String, WeiboPost>{};
   final images = <String, PostImage>{};
   final links = <String, ProfileSectionLink>{};
+  Object? firstParseError;
 
   void collect(Object? value, {String? inheritedPostId}) {
     if (value is List) {
@@ -327,13 +328,18 @@ class _SectionContent {
     }
     if ((row['id'] != null || row['idstr'] != null) &&
         (row['text'] != null || row['text_raw'] != null)) {
-      final post = WeiboPost.fromJson(row);
-      if (album && post.images.isNotEmpty) {
-        for (final image in post.images) {
-          _addImage(image, postId: postId ?? _decimalId(post.id));
+      try {
+        final post = WeiboPost.fromJson(row);
+        if (album && post.images.isNotEmpty) {
+          for (final image in post.images) {
+            _addImage(image, postId: postId ?? _decimalId(post.id));
+          }
+        } else if (post.id.isNotEmpty) {
+          posts.putIfAbsent(post.id, () => post);
         }
-      } else if (post.id.isNotEmpty) {
-        posts.putIfAbsent(post.id, () => post);
+      } catch (error) {
+        if (error is FeedException) rethrow;
+        firstParseError ??= error;
       }
       return;
     }
@@ -529,11 +535,17 @@ class _SectionContent {
       final scheme = Uri.tryParse(raw);
       // The album API advertises subsequent card containers as app links.
       // Translate only this documented route, never arbitrary app actions.
-      if (scheme?.scheme == 'sinaweibo' &&
-          scheme?.host == 'cardlist' &&
-          (scheme?.queryParameters['containerid']?.isNotEmpty ?? false)) {
-        url = Uri.https('m.weibo.cn', '/p/index', scheme!.queryParameters)
-            .toString();
+      if (scheme?.scheme == 'sinaweibo' && scheme?.host == 'cardlist') {
+        try {
+          final params = scheme!.queryParameters;
+          if (params['containerid']?.isNotEmpty ?? false) {
+            url = Uri.https('m.weibo.cn', '/p/index', params).toString();
+          }
+        } on FormatException {
+          url = null;
+        } on ArgumentError {
+          url = null;
+        }
       }
     }
     if (url == null) return false;
@@ -543,10 +555,18 @@ class _SectionContent {
     return true;
   }
 
-  ProfileSectionPage page(FeedCursor? next) => ProfileSectionPage(
-        posts: List.unmodifiable(posts.values),
-        images: List.unmodifiable(images.values),
-        links: List.unmodifiable(links.values),
-        next: next,
-      );
+  ProfileSectionPage page(FeedCursor? next) {
+    if (posts.isEmpty &&
+        images.isEmpty &&
+        links.isEmpty &&
+        firstParseError != null) {
+      throw firstParseError!;
+    }
+    return ProfileSectionPage(
+      posts: List.unmodifiable(posts.values),
+      images: List.unmodifiable(images.values),
+      links: List.unmodifiable(links.values),
+      next: next,
+    );
+  }
 }

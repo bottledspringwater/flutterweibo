@@ -297,14 +297,17 @@ class NotificationStore {
   /// workers still yield for the whole time the app is visible.
   static const foregroundWindow = Duration(minutes: 5);
   static const foregroundRefreshInterval = Duration(minutes: 2);
-  Future<void> foreground(bool active) async =>
+  Future<void> foreground(bool active) => foregroundWithGrace(active);
+
+  Future<void> foregroundWithGrace(bool active,
+      {Duration grace = Duration.zero}) async =>
       _withBusyRetry(() async => (await _db).transaction((tx) async {
-            await _write(
-                tx,
-                (await _read(tx)).copy(
-                    foregroundUntil: active
-                        ? _now().add(foregroundWindow).millisecondsSinceEpoch
-                        : 0));
+            final until = active
+                ? _now().add(foregroundWindow).millisecondsSinceEpoch
+                : grace > Duration.zero
+                    ? _now().add(grace).millisecondsSinceEpoch
+                    : 0;
+            await _write(tx, (await _read(tx)).copy(foregroundUntil: until));
           }));
   Future<void> setLanguage(String value) async {
     if (!const ['system', 'zh', 'en'].contains(value)) return;

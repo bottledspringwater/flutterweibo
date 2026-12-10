@@ -22,6 +22,7 @@ class PostActionButton extends StatelessWidget {
     this.count,
     this.liked = false,
     this.onPressed,
+    this.onShortTap,
     this.longPress = false,
     this.label,
     this.iconOnly = false,
@@ -30,7 +31,7 @@ class PostActionButton extends StatelessWidget {
   final PostAction action;
   final int? count;
   final bool liked, longPress, iconOnly;
-  final VoidCallback? onPressed;
+  final VoidCallback? onPressed, onShortTap;
   final Copy? label;
 
   @override
@@ -60,6 +61,8 @@ class PostActionButton extends StatelessWidget {
     void activate() {
       if (isLike) {
         unawaited(AppHaptics.light(context));
+      } else if (longPress) {
+        unawaited(AppHaptics.medium(context));
       } else if (iconOnly) {
         unawaited(AppHaptics.tap(context));
       }
@@ -92,7 +95,7 @@ class PostActionButton extends StatelessWidget {
       borderRadius: const BorderRadius.all(Radius.circular(appCapsuleRadius)),
       enableFeedback: false,
       // Consume short taps in long-press mode so they do not open the post.
-      onPressed: !enabled ? null : (longPress ? () {} : activate),
+      onPressed: !enabled ? null : (longPress ? (onShortTap ?? () {}) : activate),
       onLongPress: enabled && longPress ? activate : null,
       child: ConstrainedBox(
         constraints: BoxConstraints(minWidth: 48, minHeight: iconOnly ? 48 : 34),

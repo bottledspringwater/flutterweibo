@@ -35,15 +35,22 @@ String? superTopicContainerId(Object? value) {
           : value);
   if (uri == null || uri.userInfo.isNotEmpty) return null;
   String? id;
-  if (uri.scheme == 'sinaweibo' && uri.host == 'pageinfo') {
-    id = uri.queryParameters['containerid'];
-  } else if (['http', 'https'].contains(uri.scheme) &&
-      (!uri.hasPort || uri.port == (uri.scheme == 'https' ? 443 : 80)) &&
-      ['m.weibo.cn', 'weibo.com', 'www.weibo.com'].contains(uri.host)) {
-    if (uri.path == '/p/index') id = uri.queryParameters['containerid'];
-    if (uri.pathSegments.length == 2 &&
-        ['p', 'page'].contains(uri.pathSegments.first))
-      id ??= uri.pathSegments.last;
+  try {
+    if (uri.scheme == 'sinaweibo' && uri.host == 'pageinfo') {
+      id = uri.queryParameters['containerid'];
+    } else if (['http', 'https'].contains(uri.scheme) &&
+        (!uri.hasPort || uri.port == (uri.scheme == 'https' ? 443 : 80)) &&
+        ['m.weibo.cn', 'weibo.com', 'www.weibo.com'].contains(uri.host)) {
+      if (uri.path == '/p/index') id = uri.queryParameters['containerid'];
+      if (uri.pathSegments.length == 2 &&
+          ['p', 'page'].contains(uri.pathSegments.first)) {
+        id ??= uri.pathSegments.last;
+      }
+    }
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
   }
   return id != null && isSuperTopicContainer(id) ? id : null;
 }

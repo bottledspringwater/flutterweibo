@@ -85,12 +85,17 @@ class OfficialPreferencesSettings extends ChangeNotifier {
                         Map<String, dynamic>.from(json['watermark'] as Map)));
                 _preferences = restored;
                 _checkedAt = checked;
-                stale = true;
+                stale = expired;
                 notifyListeners();
+                if (!force && !expired) return;
               }
             }
           }
         } catch (_) {/* A damaged cache never prevents a fresh read. */}
+      }
+      if (!force && _preferences != null && !expired) {
+        stale = false;
+        return;
       }
       final result = await OfficialPreferencesApi((uri) async {
         if (!current()) throw StateError('Account changed');

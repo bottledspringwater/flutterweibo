@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/messages/chat_api.dart';
+import 'package:flutterweibo/messages/chat_links.dart';
 
 void main() {
   test('system classification survives caching without guessing from sender',
@@ -327,5 +328,82 @@ void main() {
       {'uid': '2', 'content': '私信', 'st': 'fixture'},
       {'gid': '3', 'content': '群聊', 'st': 'fixture'},
     ]);
+  });
+
+  test(
+      'unwrapWeiboRedirectUrl and parseChatLinks extract group cards, sinaurl, and scheme-less URLs',
+      () async {
+    expect(
+      unwrapWeiboRedirectUrl(
+          'https://m.weibo.cn/sinaurl?u=https%3A%2F%2Fweibo.com%2F12%2F5101234567890123'),
+      'https://weibo.com/12/5101234567890123',
+    );
+    expect(
+      unwrapWeiboRedirectUrl('sinaweibo://detail?mblogid=5101234567890123'),
+      'https://m.weibo.cn/detail/5101234567890123',
+    );
+    expect(
+      sharedWeiboPostId(
+          'https://share.api.weibo.cn/share/123456,5101234567890123.html'),
+      '5101234567890123',
+    );
+
+    const groupChat = (
+      id: '90',
+      group: true,
+      request: false,
+      title: '讨论群',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    );
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {
+          'msgs': [
+            {
+              'id': '101',
+              'type': 17,
+              'sender_id': '2',
+              'sender_screen_name': '群友甲',
+              'text': '分享内容',
+              'url_objects': [
+                {
+                  'info': {
+                    'url_short': 'https://t.cn/A6group1',
+                    'url_long': 'https://weibo.com/12/5101234567890123',
+                    'title': '微博卡片',
+                    'status': {
+                      'idstr': '5101234567890123',
+                      'user': {'screen_name': '原博主'},
+                      'text': '原博内容',
+                    },
+                  },
+                },
+              ],
+            },
+            {
+              'id': '102',
+              'type': 0,
+              'sender_id': '3',
+              'sender_screen_name': '群友乙',
+              'text': '看看 m.weibo.cn/detail/5101234567890124，很有用',
+            },
+          ],
+        },
+      },
+    );
+    final messages = await api.history(groupChat);
+    expect(messages, hasLength(2));
+    expect(messages.first.isNotice, isFalse);
+    expect(messages.first.showMemberAvatar, isTrue);
+    expect(messages.first.links.single.url,
+        'https://weibo.com/12/5101234567890123');
+    expect(messages.last.links.single.url,
+        'https://m.weibo.cn/detail/5101234567890124');
   });
 }

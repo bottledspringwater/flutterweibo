@@ -414,56 +414,57 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
   @override
   Widget build(BuildContext context) {
     final session = FloatingVideoManager.instance.session;
-    if (session == null) return widget.child;
-
-    // When Android is in system PiP while the mini-player owns playback,
-    // display the video edge-to-edge without any overlay controls.
-    if (MediaSystemControl.isInPictureInPicture.value && Platform.isAndroid) {
-      return Material(
-        color: Colors.black,
-        child: Center(
-          child: ValueListenableBuilder<VideoPlayerValue>(
-            valueListenable: session.controller,
-            builder: (_, value, __) => AspectRatio(
-              aspectRatio: value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
-              child: VideoPlayer(session.controller),
+    Widget? overlay;
+    if (session != null) {
+      if (MediaSystemControl.isInPictureInPicture.value && Platform.isAndroid) {
+        // When Android is in system PiP while the mini-player owns playback,
+        // cover the viewport edge-to-edge while keeping widget.child mounted
+        // underneath so InheritedWidget dependents never tear down mid-transition.
+        overlay = Positioned.fill(
+          key: const ValueKey('floating-video-pip-overlay'),
+          child: Material(
+            color: Colors.black,
+            child: Center(
+              child: ValueListenableBuilder<VideoPlayerValue>(
+                valueListenable: session.controller,
+                builder: (_, value, __) => AspectRatio(
+                  aspectRatio:
+                      value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
+                  child: VideoPlayer(session.controller),
+                ),
+              ),
             ),
           ),
-        ),
-      );
-    }
+        );
+      } else {
+        final media = MediaQuery.of(context);
+        final size = media.size;
+        final pad = media.padding;
+        final aspect = session.controller.value.aspectRatio > 0
+            ? session.controller.value.aspectRatio
+            : 16 / 9;
+        final cardWidth = session.audioOnly ? 228.0 : _cardWidth;
+        final cardHeight = session.audioOnly
+            ? 58.0
+            : (_cardWidth / aspect).clamp(116.0, 220.0);
 
-    final media = MediaQuery.of(context);
-    final size = media.size;
-    final pad = media.padding;
-    final aspect = session.controller.value.aspectRatio > 0
-        ? session.controller.value.aspectRatio
-        : 16 / 9;
-    final cardWidth = session.audioOnly ? 228.0 : _cardWidth;
-    final cardHeight = session.audioOnly
-        ? 58.0
-        : (_cardWidth / aspect).clamp(116.0, 220.0);
+        final minX = _edgeMargin;
+        final maxX =
+            (size.width - cardWidth - _edgeMargin).clamp(minX, double.infinity);
+        final minY = pad.top + 56;
+        final maxY = (size.height - pad.bottom - cardHeight - 76)
+            .clamp(minY, double.infinity);
 
-    final minX = _edgeMargin;
-    final maxX =
-        (size.width - cardWidth - _edgeMargin).clamp(minX, double.infinity);
-    final minY = pad.top + 56;
-    final maxY = (size.height - pad.bottom - cardHeight - 76)
-        .clamp(minY, double.infinity);
+        final pos = Offset(
+          (_position?.dx ?? maxX).clamp(minX, maxX),
+          (_position?.dy ?? maxY).clamp(minY, maxY),
+        );
 
-    final pos = Offset(
-      (_position?.dx ?? maxX).clamp(minX, maxX),
-      (_position?.dy ?? maxY).clamp(minY, maxY),
-    );
+        final strings = AppLocalizations.of(context) ??
+            lookupAppLocalizations(Localizations.localeOf(context));
 
-    final strings = AppLocalizations.of(context) ??
-        lookupAppLocalizations(Localizations.localeOf(context));
-
-    if (session.audioOnly) {
-      return Stack(
-        children: [
-          widget.child,
-          Positioned(
+        if (session.audioOnly) {
+          overlay = Positioned(
             left: pos.dx,
             top: pos.dy,
             width: cardWidth,
@@ -576,20 +577,14 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
                 ),
               ),
             ),
-          ),
-        ],
-      );
-    }
-
-    return Stack(
-      children: [
-        widget.child,
-        Positioned(
-          left: pos.dx,
-          top: pos.dy,
-          width: cardWidth,
-          height: cardHeight,
-          child: GestureDetector(
+          );
+        } else {
+          overlay = Positioned(
+            left: pos.dx,
+            top: pos.dy,
+            width: cardWidth,
+            height: cardHeight,
+            child: GestureDetector(
             key: const ValueKey('floating-video-window'),
             onTap: _toggleControls,
             onPanUpdate: (details) {
@@ -788,7 +783,16 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
               ),
             ),
           ),
-        ),
+        );
+        }
+      }
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        if (overlay != null) overlay,
       ],
     );
   }

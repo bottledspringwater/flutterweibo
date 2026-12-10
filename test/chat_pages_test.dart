@@ -11,6 +11,7 @@ import 'package:flutterweibo/messages/chat_remote_api.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 
 void main() {
@@ -860,5 +861,159 @@ void main() {
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
     expect(find.text('项目群'), findsOneWidget);
+  });
+
+  testWidgets(
+      'expands t.cn links lazily via PostEmbedScope into native post cards and routes web links via onOpenWeb',
+      (tester) async {
+    const ChatConversation chat = (
+      id: '90',
+      group: true,
+      request: false,
+      title: '分享群',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    );
+    final opened = <Uri>[];
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (uri) async {
+        if (uri.path == '/api/groupchat/list') {
+          return {
+            'ok': 1,
+            'data': {
+              'msgs': [
+                {
+                  'id': '11',
+                  'sender_id': '2',
+                  'sender_screen_name': '群友甲',
+                  'text': 'https://t.cn/post1',
+                },
+                {
+                  'id': '12',
+                  'sender_id': '3',
+                  'sender_screen_name': '群友乙',
+                  'text': '网页链接 https://example.org/group-note',
+                },
+              ],
+            },
+          };
+        }
+        if (uri.path == '/statuses/show' ||
+            uri.path == '/statuses/show.json') {
+          return {
+            'ok': 1,
+            'data': {
+              'idstr': '5101234567890123',
+              'user': {'idstr': '12', 'screen_name': '原博主'},
+              'text': '展开后的正文',
+            },
+          };
+        }
+        return {'ok': 1, 'data': <String, dynamic>{}};
+      },
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: PostEmbedScope(
+        onOpenWeb: (_, uri) => opened.add(uri),
+        resolveShortLink: (uri) async => uri.path == '/post1'
+            ? Uri.parse('https://weibo.com/12/5101234567890123')
+            : null,
+        child: ChatThread(api: api, chat: chat),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('原博主'), findsOneWidget);
+    expect(find.text('展开后的正文'), findsOneWidget);
+
+    await tester.tap(find.text('https://example.org/group-note'));
+    await tester.pumpAndSettle();
+    expect(opened, [Uri.parse('https://example.org/group-note')]);
+  });
+
+  testWidgets(
+      'enriches stripped group card messages via ChatRemoteApi.queryGroupMessageLinks',
+      (tester) async {
+    const ChatConversation groupChat = (
+      id: '90',
+      group: true,
+      request: false,
+      title: '分享群',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    );
+    final opened = <Uri>[];
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {
+          'msgs': [
+            {
+              'id': '501',
+              'type': 11,
+              'sender_id': '2',
+              'sender_screen_name': '群友',
+              'text': '此消息类型暂不支持显示',
+            },
+          ],
+        },
+      },
+    );
+    final remote = ChatRemoteApi(
+      uid: '1',
+      get: (path, args) async {
+        if (path == '/webim/groupchat/query_message.json') {
+          return {
+            'messages': [
+              {
+                'mid': '501',
+                'content': '分享内容',
+                'url_objects': [
+                  {
+                    'info': {
+                      'url_long': 'https://example.org/from-webim',
+                      'title': '群内分享卡片',
+                    },
+                  },
+                ],
+              },
+            ],
+          };
+        }
+        return {};
+      },
+      post: (_, __) async => {'result': true},
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: PostEmbedScope(
+        onOpenWeb: (_, uri) => opened.add(uri),
+        child: ChatThread(api: api, chat: groupChat, remote: remote),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('群内分享卡片'), findsOneWidget);
+    expect(find.text('https://example.org/from-webim'), findsOneWidget);
+    expect(find.text('此消息类型暂不支持显示'), findsNothing);
+
+    await tester.tap(find.text('群内分享卡片'));
+    await tester.pumpAndSettle();
+    expect(opened, [Uri.parse('https://example.org/from-webim')]);
   });
 }

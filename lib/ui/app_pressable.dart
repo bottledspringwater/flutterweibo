@@ -32,14 +32,21 @@ class _AppPressableState extends State<AppPressable>
   static final _scaleTween = Tween<double>(begin: 1, end: .97);
   static final _opacityTween = Tween<double>(begin: 1, end: .85);
 
-  late final _controller =
-      AnimationController(vsync: this, duration: _duration);
-  late final _scale = _controller.drive(_scaleTween);
-  late final _opacity = _controller.drive(_opacityTween);
+  AnimationController? _controller;
+  Animation<double>? _scale;
+  Animation<double>? _opacity;
   bool _pressed = false;
   bool _reduceMotion = false;
 
   bool get _enabled => widget.onPressed != null || widget.onLongPress != null;
+
+  void _ensureController() {
+    if (_controller != null) return;
+    final controller =
+        _controller = AnimationController(vsync: this, duration: _duration);
+    _scale = controller.drive(_scaleTween);
+    _opacity = controller.drive(_opacityTween);
+  }
 
   @override
   void didChangeDependencies() {
@@ -47,7 +54,7 @@ class _AppPressableState extends State<AppPressable>
     final reduceMotion = appGlassReduceMotion(context);
     if (reduceMotion != _reduceMotion) {
       _reduceMotion = reduceMotion;
-      _controller.value = !_reduceMotion && _pressed && _enabled ? 1 : 0;
+      _controller?.value = !_reduceMotion && _pressed && _enabled ? 1 : 0;
     }
   }
 
@@ -59,15 +66,23 @@ class _AppPressableState extends State<AppPressable>
 
   @override
   void dispose() {
-    _controller.dispose();
+    _controller?.dispose();
     super.dispose();
   }
 
   void _highlight(bool pressed) {
     if (_pressed == pressed) return;
     _pressed = pressed;
-    if (!_reduceMotion) {
-      _controller.animateTo(pressed ? 1 : 0, curve: Curves.easeOut);
+    if (_reduceMotion) return;
+    if (pressed) {
+      final created = _controller == null;
+      _ensureController();
+      if (created && mounted) {
+        setState(() {});
+      }
+      _controller!.animateTo(1, curve: Curves.easeOut);
+    } else {
+      _controller?.animateTo(0, curve: Curves.easeOut);
     }
   }
 
@@ -77,23 +92,28 @@ class _AppPressableState extends State<AppPressable>
   }
 
   @override
-  Widget build(BuildContext context) => Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          borderRadius: widget.borderRadius,
-          splashFactory: NoSplash.splashFactory,
-          highlightColor: Colors.transparent,
-          enableFeedback: widget.enableFeedback,
-          onTap: widget.onPressed == null ? null : _activate,
-          onLongPress: widget.onLongPress,
-          onHighlightChanged: _enabled ? _highlight : null,
-          child: ScaleTransition(
-            scale: _scale,
+  Widget build(BuildContext context) {
+    final content = _scale != null && _opacity != null
+        ? ScaleTransition(
+            scale: _scale!,
             child: FadeTransition(
-              opacity: _opacity,
+              opacity: _opacity!,
               child: RepaintBoundary(child: widget.child),
             ),
-          ),
-        ),
-      );
+          )
+        : widget.child;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: widget.borderRadius,
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        enableFeedback: widget.enableFeedback,
+        onTap: widget.onPressed == null ? null : _activate,
+        onLongPress: widget.onLongPress,
+        onHighlightChanged: _enabled ? _highlight : null,
+        child: content,
+      ),
+    );
+  }
 }

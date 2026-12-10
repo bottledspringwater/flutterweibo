@@ -44,6 +44,18 @@ class UnreadCounts {
         completeMentions: completeMentions,
       );
 
+  UnreadCounts withGroups(int? value) => UnreadCounts(
+        comments: comments,
+        likes: likes,
+        mentions: mentions,
+        mentionPosts: mentionPosts,
+        mentionComments: mentionComments,
+        followers: followers,
+        direct: direct,
+        groups: value,
+        completeMentions: completeMentions,
+      );
+
   UnreadCounts withNotificationsRead() => UnreadCounts(
         comments: 0,
         likes: 0,
@@ -91,8 +103,12 @@ class UnreadCounts {
         mentionPosts: posts,
         mentionComments: replies,
         followers: count('follower'),
-        direct: count('dm'),
-        groups: count('group'),
+        direct: count('dm') ?? count('dm_single') ?? count('msgbox'),
+        groups: count('group') ??
+            count('dm_group') ??
+            count('chat_group_total') ??
+            count('chat_group_client') ??
+            count('chat_group_notice'),
         completeMentions: posts != null && replies != null);
   }
 }

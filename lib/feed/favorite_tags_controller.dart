@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import '../l10n/copy.dart';
+import '../performance/background_work.dart';
 import 'account_library_api.dart';
 import 'feed_data.dart';
 
@@ -38,7 +39,10 @@ class FavoriteTagsController extends ChangeNotifier {
     final before = api.generation?.call();
     final seen = <String>{};
     FeedCursor? cursor;
-    do {
+    for (var pageNumber = 0; pageNumber < 10; pageNumber++) {
+      if (pageNumber > 0 && useBackgroundWork) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
       final page = await api.fetchTags(uid, cursor);
       if (_disposed || before != api.generation?.call()) {
         throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck);
@@ -50,7 +54,8 @@ class FavoriteTagsController extends ChangeNotifier {
         return true;
       }
       cursor = page.next;
-    } while (cursor != null);
+      if (cursor == null) break;
+    }
     return false;
   }
 

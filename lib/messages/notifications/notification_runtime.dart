@@ -192,7 +192,7 @@ class NotificationRuntime {
       final revision = _observationRevision;
       bool current() =>
           !_disposed && _foreground && revision == _observationRevision;
-      final result = await load(identity).timeout(const Duration(seconds: 2));
+      final result = await load(identity).timeout(const Duration(seconds: 8));
       if (result == null || !current() || !result.isCurrent()) return;
       await sync.run(
           observed: result.counts,
@@ -207,13 +207,15 @@ class NotificationRuntime {
     }
   }
 
-  Future<void> setForeground(bool active) async {
+  Future<void> setForeground(bool active,
+      {Duration grace = Duration.zero}) async {
     if (_disposed) return;
     _reconcileRevision++;
     _observationRevision++;
     _heartbeat?.cancel();
     _foreground = active;
-    await store.foreground(active);
+    await store.foregroundWithGrace(active,
+        grace: active ? Duration.zero : grace);
     final epoch = _deferredBaselineEpoch;
     if (active && _foreground && epoch != null) {
       _deferredBaselineEpoch = null;

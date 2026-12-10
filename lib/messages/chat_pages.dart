@@ -22,8 +22,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../emoji/emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_embed_cards.dart';
-import '../supertopics/supertopic_link.dart' show superTopicContainerId;
-import '../text/topic_links.dart' show isWeiboTopicSearchUri;
 import 'chat_api.dart';
 import 'chat_links.dart';
 import 'chat_draft_store.dart';
@@ -53,6 +51,7 @@ class ChatInbox extends StatefulWidget {
     this.draftStorage,
     this.remote,
     this.onSelected,
+    this.onGroupUnreadObserved,
     this.sessionListenable,
     this.isSessionVerified,
   }) : _requests = false;
@@ -66,9 +65,11 @@ class ChatInbox extends StatefulWidget {
   })  : _requests = true,
         scroll = null,
         onSelected = null,
+        onGroupUnreadObserved = null,
         leadingItems = const [];
   final ChatApi api;
   final Future<void> Function(ChatConversation, ChatApi)? onSelected;
+  final ValueChanged<int>? onGroupUnreadObserved;
   final MessageCache? cache;
   final FlutterSecureStorage? draftStorage;
   final ChatRemoteApi? remote;
@@ -294,6 +295,12 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         _page = page + 1;
         _more = result.more && (reset || added);
       });
+      if (reset && !widget._requests) {
+        final groupUnread = result.items
+            .where((item) => item.group && item.unread > 0)
+            .fold<int>(0, (sum, item) => sum + item.unread);
+        widget.onGroupUnreadObserved?.call(groupUnread);
+      }
       await _snapshot?.write(_items.values);
     } catch (error) {
       if (current()) {
@@ -759,6 +766,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       _threadRevision++;
       unawaited(_voice.stop());
       _connectedThread = null;
+      _previews.clear();
+      _shortLinkResolutions.clear();
+      _groupMessageEnrichments.clear();
+      _groupEnrichAttempts.clear();
     }
   }
 
@@ -799,8 +810,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       if (snapshot != null) {
         final saved = await snapshot.read();
         if (!mounted || !_current) return;
-        if (_messages.isEmpty)
+        if (_messages.isEmpty) {
           setState(() => _messages = saved.reversed.toList());
+          unawaited(_enrichStrippedGroupCards(_messages));
+        }
       }
     } finally {
       _cacheRestored = true;
@@ -908,6 +921,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         if (older) _older = added;
         _messages = ordered;
       });
+      unawaited(_enrichStrippedGroupCards(ordered));
       await _snapshot?.write(_messages.reversed);
     } catch (error) {
       if (mounted &&
@@ -1011,6 +1025,73 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
 
   late final _detail = PostDetailApi(getJson: widget.api.getJson);
   final _previews = <String, Future<WeiboPost?>>{};
+  final _shortLinkResolutions = <String, Future<Uri?>>{};
+  final _groupMessageEnrichments = <String, List<ChatLink>>{};
+  final _groupEnrichAttempts = <String>{};
+
+  static const _strippedCardPlaceholders = {
+    '此消息类型暂不支持显示',
+    '分享内容',
+    '分享微博',
+    '[分享]',
+    '[链接]',
+    '网页链接',
+  };
+
+  List<ChatLink> _effectiveLinks(ChatMessage message) =>
+      message.links.isNotEmpty
+          ? message.links
+          : (_groupMessageEnrichments[message.id] ?? const <ChatLink>[]);
+
+  bool _looksLikeStrippedGroupCard(ChatMessage message) =>
+      widget.chat.group &&
+      !message.deleted &&
+      message.links.isEmpty &&
+      !_groupMessageEnrichments.containsKey(message.id) &&
+      message.image == null &&
+      message.attachment == null &&
+      (message.isNotice ||
+          _strippedCardPlaceholders.contains(message.text.trim()) ||
+          message.text.contains('暂不支持显示'));
+
+  Future<void> _enrichStrippedGroupCards(List<ChatMessage> items) async {
+    final remote = widget.remote;
+    if (!widget.chat.group || remote == null || !items.any(_looksLikeStrippedGroupCard)) {
+      return;
+    }
+    final thread = _threadIdentity;
+    final candidates = items.where(_looksLikeStrippedGroupCard).toList();
+    if (candidates.isEmpty) return;
+    final attemptKey = candidates.map((item) => item.id).take(3).join(',');
+    if (!_groupEnrichAttempts.add(attemptKey)) return;
+    if (_groupEnrichAttempts.length > 64) {
+      _groupEnrichAttempts.remove(_groupEnrichAttempts.first);
+    }
+    try {
+      final fetched = await remote.queryGroupMessageLinks(
+        widget.chat.id,
+        count: 40,
+      );
+      if (!mounted || !_current || _threadIdentity != thread || fetched.isEmpty) {
+        return;
+      }
+      var updated = false;
+      for (final entry in fetched.entries) {
+        if (entry.value.isEmpty) continue;
+        if (!_groupMessageEnrichments.containsKey(entry.key) &&
+            _groupMessageEnrichments.length >= 256) {
+          _groupMessageEnrichments.remove(_groupMessageEnrichments.keys.first);
+        }
+        _groupMessageEnrichments[entry.key] = entry.value;
+        updated = true;
+      }
+      if (updated && mounted) {
+        setState(() {});
+      }
+    } catch (_) {
+      // Group card enrichment is best-effort and never blocks reading.
+    }
+  }
 
   Future<WeiboPost?> _preview(String id) async {
     try {
@@ -1020,9 +1101,15 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     }
   }
 
-  Widget _sharedLink(ChatLink link) {
-    final id = sharedWeiboPostId(link.url);
-    if (id == null) return _linkButton(link);
+  bool _isExpandableShortLink(Uri? uri) {
+    if (uri == null) return false;
+    final host = uri.host.toLowerCase();
+    return host == 't.cn' ||
+        (const {'weibo.cn', 'm.weibo.cn'}.contains(host) &&
+            uri.path.toLowerCase().startsWith('/sinaurl'));
+  }
+
+  Widget _sharedPostCard(String id, ChatLink link) {
     if (!_previews.containsKey(id) && _previews.length >= 128) {
       _previews.remove(_previews.keys.first);
     }
@@ -1079,6 +1166,38 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     );
   }
 
+  Widget _sharedLink(ChatLink link, PostEmbedScope? embed) {
+    final normalized = unwrapWeiboRedirectUrl(link.url) ?? link.url;
+    final id = sharedWeiboPostId(normalized);
+    if (id != null) {
+      return _sharedPostCard(id, (url: normalized, title: link.title));
+    }
+    final uri = Uri.tryParse(normalized);
+    final resolver = embed?.resolveShortLink;
+    if (resolver != null && uri != null && _isExpandableShortLink(uri)) {
+      if (!_shortLinkResolutions.containsKey(normalized) &&
+          _shortLinkResolutions.length >= 128) {
+        _shortLinkResolutions.remove(_shortLinkResolutions.keys.first);
+      }
+      return FutureBuilder<Uri?>(
+        future: _shortLinkResolutions.putIfAbsent(normalized, () => resolver(uri)),
+        builder: (context, snapshot) {
+          final resolved = snapshot.data;
+          if (resolved == null) return _linkButton(link);
+          final resolvedUrl =
+              unwrapWeiboRedirectUrl(resolved.toString()) ?? resolved.toString();
+          final resolvedLink = (url: resolvedUrl, title: link.title);
+          final resolvedPostId = sharedWeiboPostId(resolvedUrl);
+          if (resolvedPostId != null) {
+            return _sharedPostCard(resolvedPostId, resolvedLink);
+          }
+          return _linkButton(resolvedLink);
+        },
+      );
+    }
+    return _linkButton((url: normalized, title: link.title));
+  }
+
   Future<void> _openSharedPost(WeiboPost post) async {
     if (!_current) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
@@ -1087,40 +1206,22 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
 
   Future<void> _openLink(ChatLink link) async {
     if (!_current) return;
-    final id = sharedWeiboPostId(link.url);
+    final resolvedUrl = unwrapWeiboRedirectUrl(link.url) ?? link.url;
+    final id = sharedWeiboPostId(resolvedUrl);
     if (id != null) {
       await _openSharedPost(
           WeiboPost(id: id, author: ui(context, Copy.weiboUser), text: ''));
       return;
     }
-    final uri = Uri.tryParse(link.url);
-    final embed = uri == null ? null : PostEmbedScope.of(context);
-    if (embed != null &&
-        uri != null &&
-        (weiboLiveIdFromUri(uri) != null ||
-            sharedWeiboProfileId(link.url) != null ||
-            superTopicContainerId(link.url) != null ||
-            articleIdFromUrl(uri) != null ||
-            isWeiboTopicSearchUri(uri) ||
-            uri.host == 't.cn')) {
+    final uri = Uri.tryParse(resolvedUrl);
+    final embed = PostEmbedScope.of(context);
+    if (embed != null && uri != null) {
       embed.onOpenWeb(context, uri);
       return;
     }
-    for (final appUri in officialWeiboChatUris(
-      id: widget.chat.id,
-      group: widget.chat.group,
-    )) {
-      try {
-        if (await launchUrl(appUri, mode: LaunchMode.externalApplication)) {
-          return;
-        }
-      } catch (_) {
-        // Fall through to next official client scheme or browser fallback.
-      }
-    }
     try {
-      if (await launchUrl(Uri.parse(link.url),
-          mode: LaunchMode.externalApplication)) return;
+      if (uri != null &&
+          await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
     } catch (_) {
       // The message stays readable when no browser is available.
     }
@@ -1285,7 +1386,9 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
 
   Widget _messageRow(BuildContext context, ChatMessage message) {
     final colors = Theme.of(context).colorScheme;
-    if (message.isNotice && !message.deleted) {
+    final links = message.deleted ? const <ChatLink>[] : _effectiveLinks(message);
+    final notice = message.isNotice && links.isEmpty;
+    if (notice && !message.deleted) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: SizedBox(
@@ -1304,6 +1407,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         ),
       );
     }
+    final embed = links.isEmpty ? null : PostEmbedScope.of(context);
     final bubble = Card(
       color: message.mine ? colors.primaryContainer : colors.surfaceContainer,
       child: Padding(
@@ -1328,14 +1432,13 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                       '视频',
                       '此消息类型暂不支持显示'
                     }.contains(message.text)
-                : (message.image == null && message.links.isEmpty ||
+                : (message.image == null && links.isEmpty ||
                     message.image != null &&
                         message.text.isNotEmpty &&
                         !const {'[图片]', '图片', '附件信息'}.contains(message.text) ||
                     message.image == null &&
-                        (message.text != '网页链接' &&
-                            message.text != '此消息类型暂不支持显示' &&
-                            !message.links.any((link) =>
+                        (!_strippedCardPlaceholders.contains(message.text.trim()) &&
+                            !links.any((link) =>
                                 message.text == link.title ||
                                 message.text == link.url))))
               SelectionArea(child: EmojiText(message.text)),
@@ -1344,7 +1447,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
             if (!message.deleted && message.image != null)
               _messageImage(message.image!),
             if (!message.deleted)
-              for (final link in message.links) _sharedLink(link),
+              for (final link in links) _sharedLink(link, embed),
             if (message.deleted) const DeletedMessageLabel(),
           ],
         ),
@@ -1404,7 +1507,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         ? const <ChatMessage>[]
         : _messages.reversed.where((message) =>
             message.text.toLowerCase().contains(_query) ||
-            message.links.any((link) =>
+            _effectiveLinks(message).any((link) =>
                 link.title.toLowerCase().contains(_query) ||
                 link.url.toLowerCase().contains(_query)));
     return AutoPagination(

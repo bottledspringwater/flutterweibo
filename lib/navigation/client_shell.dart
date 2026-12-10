@@ -11,10 +11,12 @@ import 'home_board_navigation.dart';
 import '../emoji/emoji_text.dart';
 import '../feed/repost_grouping_settings.dart';
 import '../feed/feed_actions_settings.dart';
+import '../feed/feed_refresh_settings.dart';
 import '../feed/ip_location_settings.dart';
 import '../feed/media_system_control.dart';
 import '../feed/video_playback_settings.dart';
 import '../reading/reading_position_settings.dart';
+import '../reading/reading_position.dart';
 import '../messages/notifications/notification_settings.dart';
 import '../settings/official_blocking.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -414,7 +416,9 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   final _selectedTabKey = GlobalKey();
   late final _homePages = PageController(
       initialPage: _homeFeedIds.indexOf(_currentFeed), keepPage: false);
+  final _homePageProgress = ValueNotifier<double?>(null);
   final _selectedMessageTabKey = GlobalKey();
+  final _messagePageProgress = ValueNotifier<double?>(null);
   bool _syncingHomePage = false;
   int? _temporaryFeed;
   final _visitedPages = <_ShellPage>{};
@@ -432,6 +436,9 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       ValueNotifier(widget.preferences?.longPressToCompose ?? false);
   bool _editedComposeGuard = false;
   bool _showedComposeHint = false;
+  bool _showedBottomTapGuardHint = false;
+  DateTime? _lastSingleTapTopAt;
+  (_ShellPage, int?)? _lastSingleTapTopPage;
   late final _appearance = Listenable.merge([
     _navigationOptions,
     _longPressToCompose,
@@ -567,9 +574,17 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
               _homePages.position.isScrollingNotifier.value)) {
         _homePages.jumpToPage(index);
       }
+      if (!_awaitingDefaultBoard && index >= 0) {
+        _homePageProgress.value = index.toDouble();
+      }
       _syncingHomePage = false;
       _revealHomeTab();
     });
+  }
+
+  void _onHomePageScroll() {
+    if (_syncingHomePage || !_homePages.hasClients) return;
+    _homePageProgress.value = _homePages.page;
   }
 
   void _revealHomeTab() {
@@ -616,6 +631,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   void initState() {
     super.initState();
     _resetHomeLanding();
+    _homePages.addListener(_onHomePageScroll);
     _navigationRestored = widget.preferences != null;
     if (_navigationRestored) {
       _syncHomePage();
@@ -766,8 +782,14 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   }
 
   void _syncLongPressLike() {
-    PostActions.maybeOf(context)?.longPressFeedLike.value =
-        _enabled(_NavigationOption.longPressLike);
+    final api = PostActions.maybeOf(context);
+    if (api == null) return;
+    api.setLongPressFeedLike(_enabled(_NavigationOption.longPressLike));
+    api.onEnableLongPressFeedLike = () async {
+      if (mounted) {
+        _setNavigationOption(_NavigationOption.longPressLike, true);
+      }
+    };
   }
 
   bool _enabled(_NavigationOption option) =>
@@ -804,6 +826,44 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     _pendingBottomTap = null;
   }
 
+  void _recordSingleTapScrollToTop() {
+    if (_enabled(_NavigationOption.bottomDoubleTapTopOnly)) return;
+    _lastSingleTapTopAt = clock.now();
+    _lastSingleTapTopPage = _currentPage;
+  }
+
+  void _onReturnToReadingTapped() {
+    final tappedAt = _lastSingleTapTopAt;
+    final tappedPage = _lastSingleTapTopPage;
+    _lastSingleTapTopAt = null;
+    _lastSingleTapTopPage = null;
+    if (tappedAt == null ||
+        tappedPage != _currentPage ||
+        _enabled(_NavigationOption.bottomDoubleTapTopOnly) ||
+        _showedBottomTapGuardHint ||
+        clock.now().difference(tappedAt) > const Duration(seconds: 3) ||
+        !mounted) {
+      return;
+    }
+    _showedBottomTapGuardHint = true;
+    final strings = _strings(context);
+    showAppToast(
+      context,
+      strings.bottomTabTopAccidentalTap,
+      actionLabel: strings.bottomTabTopGuardSwitch,
+      persist: false,
+      onAction: () {
+        if (!mounted) return;
+        _setNavigationOption(_NavigationOption.bottomDoubleTapTopOnly, true);
+        showAppToast(
+          context,
+          strings.settingsEnabled,
+          tone: AppToastTone.success,
+        );
+      },
+    );
+  }
+
   void _onBottomTap(_ShellPage destination) {
     if (destination != _destination) {
       unawaited(AppHaptics.selection(context));
@@ -824,7 +884,10 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     final canRefresh = _enabled(_NavigationOption.bottomRefresh) &&
         (widget.onRefreshPage != null || _activeTab != null);
     if (!canRefresh) {
-      if (_enabled(_NavigationOption.bottomTop)) _scrollToTop();
+      if (_enabled(_NavigationOption.bottomTop)) {
+        _recordSingleTapScrollToTop();
+        _scrollToTop();
+      }
       return;
     }
     if (_pendingBottomTap != null) {
@@ -840,6 +903,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
           page == _currentPage &&
           ModalRoute.of(context)?.isCurrent != false &&
           _enabled(_NavigationOption.bottomTop)) {
+        _recordSingleTapScrollToTop();
         _scrollToTop();
       }
     });
@@ -996,6 +1060,8 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       if (changed) _setCurrentFeed(id);
     });
     if (changed) {
+      final index = _homeFeedIds.indexOf(id);
+      if (index >= 0) _homePageProgress.value = index.toDouble();
       _rememberLastHomeBoard(key);
       _syncHomePage();
       _reportFeed();
@@ -1011,6 +1077,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       return;
     }
     _cancelBottomTap();
+    _homePageProgress.value = index.toDouble();
     final nextId = ids[index];
     setState(() => _setCurrentFeed(nextId));
     if (widget.boards[nextId]?.key case final key?) {
@@ -1113,6 +1180,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         selected: widget.boards[_currentFeed]!.key,
         selectedTabKey: _selectedTabKey,
         onSelected: _selectHomeBoard,
+        page: _homePageProgress,
       );
 
   Widget _boardOverlay(BuildContext context, double top) => Positioned.fill(
@@ -1252,6 +1320,9 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
 
   @override
   void dispose() {
+    _homePages.removeListener(_onHomePageScroll);
+    _homePageProgress.dispose();
+    _messagePageProgress.dispose();
     _resetExitBack();
     _restoredDestination.dispose();
     _searchTab.dispose();
@@ -1780,6 +1851,32 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                           ]
                         ),
                         (
+                          '${strings.longPressToRepostAndComment} long press repost comment 长按 转发 评论 误触',
+                          [
+                            _deviceSwitch(
+                              strings.longPressToRepostAndComment,
+                              FeedActionsSettings.longPressRepostComment,
+                              FeedActionsSettings.setLongPressRepostComment,
+                            )
+                          ]
+                        ),
+                        (
+                          '${ui(context, _NavigationOption.longPressLike.label)} long press like feed 长按 点赞 信息流 误触',
+                          [
+                            _navigationSwitch(_NavigationOption.longPressLike)
+                          ]
+                        ),
+                        (
+                          '${strings.commentReplyButtonOnly} comment reply button only 仅点回复 按钮 回复 评论 误触',
+                          [
+                            _deviceSwitch(
+                              strings.commentReplyButtonOnly,
+                              FeedActionsSettings.commentReplyButtonOnly,
+                              FeedActionsSettings.setCommentReplyButtonOnly,
+                            )
+                          ]
+                        ),
+                        (
                           'home horizontal swipe tab 横滑 首页 滑动 切换',
                           [
                             _navigationSwitch(
@@ -1820,6 +1917,15 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                     (
                       strings.settingsVideoMedia,
                       [
+                        (
+                          '${strings.settingsAutoPlayVideo} video autoplay auto play start 点进 打开 视频 自动 播放 不自动播放 手动',
+                          [
+                            _deviceSwitch(
+                                strings.settingsAutoPlayVideo,
+                                VideoPlaybackSettings.autoPlayVideo,
+                                VideoPlaybackSettings.setAutoPlayVideo)
+                          ]
+                        ),
                         (
                           '${strings.settingsMuteVideo} video mute silent 视频 静音 播放',
                           [
@@ -1899,6 +2005,15 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                                 if (context.mounted) update(() {});
                               },
                             )
+                          ]
+                        ),
+                        (
+                          '${strings.settingsAutoRefreshOnColdStart} 冷启动 启动 打开 自动 刷新 不自动刷新 手动 cold start auto refresh',
+                          [
+                            _deviceSwitch(
+                                strings.settingsAutoRefreshOnColdStart,
+                                FeedRefreshSettings.autoRefreshOnColdStart,
+                                FeedRefreshSettings.setAutoRefreshOnColdStart)
                           ]
                         ),
                         (
@@ -2312,6 +2427,14 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     if (_selectedMessageTab == kind) return;
     FocusManager.instance.primaryFocus?.unfocus();
     _cancelBottomTap();
+    final tabs = [
+      if (widget.chatsBuilder != null) null,
+      ...MessageKind.values,
+    ];
+    final targetIndex = tabs.indexOf(kind);
+    if (targetIndex >= 0) {
+      _messagePageProgress.value = targetIndex.toDouble();
+    }
     setState(() {
       _showChats = kind == null;
       if (kind != null) _notificationKind = kind;
@@ -2337,6 +2460,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       selected: _selectedMessageTab,
       hasChats: widget.chatsBuilder != null,
       swipeEnabled: _enabled(_NavigationOption.messagesHorizontalSwipe),
+      pageProgress: _messagePageProgress,
       onSelected: _selectMessageTab,
       pageBuilder: (context, kind) =>
           (kind == null
@@ -2424,6 +2548,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     return MessagesTopBar(
       selected: _selectedMessageTab,
       selectedTabKey: _selectedMessageTabKey,
+      page: _messagePageProgress,
       markAllReadAction: _markAllReadAction(context),
       hasChats: widget.chatsBuilder != null,
       category: _notificationCategories[kind] ?? 0,
@@ -2888,7 +3013,9 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                             );
                           }
 
-                          return Stack(fit: StackFit.expand, children: [
+                          return BottomTabTapGuardScope(
+                              onReturnToReading: _onReturnToReadingTapped,
+                              child: Stack(fit: StackFit.expand, children: [
                             ExcludeSemantics(
                               excluding: _showBoardPanel,
                               child: IndexedStack(
@@ -2940,7 +3067,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                                     child:
                                         LinearProgressIndicator(minHeight: 2)),
                               ),
-                          ]);
+                          ]));
                         })),
                     bottomNavigationBar: _bottomNavigation(context),
                   )));

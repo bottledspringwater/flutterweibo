@@ -28,6 +28,11 @@ class HotSearchFeed extends StatefulWidget {
 }
 
 class _HotSearchFeedState extends State<HotSearchFeed> {
+  static final _boardCache = Expando<
+      Map<HotSearchBoard,
+          ({List<HotSearchEntry> rows, DateTime fetchedAt})>>();
+  static const _cacheTtl = Duration(minutes: 5);
+
   final _rows = <HotSearchBoard, List<HotSearchEntry>>{};
   final _loading = <HotSearchBoard>{};
   final _errors = <HotSearchBoard, Object>{};
@@ -37,12 +42,23 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
   void initState() {
     super.initState();
     _bindTab();
-    _load(_selected);
+    final cached = _boardCache[widget.api];
+    if (cached != null) {
+      final now = DateTime.now();
+      for (final entry in cached.entries) {
+        if (now.difference(entry.value.fetchedAt) < _cacheTtl) {
+          _rows[entry.key] = entry.value.rows;
+        }
+      }
+    }
+    if (!_rows.containsKey(_selected)) {
+      _load(_selected);
+    }
   }
 
   final _ownedScroll = ScrollController();
   void _bindTab() => widget.tabController?.attach(this,
-      refresh: () => _load(_selected),
+      refresh: () => _load(_selected, force: true),
       scroll: () => widget.scrollController ?? _ownedScroll);
 
   @override
@@ -61,14 +77,24 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
     super.dispose();
   }
 
-  Future<void> _load(HotSearchBoard board) async {
+  Future<void> _load(HotSearchBoard board, {bool force = false}) async {
     if (_loading.contains(board)) return;
+    if (!force) {
+      final entry = _boardCache[widget.api]?[board];
+      if (entry != null &&
+          DateTime.now().difference(entry.fetchedAt) < _cacheTtl) {
+        if (mounted) setState(() => _rows[board] = entry.rows);
+        return;
+      }
+    }
     setState(() {
       _loading.add(board);
       _errors.remove(board);
     });
     try {
       final rows = await widget.api.fetch(board);
+      final cache = _boardCache[widget.api] ??= {};
+      cache[board] = (rows: rows, fetchedAt: DateTime.now());
       if (mounted) setState(() => _rows[board] = rows);
     } catch (error) {
       if (mounted) {

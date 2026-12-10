@@ -7413,6 +7413,12 @@ abstract class AppLocalizations {
   /// **'Video & media playback'**
   String get settingsVideoMedia;
 
+  /// No description provided for @settingsAutoPlayVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-play videos on open'**
+  String get settingsAutoPlayVideo;
+
   /// No description provided for @settingsMuteVideo.
   ///
   /// In en, this message translates to:
@@ -7616,6 +7622,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Switched back to video'**
   String get videoAudioOnlyDisabledToast;
+
+  /// No description provided for @copyFullText.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy full text'**
+  String get copyFullText;
+
+  /// No description provided for @longPressToRepostAndComment.
+  ///
+  /// In en, this message translates to:
+  /// **'Long-press to repost & comment'**
+  String get longPressToRepostAndComment;
+
+  /// No description provided for @longPressToRepostAndCommentHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Long-press to repost or comment'**
+  String get longPressToRepostAndCommentHint;
+
+  /// No description provided for @repostCommentAccidentalTap.
+  ///
+  /// In en, this message translates to:
+  /// **'Accidental tap? Enable long-press to repost & comment'**
+  String get repostCommentAccidentalTap;
+
+  /// No description provided for @feedLikeAccidentalTap.
+  ///
+  /// In en, this message translates to:
+  /// **'Accidental like? Enable long-press to like in feed'**
+  String get feedLikeAccidentalTap;
+
+  /// No description provided for @bottomTabTopAccidentalTap.
+  ///
+  /// In en, this message translates to:
+  /// **'Accidental scroll to top? Switch to double-tap only'**
+  String get bottomTabTopAccidentalTap;
+
+  /// No description provided for @bottomTabTopGuardSwitch.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to double-tap only'**
+  String get bottomTabTopGuardSwitch;
+
+  /// No description provided for @videoMuteHabitPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Prefer muted videos? Enable mute by default'**
+  String get videoMuteHabitPrompt;
+
+  /// No description provided for @commentReplyButtonOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply to comments only via reply button'**
+  String get commentReplyButtonOnly;
+
+  /// No description provided for @commentReplyAccidentalTap.
+  ///
+  /// In en, this message translates to:
+  /// **'Just browsing comments? Require reply button to reply'**
+  String get commentReplyAccidentalTap;
+
+  /// No description provided for @followsYouBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Follows you'**
+  String get followsYouBadge;
+
+  /// No description provided for @followBackUser.
+  ///
+  /// In en, this message translates to:
+  /// **'Follow back'**
+  String get followBackUser;
+
+  /// No description provided for @commonFollowsTab.
+  ///
+  /// In en, this message translates to:
+  /// **'In common'**
+  String get commonFollowsTab;
+
+  /// No description provided for @followedByFollowingSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Followed by {names} ({count} you follow)'**
+  String followedByFollowingSummary(String names, int count);
+
+  /// No description provided for @followedByFollowingSummaryExact.
+  ///
+  /// In en, this message translates to:
+  /// **'Followed by {names} you follow'**
+  String followedByFollowingSummaryExact(String names);
+
+  /// No description provided for @commonFollowsSectionMutual.
+  ///
+  /// In en, this message translates to:
+  /// **'Accounts you both follow'**
+  String get commonFollowsSectionMutual;
+
+  /// No description provided for @commonFollowsSectionKnownFollowers.
+  ///
+  /// In en, this message translates to:
+  /// **'Followed by people you follow'**
+  String get commonFollowsSectionKnownFollowers;
+
+  /// No description provided for @commonFollowsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No common follows'**
+  String get commonFollowsEmpty;
+
+  /// No description provided for @settingsAutoRefreshOnColdStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-refresh on cold start'**
+  String get settingsAutoRefreshOnColdStart;
 }
 
 class _AppLocalizationsDelegate

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
+import '../performance/background_work.dart';
 
 /// Merges independent profile and Special Follow pages without dropping their
 /// unconsumed rows. Ordinary rows with numeric IDs or dates establish each
@@ -126,8 +127,12 @@ class SubscriptionFeedController extends ChangeNotifier {
     try {
       // Bound work for empty or pinned-only pages while keeping their cursors
       // live. A later automatic page continues from the retained progress.
-      for (var round = 0; round < 16 && emitted < pageSize; round++) {
+      for (var round = 0; round < 5 && emitted < pageSize; round++) {
         if (_disposed || generation != _generation) return;
+        if (round > 0 && useBackgroundWork) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+          if (_disposed || generation != _generation) return;
+        }
         final initial = _sources
             .where((source) => !source.started && !source.failed)
             .toList();
@@ -231,7 +236,7 @@ class SubscriptionFeedController extends ChangeNotifier {
     }
 
     await Future.wait(
-        [for (var i = 0; i < sources.length && i < 4; i++) worker()]);
+        [for (var i = 0; i < sources.length && i < 2; i++) worker()]);
   }
 
   static String _cursorKey(FeedCursor cursor) {

@@ -245,6 +245,8 @@ class _SearchPageState extends State<SearchPage> {
   void _editQuery(String _) {
     setState(_cancelSuggestions);
     if (!_sessionCurrent) return;
+    final composing = _text.value.composing;
+    if (composing.isValid && !composing.isCollapsed) return;
     final query = _text.text.trim();
     if (_controller.kind == SearchKind.history) {
       unawaited(_controller.submit(query));
@@ -272,7 +274,7 @@ class _SearchPageState extends State<SearchPage> {
         _text.text.trim() == query &&
         uid == widget.historyUid &&
         generation == widget.sessionGeneration?.call();
-    _suggestionTimer = Timer(const Duration(milliseconds: 220), () async {
+    _suggestionTimer = Timer(const Duration(milliseconds: 450), () async {
       if (!current()) return;
       final result = await api.suggest(query, isCurrent: current);
       if (!current() || result.isEmpty) return;

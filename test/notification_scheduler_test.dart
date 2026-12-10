@@ -39,7 +39,7 @@ class _Work extends WorkmanagerPlatform {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  test('Android keeps network constraints and skips wakeups on low battery',
+  test('Android keeps network constraints without requiring battery not low',
       () async {
     Workmanager();
     final previous = WorkmanagerPlatform.instance;
@@ -58,7 +58,7 @@ void main() {
     expect(work.registeredConstraints.map((c) => c?.networkType),
         [NetworkType.connected, NetworkType.unmetered]);
     expect(work.registeredConstraints.map((c) => c?.requiresBatteryNotLow),
-        [true, true]);
+        [false, false]);
   });
 
   test(

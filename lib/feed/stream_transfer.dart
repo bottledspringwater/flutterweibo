@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../reading/media_cache.dart';
+import '../session/weibo_site.dart';
 import 'stream_downloader.dart';
 import 'stream_manifest.dart';
 import 'stream_muxer.dart';
@@ -41,12 +42,17 @@ class StreamTransfer {
       int maxBytes = StreamDownloader.defaultMaxBytes})
       : maxBytes = maxBytes.clamp(0, StreamDownloader.defaultMaxBytes),
         _fetch = fetch,
-        _client = client ?? HttpClient.new,
+        _client = client,
         _mux = mux ?? StreamMuxer().mux;
   final Future<StreamTransferResponse> Function(Uri, StreamByteRange?)? _fetch;
-  final HttpClient Function() _client;
+  final HttpClient Function()? _client;
   final StreamMux _mux;
   final int maxBytes;
+  static HttpClient? _sharedClient;
+
+  static HttpClient _defaultSharedClient() => _sharedClient ??= HttpClient()
+    ..connectionTimeout = const Duration(seconds: 20)
+    ..maxConnectionsPerHost = 6;
 
   static bool isManifest(Uri uri, String contentType) {
     final type = contentType.split(';').first.trim().toLowerCase();
@@ -71,7 +77,14 @@ class StreamTransfer {
       [StreamByteRange? range]) async {
     validate(uri);
     if (_fetch != null) return _fetch(uri, range);
-    final client = _client()..connectionTimeout = const Duration(seconds: 20);
+    final customClient = _client;
+    final client = customClient != null
+        ? (customClient()..connectionTimeout = const Duration(seconds: 20))
+        : _defaultSharedClient();
+    void closeClient() {
+      if (customClient != null) client.close(force: true);
+    }
+
     try {
       var current = uri;
       final seen = <Uri>{};
@@ -82,6 +95,10 @@ class StreamTransfer {
             await client.getUrl(current).timeout(const Duration(seconds: 30));
         request.followRedirects = false;
         request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
+        request.headers
+            .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
+        request.headers
+            .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
         if (range != null) {
           request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
           request.headers.set(
@@ -91,8 +108,13 @@ class StreamTransfer {
             await request.close().timeout(const Duration(seconds: 30));
         if (const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
           final location = response.headers.value(HttpHeaders.locationHeader);
-          if (location == null || redirects == 5)
+          if (location == null || redirects == 5) {
+            unawaited(response
+                .listen((_) {})
+                .cancel()
+                .then<void>((_) {}, onError: (_) {}));
             throw const HttpException('Invalid media redirect');
+          }
           var next = current.resolve(location);
           if (next.scheme == 'http' &&
               MediaCache.allowed(next.replace(scheme: 'https'))) {
@@ -104,8 +126,13 @@ class StreamTransfer {
           current = next;
           continue;
         }
-        if (response.statusCode != (range == null ? 200 : 206))
+        if (response.statusCode != (range == null ? 200 : 206)) {
+          unawaited(response
+              .listen((_) {})
+              .cancel()
+              .then<void>((_) {}, onError: (_) {}));
           throw const HttpException('Media unavailable');
+        }
         final contentRange =
             response.headers.value(HttpHeaders.contentRangeHeader);
         if (range != null &&
@@ -115,10 +142,20 @@ class StreamTransfer {
                             .value(HttpHeaders.contentEncodingHeader)
                             ?.toLowerCase() ??
                         'identity') !=
-                    'identity'))
+                    'identity')) {
+          unawaited(response
+              .listen((_) {})
+              .cancel()
+              .then<void>((_) {}, onError: (_) {}));
           throw const HttpException('Compressed media byte range');
-        if (range != null && !_validRange(contentRange, range))
+        }
+        if (range != null && !_validRange(contentRange, range)) {
+          unawaited(response
+              .listen((_) {})
+              .cancel()
+              .then<void>((_) {}, onError: (_) {}));
           throw const HttpException('Invalid media byte range');
+        }
         return StreamTransferResponse(
             bytes: response,
             contentType: response.headers.contentType?.mimeType ?? '',
@@ -129,11 +166,11 @@ class StreamTransfer {
             statusCode: response.statusCode,
             contentRange: contentRange,
             uri: current,
-            close: () => client.close(force: true));
+            close: customClient != null ? closeClient : null);
       }
       throw const HttpException('Too many media redirects');
     } catch (_) {
-      client.close(force: true);
+      closeClient();
       rethrow;
     }
   }

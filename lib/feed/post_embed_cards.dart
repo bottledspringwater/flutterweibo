@@ -12,6 +12,7 @@ class PostEmbedScope extends InheritedWidget {
     super.key,
     this.loadArticle,
     required this.onOpenWeb,
+    this.resolveShortLink,
     this.sessionGeneration,
     this.sessionChanges,
     required super.child,
@@ -19,6 +20,7 @@ class PostEmbedScope extends InheritedWidget {
 
   final ArticleHtmlLoader? loadArticle;
   final void Function(BuildContext, Uri) onOpenWeb;
+  final Future<Uri?> Function(Uri)? resolveShortLink;
   final int Function()? sessionGeneration;
   final Listenable? sessionChanges;
 
@@ -29,6 +31,7 @@ class PostEmbedScope extends InheritedWidget {
   bool updateShouldNotify(PostEmbedScope oldWidget) =>
       loadArticle != oldWidget.loadArticle ||
       onOpenWeb != oldWidget.onOpenWeb ||
+      resolveShortLink != oldWidget.resolveShortLink ||
       sessionGeneration != oldWidget.sessionGeneration ||
       sessionChanges != oldWidget.sessionChanges;
 }

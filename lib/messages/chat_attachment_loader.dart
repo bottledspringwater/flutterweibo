@@ -3,6 +3,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../diagnostics/diagnostic_log.dart';
 import '../reading/media_cache.dart';
 import '../session/web_session.dart';
+import '../session/weibo_site.dart';
 
 /// Private attachments belong to the .weibo.com cookie jar, unlike the H5 API.
 /// Never attach those credentials to public images or follow a redirect.
@@ -23,6 +24,11 @@ class ChatAttachmentLoader {
   final Future<List<Cookie>> Function(Uri) _cookiesFor;
   (String, int, String?)? _identity;
   Future<void>? _verification;
+  static HttpClient? _sharedClient;
+
+  static HttpClient _defaultSharedClient() => _sharedClient ??= HttpClient()
+    ..connectionTimeout = const Duration(seconds: 15)
+    ..maxConnectionsPerHost = 4;
 
   Future<MediaResponse> fetch(Uri uri, String uid) async {
     if (!MediaCache.isPrivateAttachment(uri))
@@ -39,7 +45,6 @@ class ChatAttachmentLoader {
 
     ensureCurrent();
     final span = DiagnosticLog.app.begin(DiagnosticEvent.chatPhotoRead);
-    HttpClient? client;
     int? http;
     try {
       final key = (uid, snapshot.generation, fingerprint);
@@ -72,7 +77,7 @@ class ChatAttachmentLoader {
       ensureCurrent();
       if (cookies.isEmpty)
         throw const HttpException('Private attachment login unavailable');
-      client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+      final client = _defaultSharedClient();
       final request =
           await client.getUrl(uri).timeout(const Duration(seconds: 20));
       ensureCurrent();
@@ -80,7 +85,9 @@ class ChatAttachmentLoader {
       request.headers.set(HttpHeaders.cookieHeader,
           cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; '));
       request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
-      request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
+      request.headers
+          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
+      request.headers.set(HttpHeaders.refererHeader, 'https://api.weibo.com/');
       final response =
           await request.close().timeout(const Duration(seconds: 20));
       http = response.statusCode;
@@ -93,9 +100,13 @@ class ChatAttachmentLoader {
             'application/xhtml+xml',
             'application/javascript',
             'text/javascript'
-          }.contains(contentType.mimeType))
+          }.contains(contentType.mimeType)) {
+        await response
+            .listen((_) {})
+            .cancel()
+            .then<void>((_) {}, onError: (_) {});
         throw const HttpException('Private attachment unavailable');
-      final activeClient = client;
+      }
       Stream<List<int>> bytes() async* {
         try {
           await for (final chunk
@@ -112,8 +123,6 @@ class ChatAttachmentLoader {
                   : DiagnosticOutcome.cancelled,
               http: http);
           rethrow;
-        } finally {
-          activeClient.close(force: true);
         }
       }
 
@@ -122,11 +131,9 @@ class ChatAttachmentLoader {
           contentType: contentType.mimeType,
           length: response.contentLength,
           close: () {
-            activeClient.close(force: true);
             span.finish(DiagnosticOutcome.cancelled, http: http);
           });
     } catch (_) {
-      client?.close(force: true);
       span.finish(
           current() ? DiagnosticOutcome.failed : DiagnosticOutcome.cancelled,
           http: http);

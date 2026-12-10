@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../emoji/emoji_picker.dart';
 import '../emoji/emoji_text.dart';
+import '../feed/feed_actions_settings.dart';
 import '../feed/feed_data.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
@@ -31,7 +33,9 @@ Future<bool?> openInteractionComposer(
   DraftEntry? draftEntry,
   VoidCallback? onDraftCleanupFailure,
   bool quoteBelow = false,
-}) {
+  bool offerLongPressGuard = false,
+  bool offerCommentReplyGuard = false,
+}) async {
   final generation = actions.generation?.call();
   final scope = DraftsBoxScope.of(context);
   final uid = scope?.owner();
@@ -43,7 +47,14 @@ Future<bool?> openInteractionComposer(
     }
   }
 
-  return Navigator.of(context).push<bool>(MaterialPageRoute(
+  final guardEnabledOnOpen = FeedActionsSettings.longPressRepostComment.value;
+  final replyGuardEnabledOnOpen =
+      FeedActionsSettings.commentReplyButtonOnly.value;
+  final openedAt = clock.now();
+  final navigator = Navigator.of(context);
+  var emptyExit = false;
+
+  final sent = await navigator.push<bool>(MaterialPageRoute(
     fullscreenDialog: true,
     builder: (_) => ActionComposer(
       title: title,
@@ -59,6 +70,7 @@ Future<bool?> openInteractionComposer(
       isCurrent: current,
       sessionChanges: scope?.sessionChanges,
       allowEmpty: allowEmpty,
+      onEmptyExit: () => emptyExit = true,
       getEntitySuggestions: (uri) async {
         requireCurrentSession();
         final result = await actions.getJson(uri);
@@ -75,6 +87,64 @@ Future<bool?> openInteractionComposer(
       },
     ),
   ));
+
+  final toastContext = context.mounted ? context : navigator.context;
+  if (offerLongPressGuard &&
+      sent != true &&
+      emptyExit &&
+      !guardEnabledOnOpen &&
+      !FeedActionsSettings.longPressRepostComment.value &&
+      !FeedActionsSettings.showedRepostCommentGuardHint &&
+      clock.now().difference(openedAt) <= const Duration(seconds: 3) &&
+      toastContext.mounted) {
+    FeedActionsSettings.markRepostCommentGuardHintShown();
+    final strings = AppLocalizations.of(toastContext) ??
+        lookupAppLocalizations(Localizations.localeOf(toastContext));
+    showAppToast(
+      toastContext,
+      strings.repostCommentAccidentalTap,
+      actionLabel: strings.composeGuardEnable,
+      persist: false,
+        onAction: () {
+          unawaited(FeedActionsSettings.setLongPressRepostComment(true));
+          if (toastContext.mounted) {
+            showAppToast(
+              toastContext,
+              strings.settingsEnabled,
+              tone: AppToastTone.success,
+            );
+          }
+        },
+      );
+    } else if (offerCommentReplyGuard &&
+        sent != true &&
+        emptyExit &&
+        !replyGuardEnabledOnOpen &&
+        !FeedActionsSettings.commentReplyButtonOnly.value &&
+        !FeedActionsSettings.showedCommentReplyGuardHint &&
+        clock.now().difference(openedAt) <= const Duration(seconds: 3) &&
+        toastContext.mounted) {
+      FeedActionsSettings.markCommentReplyGuardHintShown();
+      final strings = AppLocalizations.of(toastContext) ??
+          lookupAppLocalizations(Localizations.localeOf(toastContext));
+      showAppToast(
+        toastContext,
+        strings.commentReplyAccidentalTap,
+        actionLabel: strings.composeGuardEnable,
+        persist: false,
+        onAction: () {
+          unawaited(FeedActionsSettings.setCommentReplyButtonOnly(true));
+          if (toastContext.mounted) {
+            showAppToast(
+              toastContext,
+              strings.settingsEnabled,
+              tone: AppToastTone.success,
+            );
+          }
+        },
+      );
+    }
+    return sent;
 }
 
 class ActionComposer extends StatefulWidget {

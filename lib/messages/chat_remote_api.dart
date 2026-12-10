@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart' show Locale;
 import '../feed/feed_data.dart';
 import '../l10n/ui_text.dart';
 import 'chat_api.dart';
+import 'chat_links.dart';
 
 enum ChatGroupRole { none, member, admin, owner }
 
@@ -473,6 +474,40 @@ class ChatRemoteApi {
     }
     throw const ChatRemoteException(Copy.chatGroupActionUnconfirmed,
         unconfirmed: true);
+  }
+
+  /// Fetches full group-chat payloads from WebIM and returns extracted links keyed
+  /// by message ID for rows whose links were stripped from mobile history.
+  Future<Map<String, List<ChatLink>>> queryGroupMessageLinks(
+    String gid, {
+    String? maxMid,
+    int count = 20,
+  }) async {
+    _requireId(gid);
+    final result = await _get('/webim/groupchat/query_message.json', {
+      'id': gid,
+      'convert_emoji': '1',
+      'count': '$count',
+      if (maxMid != null && _id(maxMid) != null) 'max_mid': maxMid,
+    });
+    final messages = result['messages'] ??
+        _map(result['data'])?['messages'] ??
+        _map(result['data'])?['msgs'];
+    if (messages is! List) return const {};
+    final extracted = <String, List<ChatLink>>{};
+    for (final value in messages) {
+      final row = _map(value);
+      if (row == null) continue;
+      final id = _id(row['mid'] ?? row['id'] ?? row['idstr']) ??
+          '${row['idstr'] ?? row['id'] ?? row['mid'] ?? ''}';
+      if (id.isEmpty) continue;
+      final body = '${row['content'] ?? row['text'] ?? ''}';
+      final links = parseChatLinks(body, row);
+      if (links.isNotEmpty) {
+        extracted[id] = links;
+      }
+    }
+    return Map.unmodifiable(extracted);
   }
 
   void _checkCurrent() {

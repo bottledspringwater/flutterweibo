@@ -19,6 +19,7 @@ class AutoPagination extends StatefulWidget {
   final Widget child;
 
   static const threshold = 300.0;
+  static const maxConsecutiveAutoLoads = 2;
 
   @override
   State<AutoPagination> createState() => _AutoPaginationState();
@@ -31,6 +32,7 @@ class _AutoPaginationState extends State<AutoPagination> {
   bool _scheduled = false;
   bool _inFlight = false;
   bool _scrolled = false;
+  int _consecutiveAutoLoads = 0;
 
   @override
   void didChangeDependencies() {
@@ -41,6 +43,9 @@ class _AutoPaginationState extends State<AutoPagination> {
   @override
   void didUpdateWidget(AutoPagination oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!widget.enabled && oldWidget.enabled) {
+      _consecutiveAutoLoads = 0;
+    }
     _schedule();
   }
 
@@ -48,6 +53,9 @@ class _AutoPaginationState extends State<AutoPagination> {
     if (depth != 0 || metrics.axis != Axis.vertical) return;
     _metrics = metrics;
     if (context != null) _position = Scrollable.maybeOf(context)?.position;
+    if (metrics.extentAfter > AutoPagination.threshold) {
+      _consecutiveAutoLoads = 0;
+    }
     _schedule();
   }
 
@@ -66,8 +74,10 @@ class _AutoPaginationState extends State<AutoPagination> {
           !metrics.hasContentDimensions ||
           (!_scrolled && metrics.maxScrollExtent > metrics.minScrollExtent) ||
           metrics.extentAfter > AutoPagination.threshold ||
+          _consecutiveAutoLoads >= AutoPagination.maxConsecutiveAutoLoads ||
           _lastRequest == widget.progress) return;
       _inFlight = true;
+      _consecutiveAutoLoads++;
       _lastRequest = widget.progress;
       try {
         await widget.onLoadMore();
@@ -95,6 +105,7 @@ class _AutoPaginationState extends State<AutoPagination> {
                   notification.dragDetails != null &&
                   !_inFlight) {
                 _lastRequest = null;
+                _consecutiveAutoLoads = 0;
               }
               final delta = switch (notification) {
                 ScrollUpdateNotification(:final scrollDelta) =>
@@ -102,7 +113,10 @@ class _AutoPaginationState extends State<AutoPagination> {
                 OverscrollNotification(:final overscroll) => overscroll,
                 _ => 0.0,
               };
-              if (delta > 0) _scrolled = true;
+              if (delta > 0) {
+                _scrolled = true;
+                if (!_inFlight) _consecutiveAutoLoads = 0;
+              }
             }
             _observe(
                 notification.metrics, notification.depth, notification.context);

@@ -18,7 +18,7 @@ void main() {
         'data': {'result': true}
       };
     });
-    expect(writes, hasLength(5));
+    expect(writes, hasLength(8));
     for (final (uri, fields) in writes) {
       expect(uri, Uri.https('weibo.com', '/ajax/message/remind'));
       expect(fields['value'], 0);
@@ -27,11 +27,40 @@ void main() {
         writes.map((write) => write.$2['type']),
         unorderedEquals([
           'mention_status',
+          'attention_mention_status',
           'all_mention_cmt',
           'mention_cmt',
+          'attention_mention_cmt',
           'cmt',
+          'attention_cmt',
           'attitude'
         ]));
+  });
+
+  test('clearNotificationReminders selectively clears only non-zero categories',
+      () async {
+    final api = MessagesApi(
+        getJson: (_) async => throw StateError('unused'),
+        getDesktopJson: (_) async => throw StateError('unused'));
+    final types = <Object?>[];
+    await api.clearNotificationReminders(
+      (uri, fields) async {
+        types.add(fields['type']);
+        return {
+          'ok': 1,
+          'data': {'result': true}
+        };
+      },
+      current: const UnreadCounts(
+        comments: 2,
+        likes: 0,
+        mentions: 0,
+        mentionPosts: 0,
+        mentionComments: 0,
+        completeMentions: true,
+      ),
+    );
+    expect(types, unorderedEquals(['cmt', 'attention_cmt']));
   });
 
   test('clearUnreadCategories clears mobile-only inbox categories when needed',

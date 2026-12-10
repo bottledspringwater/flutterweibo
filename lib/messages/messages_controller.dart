@@ -1,3 +1,5 @@
+import 'package:clock/clock.dart';
+
 import '../l10n/copy.dart';
 import 'package:flutter/foundation.dart';
 import '../feed/feed_data.dart';
@@ -10,12 +12,14 @@ class MessagesController extends ChangeNotifier {
       this.cache,
       this.checkPostDeleted,
       this.isCurrent,
-      this.retainOnRefresh = false});
+      this.retainOnRefresh = false,
+      this.validationInterval = Duration.zero});
   final Future<MessagePage> Function(int page, String? cursor) load;
   final MessageSnapshot<MessageEntry>? cache;
   final bool retainOnRefresh;
   final bool Function()? isCurrent;
   final Future<bool?> Function(String id)? checkPostDeleted;
+  final Duration validationInterval;
   final items = <MessageEntry>[];
   final _seen = <String>{};
   final _seenCursors = <String>{};
@@ -25,12 +29,22 @@ class MessagesController extends ChangeNotifier {
   int _page = 1, _epoch = 0;
   String? _cursor;
   bool _opened = false;
+  bool _opening = false;
+  bool get opening => _opening;
   bool attempted = false;
   bool _loadedOnline = false;
   bool get loadedOnline => _loadedOnline;
+  DateTime? _lastSyncedAt;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
+  bool isSyncStale(Duration maxAge, {DateTime? now}) {
+    final syncedAt = _lastSyncedAt;
+    if (!_loadedOnline || syncedAt == null) return true;
+    return (now ?? clock.now()).difference(syncedAt) >= maxAge;
+  }
   String? get nextCursor => _cursor;
   bool _validating = false;
   int _validationOffset = 0;
+  DateTime? _lastValidatedAt;
 
   bool _current(int epoch) =>
       !_disposed && epoch == _epoch && isCurrent?.call() != false;
@@ -41,27 +55,39 @@ class MessagesController extends ChangeNotifier {
     final epoch = _epoch;
     final snapshot = cache;
     if (snapshot != null) {
-      final saved = await snapshot.read();
-      if (!_current(epoch)) return;
-      if (items.isEmpty && saved.isNotEmpty) {
-        items.addAll(saved);
-        notifyListeners();
+      _opening = true;
+      try {
+        final saved = await snapshot.read();
+        if (!_current(epoch)) return;
+        if (items.isEmpty && saved.isNotEmpty) {
+          items.addAll(saved);
+          notifyListeners();
+        }
+      } finally {
+        if (epoch == _epoch) _opening = false;
       }
     }
     await _fetch(true, silent: items.isNotEmpty);
   }
 
-  Future<void> sync() => _fetch(true, silent: items.isNotEmpty);
+  Future<void> sync() {
+    if (_opening) return Future.value();
+    return _fetch(true, silent: items.isNotEmpty);
+  }
   Future<void> refresh() => _fetch(true);
+  bool get hasRefreshError => error != null && _retryRefresh;
   bool get loadingMore => loading && !_retryRefresh;
   Future<void> more() => _fetch(false);
   Future<void> retry() => _fetch(_retryRefresh);
   void reset() {
     _epoch++;
     _opened = false;
+    _opening = false;
     attempted = false;
     _loadedOnline = false;
+    _lastSyncedAt = null;
     _validationOffset = 0;
+    _lastValidatedAt = null;
     _validating = false;
     items.clear();
     _seen.clear();
@@ -92,6 +118,7 @@ class MessagesController extends ChangeNotifier {
       final result = await load(refresh ? 1 : _page, requestedCursor);
       if (!_current(epoch)) return;
       _loadedOnline = true;
+      if (refresh) _lastSyncedAt = clock.now();
       error = null;
       needsSession = false;
       _retryRefresh = refresh;
@@ -157,6 +184,12 @@ class MessagesController extends ChangeNotifier {
   Future<void> _validatePosts(int epoch) async {
     final check = checkPostDeleted;
     if (check == null || !_current(epoch) || _validating) return;
+    final lastValidated = _lastValidatedAt;
+    if (validationInterval > Duration.zero &&
+        lastValidated != null &&
+        clock.now().difference(lastValidated) < validationInterval) {
+      return;
+    }
     final ids = {
       for (final entry in items.take(MessageSnapshot.limit))
         if (!entry.deleted && !entry.postDeleted)
@@ -164,7 +197,7 @@ class MessagesController extends ChangeNotifier {
     }.toList();
     if (ids.isEmpty) return;
     final start = _validationOffset % ids.length;
-    final batch = [...ids.skip(start), ...ids.take(start)].take(4).toList();
+    final batch = [...ids.skip(start), ...ids.take(start)].take(2).toList();
     _validationOffset = (start + batch.length) % ids.length;
     _validating = true;
     try {
@@ -188,7 +221,10 @@ class MessagesController extends ChangeNotifier {
       notifyListeners();
       if (_current(epoch)) await cache?.write(List.of(items));
     } finally {
-      if (epoch == _epoch) _validating = false;
+      if (epoch == _epoch) {
+        _lastValidatedAt = clock.now();
+        _validating = false;
+      }
     }
   }
 

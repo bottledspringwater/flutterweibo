@@ -2,6 +2,7 @@ import '../performance/background_work.dart';
 import '../l10n/copy.dart';
 
 import 'dart:async';
+import 'dart:collection' show Queue;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -70,6 +71,7 @@ bool isWeiboApiUri(Uri uri, {WeiboSite site = WeiboSite.mobile}) =>
             '/ajax/message/myCmt',
             '/ajax/message/attitudes',
             '/ajax/profile/info',
+            '/ajax/profile/detail',
             '/ajax/profile/getGroupMembers',
             '/ajax/profile/getGroups',
             '/ajax/setting/getFilteredUsers',
@@ -139,13 +141,179 @@ DiagnosticTarget? _diagnosticTarget(String path) => switch (path) {
       _ => null,
     };
 
+class _SessionTransportCoordinator {
+  static const maxConcurrent = 2;
+  static const identityCacheTtl = Duration(minutes: 5);
+  static const rateLimitDelays = [
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 10),
+    Duration(seconds: 20),
+  ];
+  static const foregroundMinSpacing = Duration(milliseconds: 50);
+  static const backgroundMinSpacing = Duration(milliseconds: 150);
+
+  int _active = 0;
+  final _foregroundWaiters = Queue<Completer<void>>();
+  final _backgroundWaiters = Queue<Completer<void>>();
+  DateTime? _cooldownUntil;
+  DateTime? _lastRequestAt;
+  int _consecutiveRateLimits = 0;
+  final _inFlight = <(int, String), Future<Map<String, dynamic>>>{};
+  final _identityCache =
+      <String, ({int generation, DateTime expiresAt, Map<String, dynamic> payload})>{};
+
+  bool get isRateLimited =>
+      _cooldownUntil != null && DateTime.now().isBefore(_cooldownUntil!);
+
+  Future<void> acquire({bool background = false}) async {
+    if (_active < maxConcurrent) {
+      _active++;
+      return;
+    }
+    final waiter = Completer<void>();
+    (background ? _backgroundWaiters : _foregroundWaiters).addLast(waiter);
+    await waiter.future;
+  }
+
+  void release() {
+    if (_foregroundWaiters.isNotEmpty) {
+      _foregroundWaiters.removeFirst().complete();
+      return;
+    }
+    if (_backgroundWaiters.isNotEmpty) {
+      _backgroundWaiters.removeFirst().complete();
+      return;
+    }
+    if (_active > 0) _active--;
+  }
+
+  void noteRateLimit([Duration? override]) {
+    _consecutiveRateLimits++;
+    final delay = override ??
+        rateLimitDelays[(_consecutiveRateLimits - 1).clamp(0, rateLimitDelays.length - 1)];
+    final target = DateTime.now().add(delay);
+    if (_cooldownUntil == null || target.isAfter(_cooldownUntil!)) {
+      _cooldownUntil = target;
+    }
+  }
+
+  void noteSuccess() {
+    _consecutiveRateLimits = 0;
+  }
+
+  Future<void> waitForCooldown({bool background = false}) async {
+    if (background && isRateLimited) {
+      throw const FeedException(
+        Copy.networkRequestFailedTryAgainOrCheck,
+        rateLimited: true,
+      );
+    }
+    final until = _cooldownUntil;
+    if (until != null) {
+      final remaining = until.difference(DateTime.now());
+      if (remaining > Duration.zero) {
+        await Future<void>.delayed(remaining);
+      }
+    }
+  }
+
+  Future<void> pace({bool background = false}) async {
+    if (!useBackgroundWork) return;
+    final spacing = background ? backgroundMinSpacing : foregroundMinSpacing;
+    if (_lastRequestAt != null) {
+      final elapsed = DateTime.now().difference(_lastRequestAt!);
+      if (elapsed < spacing) {
+        await Future<void>.delayed(spacing - elapsed);
+      }
+    }
+    _lastRequestAt = DateTime.now();
+  }
+
+  void invalidateIdentityCache([String? key]) {
+    if (key == null) {
+      _identityCache.clear();
+    } else {
+      _identityCache.remove(key);
+    }
+  }
+
+  static String? identityCacheKey(WeiboSite site, Uri uri) {
+    if (site == WeiboSite.desktop &&
+        uri.path == '/ajax/statuses/config' &&
+        uri.queryParameters['type'] == 'uid') {
+      return 'desktop:uid';
+    }
+    if (site == WeiboSite.mobile &&
+        uri.path == '/api/config' &&
+        !uri.hasQuery) {
+      return 'mobile:config';
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? readIdentity(String key, int generation) {
+    final entry = _identityCache[key];
+    if (entry == null) return null;
+    if (entry.generation != generation || !DateTime.now().isBefore(entry.expiresAt)) {
+      _identityCache.remove(key);
+      return null;
+    }
+    return _cloneJsonMap(entry.payload);
+  }
+
+  void writeIdentity(
+    String key,
+    WeiboSite site,
+    int generation,
+    Map<String, dynamic> json,
+  ) {
+    if (json['ok'] != 1 && json['ok'] != true) return;
+    final valid = switch (site) {
+      WeiboSite.mobile => weiboFlag(asMap(json['data'])['login']) == true &&
+          RegExp(r'^[1-9]\d*$')
+              .hasMatch('${asMap(json['data'])['uid'] ?? ''}'),
+      WeiboSite.desktop =>
+        RegExp(r'^[1-9]\d*$').hasMatch('${json['data'] ?? ''}'),
+    };
+    if (!valid) return;
+    _identityCache[key] = (
+      generation: generation,
+      expiresAt: DateTime.now().add(identityCacheTtl),
+      payload: _cloneJsonMap(json),
+    );
+  }
+}
+
+Object? _cloneJson(Object? value) {
+  if (value is Map) {
+    return <String, dynamic>{
+      for (final entry in value.entries)
+        '${entry.key}': _cloneJson(entry.value),
+    };
+  }
+  if (value is List) {
+    return <dynamic>[for (final item in value) _cloneJson(item)];
+  }
+  return value;
+}
+
+Map<String, dynamic> _cloneJsonMap(Map<String, dynamic> json) =>
+    Map<String, dynamic>.from(_cloneJson(json) as Map);
+
 class WeiboTransport {
   WeiboTransport(this.session, {this.diagnostics});
+
+  static final _coordinators = Expando<_SessionTransportCoordinator>();
+
+  _SessionTransportCoordinator get _coordinator =>
+      _coordinators[session] ??= _SessionTransportCoordinator();
 
   final DiagnosticLog? diagnostics;
 
   final WebSession session;
   int? lastStatusCode;
+  bool get isRateLimited => _coordinator.isRateLimited;
   static const _timeout = Duration(seconds: 20);
   final _client = HttpClient()..connectionTimeout = _timeout;
 
@@ -211,16 +379,99 @@ class WeiboTransport {
     Uri uri, {
     bool restoreSession = true,
     bool backgroundDecode = false,
+    bool bypassCache = false,
+    bool background = false,
   }) async {
     if (!isWeiboApiUri(uri, site: session.site)) {
       throw const FeedException(Copy.thisAddressIsOutsideTheCurrentWeibo);
     }
     lastStatusCode = null;
     final generation = session.generation;
+    final coordinator = _coordinator;
+    final identityKey =
+        _SessionTransportCoordinator.identityCacheKey(session.site, uri);
+    if (bypassCache) {
+      if (identityKey != null) coordinator.invalidateIdentityCache(identityKey);
+      if (background && coordinator.isRateLimited) {
+        throw const FeedException(
+          Copy.networkRequestFailedTryAgainOrCheck,
+          rateLimited: true,
+        );
+      }
+      return _executeGetJson(
+        uri,
+        generation: generation,
+        coordinator: coordinator,
+        identityKey: identityKey,
+        restoreSession: restoreSession,
+        backgroundDecode: backgroundDecode,
+        bypassCache: true,
+        background: background,
+      );
+    }
+    if (identityKey != null) {
+      final cached = coordinator.readIdentity(identityKey, generation);
+      if (cached != null) {
+        lastStatusCode = 200;
+        return cached;
+      }
+    }
+    if (background && coordinator.isRateLimited) {
+      throw const FeedException(
+        Copy.networkRequestFailedTryAgainOrCheck,
+        rateLimited: true,
+      );
+    }
+    final flightKey = (generation, identityKey ?? uri.toString());
+    final existing = coordinator._inFlight[flightKey];
+    if (existing != null) {
+      final shared = await existing;
+      _checkGeneration(generation);
+      return _cloneJsonMap(shared);
+    }
+    late final Future<Map<String, dynamic>> request;
+    request = _executeGetJson(
+      uri,
+      generation: generation,
+      coordinator: coordinator,
+      identityKey: identityKey,
+      restoreSession: restoreSession,
+      backgroundDecode: backgroundDecode,
+      background: background,
+    ).whenComplete(() {
+      if (identical(coordinator._inFlight[flightKey], request)) {
+        coordinator._inFlight.remove(flightKey);
+      }
+    });
+    coordinator._inFlight[flightKey] = request;
+    final result = await request;
+    _checkGeneration(generation);
+    return _cloneJsonMap(result);
+  }
+
+  Future<Map<String, dynamic>> _executeGetJson(
+    Uri uri, {
+    required int generation,
+    required _SessionTransportCoordinator coordinator,
+    required String? identityKey,
+    required bool restoreSession,
+    required bool backgroundDecode,
+    bool bypassCache = false,
+    bool background = false,
+  }) async {
     int? http;
     var decoding = false;
     int? requestGeneration;
     HttpClientRequest? configuring;
+    var acquired = false;
+    var notedRateLimit = false;
+    void recordRateLimit() {
+      if (!notedRateLimit) {
+        notedRateLimit = true;
+        coordinator.noteRateLimit();
+      }
+    }
+
     final target = _diagnosticTarget(uri.path);
     final span = target == null
         ? null
@@ -232,25 +483,45 @@ class WeiboTransport {
                 : DiagnosticSource.desktop,
           );
     try {
-      if (restoreSession) await session.restore();
+      if (restoreSession && (!session.isReadyForRequests || bypassCache)) {
+        await session.restore();
+      }
       _checkGeneration(generation);
       if (session.restoreFailed)
         throw const FeedException(Copy.unableToReadYourSavedLoginTry);
+      await coordinator.waitForCooldown(background: background);
+      _checkGeneration(generation);
+      await coordinator.acquire(background: background);
+      acquired = true;
+      await coordinator.pace(background: background);
+      _checkGeneration(generation);
       final snapshot = session.snapshot;
       requestGeneration = snapshot.generation;
       final request =
           configuring = await _openRequest(_client.getUrl(uri), generation);
       request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
       request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers
+          .set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
+      request.headers
+          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
       request.headers.set('Referer', session.site.origin);
       request.headers.set('X-Requested-With', 'XMLHttpRequest');
+      if (session.site == WeiboSite.mobile) {
+        request.headers.set('MWeibo-Pwa', '1');
+      }
       if (snapshot.xsrfToken != null)
         request.headers.set('X-XSRF-TOKEN', snapshot.xsrfToken!);
       configuring = null;
       final response = await _closeRequest(request);
       http = response.statusCode;
       lastStatusCode = http;
+      if (const {403, 418, 429, 432}.contains(http)) {
+        recordRateLimit();
+      }
+      if (http == 401) {
+        coordinator.invalidateIdentityCache();
+      }
       if (session.generation != generation || _isRedirect(http)) {
         _discardResponse(response);
         _checkGeneration(generation);
@@ -268,7 +539,14 @@ class WeiboTransport {
       _checkGeneration(generation);
       final ok = json['ok'];
       if (ok == -100 || ok == '-100') {
+        coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(snapshot.generation);
+      } else {
+        if (ok == 1 || ok == true) coordinator.noteSuccess();
+        if (identityKey != null) {
+          coordinator.writeIdentity(
+              identityKey, session.site, generation, json);
+        }
       }
       final code = DiagnosticLog.numericCode(json['error_code']) ??
           DiagnosticLog.numericCode(ok);
@@ -280,7 +558,11 @@ class WeiboTransport {
       span?.finish(outcome, http: http, code: code);
       return json;
     } on FeedException catch (error) {
+      if ((decoding && http == 200) || error.rateLimited) {
+        recordRateLimit();
+      }
       if (http == 401 && requestGeneration != null) {
+        coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(requestGeneration);
       }
       span?.finish(
@@ -303,6 +585,7 @@ class WeiboTransport {
       throw const FeedException(Copy.networkRequestFailedTryAgainOrCheck);
     } finally {
       configuring?.abort();
+      if (acquired) coordinator.release();
     }
   }
 
@@ -317,22 +600,40 @@ class WeiboTransport {
       throw const FeedException(Copy.thisAddressIsOutsideTheCurrentWeibo);
     }
     final generation = session.generation;
+    final coordinator = _coordinator;
+    var acquired = false;
     final target = uri.removeFragment();
     try {
-      await session.restore();
+      if (!session.isReadyForRequests) await session.restore();
       _checkGeneration(generation);
       if (session.restoreFailed) {
         throw const FeedException(Copy.unableToReadYourSavedLoginTry);
       }
+      await coordinator.waitForCooldown();
+      _checkGeneration(generation);
+      await coordinator.acquire();
+      acquired = true;
+      await coordinator.pace();
+      _checkGeneration(generation);
       final snapshot = session.snapshot;
       final request = await _openRequest(_client.getUrl(target), generation);
       request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        snapshot.userAgent.isNotEmpty
+            ? snapshot.userAgent
+            : WeiboSite.desktopUserAgent,
+      );
+      request.headers.set(HttpHeaders.acceptHeader,
+          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
       request.headers
-          .set(HttpHeaders.userAgentHeader, WeiboSite.desktopUserAgent);
-      request.headers.set(HttpHeaders.acceptHeader, 'text/html');
+          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
       request.headers.set(HttpHeaders.refererHeader, 'https://s.weibo.com/');
       final response = await _closeRequest(request);
       final status = response.statusCode;
+      if (const {403, 418, 429, 432}.contains(status)) {
+        coordinator.noteRateLimit();
+      }
       if (session.generation != generation || status != 200) {
         _discardResponse(response);
         _checkGeneration(generation);
@@ -341,9 +642,15 @@ class WeiboTransport {
                 response.headers.value(HttpHeaders.locationHeader) ?? '')
             : null;
         if (status == 401 ||
+            status == 403 ||
             (location != null &&
                 target.resolveUri(location).host == 'passport.weibo.com')) {
-          throw const FeedException(Copy.logInToContinue, needsSession: true);
+          throw FeedException(Copy.logInToContinue,
+              needsSession: true, rateLimited: status == 403);
+        }
+        if (const {418, 429, 432}.contains(status)) {
+          throw const FeedException(Copy.searchFailedCheckYourConnectionAndTry,
+              rateLimited: true);
         }
         throw const FeedException(Copy.searchFailedCheckYourConnectionAndTry);
       }
@@ -352,6 +659,7 @@ class WeiboTransport {
       if (body == null || body.isEmpty) {
         throw const FeedException(Copy.unableToReadSearchResultsTryAgain);
       }
+      coordinator.noteSuccess();
       return body;
     } on FeedException {
       rethrow;
@@ -359,6 +667,8 @@ class WeiboTransport {
       throw const FeedException(Copy.requestTimedOutCheckYourConnectionAnd);
     } catch (_) {
       throw const FeedException(Copy.searchFailedCheckYourConnectionAndTry);
+    } finally {
+      if (acquired) coordinator.release();
     }
   }
 
@@ -368,44 +678,67 @@ class WeiboTransport {
     final id = articleIdFromUrl(uri);
     if (id == null || session.site != WeiboSite.desktop) return null;
     final generation = session.generation;
-    if (!await session.restore() ||
-        session.generation != generation ||
-        session.restoreFailed) return null;
-    final snapshot = session.snapshot;
-
-    var target = uri.removeFragment();
-    for (var redirects = 0; redirects <= 2; redirects++) {
-      if (session.generation != generation) return null;
-      final request = await _openRequest(_client.getUrl(target), generation);
-      request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
-      request.headers.set(HttpHeaders.acceptHeader, 'text/html');
-      if (target.host == session.site.host &&
-          snapshot.cookieHeader.isNotEmpty) {
-        request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
-      }
-      final response = await _closeRequest(request);
-      if (session.generation != generation) {
-        _discardResponse(response);
-        return null;
-      }
-      if (const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
-        final location = response.headers.value(HttpHeaders.locationHeader);
-        _discardResponse(response);
-        if (location == null || redirects == 2) return null;
-        final next = target.resolve(location);
-        if (articleIdFromUrl(next) != id) return null;
-        target = next;
-        continue;
-      }
-      if (response.statusCode != 200 ||
-          response.headers.contentType?.mimeType != 'text/html') {
-        _discardResponse(response);
-        return null;
-      }
-      final body = await _readBody(response, limit: 4 * 1024 * 1024);
-      return session.generation == generation ? body : null;
+    if (!session.isReadyForRequests) {
+      if (!await session.restore() ||
+          session.generation != generation ||
+          session.restoreFailed) return null;
+    } else if (session.generation != generation || session.restoreFailed) {
+      return null;
     }
-    return null;
+    final snapshot = session.snapshot;
+    final coordinator = _coordinator;
+    var acquired = false;
+    try {
+      await coordinator.waitForCooldown();
+      if (session.generation != generation) return null;
+      await coordinator.acquire();
+      acquired = true;
+      await coordinator.pace();
+      var target = uri.removeFragment();
+      for (var redirects = 0; redirects <= 2; redirects++) {
+        if (session.generation != generation) return null;
+        final request = await _openRequest(_client.getUrl(target), generation);
+        request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
+        request.headers.set(HttpHeaders.acceptHeader,
+            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
+        request.headers
+            .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
+        if (target.host == session.site.host &&
+            snapshot.cookieHeader.isNotEmpty) {
+          request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
+        }
+        final response = await _closeRequest(request);
+        if (const {403, 418, 429, 432}.contains(response.statusCode)) {
+          coordinator.noteRateLimit();
+        }
+        if (session.generation != generation) {
+          _discardResponse(response);
+          return null;
+        }
+        if (const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+          final location = response.headers.value(HttpHeaders.locationHeader);
+          _discardResponse(response);
+          if (location == null || redirects == 2) return null;
+          final next = target.resolve(location);
+          if (articleIdFromUrl(next) != id) return null;
+          target = next;
+          continue;
+        }
+        if (response.statusCode != 200 ||
+            response.headers.contentType?.mimeType != 'text/html') {
+          _discardResponse(response);
+          return null;
+        }
+        final body = await _readBody(response, limit: 4 * 1024 * 1024);
+        if (session.generation == generation && body != null) {
+          coordinator.noteSuccess();
+        }
+        return session.generation == generation ? body : null;
+      }
+      return null;
+    } finally {
+      if (acquired) coordinator.release();
+    }
   }
 
   Future<Map<String, dynamic>> uploadPostPhoto(File photo, String token) {
@@ -549,11 +882,14 @@ class WeiboTransport {
         _favoriteTagFormPaths.contains(uri.path) ||
         uri.path.startsWith('/ajax_proxy/chaohua/page/') ||
         const {
+          '/ajax/message/remind',
           '/ajax/statuses/modify',
           '/ajax/statuses/update',
           '/ajax/statuses/modifyVisible',
         }.contains(uri.path);
     final generation = session.generation;
+    final coordinator = _coordinator;
+    var acquired = false;
     var submitted = false;
     final boundary = photo == null
         ? null
@@ -578,18 +914,31 @@ class WeiboTransport {
           staticJpeg = prepared.still;
         }
       }
-      await session.restore();
+      if (!session.isReadyForRequests) await session.restore();
       final snapshot = session.snapshot;
       if (generation != snapshot.generation)
         throw const FeedException(Copy.yourLoginHasChangedTryAgain2);
       if (session.restoreFailed) {
         throw const FeedException(Copy.unableToReadYourSavedLoginTry);
       }
+      await coordinator.waitForCooldown();
+      if (generation != session.generation) {
+        throw const FeedException(Copy.yourLoginHasChangedTryAgain2);
+      }
+      await coordinator.acquire();
+      acquired = true;
+      await coordinator.pace();
+      if (generation != session.generation) {
+        throw const FeedException(Copy.yourLoginHasChangedTryAgain2);
+      }
       final request =
           preparing = await _openRequest(_client.postUrl(uri), generation);
       request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
       request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers
+          .set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
+      request.headers
+          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
       request.headers.set(
         HttpHeaders.contentTypeHeader,
         boundary != null
@@ -672,11 +1021,23 @@ class WeiboTransport {
                         }
                       : jsonFields ?? fields,
                 )
-              : Uri(queryParameters: fields).query,
+              : Uri(
+                  queryParameters: fields.isNotEmpty
+                      ? fields
+                      : {
+                          for (final entry
+                              in (jsonFields ?? const <String, dynamic>{})
+                                  .entries)
+                            entry.key: '${entry.value}',
+                        },
+                ).query,
         );
       }
       preparing = null;
       final response = await _closeRequest(request);
+      if (const {403, 418, 429, 432}.contains(response.statusCode)) {
+        coordinator.noteRateLimit();
+      }
       if (generation != session.generation ||
           _isRedirect(response.statusCode)) {
         _discardResponse(response);
@@ -694,11 +1055,15 @@ class WeiboTransport {
       if (generation != session.generation)
         throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck2);
       if (response.statusCode == 401) {
+        coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(generation);
       }
       final json = decodeWeiboWriteJson(response.statusCode, body);
       if (json['ok'] == -100 || json['ok'] == '-100') {
+        coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(generation);
+      } else if (json['ok'] == 1 || json['ok'] == true) {
+        coordinator.noteSuccess();
       }
       return json;
     } on FeedException {
@@ -712,6 +1077,7 @@ class WeiboTransport {
       );
     } finally {
       preparing?.abort();
+      if (acquired) coordinator.release();
     }
   }
 
@@ -723,10 +1089,13 @@ Map<String, dynamic> _decodeResponse((int, String) response) =>
 
 Map<String, dynamic> decodeWeiboJson(int status, String body) {
   if (status != 200) {
+    final rateLimited = const {403, 418, 429, 432}.contains(status);
+    final needsSession =
+        (status >= 300 && status < 400) || status == 401 || status == 403;
     throw FeedException(
       Copy.networkRequestFailedTryAgainOrCheck,
-      needsSession:
-          (status >= 300 && status < 400) || [401, 403, 418].contains(status),
+      needsSession: needsSession,
+      rateLimited: rateLimited,
     );
   }
   try {
@@ -740,6 +1109,7 @@ Map<String, dynamic> decodeWeiboJson(int status, String body) {
     throw const FeedException(
       Copy.aWebpageWasReturnedOpenTheLogin,
       needsSession: true,
+      rateLimited: true,
     );
   }
 }
@@ -752,6 +1122,7 @@ Map<String, dynamic> decodeWeiboWriteJson(int status, String body) {
     throw FeedException(
       Copy.unableToConfirmTheResultRefreshBefore,
       needsSession: error.needsSession,
+      rateLimited: error.rateLimited,
     );
   }
 }

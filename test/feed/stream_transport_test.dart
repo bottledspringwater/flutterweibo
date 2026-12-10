@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/stream_manifest.dart';
 import 'package:flutterweibo/feed/stream_transfer.dart';
+import 'package:flutterweibo/session/weibo_site.dart';
 
 class _Headers implements HttpHeaders {
   _Headers([this.values = const {}]);
@@ -100,7 +101,14 @@ void main() {
     ]);
     for (final request in client.requests) {
       expect(request.followRedirects, false);
-      expect(request.headers.sent.keys, [HttpHeaders.refererHeader]);
+      expect(request.headers.sent[HttpHeaders.refererHeader],
+          'https://m.weibo.cn/');
+      expect(request.headers.sent[HttpHeaders.userAgentHeader],
+          WeiboSite.mobileUserAgent);
+      expect(request.headers.sent[HttpHeaders.acceptLanguageHeader],
+          WeiboSite.acceptLanguage);
+      expect(request.headers.sent.containsKey(HttpHeaders.cookieHeader),
+          isFalse);
     }
     response.close!();
     expect(client.closed, true);

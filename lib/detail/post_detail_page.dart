@@ -20,8 +20,10 @@ import '../emoji/emoji_text.dart';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'text_translation.dart';
+import '../feed/feed_actions_settings.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_snapshot.dart';
 import '../feed/post_card.dart';
@@ -83,6 +85,7 @@ enum _PostMenuAction {
   delete,
   saveOffline,
   removeOffline,
+  copyFullText,
   translate,
 }
 
@@ -394,6 +397,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
           postId: widget.initial.id, quote: ComposerQuote.post(_post)),
       quoteBelow: repost,
       allowEmpty: repost,
+      offerLongPressGuard: true,
       send: (text, photo) => repost
           ? api.repost(widget.initial.id, text, photo: photo)
           : api.comment(widget.initial.id, text, photo: photo),
@@ -409,7 +413,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   Future<bool> _replyToComment(
-      PostActionsApi actions, DetailEntry entry) async {
+    PostActionsApi actions,
+    DetailEntry entry, {
+    bool fromRowTap = false,
+  }) async {
     if (_mutating) return false;
     setState(() => _mutating = true);
     try {
@@ -421,6 +428,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
             postId: widget.initial.id,
             commentId: entry.id,
             quote: ComposerQuote.comment(entry)),
+        offerCommentReplyGuard: fromRowTap,
         send: (text, photo) =>
             actions.reply(widget.initial.id, entry.id, text, photo: photo),
       );
@@ -788,12 +796,18 @@ class _PostDetailPageState extends State<PostDetailPage> {
           hapticOnSelect: false,
           enabled: enabled,
         ),
-        if (_post.text.trim().isNotEmpty)
+        if (_post.text.trim().isNotEmpty) ...[
+          AppSheetAction(
+            value: _PostMenuAction.copyFullText,
+            label: strings.copyFullText,
+            icon: Icons.content_copy_outlined,
+          ),
           AppSheetAction(
             value: _PostMenuAction.translate,
             label: strings.translateText,
             icon: Icons.translate,
           ),
+        ],
         if (uid != null && !saved)
           AppSheetAction(
             value: _PostMenuAction.saveOffline,
@@ -820,8 +834,27 @@ class _PostDetailPageState extends State<PostDetailPage> {
       _PostMenuAction.delete => _delete(actions!),
       _PostMenuAction.saveOffline => _saveOffline(store!, uid!),
       _PostMenuAction.removeOffline => _removeOffline(store!, uid!, current),
+      _PostMenuAction.copyFullText =>
+        _copyFullText(_post.text, strings, current),
       _PostMenuAction.translate => showTextTranslation(context, _post.text),
     };
+  }
+
+  Future<void> _copyFullText(
+    String text,
+    AppLocalizations strings,
+    bool Function() current,
+  ) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (current()) {
+        showAppToast(context, strings.shareCopied, tone: AppToastTone.success);
+      }
+    } catch (_) {
+      if (mounted) {
+        showAppToast(context, strings.shareFailed, tone: AppToastTone.error);
+      }
+    }
   }
 
   void _changeOrder(DetailOrder order) {
@@ -974,7 +1007,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
           onOpenPost: entry.post == null ? null : () => _openPost(entry.post!),
           onReply:
               _selected == DetailTab.comments && actions != null && !_mutating
-                  ? (comment) => _replyToComment(actions, comment)
+                  ? (comment, {fromRowTap = false}) => _replyToComment(
+                        actions,
+                        comment,
+                        fromRowTap: fromRowTap,
+                      )
                   : null,
           loadReplies: _selected == DetailTab.comments && !preview
               ? (cursor) => widget.api.fetchReplies(
@@ -1267,30 +1304,45 @@ class _DetailActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final actions = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          PostActionButton(
-            action: PostAction.repost,
-            iconOnly: true,
-            onPressed: onRepost,
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final actions = ValueListenableBuilder<bool>(
+      valueListenable: FeedActionsSettings.longPressRepostComment,
+      builder: (context, longPressRepostComment, _) {
+        VoidCallback? shortTapHint() => longPressRepostComment
+            ? () => showAppToast(
+                context, strings.longPressToRepostAndCommentHint)
+            : null;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PostActionButton(
+                action: PostAction.repost,
+                iconOnly: true,
+                longPress: longPressRepostComment,
+                onShortTap: shortTapHint(),
+                onPressed: onRepost,
+              ),
+              PostActionButton(
+                action: PostAction.comment,
+                iconOnly: true,
+                longPress: longPressRepostComment,
+                onShortTap: shortTapHint(),
+                onPressed: onComment,
+              ),
+              PostActionButton(
+                action: PostAction.like,
+                iconOnly: true,
+                liked: liked,
+                label: liked ? Copy.detailActionLiked : Copy.detailActionLike,
+                onPressed: onLike,
+              ),
+            ],
           ),
-          PostActionButton(
-            action: PostAction.comment,
-            iconOnly: true,
-            onPressed: onComment,
-          ),
-          PostActionButton(
-            action: PostAction.like,
-            iconOnly: true,
-            liked: liked,
-            label: liked ? Copy.detailActionLiked : Copy.detailActionLike,
-            onPressed: onLike,
-          ),
-        ],
-      ),
+        );
+      },
     );
     final surface = GlassAccessibilityData.of(context).reduceTransparency
         ? Material(
@@ -1353,7 +1405,7 @@ class _DetailInteractionRow extends StatefulWidget {
   final Future<Map<String, dynamic>> Function(Uri) getJson;
   final bool comment, actionsEnabled;
   final VoidCallback? onOpenPost;
-  final Future<bool> Function(DetailEntry)? onReply;
+  final Future<bool> Function(DetailEntry, {bool fromRowTap})? onReply;
   final Future<DetailEntries> Function(FeedCursor? cursor)? loadReplies;
 
   /// A sub-comment to locate, reveal and briefly highlight inline.
@@ -1507,9 +1559,13 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     }
   }
 
-  Future<void> _reply(DetailEntry entry) async {
+  Future<void> _reply(DetailEntry entry, {bool fromRowTap = false}) async {
     final onReply = widget.onReply;
-    if (onReply == null || !await onReply(entry) || !mounted) return;
+    if (onReply == null ||
+        !await onReply(entry, fromRowTap: fromRowTap) ||
+        !mounted) {
+      return;
+    }
     // Show the new reply inline without dropping the pages already loaded.
     if (_expanded || _loaded) await _load(merge: _loaded);
   }
@@ -1531,19 +1587,23 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
       avatar: entry.avatar,
       getJson: widget.getJson);
 
-  Widget _replyRow(BuildContext context, DetailEntry reply) {
+  Widget _replyRow(BuildContext context, DetailEntry reply,
+      {required bool replyButtonOnly}) {
     final theme = Theme.of(context);
     final muted = theme.textTheme.bodySmall
         ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
     final openAuthor = _authorTap(reply);
-    final onTap = widget.onReply == null ? null : () => _reply(reply);
+    final buttonTap = widget.onReply == null ? null : () => _reply(reply);
+    final rowTap = widget.onReply == null || replyButtonOnly
+        ? null
+        : () => _reply(reply, fromRowTap: true);
     final focused = reply.id == widget.focusReplyId;
     final row = FilteredContent(
         identity: 'reply:${reply.id}',
         match: (filters) =>
             filters.matchAccount(reply.uid) ?? filters.matchText(reply.text),
         child: InkWell(
-          onTap: onTap,
+          onTap: rowTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Row(
@@ -1590,7 +1650,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                                     const EdgeInsets.symmetric(horizontal: 8),
                                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                               ),
-                              onPressed: onTap,
+                              onPressed: buttonTap,
                               child: const UiText(Copy.reply),
                             ),
                           CommentLikeMenu(
@@ -1605,7 +1665,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                           child: FilterableSelection(
                             enableTranslation: true,
                             child: GestureDetector(
-                              onTap: onTap,
+                              onTap: rowTap,
                               child: Builder(builder: (linkContext) {
                                 final scope = reply.webLinks.isEmpty
                                     ? null
@@ -1705,7 +1765,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     );
   }
 
-  Widget? _thread(BuildContext context) {
+  Widget? _thread(BuildContext context, {required bool replyButtonOnly}) {
     if (widget.loadReplies == null) return null;
     final entry = _entry;
     final preview = sortRepliesChronologically(entry.replies);
@@ -1723,13 +1783,13 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     final children = <Widget>[];
     if (!_expanded) {
       for (final reply in preview.take(_previewCount)) {
-        children.add(_replyRow(context, reply));
+        children.add(_replyRow(context, reply, replyButtonOnly: replyButtonOnly));
       }
       children.add(
           _threadButton(CopyMessage(Copy.viewRepliesCount, [count]), _expand));
     } else {
       for (final reply in sortRepliesChronologically(_replies.values)) {
-        children.add(_replyRow(context, reply));
+        children.add(_replyRow(context, reply, replyButtonOnly: replyButtonOnly));
       }
       if (_loaded && _replies.isEmpty && !_hasMore && !_loading) {
         children.add(Padding(
@@ -1770,105 +1830,127 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final entry = _entry;
-    final openAuthor = _authorTap(entry);
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall
-        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final onTap =
-        widget.onReply == null ? widget.onOpenPost : () => _reply(entry);
-    final thread = _thread(context);
-    if (!_showHeader) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-        child: thread ?? const SizedBox.shrink(),
-      );
-    }
-    return FilteredContent(
-        identity: 'interaction:${entry.id}',
-        match: (filters) =>
-            filters.matchAccount(entry.uid) ??
-            filters.matchText(entry.text) ??
-            (entry.post == null
-                ? null
-                : filters.match(entry.post!, includeOfficial: false)),
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: openAuthor,
-                  child: CachedAvatar(
-                    url: entry.avatar,
-                    radius: 18,
-                    child: const Icon(Icons.person_outline, size: 20),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: FeedActionsSettings.commentReplyButtonOnly,
+        builder: (context, replyButtonOnly, _) {
+          final entry = _entry;
+          final openAuthor = _authorTap(entry);
+          final theme = Theme.of(context);
+          final muted = theme.textTheme.bodySmall
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+          final onTap = widget.onReply == null
+              ? widget.onOpenPost
+              : (replyButtonOnly
+                  ? null
+                  : () => _reply(entry, fromRowTap: true));
+          final thread = _thread(context, replyButtonOnly: replyButtonOnly);
+          if (!_showHeader) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: thread ?? const SizedBox.shrink(),
+            );
+          }
+          return FilteredContent(
+              identity: 'interaction:${entry.id}',
+              match: (filters) =>
+                  filters.matchAccount(entry.uid) ??
+                  filters.matchText(entry.text) ??
+                  (entry.post == null
+                      ? null
+                      : filters.match(entry.post!, includeOfficial: false)),
+              child: InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: openAuthor,
+                        child: CachedAvatar(
+                          url: entry.avatar,
+                          radius: 18,
+                          child: const Icon(Icons.person_outline, size: 20),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                                child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                  GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onTap: openAuthor,
-                                      child: UserName(
-                                          name: entry.author,
-                                          identity: entry.identity,
-                                          style: theme.textTheme.titleSmall)),
-                                  EntryMetaLine(entry: entry, style: muted),
-                                ])),
-                            if (widget.comment)
-                              CommentLikeMenu(
-                                  entry: entry,
-                                  enabled: widget.actionsEnabled,
-                                  compact: true),
-                          ]),
-                      if (entry.text.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: FilterableSelection(
-                            enableTranslation: true,
-                            child: GestureDetector(
-                              onTap: onTap,
-                              child: Builder(builder: (linkContext) {
-                                final scope = entry.webLinks.isEmpty
-                                    ? null
-                                    : PostEmbedScope.of(linkContext);
-                                return EmojiText(entry.text,
-                                    mentions: entry.mentionLinks,
-                                    observed: entry.emojiImages,
-                                    webLinks: entry.webLinks,
-                                    onOpenWeb: scope == null
-                                        ? null
-                                        : (uri) =>
-                                            scope.onOpenWeb(linkContext, uri),
-                                    imageLinkAction: (label, uri) =>
-                                        label == postImageLinkLabel &&
-                                                isPostImageLink(uri)
-                                            ? () => unawaited(
-                                                openInlineImageLink(
-                                                    linkContext, uri))
-                                            : null,
-                                    style: theme.textTheme.bodyMedium
-                                        ?.copyWith(height: 1.45));
-                              }),
-                            ),
-                          ),
-                        ),
+                            Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                        GestureDetector(
+                                            behavior: HitTestBehavior.opaque,
+                                            onTap: openAuthor,
+                                            child: UserName(
+                                                name: entry.author,
+                                                identity: entry.identity,
+                                                style: theme
+                                                    .textTheme.titleSmall)),
+                                        EntryMetaLine(
+                                            entry: entry, style: muted),
+                                      ])),
+                                  if (widget.comment &&
+                                      widget.onReply != null &&
+                                      replyButtonOnly)
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        minimumSize: const Size(40, 32),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8),
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      onPressed: () => _reply(entry),
+                                      child: const UiText(Copy.reply),
+                                    ),
+                                  if (widget.comment)
+                                    CommentLikeMenu(
+                                        entry: entry,
+                                        enabled: widget.actionsEnabled,
+                                        compact: true),
+                                ]),
+                            if (entry.text.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: FilterableSelection(
+                                  enableTranslation: true,
+                                  child: GestureDetector(
+                                    onTap: onTap,
+                                    child: Builder(builder: (linkContext) {
+                                      final scope = entry.webLinks.isEmpty
+                                          ? null
+                                          : PostEmbedScope.of(linkContext);
+                                      return EmojiText(entry.text,
+                                          mentions: entry.mentionLinks,
+                                          observed: entry.emojiImages,
+                                          webLinks: entry.webLinks,
+                                          onOpenWeb: scope == null
+                                              ? null
+                                              : (uri) => scope.onOpenWeb(
+                                                  linkContext, uri),
+                                          imageLinkAction: (label, uri) =>
+                                              label == postImageLinkLabel &&
+                                                      isPostImageLink(uri)
+                                                  ? () => unawaited(
+                                                      openInlineImageLink(
+                                                          linkContext, uri))
+                                                  : null,
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(height: 1.45));
+                                    }),
+                                  ),
+                                ),
+                              ),
                       if (entry.images.isNotEmpty)
                         CommentImages(
                             key: ValueKey(entry.id), images: entry.images),
@@ -1880,5 +1962,6 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
             ),
           ),
         ));
-  }
+        },
+      );
 }

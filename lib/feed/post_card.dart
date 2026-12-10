@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
+
 import '../sharing/share_content.dart';
 import '../sharing/share_menu.dart';
 import '../identity/user_name.dart';
@@ -21,6 +23,7 @@ import '../detail/post_actions.dart';
 import '../detail/post_detail_api.dart';
 import '../emoji/emoji_text.dart';
 import '../profile/profile_navigation.dart';
+import '../session/weibo_site.dart';
 import '../ui/app_theme_data.dart'
     show appCardDividerColor, appCardDividerThickness;
 import 'package:material_ui/material_ui.dart';
@@ -136,14 +139,26 @@ Future<Uri?> _resolveImageLinkRedirect(Uri uri) async {
       if (!seen.add(current)) return null;
       final request = await client.getUrl(current).timeout(timeout);
       request.followRedirects = false;
+      request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
+      request.headers
+          .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
+      request.headers
+          .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
       final response = await request.close().timeout(timeout);
+      Future<void> discard() =>
+          response.listen((_) {}).cancel().then<void>((_) {}, onError: (_) {});
       if (response.statusCode == HttpStatus.ok &&
           response.headers.contentType?.primaryType == 'image') {
+        unawaited(discard());
         return current;
       }
       const redirects = {301, 302, 303, 307, 308};
-      if (!redirects.contains(response.statusCode)) return null;
+      if (!redirects.contains(response.statusCode)) {
+        unawaited(discard());
+        return null;
+      }
       final location = response.headers.value(HttpHeaders.locationHeader);
+      await discard();
       if (location == null) return null;
       final next = current.resolve(location);
       if (webUrl(next.toString()) == null) return null;
@@ -151,7 +166,6 @@ Future<Uri?> _resolveImageLinkRedirect(Uri uri) async {
         return next;
       }
       if (next.host != 't.cn' || next.hasPort) return null;
-      await response.listen((_) {}).cancel();
       current = next.replace(scheme: 'https');
     }
   } on Exception {
@@ -216,6 +230,7 @@ class _PostBodyTextState extends State<PostBodyText> {
 }
 
 class _PostCardState extends State<PostCard> {
+  static final _validPostId = RegExp(r'^[1-9]\d*$');
   ReadingStore? _audienceStore;
   WeiboPost get post {
     final audience = _audienceStore?.audiences.value[widget.post.id];
@@ -268,15 +283,28 @@ class _PostCardState extends State<PostCard> {
   (PostActionsApi?, int?)? _bookmarkSession;
   final _bookmarkOverrides = <String, bool>{};
   bool? _liked;
+  DateTime? _likedAt;
   int? _likes;
   int _commentsAdded = 0;
   int _repostsAdded = 0;
+
+  Future<List<EditHistoryEntry>> _fetchEditHistory(String id) async {
+    final fetch = getJson;
+    if (fetch == null) return const [];
+    final json = await fetch(
+      Uri.https('weibo.com', '/ajax/statuses/editHistory', {'id': id}),
+    );
+    return parseEditHistoryResponse(json);
+  }
 
   @override
   void didUpdateWidget(covariant PostCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.post, widget.post)) {
       _liked = null;
+      if (oldWidget.post.id != widget.post.id) {
+        _likedAt = null;
+      }
       _bookmarkOverrides.clear();
       _likes = null;
       _commentsAdded = 0;
@@ -327,6 +355,37 @@ class _PostCardState extends State<PostCard> {
             _liked = target;
             _likes = (count + (target ? 1 : -1)).clamp(0, count + 1);
           });
+          if (target) {
+            _likedAt = clock.now();
+          } else {
+            final likedAt = _likedAt;
+            _likedAt = null;
+            if (likedAt != null &&
+                !api.longPressFeedLike.value &&
+                !api.showedLongPressLikeHint &&
+                clock.now().difference(likedAt) <= const Duration(seconds: 3) &&
+                mounted) {
+              api.markLongPressLikeHintShown();
+              final strings = AppLocalizations.of(context) ??
+                  lookupAppLocalizations(Localizations.localeOf(context));
+              showAppToast(
+                context,
+                strings.feedLikeAccidentalTap,
+                actionLabel: strings.composeGuardEnable,
+                persist: false,
+                onAction: () {
+                  unawaited(api.enableLongPressFeedLike());
+                  if (mounted) {
+                    showAppToast(
+                      context,
+                      strings.settingsEnabled,
+                      tone: AppToastTone.success,
+                    );
+                  }
+                },
+              );
+            }
+          }
         }
         return;
       }
@@ -347,6 +406,7 @@ class _PostCardState extends State<PostCard> {
         target: DraftTarget(postId: id, quote: ComposerQuote.post(post)),
         quoteBelow: repost,
         allowEmpty: repost,
+        offerLongPressGuard: true,
         send: (text, photo) {
           if (!current()) {
             throw const FeedException(
@@ -387,17 +447,23 @@ class _PostCardState extends State<PostCard> {
 
   Widget _actions(BuildContext context) {
     final api = PostActions.maybeOf(context);
-    Widget row(bool longPress) {
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    Widget row(bool longPressLike, bool longPressRepostComment) {
       VoidCallback? press(PostAction action) =>
-          api == null || _busy || !RegExp(r'^[1-9]\d*$').hasMatch(post.id)
+          api == null || _busy || !_validPostId.hasMatch(post.id)
               ? null
               : () => _act(api, action);
+      void showLongPressHint() =>
+          showAppToast(context, strings.longPressToRepostAndCommentHint);
       return Row(
         children: [
           Expanded(
             child: PostActionButton(
               action: PostAction.repost,
               count: post.reposts + _repostsAdded,
+              longPress: longPressRepostComment,
+              onShortTap: longPressRepostComment ? showLongPressHint : null,
               onPressed:
                   post.canRepost == false ? null : press(PostAction.repost),
             ),
@@ -406,6 +472,8 @@ class _PostCardState extends State<PostCard> {
             child: PostActionButton(
               action: PostAction.comment,
               count: post.comments + _commentsAdded,
+              longPress: longPressRepostComment,
+              onShortTap: longPressRepostComment ? showLongPressHint : null,
               onPressed: press(PostAction.comment),
             ),
           ),
@@ -415,7 +483,7 @@ class _PostCardState extends State<PostCard> {
               count: _likes ?? post.likes,
               liked: _liked ?? post.liked ?? false,
               label: (_liked ?? post.liked) == true ? null : Copy.likes,
-              longPress: longPress,
+              longPress: longPressLike,
               onPressed: press(PostAction.like),
             ),
           ),
@@ -430,12 +498,16 @@ class _PostCardState extends State<PostCard> {
       );
     }
 
-    return api == null
-        ? row(false)
-        : ValueListenableBuilder<bool>(
-            valueListenable: api.longPressFeedLike,
-            builder: (_, longPress, __) => row(longPress),
-          );
+    return ValueListenableBuilder<bool>(
+      valueListenable: FeedActionsSettings.longPressRepostComment,
+      builder: (_, longPressRepostComment, __) => api == null
+          ? row(false, longPressRepostComment)
+          : ValueListenableBuilder<bool>(
+              valueListenable: api.longPressFeedLike,
+              builder: (_, longPressLike, __) =>
+                  row(longPressLike, longPressRepostComment),
+            ),
+    );
   }
 
   VoidCallback? _authorTap(BuildContext context, WeiboPost post) => profileTap(
@@ -635,23 +707,11 @@ class _PostCardState extends State<PostCard> {
     final edited = widget.showEditBadge &&
         (post.editCount > 0 ||
             EditHistoryStore.instance.hasLocalHistory(post.id));
-    Future<List<EditHistoryEntry>> fetchEditHistory(String id) async {
-      final fetch = getJson;
-      if (fetch == null) return const [];
-      final json = await fetch(
-        Uri.https('weibo.com', '/ajax/statuses/editHistory', {'id': id}),
-      );
-      return parseEditHistoryResponse(json);
-    }
-
-    if (getJson != null && widget.showEditBadge) {
-      EditHistoryStore.instance.observePost(post, fetcher: fetchEditHistory);
-    }
     void openEditHistory() {
       Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => EditHistoryPage(
           post: post,
-          loadHistory: () => fetchEditHistory(post.id),
+          loadHistory: () => _fetchEditHistory(post.id),
           getJson: getJson,
         ),
       ));

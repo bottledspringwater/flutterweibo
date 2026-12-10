@@ -836,6 +836,62 @@ void main() {
       expect(decoded, findsOneWidget);
       expect(reload, findsNothing);
     });
+
+    testWidgets(
+        'CachedImage falls back to network on OfflineStorageFull while keeping HttpException error-only',
+        timeout: const Timeout(Duration(seconds: 15)), (tester) async {
+      const fullUrl = 'https://wx3.sinaimg.cn/large/disk-full-fallback.jpg';
+      const httpFailUrl = 'https://wx4.sinaimg.cn/large/remote-http-fail.jpg';
+      final directory = Directory.systemTemp.createTempSync('cached-image-fb-');
+      final store = ReadingStore(
+        directory: () async => directory,
+        mediaFetch: (uri) async {
+          if (uri.toString() == fullUrl) {
+            throw const OfflineStorageFull();
+          }
+          throw const HttpException('404 Not Found');
+        },
+      )..owner.value = '1';
+      await tester.runAsync(() => store.initializeStorage());
+      final client = CoverImageClient();
+      debugNetworkImageHttpClientProvider = () => client;
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugNetworkImageHttpClientProvider = null;
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+        store.dispose();
+        if (directory.existsSync()) directory.deleteSync(recursive: true);
+      });
+
+      await tester.pumpWidget(MaterialApp(
+        home: ReadingScope(
+          store: store,
+          child: Scaffold(
+            body: Column(
+              children: [
+                const CachedImage(fullUrl, width: 40, height: 40),
+                CachedImage(
+                  httpFailUrl,
+                  width: 40,
+                  height: 40,
+                  errorBuilder: (_, __, ___) => const Text('HTTP failed'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ));
+
+      final decoded = find.byWidgetPredicate(
+          (widget) => widget is RawImage && widget.image != null);
+      final errorLabel = find.text('HTTP failed');
+      await waitFor(
+          tester, () => decoded.evaluate().isNotEmpty && errorLabel.evaluate().isNotEmpty);
+      expect(client.requests.map((u) => u.toString()), contains(fullUrl));
+      expect(client.requests.map((u) => u.toString()), isNot(contains(httpFailUrl)));
+      expect(errorLabel, findsOneWidget);
+    });
   });
 
   group('preview sub-comment image leak prevention', () {

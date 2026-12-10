@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/action_composer.dart';
 import 'package:flutterweibo/detail/original_post_draft.dart';
 import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
+import 'package:flutterweibo/emoji/emoji_picker.dart';
 import 'package:flutterweibo/emoji/emoji_text.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
@@ -207,5 +209,118 @@ void main() {
         await dir.delete(recursive: true);
       }
     });
+  });
+
+  test('ensureDesktopFresh coalesces concurrent loads and persists catalog',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('weibo-emoji-sync-');
+    final store = EmojiCatalogStore(supportDirectory: () async => dir);
+    final reopened = EmojiCatalogStore(supportDirectory: () async => dir);
+    var calls = 0;
+    final completer = Completer<Map<String, dynamic>>();
+    const url = 'https://h5.sinaimg.cn/m/emoticon/icon/default/new.png';
+    store.desktopLoader = () {
+      calls++;
+      return completer.future;
+    };
+    try {
+      await store.initialize();
+      final f1 = store.ensureDesktopFresh();
+      final f2 = store.ensureDesktopFresh();
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, 1);
+      expect(store.refreshing, isTrue);
+      completer.complete({
+        'ok': 1,
+        'data': {
+          'emoticon': {
+            'ZH_CN': {
+              '默认': [
+                {'phrase': '[哇]', 'url': url},
+              ],
+            },
+          },
+        },
+      });
+      await Future.wait([f1, f2]);
+      expect(store.refreshing, isFalse);
+      expect(store.catalog.entries['[哇]']?.visible, isTrue);
+
+      await reopened.initialize();
+      expect(reopened.catalog.entries['[哇]']?.visible, isTrue);
+      expect(reopened.catalog.updatedAt, isNotNull);
+    } finally {
+      store.dispose();
+      reopened.dispose();
+      await dir.delete(recursive: true);
+    }
+  });
+
+  testWidgets(
+      'EmojiPickerPanel opens on first visible group when recent is empty and refreshes desktop catalog',
+      (tester) async {
+    final store = EmojiCatalogStore(
+        supportDirectory: () async => throw const FileSystemException());
+    addTearDown(store.dispose);
+    await tester.runAsync(store.initialize);
+    const url = 'https://h5.sinaimg.cn/m/emoticon/icon/default/new.png';
+    final completer = Completer<Map<String, dynamic>>();
+    var loadCount = 0;
+    store.desktopLoader = () {
+      loadCount++;
+      return completer.future;
+    };
+
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    final changes = <String>[];
+
+    await tester.pumpWidget(EmojiScope(
+      store: store,
+      child: MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(
+          body: EmojiPickerPanel(
+            store: store,
+            controller: controller,
+            onChanged: changes.add,
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump();
+
+    // Auto-selects first visible category ('常用') instead of empty Recent tab.
+    expect(loadCount, 1);
+    expect(store.refreshing, isTrue);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    expect(find.byTooltip('[微笑]'), findsOneWidget);
+
+    // Tapping an emoji keeps viewing '常用' instead of jumping to Recent.
+    await tester.tap(find.byTooltip('[微笑]'));
+    await tester.pump();
+    expect(changes, ['[微笑]']);
+    expect(find.byTooltip('[2021]'), findsOneWidget);
+
+    completer.complete({
+      'ok': 1,
+      'data': {
+        'emoticon': {
+          'ZH_CN': {
+            '常用': [
+              {'phrase': '[哇]', 'url': url},
+            ],
+          },
+        },
+      },
+    });
+    await tester.pumpAndSettle();
+
+    expect(store.refreshing, isFalse);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.byTooltip('[哇]'), findsOneWidget);
   });
 }

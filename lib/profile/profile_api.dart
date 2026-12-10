@@ -1,3 +1,6 @@
+import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart';
+
 import '../l10n/copy.dart';
 import '../identity/user_identity.dart';
 import 'profile_sections.dart';
@@ -19,6 +22,7 @@ class UserProfile {
       this.ipLocation = '',
       this.identity = const UserIdentity(),
       this.isFollowing,
+      this.followMe,
       this.sections = const []});
   final String uid, name, description, ipLocation;
   final UserIdentity identity;
@@ -28,7 +32,139 @@ class UserProfile {
   final int? followers, following, postsCount;
   final String? followersDisplay;
   final bool? isFollowing;
+  final bool? followMe;
   final List<ProfileSection> sections;
+
+  bool get isMutualFollow => isFollowing == true && followMe == true;
+  bool get followsMeOnly => isFollowing == false && followMe == true;
+}
+
+class ProfileRelationUser {
+  const ProfileRelationUser({
+    required this.uid,
+    required this.name,
+    this.avatar,
+    this.description = '',
+    this.identity = const UserIdentity(),
+  });
+
+  final String uid;
+  final String name;
+  final String? avatar;
+  final String description;
+  final UserIdentity identity;
+}
+
+class ProfileRelationGroup {
+  const ProfileRelationGroup({
+    this.users = const [],
+    this.total,
+    this.moreContainerId,
+    this.hasMore = false,
+  });
+
+  final List<ProfileRelationUser> users;
+  final int? total;
+  final String? moreContainerId;
+  final bool hasMore;
+
+  bool get isEmpty => users.isEmpty;
+  bool get isNotEmpty => users.isNotEmpty;
+}
+
+class ProfileDetailRelation {
+  const ProfileDetailRelation({
+    this.followedByFollowing = const ProfileRelationGroup(),
+    this.friendInfo = '',
+  });
+
+  final ProfileRelationGroup followedByFollowing;
+  final String friendInfo;
+
+  bool get hasSummary => followedByFollowing.isNotEmpty || friendInfo.isNotEmpty;
+}
+
+class ProfileCommonFollowsOverview {
+  const ProfileCommonFollowsOverview({
+    this.mutualFollowing = const ProfileRelationGroup(),
+    this.followedByFollowing = const ProfileRelationGroup(),
+  });
+
+  final ProfileRelationGroup mutualFollowing;
+  final ProfileRelationGroup followedByFollowing;
+
+  bool get isEmpty => mutualFollowing.isEmpty && followedByFollowing.isEmpty;
+}
+
+/// Short-lived in-memory cache for profile mutual/common relationship summaries
+/// and lists, keyed by `(ownerUid, targetUid)` so sessions stay isolated.
+abstract final class ProfileRelationCache {
+  static const _ttl = Duration(minutes: 3);
+  static const _maxEntries = 48;
+
+  static final _details =
+      <(String, String), ({ProfileDetailRelation value, DateTime at})>{};
+  static final _commons =
+      <(String, String), ({ProfileCommonFollowsOverview value, DateTime at})>{};
+
+  static ProfileDetailRelation? readDetail(String? ownerUid, String targetUid) {
+    if (ownerUid == null || ownerUid.isEmpty) return null;
+    final key = (ownerUid, targetUid);
+    final entry = _details[key];
+    if (entry == null) return null;
+    if (clock.now().difference(entry.at) > _ttl) {
+      _details.remove(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  static void writeDetail(
+    String? ownerUid,
+    String targetUid,
+    ProfileDetailRelation value,
+  ) {
+    if (ownerUid == null || ownerUid.isEmpty) return;
+    final key = (ownerUid, targetUid);
+    if (!_details.containsKey(key) && _details.length >= _maxEntries) {
+      _details.remove(_details.keys.first);
+    }
+    _details[key] = (value: value, at: clock.now());
+  }
+
+  static ProfileCommonFollowsOverview? readCommon(
+    String? ownerUid,
+    String targetUid,
+  ) {
+    if (ownerUid == null || ownerUid.isEmpty) return null;
+    final key = (ownerUid, targetUid);
+    final entry = _commons[key];
+    if (entry == null) return null;
+    if (clock.now().difference(entry.at) > _ttl) {
+      _commons.remove(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  static void writeCommon(
+    String? ownerUid,
+    String targetUid,
+    ProfileCommonFollowsOverview value,
+  ) {
+    if (ownerUid == null || ownerUid.isEmpty) return;
+    final key = (ownerUid, targetUid);
+    if (!_commons.containsKey(key) && _commons.length >= _maxEntries) {
+      _commons.remove(_commons.keys.first);
+    }
+    _commons[key] = (value: value, at: clock.now());
+  }
+
+  @visibleForTesting
+  static void clear() {
+    _details.clear();
+    _commons.clear();
+  }
 }
 
 class ProfileApi {
@@ -62,6 +198,7 @@ class ProfileApi {
         uid: uid,
         sections: parseMobileProfileSections(tabs),
         isFollowing: weiboFlag(user['following']),
+        followMe: weiboFlag(user['follow_me']),
         name: plainText(user['screen_name'] as String),
         identity: UserIdentity.fromJson(user),
         description: plainText('${user['description'] ?? ''}'),
@@ -84,7 +221,9 @@ class ProfileApi {
         int? engagement,
         List<ProfileSection> sections,
         List<String> covers,
-        String ipLocation
+        String ipLocation,
+        bool? isFollowing,
+        bool? followMe,
       })> fetchDesktop(String uid) async {
     if (!RegExp(r'^\d+$').hasMatch(uid))
       throw const FeedException(Copy.invalidUserId);
@@ -120,7 +259,328 @@ class ProfileApi {
       engagement: total != null && total >= 0 ? total : null,
       sections: List<ProfileSection>.unmodifiable(sections),
       covers: _coverUrls(user['cover_image_phone']),
-      ipLocation: parseIpLocation(user)
+      ipLocation: parseIpLocation(user),
+      isFollowing: weiboFlag(user['following']),
+      followMe: weiboFlag(user['follow_me']),
+    );
+  }
+
+  /// Fetches desktop extended relationship info (`followers` you follow and `friend_info`).
+  Future<ProfileDetailRelation> fetchDesktopDetail(String uid) async {
+    if (!RegExp(r'^\d+$').hasMatch(uid)) {
+      throw const FeedException(Copy.invalidUserId);
+    }
+    final json = await getJson(
+        Uri.https('weibo.com', '/ajax/profile/detail', {'uid': uid}));
+    requireSuccess(json);
+    final data = asMap(json['data']);
+    final followers = asMap(data['followers']);
+    final users = <String, ProfileRelationUser>{};
+    final rawUsers = followers['users'];
+    if (rawUsers is List) {
+      for (final raw in rawUsers) {
+        final parsed = _parseRelationUser(asMap(raw));
+        if (parsed != null) {
+          users.putIfAbsent(parsed.uid, () => parsed);
+        }
+      }
+    }
+    final list = List<ProfileRelationUser>.unmodifiable(users.values);
+    final total =
+        integer(followers['total_number']) ?? (list.isEmpty ? null : list.length);
+    return ProfileDetailRelation(
+      followedByFollowing: ProfileRelationGroup(users: list, total: total),
+      friendInfo: plainText('${data['friend_info'] ?? ''}').trim(),
+    );
+  }
+
+  /// Fetches one page of a mobile Weibo relation container (`getIndex`).
+  Future<({List<ProfileRelationUser> users, bool hasMore})>
+      fetchRelationContainerPage(String containerId, int page) async {
+    if (!RegExp(r'^[A-Za-z0-9_-]{1,300}$').hasMatch(containerId) || page < 1) {
+      throw const FeedException(Copy.unableToLoadUsers);
+    }
+    final json = await getJson(Uri.https('m.weibo.cn', '/api/container/getIndex',
+        {'containerid': containerId, 'page': '$page'}));
+    requireSuccess(json);
+    final data = asMap(json['data']);
+    final cards = data['cards'];
+    final users = <String, ProfileRelationUser>{};
+    if (cards is List) {
+      for (final rawCard in cards) {
+        final card = asMap(rawCard);
+        _collectCardUsers(card, users);
+        final group = card['card_group'];
+        if (group is List) {
+          for (final rawSub in group) {
+            _collectCardUsers(asMap(rawSub), users);
+          }
+        }
+      }
+    }
+    final list = List<ProfileRelationUser>.unmodifiable(users.values);
+    final cardlistInfo = asMap(data['cardlistInfo']);
+    final nextPage = integer(cardlistInfo['page']);
+    final hasMore = list.isNotEmpty &&
+        ((nextPage != null && nextPage > page) ||
+            cardlistInfo['since_id'] != null ||
+            list.length >= 15);
+    return (users: list, hasMore: hasMore);
+  }
+
+  /// Fetches preview cards of accounts both the viewer and [uid] follow.
+  Future<ProfileRelationGroup> fetchMobileMutualFollowing(String uid) async {
+    if (!RegExp(r'^\d+$').hasMatch(uid)) {
+      throw const FeedException(Copy.invalidUserId);
+    }
+    final json = await getJson(Uri.https('m.weibo.cn',
+        '/api/container/getIndex', {'containerid': '231051_-_followers_-_$uid'}));
+    requireSuccess(json);
+    final data = asMap(json['data']);
+    return _extractMobileRelationSection(
+      data['cards'],
+      RegExp(r'共同关注|同关注|in_common|same_follow|common', caseSensitive: false),
+    );
+  }
+
+  /// Fetches preview cards of viewer-followed accounts who also follow [uid].
+  Future<ProfileRelationGroup> fetchMobileKnownFollowers(String uid) async {
+    if (!RegExp(r'^\d+$').hasMatch(uid)) {
+      throw const FeedException(Copy.invalidUserId);
+    }
+    final json = await getJson(Uri.https('m.weibo.cn',
+        '/api/container/getIndex', {'containerid': '231051_-_fans_-_$uid'}));
+    requireSuccess(json);
+    final data = asMap(json['data']);
+    return _extractMobileRelationSection(
+      data['cards'],
+      RegExp(r'也关注|共同|followersrecomm|same_follow', caseSensitive: false),
+    );
+  }
+
+  /// Fetches both "accounts you both follow" and "followed by people you follow".
+  Future<ProfileCommonFollowsOverview> fetchCommonFollowsOverview(
+    String uid, {
+    ProfileDetailRelation? initialDetail,
+  }) async {
+    if (!RegExp(r'^\d+$').hasMatch(uid)) {
+      throw const FeedException(Copy.invalidUserId);
+    }
+    Object? firstError;
+
+    Future<ProfileDetailRelation?> loadDesktopDetail() async {
+      if (initialDetail != null) return initialDetail;
+      try {
+        return await fetchDesktopDetail(uid);
+      } catch (e) {
+        firstError ??= e;
+        return null;
+      }
+    }
+
+    Future<ProfileRelationGroup?> wrapGroup(
+        Future<ProfileRelationGroup> Function() call) async {
+      try {
+        return await call();
+      } catch (e) {
+        firstError ??= e;
+        return null;
+      }
+    }
+
+    final results = await Future.wait([
+      loadDesktopDetail(),
+      wrapGroup(() => fetchMobileMutualFollowing(uid)),
+      wrapGroup(() => fetchMobileKnownFollowers(uid)),
+    ]);
+
+    final desktopDetail = results[0] as ProfileDetailRelation?;
+    var mutual = results[1] as ProfileRelationGroup? ?? const ProfileRelationGroup();
+    var knownFollowers =
+        results[2] as ProfileRelationGroup? ?? const ProfileRelationGroup();
+
+    if (desktopDetail == null && results[1] == null && results[2] == null) {
+      if (firstError case final error?) throw error;
+    }
+
+    if (desktopDetail != null && desktopDetail.followedByFollowing.isNotEmpty) {
+      knownFollowers =
+          mergeRelationGroups(desktopDetail.followedByFollowing, knownFollowers);
+    }
+
+    Future<ProfileRelationGroup> hydrateMore(ProfileRelationGroup group) async {
+      final cid = group.moreContainerId;
+      if (cid == null) return group;
+      try {
+        final firstPage = await fetchRelationContainerPage(cid, 1);
+        if (firstPage.users.isEmpty) return group;
+        final merged = mergeRelationGroups(
+          group,
+          ProfileRelationGroup(
+            users: firstPage.users,
+            total: group.total,
+            moreContainerId: cid,
+            hasMore: firstPage.hasMore,
+          ),
+        );
+        return ProfileRelationGroup(
+          users: merged.users,
+          total: merged.total,
+          moreContainerId: cid,
+          hasMore: firstPage.hasMore,
+        );
+      } catch (_) {
+        return group;
+      }
+    }
+
+    if (mutual.moreContainerId != null || knownFollowers.moreContainerId != null) {
+      final hydrated = await Future.wait([
+        hydrateMore(mutual),
+        hydrateMore(knownFollowers),
+      ]);
+      mutual = hydrated[0];
+      knownFollowers = hydrated[1];
+    }
+
+    return ProfileCommonFollowsOverview(
+      mutualFollowing: mutual,
+      followedByFollowing: knownFollowers,
+    );
+  }
+
+  static ProfileRelationUser? _parseRelationUser(Map<String, dynamic> raw) {
+    final uid = '${raw['idstr'] ?? raw['id'] ?? ''}'.trim();
+    final name = raw['screen_name'];
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) || name is! String) return null;
+    final cleanName = plainText(name).trim();
+    if (cleanName.isEmpty) return null;
+    final desc = raw['verified'] == true &&
+            '${raw['verified_reason'] ?? ''}'.trim().isNotEmpty
+        ? plainText('${raw['verified_reason']}')
+        : plainText('${raw['description'] ?? ''}');
+    return ProfileRelationUser(
+      uid: uid,
+      name: cleanName,
+      avatar: imageUrl(raw['avatar_hd']) ??
+          imageUrl(raw['avatar_large']) ??
+          imageUrl(raw['profile_image_url']),
+      description: desc.trim(),
+      identity: UserIdentity.fromJson(raw),
+    );
+  }
+
+  static void _collectCardUsers(
+    Map<String, dynamic> card,
+    Map<String, ProfileRelationUser> out,
+  ) {
+    final userMap = asMap(card['user']);
+    if (userMap.isEmpty) return;
+    final parsed = _parseRelationUser(userMap);
+    if (parsed != null) {
+      out.putIfAbsent(parsed.uid, () => parsed);
+    }
+  }
+
+  static String? _extractContainerIdFromScheme(Object? scheme) {
+    if (scheme is! String || scheme.trim().isEmpty) return null;
+    final uri = Uri.tryParse(scheme.trim());
+    String? paramContainer;
+    try {
+      paramContainer = uri?.queryParameters['containerid'];
+    } on FormatException {
+      paramContainer = null;
+    } on ArgumentError {
+      paramContainer = null;
+    }
+    final raw = paramContainer ??
+        RegExp(r'containerid=([A-Za-z0-9_-]{1,300})')
+            .firstMatch(scheme)
+            ?.group(1);
+    if (raw == null || !RegExp(r'^[A-Za-z0-9_-]{1,300}$').hasMatch(raw)) {
+      return null;
+    }
+    return raw;
+  }
+
+  static int? _extractTitleCount(String text) {
+    final match = RegExp(r'(\d+)').firstMatch(text);
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
+
+  static ProfileRelationGroup _extractMobileRelationSection(
+    Object? rawCards,
+    RegExp sectionPattern,
+  ) {
+    if (rawCards is! List) return const ProfileRelationGroup();
+    final users = <String, ProfileRelationUser>{};
+    int? total;
+    String? moreContainerId;
+
+    for (final rawCard in rawCards) {
+      final card = asMap(rawCard);
+      final title = plainText('${card['title'] ?? ''}');
+      final desc = plainText('${card['desc'] ?? ''}');
+      final itemId = '${card['itemid'] ?? ''}';
+      final group = card['card_group'];
+      final subMatches = group is List &&
+          group.any((sub) {
+            final row = asMap(sub);
+            final subTitle = plainText('${row['title'] ?? ''}');
+            final subDesc = plainText('${row['desc'] ?? ''}');
+            return sectionPattern.hasMatch(subTitle) ||
+                sectionPattern.hasMatch(subDesc);
+          });
+      if (!sectionPattern.hasMatch(title) &&
+          !sectionPattern.hasMatch(desc) &&
+          !sectionPattern.hasMatch(itemId) &&
+          !subMatches) {
+        continue;
+      }
+      total ??= _extractTitleCount(title) ?? _extractTitleCount(desc);
+      moreContainerId ??= _extractContainerIdFromScheme(card['scheme']);
+      _collectCardUsers(card, users);
+      if (group is List) {
+        for (final rawSub in group) {
+          final sub = asMap(rawSub);
+          _collectCardUsers(sub, users);
+          final subTitle = plainText('${sub['title'] ?? ''}');
+          final subDesc = plainText('${sub['desc'] ?? ''}');
+          total ??= _extractTitleCount(subTitle) ?? _extractTitleCount(subDesc);
+          if (sub['user'] == null) {
+            moreContainerId ??= _extractContainerIdFromScheme(sub['scheme']);
+          }
+        }
+      }
+    }
+    final list = List<ProfileRelationUser>.unmodifiable(users.values);
+    return ProfileRelationGroup(
+      users: list,
+      total: total ?? (list.isEmpty ? null : list.length),
+      moreContainerId: moreContainerId,
+    );
+  }
+
+  static ProfileRelationGroup mergeRelationGroups(
+    ProfileRelationGroup primary,
+    ProfileRelationGroup secondary,
+  ) {
+    final users = <String, ProfileRelationUser>{
+      for (final u in primary.users) u.uid: u,
+      for (final u in secondary.users) u.uid: u,
+    };
+    final list = List<ProfileRelationUser>.unmodifiable(users.values);
+    int? total = primary.total;
+    if (secondary.total != null &&
+        (total == null || secondary.total! > total)) {
+      total = secondary.total;
+    }
+    total ??= list.isEmpty ? null : list.length;
+    return ProfileRelationGroup(
+      users: list,
+      total: total,
+      moreContainerId: secondary.moreContainerId ?? primary.moreContainerId,
+      hasMore: primary.hasMore || secondary.hasMore,
     );
   }
 

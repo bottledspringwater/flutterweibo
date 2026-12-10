@@ -14,16 +14,25 @@ import UniformTypeIdentifiers
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private static let messageRefreshIdentifier = "com.flutterweibo.app.messageRefresh"
-  private var backgroundRefreshEnabled = false
+  private static let backgroundRefreshEnabledKey = "com.flutterweibo.app.backgroundRefreshEnabled"
+  private var backgroundRefreshEnabled: Bool {
+    get { UserDefaults.standard.bool(forKey: Self.backgroundRefreshEnabledKey) }
+    set { UserDefaults.standard.set(newValue, forKey: Self.backgroundRefreshEnabledKey) }
+  }
 
   func submitMessageRefresh() {
     guard backgroundRefreshEnabled else { return }
-    let request = BGAppRefreshTaskRequest(identifier: Self.messageRefreshIdentifier)
-    request.earliestBeginDate = Date(timeIntervalSinceNow: 900)
-    do {
-      try BGTaskScheduler.shared.submit(request)
-    } catch {
-      // Background refresh can be unavailable in system settings or on a simulator.
+    BGTaskScheduler.shared.getPendingTaskRequests { requests in
+      guard !requests.contains(where: { $0.identifier == Self.messageRefreshIdentifier }) else {
+        return
+      }
+      let request = BGAppRefreshTaskRequest(identifier: Self.messageRefreshIdentifier)
+      request.earliestBeginDate = Date(timeIntervalSinceNow: 900)
+      do {
+        try BGTaskScheduler.shared.submit(request)
+      } catch {
+        // Background refresh can be unavailable in system settings or on a simulator.
+      }
     }
   }
 
@@ -90,7 +99,11 @@ import UniformTypeIdentifiers
       binaryMessenger: engineBridge.applicationRegistrar.messenger())
     notificationSettings.setMethodCallHandler { [weak self] call, result in
       if call.method == "setBackgroundRefreshEnabled" {
-        self?.backgroundRefreshEnabled = call.arguments as? Bool ?? false
+        let enabled = call.arguments as? Bool ?? false
+        self?.backgroundRefreshEnabled = enabled
+        if !enabled {
+          BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.messageRefreshIdentifier)
+        }
         result(nil)
         return
       }

@@ -230,3 +230,22 @@ class ReadingViewport {
     return false;
   }
 }
+
+/// Exposes the shell callback invoked when a user taps "Back to previous position".
+class BottomTabTapGuardScope extends InheritedWidget {
+  const BottomTabTapGuardScope({
+    super.key,
+    required this.onReturnToReading,
+    required super.child,
+  });
+
+  final VoidCallback? onReturnToReading;
+
+  static VoidCallback? maybeOf(BuildContext context) => context
+      .getInheritedWidgetOfExactType<BottomTabTapGuardScope>()
+      ?.onReturnToReading;
+
+  @override
+  bool updateShouldNotify(BottomTabTapGuardScope oldWidget) =>
+      onReturnToReading != oldWidget.onReturnToReading;
+}

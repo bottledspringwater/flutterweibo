@@ -1,6 +1,25 @@
+import 'dart:collection';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
+
+class _ExplodingMap extends MapBase<String, dynamic> {
+  @override
+  dynamic operator [](Object? key) => throw const FormatException('bad field');
+
+  @override
+  void operator []=(String key, dynamic value) {}
+
+  @override
+  void clear() {}
+
+  @override
+  Iterable<String> get keys => throw const FormatException('bad keys');
+
+  @override
+  dynamic remove(Object? key) => null;
+}
 
 void main() {
   test('post metadata survives a cached snapshot', () {
@@ -145,5 +164,44 @@ void main() {
           }
         }).next,
         isNull);
+  });
+
+  test('isolates single post parse failure so valid posts on page still load',
+      () {
+    final page = FeedPage.fromJson({
+      'ok': 1,
+      'data': {
+        'statuses': [
+          {
+            'idstr': '100',
+            'text': 'bad post',
+            'user': _ExplodingMap(),
+          },
+          {
+            'idstr': '200',
+            'text': 'good post',
+            'user': {'screen_name': '正常作者'},
+          },
+        ],
+      },
+    });
+    expect(page.posts.map((p) => p.id), ['200']);
+    expect(page.posts.single.text, 'good post');
+
+    expect(
+      () => FeedPage.fromJson({
+        'ok': 1,
+        'data': {
+          'statuses': [
+            {
+              'idstr': '100',
+              'text': 'only bad post',
+              'user': _ExplodingMap(),
+            },
+          ],
+        },
+      }),
+      throwsFormatException,
+    );
   });
 }

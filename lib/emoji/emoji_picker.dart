@@ -69,7 +69,7 @@ class EmojiPickerPanel extends StatefulWidget {
 }
 
 class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
-  void _insert(String token) {
+  void _insert(String token, {String? activeCategory}) {
     if (!context.mounted) return;
     final current = widget.controller.value;
     final selection = current.selection;
@@ -87,16 +87,25 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
         return;
       }
     }
+    if (!_userSelectedCategory) {
+      _category = activeCategory;
+      _userSelectedCategory = true;
+    }
     widget.controller.value = next;
     widget.onChanged(next.text);
     unawaited(widget.store.recordUse(token));
   }
 
   String? _category;
+  bool _userSelectedCategory = false;
+
   @override
   void initState() {
     super.initState();
     unawaited(widget.store.initialize());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(widget.store.ensureDesktopFresh());
+    });
   }
 
   @override
@@ -113,7 +122,18 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
             final recent = widget.store.recentTokens
                 .where((token) => catalog.entries[token]?.visible == true)
                 .toList();
-            final selected = groups.containsKey(_category) ? _category : null;
+            final String? selected;
+            if (_userSelectedCategory) {
+              if (_category == null) {
+                selected = null;
+              } else if (groups.containsKey(_category)) {
+                selected = _category;
+              } else {
+                selected = recent.isNotEmpty ? null : groups.keys.firstOrNull;
+              }
+            } else {
+              selected = recent.isNotEmpty ? null : groups.keys.firstOrNull;
+            }
             final tokens = groups[selected] ?? recent;
             return Column(children: [
               SingleChildScrollView(
@@ -126,11 +146,16 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
                       child: AppPillButton(
                         label: UiText(category ?? Copy.recent),
                         selected: selected == category,
-                        onPressed: () => setState(() => _category = category),
+                        onPressed: () => setState(() {
+                          _category = category;
+                          _userSelectedCategory = true;
+                        }),
                       ),
                     ),
                 ]),
               ),
+              if (widget.store.refreshing)
+                const LinearProgressIndicator(minHeight: 2),
               Expanded(
                 child: tokens.isEmpty
                     ? Center(
@@ -153,7 +178,8 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
                             return SizedBox.expand(
                               child: IconButton(
                                 tooltip: token,
-                                onPressed: () => _insert(token),
+                                onPressed: () =>
+                                    _insert(token, activeCategory: selected),
                                 icon: EmojiText(token,
                                     reading: false,
                                     style: const TextStyle(fontSize: 21)),

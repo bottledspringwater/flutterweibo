@@ -512,6 +512,8 @@ String _desktopTarget(String root, String flow) =>
     return (root, flow);
   } on FormatException {
     return null;
+  } on ArgumentError {
+    return null;
   }
 }
 

@@ -49,4 +49,23 @@ void main() {
     await expectLater(
         UnreadCounts.fetch(read, '456'), throwsA(isA<FeedException>()));
   });
+
+  test('unread counts parse fallback dm/group keys and preserve withGroups',
+      () async {
+    final counts = await UnreadCounts.fetch(
+        (_) async => {
+              'ok': 1,
+              'data': {
+                'uid': '123',
+                'cmt': 1,
+                'dm_single': 2,
+                'chat_group_notice': 4,
+              },
+            },
+        '123');
+    expect(counts.direct, 2);
+    expect(counts.groups, 4);
+    expect(counts.withGroups(9).groups, 9);
+    expect(counts.withGroups(9).direct, 2);
+  });
 }

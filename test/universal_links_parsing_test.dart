@@ -8,6 +8,7 @@ import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/messages/chat_links.dart';
 import 'package:flutterweibo/supertopics/supertopic_link.dart';
 import 'package:flutterweibo/text/topic_links.dart';
 import 'package:material_ui/material_ui.dart';
@@ -303,5 +304,151 @@ void main() {
     expect(commentFinder, findsOneWidget);
     await _tapSpanText(tester, commentFinder, '看直播');
     expect(opened.map((u) => u.toString()), [_liveUrl]);
+  });
+
+  test('weiboTopicQueryFromUri decodes encoded, double-encoded, and literal-% topics safely',
+      () {
+    final mobileTopic = Uri.parse(
+      'https://m.weibo.cn/search?containerid=231522type%3D1%26t%3D10%26q%3D%23%E5%AE%9D%E6%A0%BC%E4%B8%BD%E6%82%A6%E5%9C%A8%E6%8C%87%E9%97%B4%23&extparam=%23%E5%AE%9D%E6%A0%BC%E4%B8%BD%E6%82%A6%E5%9C%A8%E6%8C%87%E9%97%B4%23&launchid=10000360-page_H5',
+    );
+    expect(weiboTopicQueryFromUri(mobileTopic), '#宝格丽悦在指间#');
+    expect(isWeiboTopicSearchUri(mobileTopic), isTrue);
+
+    final doubleEncoded = Uri.parse(
+      'https://m.weibo.cn/search?containerid=231522type%3D1%26q%3D%2523%25E4%25B8%25AD%25E6%2596%2587%2523',
+    );
+    expect(weiboTopicQueryFromUri(doubleEncoded), '#中文#');
+
+    final literalPercent = Uri.parse(
+      'https://m.weibo.cn/search?containerid=231522type%3D1%26q%3D%23100%25%E5%A5%BD%E8%AF%84%23',
+    );
+    expect(weiboTopicQueryFromUri(literalPercent), '#100%好评#');
+
+    expect(
+      weiboTopicQueryFromUri(
+        Uri.parse('https://s.weibo.com/weibo/%23%E4%B8%AD%E6%96%87%23'),
+      ),
+      '#中文#',
+    );
+    expect(
+      weiboTopicQueryFromUri(
+        Uri.parse('https://m.weibo.cn/k/%E4%B8%AD%E6%96%87'),
+      ),
+      '#中文#',
+    );
+    expect(
+      weiboTopicQueryFromUri(
+        Uri.parse('https://m.weibo.cn/k/100%25%E5%A5%BD%E8%AF%84'),
+      ),
+      '#100%好评#',
+    );
+
+    expect(
+      weiboTopicQueryFromUri(
+        Uri.parse('https://m.weibo.cn/search?containerid=231522&bad=%E5%AE'),
+      ),
+      isNull,
+    );
+    expect(
+      weiboTopicQueryFromUri(Uri.parse('https://m.weibo.cn/k/bad%E5%AE')),
+      isNull,
+    );
+    expect(
+      weiboTopicQueryFromUri(Uri.parse('https://m.weibo.cn/k/bad%ZZ')),
+      '#bad%ZZ#',
+    );
+  });
+
+  test('FeedPage.fromJson parses mobile trendtop statuses cleanly and guards malformed URIs',
+      () {
+    final page = FeedPage.fromJson({
+      'ok': 1,
+      'data': {
+        'page': 2,
+        'statuses': [
+          {
+            'id': '5374191680881004',
+            'text':
+                '<a href="https://m.weibo.cn/search?containerid=231522type%3D1%26t%3D10%26q%3D%23%E5%AE%9D%E6%A0%BC%E4%B8%BD%E6%82%A6%E5%9C%A8%E6%8C%87%E9%97%B4%23&extparam=%23%E5%AE%9D%E6%A0%BC%E4%B8%BD%E6%82%A6%E5%9C%A8%E6%8C%87%E9%97%B4%23&launchid=10000360-page_H5"><span class="surl-text">#宝格丽悦在指间#</span></a> 与<a href="/n/张凌赫z">@张凌赫z</a> 在<a href="https://m.weibo.cn/p/index?extparam=%E8%B6%85%E8%AF%9D&containerid=100808660dd6018f64f6c71f4fe0b7f4e71e11">超话</a> 看<a href="https://video.weibo.com/show?fid=1034:5374018535227399"><span class="surl-text">官博的微博视频</span></a> <a href="https://example.org/test?bad=%ZZ">外部</a> ...<a href="/status/5374191680881004">全文</a>',
+            'user': {'id': 7051114584, 'screen_name': '张凌赫z'},
+            'pics': [
+              {
+                'pid': 'p1',
+                'url': 'https://wx3.sinaimg.cn/orj360/p1.jpg',
+                'videoSrc': 'https://video.weibo.com/media/play?livephoto=bad%ZZ',
+                'type': 'livephoto',
+              }
+            ],
+            'page_info': {
+              'type': 'video',
+              'object_type': 11,
+              'page_url':
+                  'https://video.weibo.com/show?fid=1034%3A5374018535227399&bad=%ZZ',
+              'object_id': '1034:5374018535227399',
+              'page_title': '官博的微博视频',
+              'media_info': {
+                'stream_url': 'https://f.video.weibocdn.com/o0/sample.mp4',
+              },
+            },
+          }
+        ],
+      },
+    });
+
+    expect(page.posts, hasLength(1));
+    final post = page.posts.single;
+    expect(post.text, contains('#宝格丽悦在指间#'));
+    expect(post.text, contains('@张凌赫z'));
+    expect(
+      post.shortLinks.values.any((url) => url.contains('containerid=231522')),
+      isFalse,
+    );
+    expect(
+      post.shortLinks.values.any((url) => url.contains('/status/')),
+      isFalse,
+    );
+    expect(post.superTopicLinks, {'超话': '100808660dd6018f64f6c71f4fe0b7f4e71e11'});
+    expect(post.videos, hasLength(1));
+    expect(post.videos.single.objectId, '1034:5374018535227399');
+  });
+
+  test('sibling URI parsers return null safely on malformed percent-escapes', () {
+    expect(
+      superTopicContainerId(
+          'https://m.weibo.cn/p/index?containerid=100808a&bad=%E5%AE'),
+      isNull,
+    );
+    expect(
+      superTopicContainerId('https://m.weibo.cn/p/bad%E5%AE'),
+      isNull,
+    );
+    expect(
+      weiboLiveIdFromUrl(
+          'https://weibo.com/l/wblive?live_id=1022:123456&bad=%E5%AE'),
+      isNull,
+    );
+    expect(
+      articleIdFromUrl(Uri.parse(
+          'https://weibo.com/ttarticle/p/show?id=1234567890&bad=%E5%AE')),
+      isNull,
+    );
+    expect(
+      unwrapWeiboRedirectUrl(
+          'https://weibo.cn/sinaurl?u=https%3A%2F%2Fexample.org&bad=%E5%AE'),
+      'https://weibo.cn/sinaurl?u=https%3A%2F%2Fexample.org&bad=%E5%AE',
+    );
+    expect(
+      sharedWeiboPostId(
+          'https://share.api.weibo.cn/share/12345.html?weibo_id=12345&bad=%E5%AE'),
+      '12345',
+    );
+    expect(
+      sharedWeiboPostId('https://m.weibo.cn/detail?id=12345&bad=%E5%AE'),
+      isNull,
+    );
+    expect(
+      sharedWeiboProfileId('https://m.weibo.cn/u/bad%E5%AE'),
+      isNull,
+    );
   });
 }
