@@ -244,6 +244,8 @@ Future<void> showSubCommentSheet(BuildContext context, {
   ValueListenable<Map<String, bool>>? likeOverrides,
   void Function(String id, bool liked)? onLikeChanged,
   ValueListenable<Set<String>>? deletedIds,
+  ValueListenable<String?>? ownerUidListenable,
+  ValueListenable<bool>? actionsEnabledListenable,
   bool Function(DetailEntry entry)? canDeleteEntry,
   Future<bool> Function(DetailEntry entry)? onDeleteEntry,
   SubCommentCacheSnapshot? initialCache,
@@ -277,6 +279,8 @@ Future<void> showSubCommentSheet(BuildContext context, {
         likeOverrides: likeOverrides,
         onLikeChanged: onLikeChanged,
         deletedIds: deletedIds,
+        ownerUidListenable: ownerUidListenable,
+        actionsEnabledListenable: actionsEnabledListenable,
         canDeleteEntry: canDeleteEntry,
         onDeleteEntry: onDeleteEntry,
         initialCache: initialCache,
@@ -314,6 +318,8 @@ class SubCommentSheet extends StatefulWidget {
     this.likeOverrides,
     this.onLikeChanged,
     this.deletedIds,
+    this.ownerUidListenable,
+    this.actionsEnabledListenable,
     this.canDeleteEntry,
     this.onDeleteEntry,
     this.initialCache,
@@ -333,6 +339,8 @@ class SubCommentSheet extends StatefulWidget {
   final ValueListenable<Map<String, bool>>? likeOverrides;
   final void Function(String id, bool liked)? onLikeChanged;
   final ValueListenable<Set<String>>? deletedIds;
+  final ValueListenable<String?>? ownerUidListenable;
+  final ValueListenable<bool>? actionsEnabledListenable;
   final bool Function(DetailEntry entry)? canDeleteEntry;
   final Future<bool> Function(DetailEntry entry)? onDeleteEntry;
   final SubCommentCacheSnapshot? initialCache;
@@ -362,11 +370,16 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
   Timer? _timer;
   DetailEntry? _replyTarget;
   int _request = 0;
+  Listenable? _sessionChanges;
+  int? _openedSessionGeneration;
+  int? _openedActionsGeneration;
   DetailEntry get _root => _cache.rootEntry ?? widget.rootEntry;
   DetailEntry get _effectiveReplyTarget => _replyTarget ?? _root;
   Set<String> get _deleted => widget.deletedIds?.value ?? const <String>{};
   int get _count => math.max(0, _cache.totalCount - _knownIds.where(_deleted.contains).length);
-  bool get _canReply => widget.actionsEnabled && PostActions.maybeOf(context) != null;
+  bool get _effectiveActionsEnabled =>
+      widget.actionsEnabledListenable?.value ?? widget.actionsEnabled;
+  bool get _canReply => _effectiveActionsEnabled && PostActions.maybeOf(context) != null;
 
   @override
   void initState() {
@@ -376,6 +389,8 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
     _rememberIds();
     widget.likeOverrides?.addListener(_changed);
     widget.deletedIds?.addListener(_changed);
+    widget.ownerUidListenable?.addListener(_changed);
+    widget.actionsEnabledListenable?.addListener(_changed);
     if (widget.focusReplyId != null) {
       _locating = true;
       unawaited(_locate(widget.focusReplyId!));
@@ -395,6 +410,30 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final embed = PostEmbedScope.of(context);
+    _openedSessionGeneration ??= embed?.sessionGeneration?.call();
+    _openedActionsGeneration ??= PostActions.maybeOf(context)?.generation?.call();
+    final nextChanges = embed?.sessionChanges;
+    if (!identical(_sessionChanges, nextChanges)) {
+      _sessionChanges?.removeListener(_handleSessionChanged);
+      _sessionChanges = nextChanges;
+      _sessionChanges?.addListener(_handleSessionChanged);
+    }
+    _handleSessionChanged();
+  }
+
+  void _handleSessionChanged() {
+    if (!mounted || _closing) return;
+    final embed = PostEmbedScope.of(context);
+    if (_openedSessionGeneration != null &&
+        embed?.sessionGeneration?.call() != _openedSessionGeneration) {
+      _closeDeletedRoot();
+    }
+  }
+
+  @override
   void didUpdateWidget(SubCommentSheet oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.likeOverrides != widget.likeOverrides) {
@@ -405,6 +444,14 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
       oldWidget.deletedIds?.removeListener(_changed);
       widget.deletedIds?.addListener(_changed);
       _changed();
+    }
+    if (oldWidget.ownerUidListenable != widget.ownerUidListenable) {
+      oldWidget.ownerUidListenable?.removeListener(_changed);
+      widget.ownerUidListenable?.addListener(_changed);
+    }
+    if (oldWidget.actionsEnabledListenable != widget.actionsEnabledListenable) {
+      oldWidget.actionsEnabledListenable?.removeListener(_changed);
+      widget.actionsEnabledListenable?.addListener(_changed);
     }
   }
 
@@ -432,8 +479,11 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
 
   @override
   void dispose() {
+    _sessionChanges?.removeListener(_handleSessionChanged);
     widget.likeOverrides?.removeListener(_changed);
     widget.deletedIds?.removeListener(_changed);
+    widget.ownerUidListenable?.removeListener(_changed);
+    widget.actionsEnabledListenable?.removeListener(_changed);
     _input.dispose();
     _inputFocus.dispose();
     _timer?.cancel();
@@ -529,13 +579,17 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
   Future<void> _sendQuickReply() async {
     final actions = PostActions.maybeOf(context);
     final text = _input.text.trim();
-    if (_sending || !widget.actionsEnabled || actions == null || text.isEmpty) return;
+    if (_sending || !_effectiveActionsEnabled || actions == null || text.isEmpty) {
+      return;
+    }
     final target = _effectiveReplyTarget;
     if (_deleted.contains(target.id)) return;
+    final gen = _openedActionsGeneration;
     setState(() => _sending = true);
     try {
-      await actions.reply(widget.postId, target.id, text);
-      if (!mounted) return;
+      await actions.reply(widget.postId, target.id, text,
+          expectedUid: widget.ownerUidListenable?.value);
+      if (!mounted || (gen != null && actions.generation?.call() != gen)) return;
       _input.clear();
       _inputFocus.unfocus();
       showAppToast(context, ui(context, Copy.replySent), tone: AppToastTone.success);
@@ -591,13 +645,19 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
 
   Widget _row(DetailEntry entry, {bool root = false}) {
     final delete = widget.onDeleteEntry;
+    final enabled = _effectiveActionsEnabled && !_sending;
+    final ownerUid = widget.ownerUidListenable?.value;
+    final canDelete = widget.ownerUidListenable != null
+        ? (ownerUid != null &&
+            (entry.uid == ownerUid || widget.postAuthorUid == ownerUid))
+        : (widget.canDeleteEntry?.call(entry) ?? false);
     return ThreadCommentRow(
       menuKey: _menuKeys.putIfAbsent(entry.id, GlobalKey<CommentLikeMenuState>.new),
-      entry: entry, root: root, getJson: widget.getJson, enabled: widget.actionsEnabled,
+      entry: entry, root: root, getJson: widget.getJson, enabled: enabled,
       likedOverride: widget.likeOverrides?.value[entry.id],
       onLikeChanged: (liked) => widget.onLikeChanged?.call(entry.id, liked),
       onReply: _canReply ? () => _focusQuickReply(entry) : null,
-      canDelete: widget.canDeleteEntry?.call(entry) ?? false,
+      canDelete: canDelete,
       onDelete: delete == null ? null : () async {
         final success = await delete(entry);
         if (mounted && root && success) _closeDeletedRoot();

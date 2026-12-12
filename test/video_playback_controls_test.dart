@@ -730,6 +730,25 @@ void main() {
 
     expect(nativeVideo.playCount, 1);
   });
+
+  testWidgets(
+      'FloatingVideoManager.close notifies host before disposing controller',
+      (tester) async {
+    await tester.pumpWidget(buildApp(const Scaffold()));
+    await openFloating(tester, audioOnly: false);
+    expect(find.byKey(const ValueKey('floating-video-window')), findsOneWidget);
+
+    final disposedBeforeClose = nativeVideo.disposeCount;
+    FloatingVideoManager.instance.close();
+    expect(nativeVideo.disposeCount, disposedBeforeClose);
+    await tester.pump();
+    expect(find.byKey(const ValueKey('floating-video-window')), findsNothing);
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump();
+    expect(nativeVideo.disposeCount, greaterThan(disposedBeforeClose));
+    expect(tester.takeException(), isNull);
+  });
 }
 
 class _ProbeInheritedScope extends InheritedWidget {

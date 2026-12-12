@@ -29,14 +29,23 @@ class AppRefreshController {
     _fallbackRefresh = fallback;
   }
 
+  void reset() {
+    _inFlight = null;
+    _lastCompletedAt = null;
+  }
+
   Future<void> runRefresh(Future<void> Function() action) {
     if (_inFlight != null) return _inFlight!;
     final completer = Completer<void>();
     _inFlight = completer.future;
-    completer.complete(Future<void>.sync(action).whenComplete(() {
-      _inFlight = null;
-      _lastCompletedAt = clock.now();
-    }));
+    completer.complete(() async {
+      try {
+        await action();
+        _lastCompletedAt = clock.now();
+      } finally {
+        _inFlight = null;
+      }
+    }());
     return completer.future;
   }
 

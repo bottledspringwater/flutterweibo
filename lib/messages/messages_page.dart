@@ -223,7 +223,8 @@ class _MessagesPageState extends State<MessagesPage>
   static const _returnClearTolerance = 40.0;
   static const _autoSyncInterval = Duration(seconds: 90);
 
-  String get _scope => 'messages:${widget.kind.name}';
+  String get _scope =>
+      'messages:${widget.cacheUid ?? 'guest'}:${widget.kind.name}:${_category.name}';
 
   late int _generation = widget.sessionGeneration();
   late int _selected = widget.embeddedCategory ?? widget.initialCategory ?? 0;
@@ -560,11 +561,12 @@ class _MessagesPageState extends State<MessagesPage>
     }
     if (controller.loading || controller.opening) return;
     final syncedUnread = _syncedUnread[category] ?? 0;
+    final backedOff = AppMutationBus.instance.isBackedOff(_scope);
     final shouldSync = unreadIncreased ||
         widget.unreadCount > syncedUnread ||
-        controller.hasRefreshError ||
-        (controller.isSyncStale(_autoSyncInterval) &&
-            !AppMutationBus.instance.isBackedOff(_scope));
+        (!backedOff &&
+            (controller.hasRefreshError ||
+                controller.isSyncStale(_autoSyncInterval)));
     if (!shouldSync) return;
     _syncedUnread[category] = widget.unreadCount;
     unawaited(controller.sync());

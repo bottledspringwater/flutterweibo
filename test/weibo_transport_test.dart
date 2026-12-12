@@ -153,6 +153,25 @@ void main() {
     }
     expect(decodeWeiboWriteJson(200, '{"ok":0,"msg":"denied"}')['ok'], 0);
   });
+  test('desktop postJson allows comment destroy fallback', () async {
+    final client = _TestHttpClient((method, uri, _) async {
+      return _TestResponse(200, '{"ok":1}');
+    });
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          store: _TestCookieStore(WeiboSite.desktop), site: WeiboSite.desktop);
+      addTearDown(session.dispose);
+      await session.restore();
+      final transport = WeiboTransport(session);
+      final res = await transport.postJson(
+        Uri.https('weibo.com', '/ajax/comments/destroy'),
+        {'cid': '501'},
+      );
+      expect(res['ok'], 1);
+      expect(client.calls.single.$1, 'POST');
+      expect(client.calls.single.$2.path, '/ajax/comments/destroy');
+    }, createHttpClient: (_) => client);
+  });
   test('hot search boards are scoped to the desktop transport', () {
     for (final board in HotSearchBoard.values) {
       expect(

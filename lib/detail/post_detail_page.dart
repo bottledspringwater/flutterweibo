@@ -166,7 +166,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
   bool _revealingNotification = false;
   PostDetail? _detail;
   bool _loading = false;
-  bool _mutating = false;
+  bool _mutatingValue = false;
+  bool get _mutating => _mutatingValue;
+  set _mutating(bool value) {
+    _mutatingValue = value;
+    _actionsEnabledListenable.value = !value;
+  }
   bool _menuActionInProgress = false;
   bool? _likedOverride;
   DateTime? _likedAt;
@@ -208,7 +213,14 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   bool _historyRecorded = false;
-  String? _ownerUid;
+  final _ownerUidListenable = ValueNotifier<String?>(null);
+  final _actionsEnabledListenable = ValueNotifier<bool>(true);
+  String? _ownerUidValue;
+  String? get _ownerUid => _ownerUidValue;
+  set _ownerUid(String? value) {
+    _ownerUidValue = value;
+    _ownerUidListenable.value = value;
+  }
   bool _ownerChecked = false;
   bool _openingPostMenu = false;
   String? _localOwner;
@@ -354,6 +366,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
     _localStore?.pins.removeListener(_pinChanged);
     _localStore?.favorites.removeListener(_favoritesChanged);
     _notificationHighlight?.cancel();
+    _ownerUidListenable.dispose();
+    _actionsEnabledListenable.dispose();
     _commentLikes.dispose();
     _deletedCommentIds.dispose();
     _userScrolls.dispose();
@@ -1343,6 +1357,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
           likedOverrides: _commentLikes,
           onLikeChanged: _commentLikeChanged,
           deletedIds: _deletedCommentIds,
+          ownerUidListenable: _ownerUidListenable,
+          actionsEnabledListenable: _actionsEnabledListenable,
           canDeleteEntry: _canDeleteComment,
           onDeleteEntry: actions == null ? null : (entry) => _deleteComment(actions, entry),
           onOpenReplyComposer: actions == null ? null :
@@ -1918,6 +1934,8 @@ class _DetailInteractionRow extends StatefulWidget {
     required this.postAuthorUid,
     required this.likedOverrides,
     required this.deletedIds,
+    this.ownerUidListenable,
+    this.actionsEnabledListenable,
     required this.onLikeChanged,
     required this.canDeleteEntry,
     required this.onDeleteEntry,
@@ -1946,6 +1964,8 @@ class _DetailInteractionRow extends StatefulWidget {
   final String? postAuthorUid;
   final ValueListenable<Map<String, bool>> likedOverrides;
   final ValueListenable<Set<String>> deletedIds;
+  final ValueListenable<String?>? ownerUidListenable;
+  final ValueListenable<bool>? actionsEnabledListenable;
   final void Function(String, bool) onLikeChanged;
   final bool Function(DetailEntry) canDeleteEntry;
   final Future<bool> Function(DetailEntry)? onDeleteEntry, onOpenReplyComposer;
@@ -1987,7 +2007,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
   final _replyMenuKeys = <String, GlobalKey<CommentLikeMenuState>>{};
   final _knownReplyIds = <String>{};
   bool _expanded = false, _loading = false, _failed = false;
-  bool _highlight = false, _locating = false, _fallback = false;
+  bool _highlight = false, _locating = false, _locateCancelled = false, _fallback = false;
   bool _autoOpenedDrawer = false, _drawerOpen = false;
   DetailOrder? _pendingOrder, _retryOrder;
   bool get _orderSwitching => _pendingOrder != null;
@@ -2032,12 +2052,14 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
 
   @override
   void dispose() {
+    _locateCancelled = true;
     widget.userScrolls?.removeListener(_cancelLocate);
     _highlightTimer?.cancel();
     super.dispose();
   }
 
   void _cancelLocate() {
+    _locateCancelled = true;
     widget.userScrolls?.removeListener(_cancelLocate);
     if (!_locating) return;
     setState(() {
@@ -2061,11 +2083,17 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
   Future<void> _locate(String id) async {
     try {
       if (!_loaded) await _load();
-      if (!mounted || !_locating || _failed) return;
+      if (!mounted || !_locating || _locateCancelled || _failed) return;
       if (_displayCount > _inlineSubCommentLimit || _hasMore) {
         setState(() => _expanded = false);
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || _autoOpenedDrawer || widget.deletedIds.value.contains(id)) return;
+          if (!mounted ||
+              _locateCancelled ||
+              _autoOpenedDrawer ||
+              widget.deletedIds.value.contains(id) ||
+              ModalRoute.of(context)?.isCurrent == false) {
+            return;
+          }
           _autoOpenedDrawer = true;
           widget.onAutoOpen();
           unawaited(_openDrawer(focusId: id));
@@ -2150,6 +2178,8 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
         getJson: widget.getJson, loadReplies: loader,
         likeOverrides: widget.likedOverrides, onLikeChanged: widget.onLikeChanged,
         deletedIds: widget.deletedIds, canDeleteEntry: widget.canDeleteEntry,
+        ownerUidListenable: widget.ownerUidListenable,
+        actionsEnabledListenable: widget.actionsEnabledListenable,
         onDeleteEntry: widget.onDeleteEntry, initialCache: _cache,
         onCacheUpdated: (cache) {
           if (mounted) {

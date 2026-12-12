@@ -213,29 +213,49 @@ void main() {
   test('rate limits escalate per scope, clamp at ten minutes and reset', () {
     var now = DateTime.utc(2026);
     withClock(Clock(() => now), () {
-      // Probing an expired scope clears its history. Use a fresh scope for
-      // each boundary so earlier probes do not affect escalation.
+      // Checking isBackedOff after expiry preserves escalation history until
+      // recordSuccess or reset clears the scope.
       const minutes = [2, 5, 10, 10];
-      for (var i = 0; i < minutes.length; i++) {
-        final scope = 'scope-$i';
-        for (var n = 0; n <= i; n++) {
-          bus.recordRateLimit(scope);
-        }
-        final end = now.add(Duration(minutes: minutes[i]));
+      for (final expected in minutes) {
+        bus.recordRateLimit('feed');
+        final end = now.add(Duration(minutes: expected));
         now = end.subtract(const Duration(microseconds: 1));
-        expect(bus.isBackedOff(scope), isTrue);
+        expect(bus.isBackedOff('feed'), isTrue);
         expect(bus.isBackedOff('other'), isFalse);
         now = end;
-        expect(bus.isBackedOff(scope), isFalse);
+        expect(bus.isBackedOff('feed'), isFalse);
       }
-      bus.recordRateLimit('reset');
-      bus.recordRateLimit('reset');
-      bus.recordSuccess('reset');
-      expect(bus.isBackedOff('reset'), isFalse);
-      bus.recordRateLimit('reset');
+      bus.recordSuccess('feed');
+      expect(bus.isBackedOff('feed'), isFalse);
+      bus.recordRateLimit('feed');
       now = now.add(const Duration(minutes: 2));
+      expect(bus.isBackedOff('feed'), isFalse);
+
+      bus.recordRateLimit('reset');
+      bus.markDirty(AppMutationDomain.myPosts, ownerUid: '12');
+      bus.reset();
       expect(bus.isBackedOff('reset'), isFalse);
+      expect(bus.isDirty(AppMutationDomain.myPosts, ownerUid: '12'), isFalse);
     });
+  });
+
+  test('AppRefreshController skips cooldown on failed refreshes and supports reset',
+      () async {
+    var attempts = 0;
+    final controller = AppRefreshController(
+      fallbackRefresh: () async {
+        attempts++;
+        if (attempts == 1) throw StateError('network error');
+      },
+    );
+    await expectLater(controller.trigger(), throwsStateError);
+    // Immediate retry succeeds without waiting for the 1.5s manualCooldown.
+    await controller.trigger();
+    expect(attempts, 2);
+
+    controller.reset();
+    await controller.trigger();
+    expect(attempts, 3);
   });
 
   test('mode preferences round trip and accept legacy booleans', () async {

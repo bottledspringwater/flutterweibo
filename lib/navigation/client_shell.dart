@@ -689,6 +689,12 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     if (ownerChanged) {
       _visitedFeeds.clear();
       _homeRefreshControllers.clear();
+      _chatsRefreshController.reset();
+      for (final controller in _notificationRefreshControllers.values) {
+        controller.reset();
+      }
+      _accountRefreshController.reset();
+      _searchRefreshController.reset();
     }
     if (catalogChanged) {
       _visitedFeeds.removeWhere((id) => !widget.boards.containsKey(id));

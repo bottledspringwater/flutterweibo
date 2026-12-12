@@ -60,14 +60,15 @@ class AppMutationBus extends ChangeNotifier {
   bool isBackedOff(String scope) {
     final entry = _backoffs[scope];
     if (entry == null) return false;
-    if (clock.now().isBefore(entry.until)) return true;
-    _backoffs.remove(scope);
-    return false;
+    return clock.now().isBefore(entry.until);
+  }
+
+  void reset() {
+    _dirty.clear();
+    _backoffs.clear();
+    notifyListeners();
   }
 
   @visibleForTesting
-  void resetForTest() {
-    _dirty.clear();
-    _backoffs.clear();
-  }
+  void resetForTest() => reset();
 }

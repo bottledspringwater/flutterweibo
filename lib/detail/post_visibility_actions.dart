@@ -153,7 +153,8 @@ extension PostVisibilityActions on PostActionsApi {
           if (after.policy.current != target)
             throw const FormatException('Unconfirmed audience');
           span.finish(DiagnosticOutcome.succeeded, count: 1);
-          AppMutationBus.instance.markDirty(AppMutationDomain.myPosts);
+          AppMutationBus.instance
+              .markDirty(AppMutationDomain.myPosts, ownerUid: owner);
           return after.post;
         } catch (_) {
           throw const FeedException(Copy.postVisibilityUnconfirmed);
@@ -178,7 +179,9 @@ extension PostVisibilityActions on PostActionsApi {
     }
     if (!RegExp(r'^[1-9]\d*$').hasMatch(owner))
       throw const FeedException(Copy.logInToContinue, needsSession: true);
+    late String verifiedOwner;
     await withPostingSession((token, uid, ensureMobile) async {
+      verifiedOwner = uid;
       void check() {
         ensureMobile();
         _visibilityCurrent(mobile, desktop);
@@ -232,6 +235,7 @@ extension PostVisibilityActions on PostActionsApi {
         throw const FeedException(Copy.postVisibilityUnconfirmed);
       }
     }, expectedUid: owner);
-    AppMutationBus.instance.markDirty(AppMutationDomain.myPosts);
+    AppMutationBus.instance
+        .markDirty(AppMutationDomain.myPosts, ownerUid: verifiedOwner);
   }
 }

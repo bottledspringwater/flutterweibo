@@ -5679,6 +5679,18 @@ abstract class AppLocalizations {
   /// **'Retry loading'**
   String get articleRetryLoad;
 
+  /// No description provided for @articleLockedNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'Full article requires membership or payment. Open in web session to unlock, then retry.'**
+  String get articleLockedNotice;
+
+  /// No description provided for @articleBodyUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the full article body. Retry or open in web session.'**
+  String get articleBodyUnavailable;
+
   /// No description provided for @articleReadOnWeb.
   ///
   /// In en, this message translates to:

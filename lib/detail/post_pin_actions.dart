@@ -205,7 +205,8 @@ extension PostPinActions on PostActionsApi {
         span.finish(DiagnosticOutcome.succeeded,
             count: wasPinned == pinned ? 0 : 1);
         if (wasPinned != pinned) {
-          AppMutationBus.instance.markDirty(AppMutationDomain.myPosts);
+          AppMutationBus.instance
+              .markDirty(AppMutationDomain.myPosts, ownerUid: owner);
         }
         return result;
       }, expectedUid: expectedUid);

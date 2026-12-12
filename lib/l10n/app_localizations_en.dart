@@ -3115,6 +3115,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get articleRetryLoad => 'Retry loading';
 
   @override
+  String get articleLockedNotice =>
+      'Full article requires membership or payment. Open in web session to unlock, then retry.';
+
+  @override
+  String get articleBodyUnavailable =>
+      'Could not load the full article body. Retry or open in web session.';
+
+  @override
   String get articleReadOnWeb => 'Read full article on the web';
 
   @override

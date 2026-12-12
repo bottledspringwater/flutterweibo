@@ -1257,33 +1257,23 @@ class _FeedProbePageState extends State<FeedProbePage>
     ]);
   }
 
-  Future<({bool attempted, bool clearedGroups})> _clearChatUnread({
+  Future<({bool attempted, bool clearedDirect, bool clearedGroups})>
+      _clearChatUnread({
     required String uid,
     required UnreadCounts previous,
     required bool desktopReady,
     required bool Function() current,
     required int desktopGeneration,
+    required List<ChatConversation> cachedInbox,
+    required List<ChatConversation> cachedRequests,
   }) async {
-    final cachedBatches = await Future.wait([
-      _messageCache
-          .conversations(uid, false)
-          .read()
-          .catchError((Object _) => const <ChatConversation>[]),
-      _messageCache
-          .conversations(uid, true)
-          .read()
-          .catchError((Object _) => const <ChatConversation>[]),
-    ]);
-    if (!current()) return (attempted: false, clearedGroups: false);
-    final cachedInbox = cachedBatches[0];
-    final cachedRequests = cachedBatches[1];
     final cachedHasUnread = cachedInbox.any((c) => c.unread > 0) ||
         cachedRequests.any((c) => c.unread > 0);
     if (!previous.hasChatsUnread &&
         previous.direct != null &&
         previous.groups != null &&
         !cachedHasUnread) {
-      return (attempted: false, clearedGroups: false);
+      return (attempted: false, clearedDirect: true, clearedGroups: true);
     }
 
     final chatApi = ChatApi(
@@ -1295,7 +1285,9 @@ class _FeedProbePageState extends State<FeedProbePage>
     final merged = <(bool, String), ChatConversation>{};
     try {
       final page1 = await chatApi.conversations(1);
-      if (!current()) return (attempted: true, clearedGroups: false);
+      if (!current()) {
+        return (attempted: true, clearedDirect: false, clearedGroups: false);
+      }
       for (final chat in page1.items) {
         if (chat.unread > 0) merged[(chat.group, chat.id)] = chat;
       }
@@ -1304,7 +1296,9 @@ class _FeedProbePageState extends State<FeedProbePage>
           page1.more) {
         try {
           final page2 = await chatApi.conversations(2);
-          if (!current()) return (attempted: true, clearedGroups: false);
+          if (!current()) {
+            return (attempted: true, clearedDirect: false, clearedGroups: false);
+          }
           for (final chat in page2.items) {
             if (chat.unread > 0) merged[(chat.group, chat.id)] = chat;
           }
@@ -1315,7 +1309,9 @@ class _FeedProbePageState extends State<FeedProbePage>
     for (final chat in [...cachedInbox, ...cachedRequests]) {
       if (chat.unread > 0) merged.putIfAbsent((chat.group, chat.id), () => chat);
     }
-    if (!current()) return (attempted: true, clearedGroups: false);
+    if (!current()) {
+      return (attempted: true, clearedDirect: false, clearedGroups: false);
+    }
 
     final unreadList = merged.values.toList();
     final hasUnreadRequests = cachedRequests.any((c) => c.unread > 0) ||
@@ -1345,7 +1341,9 @@ class _FeedProbePageState extends State<FeedProbePage>
           maxConversations: 12,
         );
       } catch (_) {}
-      if (!current()) return (attempted: true, clearedGroups: false);
+      if (!current()) {
+        return (attempted: true, clearedDirect: false, clearedGroups: false);
+      }
     }
 
     final needMobileFallback = remoteResult == null ||
@@ -1391,12 +1389,22 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
 
     await _clearCachedChatUnread(uid);
-    final clearedGroups = !hasUnreadGroups ||
-        (remoteResult != null &&
-            remoteResult.cleared > 0 &&
-            !remoteResult.needsSession) ||
-        (mobileCleared && !mobileRateLimited);
-    return (attempted: true, clearedGroups: clearedGroups);
+    final remoteSucceeded = remoteResult != null &&
+        !remoteResult.needsSession &&
+        !remoteResult.rateLimited &&
+        (remoteResult.cleared > 0 || remoteResult.attempted == 0);
+    final fallbackSucceeded = mobileCleared && !mobileRateLimited;
+    final hadDirect = (previous.direct ?? 0) > 0 ||
+        unreadList.any((c) => !c.group) ||
+        cachedRequests.any((c) => c.unread > 0);
+    final hadGroups = (previous.groups ?? 0) > 0 || hasUnreadGroups;
+    final clearedGroups = !hadGroups || remoteSucceeded || fallbackSucceeded;
+    final clearedDirect = !hadDirect || remoteSucceeded || fallbackSucceeded;
+    return (
+      attempted: true,
+      clearedDirect: clearedDirect,
+      clearedGroups: clearedGroups,
+    );
   }
 
   Future<bool?> _markNotificationsRead() async {
@@ -1419,12 +1427,27 @@ class _FeedProbePageState extends State<FeedProbePage>
     final previous = _unread;
     _unreadRevision++;
     _markingNotificationsRead = true;
-    setState(() {
-      _unread = previous.withAllMessagesRead();
-      _chatReadRevision++;
-    });
-    unawaited(_clearCachedChatUnread(uid));
     try {
+      final cachedBatches = await Future.wait([
+        _messageCache
+            .conversations(uid, false)
+            .read()
+            .catchError((Object _) => const <ChatConversation>[]),
+        _messageCache
+            .conversations(uid, true)
+            .read()
+            .catchError((Object _) => const <ChatConversation>[]),
+      ]);
+      if (!current()) return null;
+      final cachedInbox = cachedBatches[0];
+      final cachedRequests = cachedBatches[1];
+
+      setState(() {
+        _unread = previous.withAllMessagesRead();
+        _chatReadRevision++;
+      });
+      unawaited(_clearCachedChatUnread(uid));
+
       final desktopReady =
           await _verifyDesktopOwner(uid).catchError((Object _) => false);
       if (!current()) return null;
@@ -1434,7 +1457,7 @@ class _FeedProbePageState extends State<FeedProbePage>
         }
       }
 
-      late ({bool attempted, bool clearedGroups}) chatOutcome;
+      late ({bool attempted, bool clearedDirect, bool clearedGroups}) chatOutcome;
       await Future.wait([
         () async {
           if (!desktopReady) return;
@@ -1455,6 +1478,8 @@ class _FeedProbePageState extends State<FeedProbePage>
             desktopReady: desktopReady,
             current: current,
             desktopGeneration: desktop,
+            cachedInbox: cachedInbox,
+            cachedRequests: cachedRequests,
           );
         }(),
       ]);
@@ -1483,13 +1508,20 @@ class _FeedProbePageState extends State<FeedProbePage>
           (chatOutcome.clearedGroups || previous.groups == 0)) {
         confirmed = confirmed.withGroups(0);
       }
+      final chatsConfirmed = confirmed.chatsRead &&
+          (confirmed.groups != null ||
+              chatOutcome.clearedGroups ||
+              (previous.groups ?? 0) == 0) &&
+          (confirmed.direct != null ||
+              chatOutcome.clearedDirect ||
+              (previous.direct ?? 0) == 0);
       final seen = _followerSeenFor(uid, mobile);
       await seen.ready;
       if (!current()) return null;
       setState(() {
         seen.observeCount(confirmed.followers);
         _unread = confirmed;
-        if (!confirmed.chatsRead) _chatSyncRevision++;
+        if (!chatsConfirmed) _chatSyncRevision++;
       });
       _newFollowersUnread.value = seen.visibleCount;
       final notifications = widget.notifications;
@@ -1509,7 +1541,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           }),
         );
       }
-      return current() ? (confirmed.notificationsRead && confirmed.chatsRead) : null;
+      return current() ? (confirmed.notificationsRead && chatsConfirmed) : null;
     } catch (_) {
       // Never restore the previous account's badges after a session change.
       if (!current()) return null;
@@ -2626,6 +2658,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     _coldStartFeedPending = false;
     _skippedColdStartFeed = null;
     widget.reading?.owner.value = null;
+    AppMutationBus.instance.reset();
     _restoreAttempt++;
     _account.invalidate();
     _messageCache.invalidate();

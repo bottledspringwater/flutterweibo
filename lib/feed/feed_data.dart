@@ -321,10 +321,34 @@ List<PostImage> _topLevelImages(Map<String, dynamic> json) {
       if (image != null) images.add(image);
     }
   }
-  if (images.isEmpty && infos.isNotEmpty) {
-    for (final entry in infos.entries) {
-      final image = _postImage(asMap(entry.value), picId: _picId(entry.key));
+  final explicitEmptyPicIds =
+      json['pic_ids'] is List && (json['pic_ids'] as List).isEmpty;
+  if (images.isEmpty && infos.isNotEmpty && !explicitEmptyPicIds) {
+    final directPicId = _picId(infos['pid'] ?? infos['pic_id']);
+    final looksFlatSingle = directPicId != null ||
+        const {
+          'thumbnail',
+          'bmiddle',
+          'large',
+          'original',
+          'largest',
+          'mw690',
+          'mw2000',
+          'url',
+          'thumbnail_pic',
+          'bmiddle_pic',
+          'original_pic',
+        }.any((k) =>
+            imageUrl(infos[k]) != null ||
+            (infos[k] is Map && imageUrl(asMap(infos[k])['url']) != null));
+    if (looksFlatSingle) {
+      final image = _postImage(infos, picId: directPicId)?.withLargeFallback();
       if (image != null) images.add(image);
+    } else {
+      for (final entry in infos.entries) {
+        final image = _postImage(asMap(entry.value), picId: _picId(entry.key));
+        if (image != null) images.add(image);
+      }
     }
   }
   if (images.isEmpty &&
@@ -2028,8 +2052,9 @@ class PostArticle {
       coverUrl: imageUrl(asMap(page['page_pic'])['url']) ??
           imageUrl(page['page_pic']),
       id: id,
-      // The desktop feed reserves bit 2 of mblog_vip_type for articles.
-      webOnly: ((integer(status['mblog_vip_type']) ?? 0) & 2) != 0,
+      // Do not block native authenticated article loading on mblog_vip_type & 2;
+      // the logged-in server response determines unlocked vs locked + preview.
+      webOnly: false,
       url: url ??
           (id == null ? null : 'https://weibo.com/ttarticle/p/show?id=$id'),
     );
@@ -2043,10 +2068,10 @@ String? _articleId(Object? value) {
 
 String? articleIdFromUrl(Uri? uri) {
   try {
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.port != 443 ||
-        uri.userInfo.isNotEmpty) return null;
+    if (uri == null || uri.userInfo.isNotEmpty) return null;
+    final https = uri.scheme == 'https' && uri.port == 443;
+    final http = uri.scheme == 'http' && uri.port == 80;
+    if (!https && !http) return null;
     if (uri.host == 'card.weibo.com') {
       final match =
           RegExp(r'^/article/m/show/id/([0-9]+)$').firstMatch(uri.path);
@@ -2055,12 +2080,19 @@ String? articleIdFromUrl(Uri? uri) {
     if (uri.host == 'media.weibo.cn' && uri.path == '/article') {
       return _articleId(uri.queryParameters['id']);
     }
-    if (const {'weibo.com', 'www.weibo.com', 'm.weibo.cn'}.contains(uri.host) &&
-        const {'/ttarticle/p/show', '/ttarticle/x/m/show'}.contains(uri.path)) {
-      final queryId = uri.queryParameters['id'];
-      if (queryId != null) return _articleId(queryId);
-      if (uri.path == '/ttarticle/x/m/show') {
-        return _articleId(RegExp(r'^id=([0-9]+)$').firstMatch(uri.fragment)?[1]);
+    if (const {'weibo.com', 'www.weibo.com', 'm.weibo.cn'}.contains(uri.host)) {
+      final geoMatch =
+          RegExp(r'^/ttarticle/x/m/geoshow/id/([0-9]+)$').firstMatch(uri.path);
+      if (geoMatch != null) return _articleId(geoMatch[1]);
+      if (const {'/ttarticle/p/show', '/ttarticle/x/m/show'}
+          .contains(uri.path)) {
+        final queryId = uri.queryParameters['id'];
+        if (queryId != null) return _articleId(queryId);
+        if (uri.path == '/ttarticle/x/m/show') {
+          return _articleId(
+              RegExp(r'^/?(?:.*&)?id=([0-9]+)(?:&|$)')
+                  .firstMatch(uri.fragment)?[1]);
+        }
       }
     }
   } on FormatException {
@@ -2081,12 +2113,30 @@ Map<String, dynamic>? articleDetailData(String source) {
   return asMap(payload['data']);
 }
 
-bool articleDetailIsLocked(Map<String, dynamic> data) =>
-    ((weiboFlag(data['is_pay']) == true || weiboFlag(data['is_vclub']) == true) &&
-        weiboFlag(data['pay_status']) != true) ||
-    (weiboFlag(data['is_single_pay_new']) == true &&
-        weiboFlag(data['single_pay_new_ispay']) != true) ||
-    (weiboFlag(data['is_svip']) == true && weiboFlag(data['is_svip_pay']) != true);
+bool articleDetailIsLocked(Map<String, dynamic> data) {
+  final payInfo = asMap(data['pay_info']);
+  final payUnlocked = weiboFlag(data['pay_status']) == true ||
+      weiboFlag(payInfo['member']) == true ||
+      weiboFlag(payInfo['free_read']) == true;
+  return ((weiboFlag(data['is_pay']) == true ||
+              weiboFlag(data['is_vclub']) == true) &&
+          !payUnlocked) ||
+      (weiboFlag(data['is_single_pay_new']) == true &&
+          weiboFlag(data['single_pay_new_ispay']) != true) ||
+      (weiboFlag(data['is_svip']) == true && weiboFlag(data['is_svip_pay']) != true);
+}
+
+/// Parses `#vplus_payread`'s `action-data` JSON payload if present.
+Map<String, dynamic> vplusPayreadData(dom.Document document) {
+  final vplus = document.querySelector('#vplus_payread');
+  final rawAction = vplus?.attributes['action-data'];
+  if (rawAction == null || !rawAction.trim().startsWith('{')) return const {};
+  try {
+    return asMap(jsonDecode(rawAction));
+  } catch (_) {
+    return const {};
+  }
+}
 
 class PostPoll {
   const PostPoll({
