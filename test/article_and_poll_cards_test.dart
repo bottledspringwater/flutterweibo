@@ -61,6 +61,7 @@ WeiboPost roundTrip(WeiboPost post) => postFromSnapshot(
 Future<void> mountCard(WidgetTester tester, WeiboPost post,
     {ArticleHtmlLoader? load,
     ValueChanged<Uri>? open,
+    ValueChanged<Uri>? openArticleWeb,
     ValueNotifier<int>? generation}) async {
   await tester.pumpWidget(MaterialApp(
     locale: const Locale('en'),
@@ -69,6 +70,8 @@ Future<void> mountCard(WidgetTester tester, WeiboPost post,
     builder: (_, child) => PostEmbedScope(
       loadArticle: load,
       onOpenWeb: (_, uri) => open?.call(uri),
+      onOpenArticleWeb:
+          openArticleWeb == null ? null : (_, uri) => openArticleWeb(uri),
       sessionGeneration: () => generation?.value ?? 0,
       sessionChanges: generation,
       child: child!,
@@ -204,8 +207,30 @@ void main() {
     expect(find.text('Preview only'), findsNothing);
     final fallback = find.text('Read full article on the web');
     expect(fallback, findsOneWidget);
+    await tester.ensureVisible(fallback);
     await tester.tap(fallback);
     expect(opened, Uri.parse(articleUrl));
+  });
+
+  testWidgets('both reader web actions prefer the article web callback',
+      (tester) async {
+    final articleOpens = <Uri>[];
+    final embedOpens = <Uri>[];
+    await mountCard(tester, WeiboPost.fromJson(status(article)),
+        load: (_) async => null,
+        open: embedOpens.add,
+        openArticleWeb: articleOpens.add);
+    await tester.tap(find.byType(PostArticleCard));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+      of: find.byType(AppBar),
+      matching: find.byIcon(Icons.open_in_new_rounded),
+    ));
+    final fallback = find.text('Read full article on the web');
+    await tester.ensureVisible(fallback);
+    await tester.tap(fallback);
+    expect(articleOpens, [Uri.parse(articleUrl), Uri.parse(articleUrl)]);
+    expect(embedOpens, isEmpty);
   });
 
   testWidgets('V+ article metadata keeps the preview and uses the web session',
@@ -248,7 +273,121 @@ void main() {
     expect(
         articleIdFromUrl(Uri.parse(articleUrl.replaceFirst('https:', 'http:'))),
         isNull);
+    const id = '2309405375039041568889';
+    for (final host in ['weibo.com', 'www.weibo.com', 'm.weibo.cn']) {
+      for (final suffix in ['?id=$id', '#id=$id', '?id=$id#id=1000000001']) {
+        final url = Uri.parse('https://$host/ttarticle/x/m/show$suffix');
+        expect(articleIdFromUrl(url), id);
+      }
+    }
+    expect(articleIdFromUrl(Uri.parse('https://media.weibo.cn/article?id=$id')),
+        id);
+    for (final url in [
+      'https://weibo.com:444/ttarticle/x/m/show?id=$id',
+      'https://user@media.weibo.cn/article?id=$id',
+      'https://weibo.com/ttarticle/x/m/show?id=%FF#id=$id',
+      'https://weibo.com/ttarticle/p/show#id=$id',
+    ]) {
+      expect(articleIdFromUrl(Uri.parse(url)), isNull, reason: url);
+    }
   });
+
+  test('resolves prefixed object IDs and matching short article links', () {
+    const id = '2309405375039041568889';
+    const short = 'https://t.cn/article';
+    const long = 'https://media.weibo.cn/article?id=$id';
+    final page = {...article, 'page_url': short, 'object_id': '1022:$id'};
+    expect(PostArticle.fromPage(page)?.id, id);
+    final resolved = PostArticle.fromPage(page, status: {
+      'url_struct': [
+        {'short_url': 'https://t.cn/other', 'long_url': articleUrl},
+        {'short_url': short, 'long_url': short, 'h5_target_url': long},
+      ],
+    });
+    expect(resolved?.id, id);
+    expect(resolved?.url, long);
+  });
+
+  testWidgets('desktop article sections render without invisible or footer text',
+      (tester) async {
+    Uri? requested;
+    await mountCard(tester, WeiboPost.fromJson(status({
+      'object_type': 'article',
+      'page_title': 'Article',
+      'page_url': 'https://card.weibo.com/article/m/show/id/2309404991583169675468',
+    })), load: (uri) async {
+      requested = uri;
+      return '''
+        <h1 node-type="articleTitle">Desktop title</h1>
+        <div class="authorinfo"><span class="author1">Desktop author</span>
+          <span class="time">2026-01-01</span><span>发布于 安徽</span></div>
+        <div class="WB_editor_iframe_new"><section>\u200B\u200B<section>正文</section>
+          <figure><img srcset="//wx1.sinaimg.cn/s.jpg 320w, //wx1.sinaimg.cn/l.jpg 960w"></figure>
+          <div class="artical_add_box">Footer</div></section></div>
+      ''';
+    });
+    await tester.tap(find.byType(PostArticleCard));
+    await tester.pumpAndSettle();
+    expect(requested, Uri.parse(articleUrl));
+    expect(find.text('Desktop title'), findsOneWidget);
+    expect(find.text('Desktop author · 2026-01-01 · 安徽'), findsOneWidget);
+    expect(find.text('正文'), findsOneWidget);
+    expect(find.textContaining('\u200B'), findsNothing);
+    expect(find.text('Footer'), findsNothing);
+    expect(
+        find.byWidgetPredicate((w) => w is CachedImage && w.url.endsWith('/l.jpg')),
+        findsOneWidget);
+  });
+
+  testWidgets('desktop region comes from the editor label outside the body',
+      (tester) async {
+    await mountCard(tester, WeiboPost.fromJson(status(article)),
+        load: (_) async => '''
+          <div class="authorinfo"><span class="time">12-11 20:37</span></div>
+          <div class="main_editor">
+            <div class="WB_editor_iframe_new"><p>发布于 上海</p></div>
+            <div>发布于 安徽</div>
+          </div>''');
+    await tester.tap(find.byType(PostArticleCard));
+    await tester.pumpAndSettle();
+    expect(find.text('Article author · 12-11 20:37 · 安徽'), findsOneWidget);
+    expect(find.text('发布于 上海'), findsOneWidget);
+  });
+
+  for (final paid in [false, true]) {
+    testWidgets('article JSON backfills metadata and honors payment (paid: $paid)',
+        (tester) async {
+      await mountCard(tester, WeiboPost.fromJson(status({
+        'object_type': 'article',
+        'page_title': 'Article',
+        'page_url': articleUrl,
+      })), load: (_) async => jsonEncode({
+        'code': 100000,
+        'data': {
+          'title': 'JSON title',
+          'userinfo': {'screen_name': 'JSON author'},
+          'cover_img': {'full_image': {'url': '//wx1.sinaimg.cn/json-cover.jpg'}},
+          'create_at': '2026-03-04',
+          'region_info': {'region_show': '上海'},
+          'content': '<p>Full article body</p>',
+          'follow_to_read': 1,
+          'is_pay': paid ? 1 : 0,
+          'pay_status': 0,
+        },
+      }));
+      await tester.tap(find.byType(PostArticleCard));
+      await tester.pumpAndSettle();
+      expect(find.text('JSON title'), findsOneWidget);
+      expect(find.text('JSON author · 2026-03-04 · 上海'), findsOneWidget);
+      expect(
+          find.byWidgetPredicate(
+              (w) => w is CachedImage && w.url.endsWith('/json-cover.jpg')),
+          findsOneWidget);
+      expect(find.text('Full article body'), paid ? findsNothing : findsOneWidget);
+      expect(find.text('Read full article on the web'),
+          paid ? findsOneWidget : findsNothing);
+    });
+  }
 
   testWidgets('account changes discard an old response and close the reader',
       (tester) async {

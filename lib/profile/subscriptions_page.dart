@@ -1,6 +1,7 @@
 import '../reading/cached_image.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import 'dart:async';
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +16,7 @@ import '../identity/user_name.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../search/search_api.dart';
+import '../session/app_mutation_bus.dart';
 import 'subscriptions_api.dart';
 import 'subscription_store.dart';
 import 'subscription_feed.dart';
@@ -49,6 +51,11 @@ class SubscriptionsPage extends StatefulWidget {
 }
 
 class _SubscriptionsPageState extends State<SubscriptionsPage> {
+  static const _revisitRefreshInterval = Duration(minutes: 5);
+  DateTime? _lastSyncedAt;
+  bool _wasVisible = false, _didInitialMount = false;
+  String get _scope => 'subscriptions:${widget.api.uid}';
+
   late final _store = widget.store ?? SubscriptionStore(uid: widget.api.uid);
   late final _feed = SubscriptionFeedController(
       loadUser: (uid, cursor) => widget.api.authorPosts(uid, cursor),
@@ -92,12 +99,72 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
           _managing ? _loadAccounts(reset: true) : _refreshTimeline(),
       scroll: () => _activeScroll);
 
+  Future<void> _runFeedRefresh() async {
+    if (!_isCurrent || _feed.loading) return;
+    final users = _feedUserIds;
+    final uid = widget.api.uid;
+    final startedAt = clock.now();
+    _feedStale = false;
+    await _feed.refresh();
+    if (!_isCurrent ||
+        uid != widget.api.uid ||
+        !identical(users, _feedUserIds)) {
+      return;
+    }
+    final bus = AppMutationBus.instance;
+    if (_feed.error?.rateLimited == true) {
+      bus.recordRateLimit(_scope);
+    } else if (_feed.error == null) {
+      final changedDuringLoad = bus.isDirty(AppMutationDomain.subscriptions,
+          since: startedAt, ownerUid: uid);
+      _lastSyncedAt = changedDuringLoad ? startedAt : clock.now();
+      bus.recordSuccess(_scope);
+      if (!changedDuringLoad) {
+        bus.clearDirty(AppMutationDomain.subscriptions, ownerUid: uid);
+      }
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = TickerMode.valuesOf(context).enabled;
+    final revisit = _didInitialMount && visible && !_wasVisible;
+    _didInitialMount = true;
+    _wasVisible = visible;
+    if (revisit && !_initializing && !_managing && _isCurrent) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _syncOnVisible());
+    }
+  }
+
+  void _syncOnVisible() {
+    if (!_isCurrent ||
+        !_wasVisible ||
+        _initializing ||
+        _managing ||
+        _feed.loading) return;
+    final bus = AppMutationBus.instance;
+    final dirty = bus.isDirty(AppMutationDomain.subscriptions,
+        since: _lastSyncedAt, ownerUid: widget.api.uid);
+    final nearTop =
+        !_timelineScroll.hasClients || _timelineScroll.offset <= 120.0;
+    final stale = nearTop &&
+        (_lastSyncedAt == null ||
+            clock.now().difference(_lastSyncedAt!) >= _revisitRefreshInterval);
+    if (_initialError != null ||
+        _feed.error != null ||
+        dirty ||
+        ((_feedStale || stale) && !bus.isBackedOff(_scope))) {
+      unawaited(_refreshTimeline());
+    }
+  }
+
   Future<void> _refreshTimeline() async {
     if (_initializing || !_isCurrent) return;
     if (_initialError != null) {
       await _initialize();
     } else {
-      await _feed.refresh();
+      await _runFeedRefresh();
     }
   }
 
@@ -125,8 +192,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       });
       _configure();
       if (widget.autoRefreshOnInit) {
-        _feedStale = false;
-        await _feed.refresh();
+        await _runFeedRefresh();
       } else {
         _feedStale = true;
       }
@@ -162,9 +228,10 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     _latestIdentities
         .removeWhere((id, observed) => !identical(observed.saved, saved[id]));
     setState(() {});
-    if (sourcesChanged && !_managing) {
-      _feedStale = false;
-      unawaited(_feed.refresh());
+    if (sourcesChanged) {
+      AppMutationBus.instance.markDirty(AppMutationDomain.subscriptions,
+          ownerUid: widget.api.uid);
+      if (_wasVisible && !_managing) unawaited(_runFeedRefresh());
     }
   }
 
@@ -216,8 +283,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       _accountsAttempted = false;
     });
     if (_feedStale || !_feed.attempted) {
-      _feedStale = false;
-      unawaited(_feed.refresh());
+      unawaited(_runFeedRefresh());
     }
   }
 

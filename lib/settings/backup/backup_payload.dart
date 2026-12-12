@@ -33,9 +33,7 @@ typedef BackupPreferences = ({
   String language,
   ReadingTextSize readingText,
   bool homeGlass,
-  bool? homeHorizontalSwipe,
-  bool? messagesHorizontalSwipe,
-  bool? profileHorizontalSwipe,
+  bool? tabHorizontalSwipe,
   AppHapticMode haptics,
   bool groupReposts,
   bool readingHome,
@@ -159,6 +157,7 @@ class BackupPayload {
       'squareImage',
       'timelinePages',
     }, optional: const {
+      'tabHorizontalSwipe',
       'homeHorizontalSwipe',
       'messagesHorizontalSwipe',
       'profileHorizontalSwipe'
@@ -176,15 +175,7 @@ class BackupPayload {
       language: language,
       readingText: _enum(p['readingText'], ReadingTextSize.values),
       homeGlass: _boolean(p['homeGlass']),
-      homeHorizontalSwipe: p.containsKey('homeHorizontalSwipe')
-          ? _boolean(p['homeHorizontalSwipe'])
-          : null,
-      messagesHorizontalSwipe: p.containsKey('messagesHorizontalSwipe')
-          ? _boolean(p['messagesHorizontalSwipe'])
-          : null,
-      profileHorizontalSwipe: p.containsKey('profileHorizontalSwipe')
-          ? _boolean(p['profileHorizontalSwipe'])
-          : null,
+      tabHorizontalSwipe: _tabHorizontalSwipe(p),
       haptics: _enum(p['haptics'], AppHapticMode.values),
       groupReposts: _boolean(p['groupReposts']),
       readingHome: _boolean(p['readingHome']),
@@ -195,6 +186,19 @@ class BackupPayload {
       squareImage: _boolean(p['squareImage']),
       timelinePages: pages,
     ));
+  }
+
+  static bool? _tabHorizontalSwipe(Map preferences) {
+    if (preferences.containsKey('tabHorizontalSwipe')) {
+      return _boolean(preferences['tabHorizontalSwipe']);
+    }
+    bool? legacy(String key) =>
+        preferences.containsKey(key) ? _boolean(preferences[key]) : null;
+    final home = legacy('homeHorizontalSwipe');
+    final messages = legacy('messagesHorizontalSwipe');
+    final profile = legacy('profileHorizontalSwipe');
+    if (home == null && messages == null && profile == null) return null;
+    return home != false && messages != false;
   }
 
   BackupPayload merge(BackupPayload incoming) {
@@ -255,12 +259,7 @@ class BackupPayload {
         'language': p.language,
         'readingText': p.readingText.name,
         'homeGlass': p.homeGlass,
-        if (p.homeHorizontalSwipe case final value?)
-          'homeHorizontalSwipe': value,
-        if (p.messagesHorizontalSwipe case final value?)
-          'messagesHorizontalSwipe': value,
-        if (p.profileHorizontalSwipe case final value?)
-          'profileHorizontalSwipe': value,
+        if (p.tabHorizontalSwipe case final value?) 'tabHorizontalSwipe': value,
         'haptics': p.haptics.name,
         'groupReposts': p.groupReposts,
         'readingHome': p.readingHome,

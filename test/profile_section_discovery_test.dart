@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/profile/profile_api.dart';
+import 'package:flutterweibo/profile/profile_sections.dart';
 
 void main() {
   test(
@@ -99,5 +100,38 @@ void main() {
     expect(
         filters.map((f) => f.desktopName), ['videoLikes', 'videoCollection']);
     expect(filters.last.container, '42');
+  });
+
+  test(
+      'mergeProfileSections preserves mobile container as fallbackContainer for desktop-backed tabs',
+      () {
+    final merged = mergeProfileSections(
+      const [
+        ProfileSection(id: 'home', label: '精选', container: '23028312'),
+        ProfileSection(id: 'album', label: '相册', container: '10780312'),
+        ProfileSection(id: 'newVideo', label: '视频', container: '23156712'),
+        ProfileSection(id: 'unknownTab', label: '动态栏', container: '998877'),
+      ],
+      const [
+        ProfileSection(id: 'home', label: '精选', desktopName: 'home'),
+        ProfileSection(id: 'album', label: '相册', desktopName: 'album'),
+        ProfileSection(id: 'newVideo', label: '视频', desktopName: 'video'),
+        ProfileSection(
+            id: 'unknownTab', label: '动态栏', desktopName: 'unknownDesktop'),
+      ],
+    );
+    expect(merged.map((s) => s.id), ['home', 'album', 'newVideo', 'unknownTab']);
+    final home = merged[0];
+    expect(home.container, isNull);
+    expect(home.fallbackContainer, '23028312');
+    final album = merged[1];
+    expect(album.container, isNull);
+    expect(album.fallbackContainer, '10780312');
+    final video = merged[2];
+    expect(video.container, '23156712');
+    expect(video.fallbackContainer, isNull);
+    final unknown = merged[3];
+    expect(unknown.container, '998877');
+    expect(unknown.fallbackContainer, isNull);
   });
 }

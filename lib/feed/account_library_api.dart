@@ -1,5 +1,6 @@
 import '../l10n/copy.dart';
 import 'feed_data.dart';
+import 'post_snapshot.dart';
 
 export 'feed_data.dart' show FavoriteTag;
 
@@ -189,6 +190,7 @@ class AccountLibraryApi {
     final before = generation?.call();
     for (var skipped = 0; skipped < 5; skipped++, page++) {
       await _identity(uid, before);
+      final observedAt = DateTime.now().microsecondsSinceEpoch;
       final json = await getJson(Uri.https('weibo.com', tab.path, {
         'page': '$page',
         'with_total': 'true',
@@ -213,10 +215,24 @@ class AccountLibraryApi {
           throw FeedException(CopyMessage(Copy.unableToRead0, [tab.label]));
         }
       }
-      final posts = FeedPage.fromJson({
+      final favorites = tab == AccountLibraryTab.favorites;
+      final parsed = FeedPage.fromJson({
         'ok': 1,
-        'data': {'statuses': rows},
+        'data': {
+          'statuses': favorites
+              ? [
+                  for (final row in rows) {...asMap(row), 'favorited': true}
+                ]
+              : rows,
+        },
       }).posts;
+      final posts = favorites
+          ? List<WeiboPost>.unmodifiable([
+              for (final post in parsed)
+                applyPostFavorite(
+                    post, (favorited: true, observedAt: observedAt)),
+            ])
+          : parsed;
       if (posts.isEmpty &&
           rows.any((row) => integer(asMap(row)['deleted']) != 1)) {
         throw FeedException(CopyMessage(Copy.unableToRead0, [

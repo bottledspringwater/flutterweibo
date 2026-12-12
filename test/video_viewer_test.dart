@@ -13,12 +13,17 @@ import 'package:flutterweibo/feed/video_playback_settings.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late TestVideoPlatform platform;
   setUp(() {
     final previous = VideoPlayerPlatform.instance;
     platform = TestVideoPlatform();
     VideoPlayerPlatform.instance = platform;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(MediaSystemControl.channel, (_) async => null);
     addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(MediaSystemControl.channel, null);
       VideoPlayerPlatform.instance = previous;
       for (final stream in platform.streams.values) {
         await stream.close();

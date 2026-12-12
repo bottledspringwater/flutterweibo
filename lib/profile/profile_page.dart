@@ -1,4 +1,7 @@
+import 'package:clock/clock.dart';
+
 import '../diagnostics/diagnostic_log.dart';
+import '../session/app_mutation_bus.dart';
 import '../reading/reading_position_settings.dart';
 import 'dart:convert';
 import 'package:flutter/rendering.dart'
@@ -37,6 +40,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import '../feed/feed_list.dart' show ReadingFeedButton;
 import '../navigation/glass_bottom_navigation.dart' show GlassBottomNavigation;
+import '../navigation/top_tab_double_tap_settings.dart';
 import 'package:material_ui/material_ui.dart';
 import '../feed/feed_data.dart';
 import '../feed/ip_location_settings.dart';
@@ -93,7 +97,9 @@ class ProfilePage extends StatefulWidget {
       this.onEditProfile,
       this.onFollowGroups,
       this.newFollowers = 0,
-      this.scrollController});
+      this.scrollController,
+      this.refreshRevision = 0,
+      this.revisitRefreshInterval = const Duration(minutes: 3)});
   final String uid;
   final String? initialName, initialAvatar;
   final ValueChanged<ProfilePeopleKind>? onOpenPeople;
@@ -107,6 +113,8 @@ class ProfilePage extends StatefulWidget {
       onFollowGroups;
   final int newFollowers;
   final ScrollController? scrollController;
+  final int refreshRevision;
+  final Duration revisitRefreshInterval;
   bool get embedded => selfTabs.isNotEmpty;
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -260,6 +268,12 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   (String, String?, bool) get _readingSelection =>
       (_sectionId, _filters[_sectionId], _originalOnly);
 
+  bool get _routeGestureInProgress =>
+      ModalRoute.of(context)?.navigator?.userGestureInProgress == true;
+
+  bool get _routeAllowsScrollRestore =>
+      ModalRoute.isCurrentOf(context) != false && !_routeGestureInProgress;
+
   void _changeReadingGeometry(VoidCallback change) {
     final state = _reading;
     final position =
@@ -276,7 +290,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             revision == _readingRevision &&
             selection == _readingSelection &&
             state!.isCurrent &&
-            ModalRoute.of(context)?.isCurrent != false));
+            _routeAllowsScrollRestore));
   }
 
   void _readingChanged() {
@@ -351,13 +365,18 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
 
   Future<void> _jumpToLastSeen() async {
     final saved = _lastSeenPrompt;
-    if (saved == null || _jumpingToLastSeen) return;
+    if (saved == null || _jumpingToLastSeen || !_routeAllowsScrollRestore) {
+      return;
+    }
     unawaited(AppHaptics.light(context));
     final revision = ++_readingRevision;
     final reduceMotion = MediaQuery.disableAnimationsOf(context) ||
         MediaQuery.accessibleNavigationOf(context);
     bool current() =>
-        _isSessionCurrent && _readingRevision == revision && _chronologicalFeed;
+        _isSessionCurrent &&
+        _readingRevision == revision &&
+        _chronologicalFeed &&
+        _routeAllowsScrollRestore;
     setState(() => _jumpingToLastSeen = true);
     try {
       bool containsAnchor() => _feed.posts.any((post) => post.id == saved.id);
@@ -467,8 +486,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               side: BorderSide(
                 color: amoled
                     ? colors.outlineVariant
-                    : colors.outlineVariant
-                        .withValues(alpha: dark ? .45 : .60),
+                    : colors.outlineVariant.withValues(alpha: dark ? .45 : .60),
                 width: appDividerThickness,
               ),
             ),
@@ -522,7 +540,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                   left: Radius.circular(4),
                   right: Radius.circular(appCapsuleRadius),
                 ),
-                onPressed: () => setState(() => _lastSeenDismissed = true),
+                onPressed: () {
+                  if (!_routeGestureInProgress) {
+                    setState(() => _lastSeenDismissed = true);
+                  }
+                },
                 child: Tooltip(
                   message: strings.profileLastSeenDismiss,
                   child: ConstrainedBox(
@@ -629,7 +651,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         state == null ||
         !_showPosts ||
         _loading ||
-        _restoringReading) return;
+        _restoringReading ||
+        !_routeAllowsScrollRestore) return;
     _commitReading();
     final revision = ++_readingRevision;
     final oldOriginalOnly = _originalOnly;
@@ -662,7 +685,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               mounted &&
               revision == _readingRevision &&
               state.isCurrent &&
-              selection == _readingSelection);
+              selection == _readingSelection &&
+              _routeAllowsScrollRestore);
       if (!mounted || revision != _readingRevision) return;
       viewport.retain(ids);
       setState(() {
@@ -702,6 +726,29 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   String? _selfTab;
   final _visitedSelfTabs = <String>[];
   final _selfTabPositions = <String, ScrollPosition>{};
+  final _outerRefreshController = AppRefreshController();
+  final _selfTabRefreshControllers = <String, AppRefreshController>{};
+  AppRefreshController? _shellRefresh;
+
+  AppRefreshController get _profileRefreshController => _selfTab == null
+      ? _shellRefresh ?? _outerRefreshController
+      : _outerRefreshController;
+
+  Future<void> _manualRefresh() async {
+    if (!mounted || !_isSessionCurrent) return;
+    final inner = _selfTabRefreshControllers[_selfTab];
+    if (inner != null && inner.hasIndicator) {
+      await inner.trigger();
+    } else if (_profileRefreshController.hasIndicator) {
+      await _profileRefreshController.trigger();
+    }
+  }
+
+  void _handleTopTabDoubleTap() => unawaited(performTopTabDoubleTap(
+        scroll: _scroll,
+        scrollToTop: _scrollToTop,
+        onRefresh: _manualRefresh,
+      ));
 
   ProfileSection? get _albumSection => _sections
       .where((s) => s.id == 'album' || s.desktopName == 'album')
@@ -754,6 +801,14 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       currentOffset: currentOffset,
       collapseOffset: collapse,
     );
+    if (_showPosts &&
+        !_feed.loading &&
+        !AppMutationBus.instance.isBackedOff(_profileScope) &&
+        (_feed.error != null ||
+            _postsDirty ||
+            _feed.isRefreshStale(widget.revisitRefreshInterval))) {
+      unawaited(_load());
+    }
   }
 
   /// Lets an embedded tab's own list collapse and reveal the profile header.
@@ -808,6 +863,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   final _pinnedTabsKey = GlobalKey();
   final _selfChromeOpacity = ValueNotifier<double>(1);
   final _selfTabsPinned = ValueNotifier<double>(0);
+  final _tabSwipeProgress = ValueNotifier<double?>(null);
   final _canScrollToTop = ValueNotifier<bool>(false);
 
   bool get _isInnerSelfTabScrolled {
@@ -931,6 +987,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     double? currentOffset,
     double? collapseOffset,
   }) {
+    if (id == _sectionId &&
+        (filter == null || filter == _filters[id]) &&
+        !preserveEmbeddedCollapse) {
+      return;
+    }
     if (_hasBrowsed) {
       _captureReading();
       _commitReading();
@@ -979,16 +1040,18 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   Widget _sectionTabs(BuildContext context) => ProfileTabStrip(
         labels: {for (final section in _sections) section.id: section.label},
         selected: _sectionId,
+        page: _tabSwipeProgress,
         onSelected: (id) => _selectSection(id),
-        onDoubleTapSelected: _scrollToTop,
+        onDoubleTapSelected: _handleTopTabDoubleTap,
         trailing: _showPosts ? _postFilter(context, compact: true) : null,
       );
 
   Widget _selfTabs(BuildContext context) => ProfileTabStrip(
         labels: {for (final tab in widget.selfTabs) tab.id: tab.label},
         selected: _selfSelected,
+        page: _tabSwipeProgress,
         onSelected: _selectSelfTab,
-        onDoubleTapSelected: _scrollToTop,
+        onDoubleTapSelected: _handleTopTabDoubleTap,
         trailing: _selfTab == null && _showPosts
             ? _postFilter(context, compact: true)
             : null,
@@ -1024,10 +1087,15 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                             case final tab?)
                           TickerMode(
                             key: ValueKey('profile-self-$id'),
-                            enabled: _selfTab == id,
-                            child: Builder(
-                                builder: (context) =>
-                                    tab.builder!(context, _selfTab == id)),
+                            enabled: _wasVisible && _selfTab == id,
+                            child: AppRefreshSlot(
+                              controller: _selfTabRefreshControllers.putIfAbsent(
+                                  tab.id, AppRefreshController.new),
+                              child: Builder(
+                                builder: (context) => tab.builder!(
+                                    context, _wasVisible && _selfTab == id),
+                              ),
+                            ),
                           )
                         else
                           SizedBox.shrink(key: ValueKey('profile-self-$id')),
@@ -1039,6 +1107,59 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           );
         }),
       );
+
+  List<Widget> _tabBodySlivers(BuildContext context) => [
+        if (_visitedSelfTabs.isNotEmpty) _selfTabBody(context),
+        if (_selfTab == null)
+          if (!_showPosts)
+            ..._otherSectionSlivers(context)
+          else ...[
+            if (!widget.embedded && _sections.length <= 1)
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Divider(height: 1),
+                    Padding(
+                      padding:
+                          const EdgeInsetsDirectional.fromSTEB(16, 10, 16, 8),
+                      child: _postFilter(context),
+                    ),
+                  ],
+                ),
+              ),
+            SliverList.builder(
+                key: ValueKey('profile-feed-$_readingScope'),
+                itemCount: _feed.posts.length,
+                itemBuilder: (context, index) {
+                  final post = _feed.posts[index];
+                  return _readingViewport.item(
+                      'post:${post.id}',
+                      PostCard(
+                          key: ValueKey(post.id),
+                          post: post,
+                          getJson: _getJson,
+                          onOpen: () => _openPost(post),
+                          onOpenRetweet: _openPost));
+                }),
+            SliverToBoxAdapter(
+                child: PaginationFooter(
+              loading: _feed.loading,
+              hasMore: _feed.hasMore,
+              error: _feed.error?.displayMessage,
+              diagnosticTag: _feed.error?.diagnosticTag,
+              onLoadMore: _feed.loadMore,
+              onRetry: _feed.retry,
+              showEnd: _profile != null,
+              endLabel: _profile?.containerId == null &&
+                      !_sections.any((s) => s.isPosts)
+                  ? Copy.postsAreUnavailableForThisUser2
+                  : _feed.posts.isEmpty
+                      ? Copy.noPostsAvailable
+                      : Copy.youReAllCaughtUp,
+            )),
+          ],
+      ];
 
   List<Widget> _otherSectionSlivers(BuildContext context) {
     final section = _selectedSection;
@@ -1207,6 +1328,15 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   Object? _error;
   String? _errorDiagnosticTag;
   bool _loading = false;
+  bool _wasVisible = false;
+  bool _loadedInitial = false;
+  bool _pendingRefresh = false;
+  DateTime? _lastSyncedAt;
+  String get _profileScope => 'profile:${widget.uid}';
+  bool get _postsDirty =>
+      widget.embedded &&
+      AppMutationBus.instance.isDirty(AppMutationDomain.myPosts,
+          since: _lastSyncedAt, ownerUid: widget.uid);
   bool _blocking = false;
   bool _blocked = false;
   ProfileBlockState? _blockState;
@@ -1218,9 +1348,29 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   PostActionsApi? _followActions;
   int _followRequest = 0;
 
+  void _bindRefreshSlot() {
+    final slot = widget.embedded ? AppRefreshSlot.maybeOf(context) : null;
+    if (identical(slot, _shellRefresh)) return;
+    _shellRefresh?.setFallback(null);
+    _shellRefresh = slot;
+    slot?.setFallback(_manualRefresh);
+  }
+
+  @override
+  void deactivate() {
+    _shellRefresh?.setFallback(null);
+    _shellRefresh = null;
+    super.deactivate();
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _bindRefreshSlot();
+    final visible = TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
+    final becameVisible = visible && !_wasVisible;
+    _wasVisible = visible;
     final store = ReadingScope.of(context);
     final session = PostEmbedScope.of(context);
     if (!_boundSession) {
@@ -1253,6 +1403,50 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         unawaited(_loadFollowState());
         unawaited(_loadBlockState());
       }
+    }
+    if (becameVisible) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _wasVisible) _syncOnVisible();
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant ProfilePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.embedded != oldWidget.embedded) _bindRefreshSlot();
+    if (oldWidget.refreshRevision != widget.refreshRevision) {
+      _pendingRefresh = true;
+      if (_wasVisible && !_loading && _isSessionCurrent && !_changingFollow) {
+        _pendingRefresh = false;
+        unawaited(_load());
+      }
+    }
+  }
+
+  void _syncOnVisible() {
+    if (!_isSessionCurrent ||
+        _loading ||
+        _changingFollow ||
+        ModalRoute.isCurrentOf(context) == false ||
+        _routeGestureInProgress) {
+      return;
+    }
+    final nearTop = !_scroll.hasClients || _scroll.offset <= 120.0;
+    final backedOff = AppMutationBus.instance.isBackedOff(_profileScope);
+    final stale = nearTop &&
+        (_lastSyncedAt == null ||
+            clock.now().difference(_lastSyncedAt!) >=
+                widget.revisitRefreshInterval);
+    final hasError = _error != null ||
+        (_selfTab == null && _showPosts && _feed.error != null) ||
+        (_selfTab == null && !_showPosts && _sectionState?.error != null);
+    if (!_loadedInitial ||
+        _pendingRefresh ||
+        (hasError && (!widget.embedded || !backedOff)) ||
+        (!backedOff && (_postsDirty || stale))) {
+      _pendingRefresh = false;
+      unawaited(_load());
     }
   }
 
@@ -1438,9 +1632,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       groups: groups,
       owner: owner,
       targetUid: widget.uid,
-      targetName: _profile?.name ??
-          widget.initialName ??
-          ui(context, Copy.weiboUser),
+      targetName:
+          _profile?.name ?? widget.initialName ?? ui(context, Copy.weiboUser),
     );
   }
 
@@ -1472,8 +1665,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final filters = KeywordFilterScope.of(context);
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
-    final self =
-        _isKnownSelf || (_blockState?.owner ?? _followState?.owner) == widget.uid;
+    final self = _isKnownSelf ||
+        (_blockState?.owner ?? _followState?.owner) == widget.uid;
     final canSetGroup = !self && _canEditUserGroups(context);
     return GlassTopAction(
       key: const ValueKey('profile-actions'),
@@ -1590,13 +1783,12 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     _feed.addListener(_persistFeed);
     _scroll.addListener(_selfScrollChanged);
     registerScrollToTopHandler(_scroll, _handleScrollToTop);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_load());
-    });
   }
 
   Future<void> _load() async {
     if (!_isSessionCurrent || _loading || _changingFollow) return;
+    _loadedInitial = true;
+    final startedAt = clock.now();
     final refresh = _profile != null;
     final generation = ++_generation;
     final cachedRelation = refresh
@@ -1606,12 +1798,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       _loading = true;
       _error = null;
       _errorDiagnosticTag = null;
-      _engagement = null;
       if (!refresh) {
+        _engagement = null;
         _desktopCovers = const [];
         _desktopFollowMe = null;
-        _relation =
-            cachedRelation?.hasSummary == true ? cachedRelation : null;
+        _relation = cachedRelation?.hasSummary == true ? cachedRelation : null;
       }
     });
     // Start optional desktop enrichment in parallel with mobile profile fetch
@@ -1654,16 +1845,42 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       }
       if (!_isSessionCurrent || generation != _generation) return;
       if (!_restricted && !_showPosts) {
-        await _sectionState?.refresh();
-      } else if ((profile.containerId != null ||
-              _sections.any((s) => s.isPosts)) &&
-          !_restricted) {
-        await _feed.refresh();
-      } else {
-        _feed.reset();
+        final section = _sectionState;
+        await section?.refresh();
+        if (!_isSessionCurrent ||
+            generation != _generation ||
+            section?.error != null ||
+            section?.loading == true) return;
+      }
+      final syncPosts = _postsDirty ||
+          ((_showPosts || _restricted) && (_selfTab == null || !_feed.attempted));
+      if (syncPosts) {
+        if ((profile.containerId != null || _sections.any((s) => s.isPosts)) &&
+            !_restricted) {
+          await _feed.refresh();
+        } else {
+          _feed.reset();
+        }
+      }
+      if (!_isSessionCurrent || generation != _generation) return;
+      final bus = AppMutationBus.instance;
+      if (syncPosts && _feed.error?.rateLimited == true) {
+        bus.recordRateLimit(_profileScope);
+      } else if (!syncPosts || (_feed.error == null && !_feed.loading)) {
+        final changedDuringLoad = widget.embedded &&
+            bus.isDirty(AppMutationDomain.myPosts,
+                since: startedAt, ownerUid: widget.uid);
+        _lastSyncedAt = changedDuringLoad ? startedAt : clock.now();
+        bus.recordSuccess(_profileScope);
+        if (widget.embedded && syncPosts && !changedDuringLoad) {
+          bus.clearDirty(AppMutationDomain.myPosts, ownerUid: widget.uid);
+        }
       }
     } catch (error) {
       if (_isSessionCurrent && generation == _generation) {
+        if (error is FeedException && error.rateLimited) {
+          AppMutationBus.instance.recordRateLimit(_profileScope);
+        }
         final classified = classifyUnexpectedError(
           error,
           fallbackMessage: Copy.unableToLoadThisProfileTryAgain2,
@@ -1683,7 +1900,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   String? get _relationCacheOwner =>
       _followState?.owner ?? _blockState?.owner ?? _cacheOwner;
 
-  Future<void> _loadEngagement(int generation, {bool loadDetail = false}) async {
+  Future<void> _loadEngagement(int generation,
+      {bool loadDetail = false}) async {
     try {
       final desktop = await _api.fetchDesktop(widget.uid);
       if (_isSessionCurrent && generation == _generation) {
@@ -1776,6 +1994,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     if (widget.scrollController == null) _scroll.dispose();
     _selfChromeOpacity.dispose();
     _selfTabsPinned.dispose();
+    _tabSwipeProgress.dispose();
     _canScrollToTop.dispose();
     _activeCover.dispose();
     _feed.removeListener(_persistFeed);
@@ -1870,17 +2089,15 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelMedium?.copyWith(
                       fontWeight: FontWeight.w600,
-                      color:
-                          _originalOnly ? colors.primary : colors.onSurface,
+                      color: _originalOnly ? colors.primary : colors.onSurface,
                     ),
                   ),
                 ),
                 Icon(
                   Icons.arrow_drop_down_rounded,
                   size: 18,
-                  color: _originalOnly
-                      ? colors.primary
-                      : colors.onSurfaceVariant,
+                  color:
+                      _originalOnly ? colors.primary : colors.onSurfaceVariant,
                 ),
               ],
             ),
@@ -1920,7 +2137,14 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                       animation: _feed,
                       builder: (context, _) {
                         _scheduleRecordSeen();
+                        final tabs = widget.embedded
+                            ? widget.selfTabs.map((tab) => tab.id).toList()
+                            : _sections.map((section) => section.id).toList();
+                        final selected =
+                            widget.embedded ? _selfSelected : _sectionId;
                         return AppRefreshIndicator(
+                            controller: _profileRefreshController,
+                            attachToSlot: _selfTab == null,
                             onRefresh: _load,
                             edgeOffset: MediaQuery.paddingOf(context).top,
                             child: AutoPagination(
@@ -1942,166 +2166,108 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                           ),
                                 onLoadMore: _moreSection,
                                 child: ProfileTabSwipeDetector(
-                                  tabIds: widget.embedded
-                                      ? [
-                                          for (final tab in widget.selfTabs)
-                                            tab.id
-                                        ]
-                                      : [
-                                          for (final section in _sections)
-                                            section.id
-                                        ],
-                                  selected: widget.embedded
-                                      ? _selfSelected
-                                      : _sectionId,
-                                  onSelect: widget.embedded
-                                      ? _selectSelfTab
-                                      : (id) => _selectSection(id),
-                                  child: CustomScrollView(
-                                    controller: _scroll,
-                                    physics:
-                                        const AlwaysScrollableScrollPhysics(),
-                                    slivers: [
-                                      SliverToBoxAdapter(
-                                          child: _header(context)),
-                                      if (_loading && _profile == null)
-                                        SliverToBoxAdapter(
-                                          child: LinearProgressIndicator(
-                                            minHeight: 1.5,
-                                            backgroundColor: Colors.transparent,
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .primary
-                                                .withValues(alpha: 0.45),
-                                          ),
-                                        ),
-                                      if (_error != null)
-                                        SliverToBoxAdapter(
-                                            child: _message(_error!, _load,
-                                                diagnosticTag:
-                                                    _errorDiagnosticTag)),
-                                      if (_restricted)
-                                        SliverToBoxAdapter(
-                                            child: _restriction(context))
-                                      else ...[
-                                        if (widget.embedded)
-                                          _PinnedBelowStatusBarSliver(
-                                            key: _pinnedTabsKey,
-                                            topInset:
-                                                MediaQuery.paddingOf(context)
-                                                    .top,
-                                            child: _selfTabs(context),
-                                          )
-                                        else if (_sections.length > 1)
+                                    pageProgress: _tabSwipeProgress,
+                                    tabIds: tabs,
+                                    selected: selected,
+                                    onSelect: widget.embedded
+                                        ? _selectSelfTab
+                                        : (id) => _selectSection(id),
+                                    child: CustomScrollView(
+                                        controller: _scroll,
+                                        physics:
+                                            const AlwaysScrollableScrollPhysics(),
+                                        slivers: [
                                           SliverToBoxAdapter(
-                                              child: _sectionTabs(context)),
-                                        if (_visitedSelfTabs.isNotEmpty)
-                                          _selfTabBody(context),
-                                        if (_selfTab != null)
-                                          const SliverToBoxAdapter(
-                                              child: SizedBox.shrink())
-                                        else if (!_showPosts)
-                                          ..._otherSectionSlivers(context)
-                                        else ...[
-                                          if (!widget.embedded &&
-                                              _sections.length <= 1)
+                                              child: _header(context)),
+                                          if (_loading && _profile == null)
                                             SliverToBoxAdapter(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  const Divider(height: 1),
-                                                  Padding(
-                                                    padding:
-                                                        const EdgeInsetsDirectional
-                                                            .fromSTEB(
-                                                            16, 10, 16, 8),
-                                                    child: _postFilter(context),
-                                                  ),
-                                                ],
+                                              child: LinearProgressIndicator(
+                                                minHeight: 1.5,
+                                                backgroundColor:
+                                                    Colors.transparent,
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .primary
+                                                    .withValues(alpha: 0.45),
                                               ),
                                             ),
-                                          SliverList.builder(
-                                              key: ValueKey(
-                                                  'profile-feed-$_readingScope'),
-                                              itemCount: _feed.posts.length,
-                                              itemBuilder: (context, index) {
-                                                final post = _feed.posts[index];
-                                                return _readingViewport.item(
-                                                    'post:${post.id}',
-                                                    PostCard(
-                                                        key: ValueKey(post.id),
-                                                        post: post,
-                                                        getJson: _getJson,
-                                                        onOpen: () =>
-                                                            _openPost(post),
-                                                        onOpenRetweet:
-                                                            _openPost));
-                                              }),
-                                          SliverToBoxAdapter(
-                                              child: PaginationFooter(
-                                            loading: _feed.loading,
-                                            hasMore: _feed.hasMore,
-                                            error: _feed.error?.displayMessage,
-                                            diagnosticTag:
-                                                _feed.error?.diagnosticTag,
-                                            onLoadMore: _feed.loadMore,
-                                            onRetry: _feed.retry,
-                                            showEnd: _profile != null,
-                                            endLabel: _profile?.containerId ==
-                                                        null &&
-                                                    !_sections
-                                                        .any((s) => s.isPosts)
-                                                ? Copy
-                                                    .postsAreUnavailableForThisUser2
-                                                : _feed.posts.isEmpty
-                                                    ? Copy.noPostsAvailable
-                                                    : Copy.youReAllCaughtUp,
-                                          )),
-                                        ],
-                                      ],
-                                      if (_selfTab == null)
-                                        if (widget.embedded)
-                                          SliverLayoutBuilder(
-                                            builder: (context, constraints) {
-                                              final topPadding =
-                                                  MediaQuery.paddingOf(context)
-                                                      .top;
-                                              final minBody = math.max(
-                                                0.0,
-                                                constraints
-                                                        .viewportMainAxisExtent -
-                                                    topPadding -
-                                                    _tabStripHeight,
-                                              );
-                                              final headerAndTabs =
-                                                  _selfTabsCollapseOffset(
-                                                          context) +
-                                                      topPadding +
-                                                      _tabStripHeight;
-                                              final currentBody = math.max(
-                                                0.0,
-                                                constraints
-                                                        .precedingScrollExtent -
-                                                    headerAndTabs,
-                                              );
-                                              final pad = math.max(
-                                                MediaQuery.paddingOf(context)
-                                                    .bottom,
-                                                minBody - currentBody,
-                                              );
-                                              return SliverToBoxAdapter(
-                                                  child: SizedBox(height: pad));
-                                            },
-                                          )
-                                        else
-                                          SliverToBoxAdapter(
-                                            child: SizedBox(
-                                                height: MediaQuery.paddingOf(
+                                          if (_error != null)
+                                            SliverToBoxAdapter(
+                                                child: _message(_error!, _load,
+                                                    diagnosticTag:
+                                                        _errorDiagnosticTag)),
+                                          if (_restricted)
+                                            SliverToBoxAdapter(
+                                                child: _restriction(context))
+                                          else ...[
+                                            if (widget.embedded)
+                                              _PinnedBelowStatusBarSliver(
+                                                key: _pinnedTabsKey,
+                                                topInset: MediaQuery.paddingOf(
                                                         context)
-                                                    .bottom),
-                                          ),
-                                    ]))));
+                                                    .top,
+                                                child: _selfTabs(context),
+                                              )
+                                            else if (_sections.length > 1)
+                                              SliverToBoxAdapter(
+                                                  child: _sectionTabs(context)),
+                                            SliverHorizontalSlide(
+                                              progress: _tabSwipeProgress,
+                                              activeIndex:
+                                                  tabs.indexOf(selected),
+                                              sliver: SliverMainAxisGroup(
+                                                slivers:
+                                                    _tabBodySlivers(context),
+                                              ),
+                                            ),
+                                          ],
+                                          if (_selfTab == null)
+                                            if (widget.embedded)
+                                              SliverLayoutBuilder(
+                                                builder:
+                                                    (context, constraints) {
+                                                  final topPadding =
+                                                      MediaQuery.paddingOf(
+                                                              context)
+                                                          .top;
+                                                  final minBody = math.max(
+                                                    0.0,
+                                                    constraints
+                                                            .viewportMainAxisExtent -
+                                                        topPadding -
+                                                        _tabStripHeight,
+                                                  );
+                                                  final headerAndTabs =
+                                                      _selfTabsCollapseOffset(
+                                                              context) +
+                                                          topPadding +
+                                                          _tabStripHeight;
+                                                  final currentBody = math.max(
+                                                    0.0,
+                                                    constraints
+                                                            .precedingScrollExtent -
+                                                        headerAndTabs,
+                                                  );
+                                                  final pad = math.max(
+                                                    MediaQuery.paddingOf(
+                                                            context)
+                                                        .bottom,
+                                                    minBody - currentBody,
+                                                  );
+                                                  return SliverToBoxAdapter(
+                                                      child: SizedBox(
+                                                          height: pad));
+                                                },
+                                              )
+                                            else
+                                              SliverToBoxAdapter(
+                                                child: SizedBox(
+                                                    height:
+                                                        MediaQuery.paddingOf(
+                                                                context)
+                                                            .bottom),
+                                              ),
+                                        ]))));
                       })),
               if (widget.embedded)
                 ValueListenableBuilder<double>(
@@ -2205,7 +2371,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 label: strings.profileContinueReading,
                 icon: Icons.arrow_downward,
                 onPressed: _loading ? null : _resumeReading,
-                onDismiss: () => setState(() => _resumeDismissed = true),
+                onDismiss: () {
+                  if (!_routeGestureInProgress) {
+                    setState(() => _resumeDismissed = true);
+                  }
+                },
                 dismissKey: const ValueKey('profile-resume-dismiss'),
                 dismissTooltip: strings.profileLastSeenDismiss,
               ),
@@ -2318,8 +2488,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final showMessage =
         message != null && owner != null && owner != widget.uid && !_restricted;
     final following = follow?.profile.isFollowing == true;
-    final showSetGroup =
-        showFollow && following && _canEditUserGroups(context);
+    final showSetGroup = showFollow && following && _canEditUserGroups(context);
     final followMe =
         follow?.profile.followMe ?? _profile?.followMe ?? _desktopFollowMe;
     final isMutual = following && followMe == true;
@@ -2396,9 +2565,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               visualDensity: VisualDensity.standard,
               textStyle: label,
             ),
-            onPressed: _changingFollow || _blocking || _loading
-                ? null
-                : _changeFollow,
+            onPressed:
+                _changingFollow || _blocking || _loading ? null : _changeFollow,
             child: isMutual
                 ? Row(
                     mainAxisSize: MainAxisSize.min,
@@ -2436,12 +2604,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final isOwnProfile = self || (owner != null && owner == widget.uid);
     final following =
         _followState?.profile.isFollowing ?? _profile?.isFollowing;
-    final followMe =
-        _followState?.profile.followMe ?? _profile?.followMe ?? _desktopFollowMe;
-    final showFollowsYou = !isOwnProfile &&
-        !_restricted &&
-        followMe == true &&
-        following != true;
+    final followMe = _followState?.profile.followMe ??
+        _profile?.followMe ??
+        _desktopFollowMe;
+    final showFollowsYou =
+        !isOwnProfile && !_restricted && followMe == true && following != true;
     final relation = !isOwnProfile && !_restricted ? _relation : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
@@ -2764,7 +2931,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       return;
     }
     final owner = _blockState?.owner ?? _followState?.owner;
-    final showCommon = !widget.embedded && (owner == null || owner != widget.uid);
+    final showCommon =
+        !widget.embedded && (owner == null || owner != widget.uid);
     Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => ProfilePeoplePage(
               uid: widget.uid,
@@ -2814,7 +2982,8 @@ class _PinnedBelowStatusBarSliver extends StatelessWidget {
   @override
   Widget build(BuildContext context) => _PinnedBelowStatusBarRenderObjectWidget(
         topInset: topInset,
-        child: Semantics(container: true, explicitChildNodes: true, child: child),
+        child:
+            Semantics(container: true, explicitChildNodes: true, child: child),
       );
 }
 
@@ -2873,7 +3042,8 @@ class _RenderPinnedBelowStatusBarSliver extends RenderSliverSingleBoxAdapter {
     final double naturalTop = constraints.viewportMainAxisExtent.isFinite
         ? math.max(
             0.0,
-            constraints.viewportMainAxisExtent - constraints.remainingPaintExtent,
+            constraints.viewportMainAxisExtent -
+                constraints.remainingPaintExtent,
           )
         : 0.0;
     final double pinnedOrigin = math.max(0.0, _topInset - naturalTop);
@@ -2883,8 +3053,9 @@ class _RenderPinnedBelowStatusBarSliver extends RenderSliverSingleBoxAdapter {
       childExtent,
       math.max(0.0, constraints.remainingPaintExtent - paintOrigin),
     );
-    final double layoutExtent =
-        (childExtent - constraints.scrollOffset).clamp(0.0, paintExtent).toDouble();
+    final double layoutExtent = (childExtent - constraints.scrollOffset)
+        .clamp(0.0, paintExtent)
+        .toDouble();
     geometry = SliverGeometry(
       scrollExtent: childExtent,
       paintOrigin: paintOrigin,
@@ -2892,7 +3063,8 @@ class _RenderPinnedBelowStatusBarSliver extends RenderSliverSingleBoxAdapter {
       layoutExtent: layoutExtent,
       maxPaintExtent: childExtent,
       maxScrollObstructionExtent: childExtent,
-      cacheExtent: calculateCacheOffset(constraints, from: 0.0, to: childExtent),
+      cacheExtent:
+          calculateCacheOffset(constraints, from: 0.0, to: childExtent),
       hasVisualOverflow: true,
     );
   }
@@ -2900,7 +3072,8 @@ class _RenderPinnedBelowStatusBarSliver extends RenderSliverSingleBoxAdapter {
   @override
   void describeSemanticsConfiguration(SemanticsConfiguration config) {
     super.describeSemanticsConfiguration(config);
-    if (geometry != null && (geometry!.layoutExtent < _childExtent || _pinned)) {
+    if (geometry != null &&
+        (geometry!.layoutExtent < _childExtent || _pinned)) {
       config.addTagForChildren(RenderViewport.excludeFromScrolling);
     }
   }

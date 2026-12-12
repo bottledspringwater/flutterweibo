@@ -2925,6 +2925,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get articleOpenWeb => '网页打开';
 
   @override
+  String get articleRetryLoad => '重试加载';
+
+  @override
   String get articleReadOnWeb => '在网页会话中查看全文';
 
   @override
@@ -3321,13 +3324,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get longPressToCompose => '长按才打开新微博';
 
   @override
-  String get homeHorizontalSwipe => '首页左右滑动切换';
-
-  @override
-  String get messagesHorizontalSwipe => '消息页左右滑动切换';
-
-  @override
-  String get profileHorizontalSwipe => '个人主页左右滑动切换';
+  String get tabHorizontalSwipe => '标签页左右滑动切换';
 
   @override
   String get composeAccidentalTap => '误点了新微博？可开启“长按才打开新微博”';
@@ -3875,6 +3872,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get videoCloseFloating => '关闭悬浮窗';
 
   @override
+  String get videoCollapseFloating => '收折悬浮窗';
+
+  @override
+  String get videoUnfoldFloating => '展开悬浮窗';
+
+  @override
   String get profileViewAvatar => '查看头像';
 
   @override
@@ -3911,7 +3914,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get liveLoading => '正在加载直播流…';
 
   @override
-  String get liveFallbackWebToast => '当前直播暂不支持原生播放，已切换网页打开';
+  String get liveEndedTitle => '直播已结束';
+
+  @override
+  String get liveEndedNoReplayMessage => '该直播已结束，暂无可播放的回放视频。';
+
+  @override
+  String get liveUnavailableTitle => '无法播放该直播';
+
+  @override
+  String get liveRestrictedMessage => '该直播受观看权限或付费限制，暂不支持应用内播放。';
+
+  @override
+  String get unrecognizedLinkTitle => '无法打开该链接';
+
+  @override
+  String get liveUnavailableMessage => '未能识别或解析该直播链接，可能已失效、无回放或暂不支持应用内打开。';
+
+  @override
+  String get unrecognizedLinkMessage => '未能识别该链接内容，暂不支持在应用内直接打开。';
+
+  @override
+  String get openInSystemBrowser => '在系统浏览器中打开';
+
+  @override
+  String get linkDialogClose => '关闭';
 
   @override
   String get videoAudioOnly => '仅音频后台听';
@@ -3939,12 +3966,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get videoMuteHabitPrompt => '已连续静音播放？可开启“视频默认静音播放”';
-
-  @override
-  String get commentReplyButtonOnly => '仅点回复按钮才回复评论';
-
-  @override
-  String get commentReplyAccidentalTap => '只是浏览评论吗？可开启“仅点回复按钮才回复评论”';
 
   @override
   String get followsYouBadge => '关注了你';
@@ -4136,7 +4157,19 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get topTabDoubleTapToTop => '双击顶部导航栏标签返回顶部';
+  String get topTabDoubleTapSetting => '顶部导航栏双击';
+
+  @override
+  String get topTabDoubleTapScrollAndRefresh => '回顶并刷新';
+
+  @override
+  String get topTabDoubleTapRefreshAtTop => '仅在顶部时刷新';
+
+  @override
+  String get topTabDoubleTapScrollOnly => '仅返回顶部';
+
+  @override
+  String get topTabDoubleTapOff => '关闭';
 
   @override
   String get detailFoldedCommentsDivider => '以下为折叠评论';
@@ -4152,4 +4185,97 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get detailNoFoldedCommentsFound => '未获取到折叠评论（可能已被删除或受微博限制）';
+
+  @override
+  String get repostOptions => '转发操作';
+
+  @override
+  String get viewPostDetail => '查看微博详情';
+
+  @override
+  String get viewAuthorProfile => '查看主页';
+
+  @override
+  String get chatCopy => '复制';
+
+  @override
+  String get chatCopied => '已复制';
+
+  @override
+  String get chatRecall => '撤回';
+
+  @override
+  String get chatRecalled => '消息已撤回';
+
+  @override
+  String get chatRecallExpired => '只能撤回三分钟之内的消息';
+
+  @override
+  String get chatReact => '表态';
+
+  @override
+  String get chatReactFailed => '表态失败，请重试';
+
+  @override
+  String get chatDeleteMessage => '删除';
+
+  @override
+  String get chatDeleteMessageConfirm => '删除这条消息？';
+
+  @override
+  String get chatForward => '转发';
+
+  @override
+  String get chatActionFailed => '操作失败，请重试';
+
+  @override
+  String get chatQuoteAttachment => '[附件]';
+
+  @override
+  String viewAllRepliesCount(int count) {
+    return '查看全部 $count 条回复';
+  }
+
+  @override
+  String repliesCountHeader(int count) {
+    return '共 $count 条回复';
+  }
+
+  @override
+  String allRepliesSheetTitle(int count) {
+    return '全部回复 ($count)';
+  }
+
+  @override
+  String get viewCommentImages => '查看图片';
+
+  @override
+  String viewCommentImagesCount(int count) {
+    return '查看图片 ($count)';
+  }
+
+  @override
+  String get deleteComment => '删除评论';
+
+  @override
+  String get deleteCommentQuestion => '删除这条评论？';
+
+  @override
+  String get deleteCommentWarning => '删除后将无法恢复。';
+
+  @override
+  String get commentDeleted => '已删除评论';
+
+  @override
+  String replyInputHint(String author) {
+    return '回复 @$author…';
+  }
+
+  @override
+  String replyingToTarget(String author) {
+    return '回复 @$author';
+  }
+
+  @override
+  String get imageCommentPlaceholder => '图片评论';
 }

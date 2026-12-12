@@ -2,8 +2,11 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../navigation/home_board_navigation.dart' show HomeStyleTabs;
+import '../navigation/tab_swipe_pages.dart';
 import '../ui/app_ui.dart';
-import 'profile_tab_swipe_settings.dart';
+
+export '../navigation/tab_swipe_pages.dart'
+    show SliverHorizontalSlide, TabSwipeDetector;
 
 /// Shared Android top-bar action button that jumps the active profile view back to the top.
 class ProfileBackToTopAction extends StatelessWidget {
@@ -37,6 +40,7 @@ class ProfileTabStrip extends StatelessWidget {
     required this.labels,
     required this.selected,
     required this.onSelected,
+    this.page,
     this.onDoubleTapSelected,
     this.trailing,
     this.pinnedProgress,
@@ -48,6 +52,7 @@ class ProfileTabStrip extends StatelessWidget {
   final Map<String, String> labels;
   final String selected;
   final ValueChanged<String> onSelected;
+  final ValueListenable<double?>? page;
   final VoidCallback? onDoubleTapSelected;
   final Widget? trailing;
   final ValueListenable<double>? pinnedProgress;
@@ -59,10 +64,11 @@ class ProfileTabStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final showPinnedControl = Theme.of(context).platform == TargetPlatform.android &&
-        pinnedProgress != null &&
-        canScroll != null &&
-        onBackToTop != null;
+    final showPinnedControl =
+        Theme.of(context).platform == TargetPlatform.android &&
+            pinnedProgress != null &&
+            canScroll != null &&
+            onBackToTop != null;
     return Material(
       key: const ValueKey('profile-tabs'),
       color: theme.scaffoldBackgroundColor,
@@ -77,6 +83,7 @@ class ProfileTabStrip extends StatelessWidget {
                   id: 'profile',
                   labels: labels,
                   selected: selected,
+                  page: page,
                   onSelected: onSelected,
                   onDoubleTapSelected: onDoubleTapSelected ?? onBackToTop,
                   compact: true,
@@ -91,10 +98,11 @@ class ProfileTabStrip extends StatelessWidget {
                       if (trailing case final trailingWidget?) trailingWidget,
                       if (showPinnedControl)
                         AnimatedBuilder(
-                          animation: Listenable.merge([pinnedProgress!, canScroll!]),
+                          animation:
+                              Listenable.merge([pinnedProgress!, canScroll!]),
                           builder: (context, _) {
-                            final show =
-                                pinnedProgress!.value > 0.45 && canScroll!.value;
+                            final show = pinnedProgress!.value > 0.45 &&
+                                canScroll!.value;
                             return AnimatedContainer(
                               duration: const Duration(milliseconds: 140),
                               curve: Curves.easeOutCubic,
@@ -126,7 +134,8 @@ class ProfileTabStrip extends StatelessWidget {
                                               ),
                                               alignment: Alignment.center,
                                               child: Icon(
-                                                Icons.vertical_align_top_rounded,
+                                                Icons
+                                                    .vertical_align_top_rounded,
                                                 size: 18,
                                                 color: colors.onSurface,
                                               ),
@@ -151,10 +160,7 @@ class ProfileTabStrip extends StatelessWidget {
   }
 }
 
-/// Optional horizontal swipe-to-switch-tab detector governed by [ProfileTabSwipeSettings].
-///
-/// Horizontal scrollables (e.g., tab strip or album category chips) claim horizontal
-/// scroll notifications and suppress tab switching for that pointer gesture.
+/// Maps the profile's existing tab API to the shared swipe detector.
 class ProfileTabSwipeDetector extends StatefulWidget {
   const ProfileTabSwipeDetector({
     super.key,
@@ -162,12 +168,14 @@ class ProfileTabSwipeDetector extends StatefulWidget {
     required this.selected,
     required this.onSelect,
     required this.child,
+    this.pageProgress,
   });
 
   final List<String> tabIds;
   final String selected;
   final ValueChanged<String> onSelect;
   final Widget child;
+  final ValueNotifier<double?>? pageProgress;
 
   @override
   State<ProfileTabSwipeDetector> createState() =>
@@ -175,78 +183,20 @@ class ProfileTabSwipeDetector extends StatefulWidget {
 }
 
 class _ProfileTabSwipeDetectorState extends State<ProfileTabSwipeDetector> {
-  static const _edgeGuard = 24.0;
-  static const _minSwipeDistance = 64.0;
-
-  int? _pointer;
-  Offset? _downPosition;
-  bool _horizontalScrollClaimed = false;
+  late final _internalProgress = ValueNotifier<double?>(null);
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-        valueListenable: ProfileTabSwipeSettings.enabled,
-        builder: (context, enabled, child) {
-          if (!enabled || widget.tabIds.length <= 1) {
-            return child!;
-          }
-          return NotificationListener<ScrollNotification>(
-            onNotification: (notification) {
-              if (_pointer != null &&
-                  notification.metrics.axis == Axis.horizontal &&
-                  (notification is ScrollStartNotification ||
-                      notification is ScrollUpdateNotification ||
-                      notification is OverscrollNotification)) {
-                _horizontalScrollClaimed = true;
-              }
-              return false;
-            },
-            child: Listener(
-              behavior: HitTestBehavior.translucent,
-              onPointerDown: (event) {
-                if (Theme.of(context).platform == TargetPlatform.iOS &&
-                    event.position.dx < _edgeGuard) {
-                  _pointer = null;
-                  _downPosition = null;
-                  return;
-                }
-                _pointer = event.pointer;
-                _downPosition = event.position;
-                _horizontalScrollClaimed = false;
-              },
-              onPointerCancel: (event) {
-                if (event.pointer == _pointer) {
-                  _pointer = null;
-                  _downPosition = null;
-                  _horizontalScrollClaimed = false;
-                }
-              },
-              onPointerUp: (event) {
-                if (event.pointer != _pointer || _downPosition == null) return;
-                final down = _downPosition!;
-                final claimed = _horizontalScrollClaimed;
-                _pointer = null;
-                _downPosition = null;
-                _horizontalScrollClaimed = false;
-                if (claimed) return;
-                final delta = event.position - down;
-                if (delta.dx.abs() < _minSwipeDistance ||
-                    delta.dx.abs() <= delta.dy.abs() * 1.4) {
-                  return;
-                }
-                final rtl = Directionality.of(context) == TextDirection.rtl;
-                final step = (delta.dx < 0 ? 1 : -1) * (rtl ? -1 : 1);
-                final currentIndex = widget.tabIds.indexOf(widget.selected);
-                if (currentIndex < 0) return;
-                final targetIndex = currentIndex + step;
-                if (targetIndex < 0 || targetIndex >= widget.tabIds.length) {
-                  return;
-                }
-                widget.onSelect(widget.tabIds[targetIndex]);
-              },
-              child: child!,
-            ),
-          );
-        },
+  void dispose() {
+    _internalProgress.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TabSwipeDetector<String>(
+        tabs: widget.tabIds,
+        selected: widget.selected,
+        onSelected: widget.onSelect,
+        progress: widget.pageProgress ?? _internalProgress,
         child: widget.child,
       );
 }

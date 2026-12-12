@@ -20,6 +20,7 @@ import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/media_system_control.dart';
 import 'package:flutterweibo/feed/media_viewer_surface.dart';
 import 'package:flutterweibo/feed/video_viewer.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
@@ -865,10 +866,16 @@ void main() {
   group('F09 fullscreen video', () {
     late _GesturePlayer native;
     setUp(() {
+      TestWidgetsFlutterBinding.ensureInitialized();
       final previous = VideoPlayerPlatform.instance;
       native = _GesturePlayer();
       VideoPlayerPlatform.instance = native;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              MediaSystemControl.channel, (_) async => null);
       addTearDown(() async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(MediaSystemControl.channel, null);
         VideoPlayerPlatform.instance = previous;
         for (final stream in native.streams.values) {
           await stream.close();
@@ -1067,9 +1074,9 @@ void main() {
       await tester.pumpAndSettle();
       await _tap(tester, find.byTooltip('More options'));
       await _tapText(tester, 'Translate');
-      final menu = find.byKey(const ValueKey('comment-menu-456'));
-      await _reveal(tester, menu);
-      await _tap(tester, menu);
+      final parentComment = find.text('Parent comment text');
+      await _reveal(tester, parentComment);
+      await _tap(tester, parentComment);
       await _tapText(tester, 'Translate');
       expect(translated, ['Primary body text', 'Parent comment text']);
     });

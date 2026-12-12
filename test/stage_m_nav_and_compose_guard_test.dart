@@ -16,6 +16,7 @@ import 'package:flutterweibo/navigation/client_shell.dart';
 import 'package:flutterweibo/navigation/glass_bottom_navigation.dart';
 import 'package:flutterweibo/navigation/home_board_navigation.dart';
 import 'package:flutterweibo/navigation/home_top_bar_glass_settings.dart';
+import 'package:flutterweibo/navigation/tab_swipe_settings.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
 import 'package:flutterweibo/messages/notification_category_selector.dart';
 import 'package:flutterweibo/reading/reading_position.dart';
@@ -137,6 +138,58 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('home swipe keeps the highlight moving until the board settles',
+      (tester) async {
+    final builtFeeds = <int>{};
+    await _pumpShell(tester, feedBuilder: (id, _) {
+      builtFeeds.add(id);
+      return const SizedBox.expand();
+    });
+
+    final tabs = find.byType(HomeStyleTabs<String>);
+    final latest = find.descendant(of: tabs, matching: find.text('最新微博'));
+    final following = find.descendant(of: tabs, matching: find.text('全部关注'));
+    final sliding = find.byKey(const ValueKey('home-active-sliding'));
+    final page = find.byKey(_homePages);
+    final view = tester.widget<PageView>(page);
+    expect(view.physics, isA<SnappyPageScrollPhysics>());
+    expect(builtFeeds, {3});
+    Color? labelColor(Finder label) => tester.widget<Text>(label).style!.color;
+    final activeColor = labelColor(latest);
+    final inactiveColor = labelColor(following);
+
+    final rect = tester.getRect(page);
+    final gesture = await tester.startGesture(
+      Offset(rect.left + rect.width * .85, rect.center.dy),
+    );
+    await gesture.moveBy(const Offset(-24, 0));
+    await gesture.moveBy(Offset(-rect.width * .35, 0));
+    await tester.pump();
+    expect(sliding, findsOneWidget);
+    final firstCenter = tester.getCenter(sliding).dx;
+    expect(firstCenter, greaterThan(tester.getCenter(latest).dx));
+
+    await gesture.moveBy(Offset(-rect.width * .4, 0));
+    await tester.pump();
+    expect(view.controller!.page, greaterThan(.5));
+    expect(sliding, findsOneWidget);
+    expect(tester.getCenter(sliding).dx, greaterThan(firstCenter));
+    expect(
+        tester.getCenter(sliding).dx, lessThan(tester.getCenter(following).dx));
+    expect(labelColor(latest), isNot(isIn([activeColor, inactiveColor])));
+    expect(labelColor(following), isNot(isIn([activeColor, inactiveColor])));
+    expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'latest');
+    expect(builtFeeds, {3});
+
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'following');
+    expect(sliding, findsNothing);
+    expect(find.byKey(const ValueKey('home-active-following')), findsOneWidget);
+    expect(builtFeeds, {3, 2});
+  });
+
   testWidgets('message swipes settle on the matching tab and filter',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({..._messagesLayout});
@@ -176,7 +229,8 @@ void main() {
     await tester.pumpAndSettle();
     _expectMessageTab(tester, MessageKind.reposts, filter: '@我的微博');
 
-    final theme = Theme.of(tester.element(find.byType(HomeStyleTabs<MessageKind?>)));
+    final theme =
+        Theme.of(tester.element(find.byType(HomeStyleTabs<MessageKind?>)));
     final onSurface = theme.colorScheme.onSurface;
     final onSurfaceVariant = theme.colorScheme.onSurfaceVariant;
 
@@ -188,7 +242,7 @@ void main() {
         .style!
         .color!;
 
-    final page = find.byKey(_messagePages);
+    final page = _messagePager();
     final width = tester.getSize(page).width;
     final gesture = await tester.startGesture(tester.getCenter(page));
     await gesture.moveBy(Offset(-width * 0.45, 0));
@@ -219,26 +273,67 @@ void main() {
     expect(opened, contains(MessageKind.comments));
   });
 
-  testWidgets('swipe switches disable gestures, keep taps and persist',
+  testWidgets('consecutive message swipes keep the second drag in progress',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({..._messagesLayout});
+    await _pumpShell(tester);
+    await tester.tap(_bottomTab('消息'));
+    await tester.pumpAndSettle();
+    _expectMessageTab(tester, MessageKind.reposts, filter: '@我的微博');
+
+    final page = _messagePager();
+    final view = tester.widget<PageView>(page);
+    expect(view.physics, isA<SnappyPageScrollPhysics>());
+    final controller = view.controller!;
+    final rect = tester.getRect(page);
+    final start = Offset(rect.left + rect.width * .85, rect.center.dy);
+    final first = await tester.startGesture(start);
+    await first.moveBy(const Offset(-24, 0));
+    await first.moveBy(Offset(-rect.width * .25, 0));
+    // End exactly on Comments so the next drag can start before its rebuild.
+    await first.moveBy(Offset(controller.offset - rect.width * 2, 0));
+    expect(controller.page, 2);
+    await first.up();
+
+    final second = await tester.startGesture(start);
+    await second.moveBy(const Offset(-24, 0));
+    await second.moveBy(Offset(-rect.width * .35, 0));
+    await tester.pump();
+    final tabs = find.byType(HomeStyleTabs<MessageKind?>);
+    expect(tester.widget<HomeStyleTabs<MessageKind?>>(tabs).selected,
+        MessageKind.comments);
+    expect(controller.page, greaterThan(2));
+    expect(controller.page, lessThan(3));
+    expect(
+        find.byKey(const ValueKey('messages-active-sliding')), findsOneWidget);
+
+    await second.moveBy(Offset(-rect.width * .4, 0));
+    await second.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    _expectMessageTab(tester, MessageKind.likes);
+    expect(controller.page, 3);
+  });
+
+  testWidgets('tab swipe switch disables both pagers, keeps taps and persists',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({..._messagesLayout});
+    addTearDown(() => TabSwipeSettings.setEnabled(true));
     await _pumpShell(tester);
     await tester.tap(_bottomTab('我的'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
-    for (final label in ['首页左右滑动切换', '消息页左右滑动切换']) {
-      final title = find.text(label);
-      await tester.scrollUntilVisible(title, 120,
-          scrollable: find.byType(Scrollable).first);
-      await Scrollable.ensureVisible(tester.element(title), alignment: .5);
-      await tester.pumpAndSettle();
-      final row = find.ancestor(of: title, matching: find.byType(AppSwitchRow));
-      expect(tester.widget<AppSwitchRow>(row).value, isTrue);
-      await tester.tap(title);
-      await tester.pumpAndSettle();
-      expect(tester.widget<AppSwitchRow>(row).value, isFalse);
-    }
+    final title = find.text('标签页左右滑动切换');
+    await tester.scrollUntilVisible(title, 120,
+        scrollable: find.byType(Scrollable).first);
+    await Scrollable.ensureVisible(tester.element(title), alignment: .5);
+    await tester.pumpAndSettle();
+    final row = find.ancestor(of: title, matching: find.byType(AppSwitchRow));
+    expect(tester.widget<AppSwitchRow>(row).value, isTrue);
+    await tester.tap(title);
+    await tester.pumpAndSettle();
+    expect(tester.widget<AppSwitchRow>(row).value, isFalse);
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
 
@@ -260,8 +355,8 @@ void main() {
           initialBoard);
       await tester.tap(find.text(tapLabel).hitTestable());
       await tester.pumpAndSettle();
-      expect(tester.widget<HomeStyleTabs<String>>(homeTabs).selected,
-          targetBoard);
+      expect(
+          tester.widget<HomeStyleTabs<String>>(homeTabs).selected, targetBoard);
 
       await tester.tap(_bottomTab('消息'));
       await tester.pumpAndSettle();
@@ -272,7 +367,7 @@ void main() {
       await tester.pumpAndSettle();
       _expectMessageTab(tester, MessageKind.comments, filter: '收到的评论');
       expect(
-        tester.widget<PageView>(find.byKey(_messagePages)).controller!.page,
+        tester.widget<PageView>(_messagePager()).controller!.page,
         2,
       );
     }
@@ -472,15 +567,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(FeedActionsSettings.longPressActions.value, isTrue);
 
-    final replyTitle = find.text('仅点回复按钮才回复评论');
-    await tester.scrollUntilVisible(replyTitle, 180,
-        scrollable: find.byType(Scrollable).first);
-    await Scrollable.ensureVisible(tester.element(replyTitle), alignment: .5);
-    await tester.pumpAndSettle();
-    expect(FeedActionsSettings.commentReplyButtonOnly.value, isFalse);
-    await tester.tap(replyTitle);
-    await tester.pumpAndSettle();
-    expect(FeedActionsSettings.commentReplyButtonOnly.value, isTrue);
+    expect(find.text('仅点回复按钮才回复评论'), findsNothing);
   });
 }
 
@@ -490,9 +577,12 @@ Finder _bottomTab(String label) => find.descendant(
 
 Finder get _compose => _bottomTab('新微博');
 
+Finder _messagePager() => find.descendant(
+    of: find.byKey(_messagePages), matching: find.byType(PageView));
+
 Future<void> _swipePage(WidgetTester tester, Key key,
     {required bool next}) async {
-  final page = find.byKey(key);
+  final page = key == _messagePages ? _messagePager() : find.byKey(key);
   final width = tester.getSize(page).width;
   await tester.drag(page, Offset(width * (next ? -.65 : .65), 0));
   await tester.pumpAndSettle();
@@ -517,45 +607,46 @@ Future<void> _pumpShell(WidgetTester tester,
     ValueChanged<MessageKind?>? onMessagePageBuilt,
     Widget Function(int, ScrollController)? feedBuilder,
     PostActionsApi? actions}) async {
+  await TabSwipeSettings.load();
   Future<Map<String, dynamic>> get(Uri _) async => {'ok': 0};
   final shell = Builder(
       builder: (context) => ClientShell(
             feedBuilder: feedBuilder ?? (_, __) => const SizedBox.shrink(),
-              onFeedSelected: (_) {},
-              accountStatus: '',
-              authenticated: true,
-              onLogin: () {},
-              onSearch: (_, __) {},
-              onProfile: () {},
-              onClearSession: () async {},
-              searchBuilder: (_, controller, __) => SearchPage(
-                api: SearchApi(getJson: get, readHistory: () async => []),
-                detailApi: PostDetailApi(getJson: get),
-                embedded: true,
-                tabController: controller,
-              ),
-              chatsBuilder: (_, __, ___) {
-                onMessagePageBuilt?.call(null);
-                return const SizedBox.shrink();
-              },
-              notificationFeedBuilder: (_, kind, __, ___) {
-                onMessagePageBuilt?.call(kind);
-                return const SizedBox.shrink();
-              },
-              onNewPost: () async {
-                var empty = false;
-                await Navigator.of(context).push<bool>(MaterialPageRoute(
-                  fullscreenDialog: true,
-                  builder: (_) => ActionComposer(
-                    title: Copy.newPost,
-                    original: draft,
-                    send: (_) async {},
-                    onEmptyExit: () => empty = true,
-                  ),
-                ));
-                return empty;
-              },
-            ));
+            onFeedSelected: (_) {},
+            accountStatus: '',
+            authenticated: true,
+            onLogin: () {},
+            onSearch: (_, __) {},
+            onProfile: () {},
+            onClearSession: () async {},
+            searchBuilder: (_, controller, __) => SearchPage(
+              api: SearchApi(getJson: get, readHistory: () async => []),
+              detailApi: PostDetailApi(getJson: get),
+              embedded: true,
+              tabController: controller,
+            ),
+            chatsBuilder: (_, __, ___) {
+              onMessagePageBuilt?.call(null);
+              return const SizedBox.shrink();
+            },
+            notificationFeedBuilder: (_, kind, __, ___) {
+              onMessagePageBuilt?.call(kind);
+              return const SizedBox.shrink();
+            },
+            onNewPost: () async {
+              var empty = false;
+              await Navigator.of(context).push<bool>(MaterialPageRoute(
+                fullscreenDialog: true,
+                builder: (_) => ActionComposer(
+                  title: Copy.newPost,
+                  original: draft,
+                  send: (_) async {},
+                  onEmptyExit: () => empty = true,
+                ),
+              ));
+              return empty;
+            },
+          ));
   await tester.pumpWidget(MaterialApp(
     locale: const Locale('zh'),
     supportedLocales: AppLocalizations.supportedLocales,

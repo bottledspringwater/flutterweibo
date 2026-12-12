@@ -2,7 +2,10 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/l10n/copy.dart';
+import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_group_page.dart';
 import 'package:flutterweibo/messages/chat_remote_api.dart';
 
@@ -635,7 +638,7 @@ void main() {
     expect(server.writes.length, 1);
   });
 
-  test('queryGroupMessageLinks extracts nested WebIM group card URLs by mid',
+  test('group message details read links and reactions in one request',
       () async {
     final server = _Server()
       ..groupMessages = {
@@ -643,6 +646,11 @@ void main() {
           {
             'mid': '501',
             'content': '分享内容',
+            'attitude_info': {
+              'attitudes': [
+                {'name': '[赞]', 'count': 3, 'selected': 1},
+              ],
+            },
             'url_objects': [
               {
                 'info': {
@@ -659,16 +667,140 @@ void main() {
           },
         ],
       };
-    final linksById = await server.api().queryGroupMessageLinks('90', count: 40);
+    final api = server.api();
+    final details =
+        await api.queryGroupMessageDetails('90', maxMid: '600', count: 40);
     expect(
-      server.reads.last,
+      server.reads.single,
       _call('/webim/groupchat/query_message.json',
-          {'id': '90', 'convert_emoji': '1', 'count': '40'}),
+          {'id': '90', 'convert_emoji': '1', 'count': '40', 'max_mid': '600'}),
     );
-    expect(linksById.keys, ['501']);
+    expect(details.links.keys, ['501']);
     expect(
-      linksById['501'],
+      details.links['501'],
       [(url: 'https://weibo.com/12/5101234567890123', title: '原博分享')],
     );
+    expect(details.reactions, {
+      '501': [(name: '赞', count: 3, selected: true)],
+    });
+    expect(await api.queryGroupMessageLinks('90', count: 40), details.links);
+    expect(
+        server.reads.last,
+        _call('/webim/groupchat/query_message.json',
+            {'id': '90', 'convert_emoji': '1', 'count': '40'}));
+  });
+
+  test('DM and group recall and delete use their WebIM fields', () async {
+    final server = _Server();
+    final api = server.api();
+    await api.recallMessage(group: false, chatId: '90', messageId: '501');
+    await api.recallMessage(group: true, chatId: '90', messageId: '502');
+    await api.deleteMessage(group: false, chatId: '90', messageId: '503');
+    await api.deleteMessage(group: true, chatId: '90', messageId: '504');
+    expect(server.writes, [
+      _call('/webim/2/direct_messages/recall.json', {'id': '501'}),
+      _call('/webim/groupchat/recall.json', {'gid': '90', 'mid': '502'}),
+      _call('/webim/2/direct_messages/destroy.json', {'id': '503'}),
+      _call('/webim/groupchat/delete_message.json', {'id': '90', 'mid': '504'}),
+    ]);
+    for (final rejection in [
+      {'error_msg': '只能撤回三分钟之内的消息', 'error_code': 100},
+      {'error': 'Cannot recall over 3 mins'},
+      {'msg': 'OVER 3 MINS'},
+    ]) {
+      server.result = rejection;
+      await expectLater(
+        api.recallMessage(group: true, chatId: '90', messageId: '502'),
+        throwsA(isA<ChatRemoteException>().having(
+            (error) => error.messageKey, 'messageKey', Copy.chatRecallExpired)),
+      );
+    }
+  });
+
+  test(
+      'group attitudes normalize the name and distinguish add, remove and rejection',
+      () async {
+    final server = _Server();
+    final api = server.api();
+    Future<void> setAttitude(bool remove, [String name = ' [ 赞 ] ']) =>
+        api.setGroupMessageAttitude(
+            gid: '90', mid: '501', attitude: name, remove: remove);
+    await setAttitude(false);
+    await setAttitude(true);
+    expect(server.writes, [
+      _call('/webim/groupchat/attitude.json',
+          {'gid': '90', 'mid': '501', 'attitude': '赞', 'type': '1'}),
+      _call('/webim/groupchat/attitude.json',
+          {'gid': '90', 'mid': '501', 'attitude': '赞', 'type': '2'}),
+    ]);
+    await expectLater(setAttitude(false, '[ ]'), throwsArgumentError);
+    expect(server.writes, hasLength(2));
+    server.result = {'result': false};
+    await expectLater(
+        setAttitude(false),
+        throwsA(isA<ChatRemoteException>().having(
+            (error) => error.messageKey, 'messageKey', Copy.chatReactFailed)));
+  });
+
+  test(
+      'clearUnreadConversations uses exact WebIM payloads, respects maxConversations, and stops on rate limit',
+      () async {
+    final server = _Server();
+    ChatConversation conv(String id,
+            {bool group = false, bool request = false, int unread = 2}) =>
+        (
+          id: id,
+          group: group,
+          request: request,
+          title: 't$id',
+          preview: 'p',
+          unread: unread,
+          avatar: null,
+          ext: null,
+        );
+    final outcome = await server.api().clearUnreadConversations(
+      conversations: [
+        conv('10'),
+        conv('10'), // duplicate ignored
+        conv('20', group: true),
+        conv('30', request: true), // skipped when clearRequests=true
+        conv('40', unread: 0), // skipped when unread=0
+        conv('50'),
+      ],
+      clearRequests: true,
+      clearGroupNotices: true,
+      maxConversations: 2,
+    );
+    expect(outcome.attempted, 4);
+    expect(outcome.cleared, 4);
+    expect(outcome.rateLimited, isFalse);
+    expect(server.writes, [
+      _call(
+          '/webim/2/direct_messages/public/reset_unread_count.json', const {}),
+      _call('/webim/groupchat/clear_sys_unread.json', const {}),
+      _call('/webim/2/direct_messages/set_unread_count.json',
+          {'is_include_group': '0', 'type': '2', 'uid': '10'}),
+      _call('/webim/groupchat/clear_unread.json',
+          {'id': '20', 'is_clear_significant': '1'}),
+    ]);
+
+    final rateLimitedWrites = <(String, Map<String, String>)>[];
+    final rlApi = ChatRemoteApi(
+      uid: '1',
+      get: (_, __) async => throw StateError('unused'),
+      post: (path, args) async {
+        rateLimitedWrites.add((path, args));
+        if (rateLimitedWrites.length == 1) {
+          throw const FeedException(Copy.weiboRateLimitedTryAgainLater,
+              rateLimited: true);
+        }
+        return {'result': true};
+      },
+    );
+    final rlOutcome = await rlApi.clearUnreadConversations(
+      conversations: [conv('11'), conv('12'), conv('13')],
+    );
+    expect(rlOutcome.rateLimited, isTrue);
+    expect(rateLimitedWrites, hasLength(2)); // stopped after first batch of 2
   });
 }

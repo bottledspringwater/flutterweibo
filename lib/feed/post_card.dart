@@ -35,6 +35,7 @@ import 'ip_location_settings.dart';
 import 'post_snapshot.dart';
 import 'timeline_image_settings.dart';
 import 'image_viewer.dart';
+import 'floating_video_overlay.dart';
 import 'live_photo_indicator.dart';
 import 'post_videos.dart';
 import 'post_embed_cards.dart';
@@ -402,6 +403,11 @@ class _PostCardState extends State<PostCard> {
     if (pin != null && pin.observedAt > (value.pinnedObservedAt ?? 0)) {
       value = applyPostPin(value, pin);
     }
+    final favorite = _audienceStore?.favorites.value[value.id];
+    if (favorite != null &&
+        favorite.observedAt > (value.favoritedObservedAt ?? 0)) {
+      value = applyPostFavorite(value, favorite);
+    }
     return value;
   }
 
@@ -416,9 +422,12 @@ class _PostCardState extends State<PostCard> {
     if (identical(store, _audienceStore)) return;
     _audienceStore?.audiences.removeListener(_audienceChanged);
     _audienceStore?.pins.removeListener(_audienceChanged);
+    _audienceStore?.favorites.removeListener(_favoritesChanged);
     _audienceStore = store;
+    _bookmarkOverrides.clear();
     store?.audiences.addListener(_audienceChanged);
     store?.pins.addListener(_audienceChanged);
+    store?.favorites.addListener(_favoritesChanged);
   }
 
   @override
@@ -432,6 +441,7 @@ class _PostCardState extends State<PostCard> {
     IpLocationSettings.enabled.removeListener(_audienceChanged);
     _audienceStore?.audiences.removeListener(_audienceChanged);
     _audienceStore?.pins.removeListener(_audienceChanged);
+    _audienceStore?.favorites.removeListener(_favoritesChanged);
     super.dispose();
   }
 
@@ -451,10 +461,7 @@ class _PostCardState extends State<PostCard> {
   Future<List<EditHistoryEntry>> _fetchEditHistory(String id) async {
     final fetch = getJson;
     if (fetch == null) return const [];
-    final json = await fetch(
-      Uri.https('weibo.com', '/ajax/statuses/editHistory', {'id': id}),
-    );
-    return parseEditHistoryResponse(json);
+    return fetchWeiboEditHistory(fetch, id);
   }
 
   @override
@@ -464,11 +471,50 @@ class _PostCardState extends State<PostCard> {
       _liked = null;
       if (oldWidget.post.id != widget.post.id) {
         _likedAt = null;
+        _bookmarkOverrides.clear();
+      } else if (widget.post.favorited != null &&
+          widget.post.favorited != oldWidget.post.favorited) {
+        _bookmarkOverrides.remove(oldWidget.post.id);
       }
-      _bookmarkOverrides.clear();
       _likes = null;
       _commentsAdded = 0;
       _repostsAdded = 0;
+    }
+  }
+
+  void _favoritesChanged() {
+    if (!mounted) return;
+    final states = _audienceStore?.favorites.value ?? const {};
+    setState(() {
+      if (states.isEmpty) {
+        _bookmarkOverrides.clear();
+      } else {
+        _bookmarkOverrides.removeWhere((id, value) {
+          final state = states[id];
+          return state != null && state.favorited != value;
+        });
+      }
+    });
+  }
+
+  bool _favoritedFor(WeiboPost target) {
+    if (_bookmarkOverrides[target.id] case final override?) return override;
+    final favorite = _audienceStore?.favorites.value[target.id];
+    if (favorite != null &&
+        favorite.observedAt > (target.favoritedObservedAt ?? 0)) {
+      return favorite.favorited;
+    }
+    return target.favorited ??
+        (target.id == widget.post.id
+            ? widget.metadataFallback?.favorited
+            : null) ??
+        false;
+  }
+
+  void _recordFavorite(String id, bool favorited) {
+    setState(() => _bookmarkOverrides[id] = favorited);
+    if (_audienceStore?.owner.value case final uid?) {
+      _audienceStore!.recordFavorite(uid, id, favorited);
     }
   }
 
@@ -687,14 +733,17 @@ class _PostCardState extends State<PostCard> {
           lookupAppLocalizations(const Locale('zh'));
       final api = PostActions.maybeOf(context);
       final generation = api?.generation?.call();
+      final desktopGeneration = api?.desktopGeneration?.call();
+      final store = _audienceStore;
+      final owner = store?.owner.value;
+      final storeGeneration = store?.generation;
       final bookmarkSession = (api, generation);
       if (_bookmarkSession != bookmarkSession) {
         _bookmarkSession = bookmarkSession;
         _bookmarkOverrides.clear();
       }
       final filters = KeywordFilterScope.of(context);
-      final favorited =
-          _bookmarkOverrides[target.id] ?? target.favorited ?? false;
+      final favorited = _favoritedFor(target);
       final onNotInterested =
           target.id == cardId ? widget.onNotInterested : null;
 
@@ -712,6 +761,7 @@ class _PostCardState extends State<PostCard> {
             value: _FeedCardAction.bookmark,
             label: favorited ? strings.removeBookmark : strings.bookmark,
             icon: favorited ? Icons.bookmark : Icons.bookmark_border,
+            highlighted: favorited,
             enabled: api != null && widget.canBookmark,
           ),
           AppSheetAction(
@@ -748,11 +798,17 @@ class _PostCardState extends State<PostCard> {
             }
           }
         case _FeedCardAction.bookmark:
-          if (!widget.canBookmark) return;
+          bool bookmarkCurrent() =>
+              current() &&
+              identical(_audienceStore, store) &&
+              store?.owner.value == owner &&
+              store?.generation == storeGeneration &&
+              api?.desktopGeneration?.call() == desktopGeneration;
+          if (!widget.canBookmark || !bookmarkCurrent()) return;
           try {
             await api!.setFavorited(target.id, !favorited);
-            if (current()) {
-              _bookmarkOverrides[target.id] = !favorited;
+            if (bookmarkCurrent()) {
+              _recordFavorite(target.id, !favorited);
               showAppToast(
                 context,
                 favorited ? strings.bookmarkRemoved : strings.bookmarked,
@@ -760,7 +816,10 @@ class _PostCardState extends State<PostCard> {
               );
             }
           } catch (error) {
-            if (current()) {
+            if (bookmarkCurrent()) {
+              if (inferredFavoriteStateFromError(error) case final inferred?) {
+                _recordFavorite(target.id, inferred);
+              }
               showAppToast(
                 context,
                 error is FeedException
@@ -820,6 +879,7 @@ class _PostCardState extends State<PostCard> {
 
   @override
   Widget build(BuildContext context) {
+    final isFavorited = _favoritedFor(post);
     final openAuthor = _authorTap(context, post);
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
@@ -980,6 +1040,21 @@ class _PostCardState extends State<PostCard> {
                                             child: metadataLine(TextStyle(
                                                 fontSize: 11, color: muted))),
                                     ])),
+                                if (isFavorited)
+                                  Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                        start: 8),
+                                    child: Tooltip(
+                                      message: strings.bookmarked,
+                                      child: Icon(
+                                        Icons.bookmark,
+                                        key: ValueKey(
+                                            'post-bookmarked-${post.id}'),
+                                        size: 16,
+                                        color: theme.colorScheme.primary,
+                                      ),
+                                    ),
+                                  ),
                               ]),
                               if (post.text.isNotEmpty ||
                                   (widget.showFullTextLink && post.isLongText))
@@ -1269,6 +1344,9 @@ class _PostMediaGrid extends StatelessWidget {
                 borderRadius: BorderRadius.circular(8),
                 child: InkWell(
                   onTap: () {
+                    if (item is PostMediaVideo) {
+                      FloatingVideoManager.instance.close();
+                    }
                     Navigator.of(context).push(MediaViewerRoute<void>(
                       builder: (_) => images == null
                           ? ImageViewer.mixed(

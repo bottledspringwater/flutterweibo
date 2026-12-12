@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
 import 'package:flutterweibo/navigation/home_board_navigation.dart';
+import 'package:flutterweibo/navigation/tab_swipe_settings.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
@@ -1116,7 +1117,7 @@ void main() {
     expect(find.text('默认板块'), findsOneWidget);
     expect(find.text('我的分组'), findsOneWidget);
     expect(boardTile('secret'), findsOneWidget);
-    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byType(BottomSheet), findsOneWidget);
     expect(find.byType(BackButton), findsNothing);
     expect(homeTab('hot'), findsNothing);
 
@@ -1156,7 +1157,7 @@ void main() {
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
     expect(boardPanel, findsOneWidget);
-    await tester.tapAt(const Offset(400, 500));
+    await tester.tapAt(const Offset(400, 40));
     await tester.pumpAndSettle();
     expect(boardPanel, findsNothing);
 
@@ -1557,20 +1558,22 @@ void main() {
       expect(find.text('交互与手势'), findsOneWidget);
     });
 
-    testWidgets('profile horizontal swipe switch defaults off in settings',
+    testWidgets(
+        'shared tab swipe switch defaults on and matches profile search',
         (tester) async {
+      addTearDown(() => TabSwipeSettings.setEnabled(true));
       await openSettings(tester);
       await tester.enterText(find.byType(TextField), '个人主页');
       await tester.pumpAndSettle();
-      final row = find.widgetWithText(AppSwitchRow, '个人主页左右滑动切换');
+      final row = find.widgetWithText(AppSwitchRow, '标签页左右滑动切换');
       expect(row, findsOneWidget);
-      expect(tester.widget<AppSwitchRow>(row).value, isFalse);
-      await tester.tap(row);
-      await tester.pumpAndSettle();
       expect(tester.widget<AppSwitchRow>(row).value, isTrue);
       await tester.tap(row);
       await tester.pumpAndSettle();
       expect(tester.widget<AppSwitchRow>(row).value, isFalse);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AppSwitchRow>(row).value, isTrue);
     });
   });
 
@@ -1685,6 +1688,97 @@ void main() {
             .widget<GlassBottomNavigation>(find.byType(GlassBottomNavigation))
             .selectedIndex,
         0);
+  });
+
+  testWidgets(
+      'embedded Me profile defers hidden cold-start fetch, auto-refreshes on stale revisit, throttles fresh revisits, and honors refreshRevision',
+      (tester) async {
+    var profileFetches = 0;
+    var postVersion = 1;
+    final refreshRevision = ValueNotifier<int>(0);
+    final interval = ValueNotifier<Duration>(const Duration(minutes: 5));
+    addTearDown(refreshRevision.dispose);
+    addTearDown(interval.dispose);
+
+    Widget buildHost() => ValueListenableBuilder<int>(
+          valueListenable: refreshRevision,
+          builder: (context, rev, _) => ValueListenableBuilder<Duration>(
+            valueListenable: interval,
+            builder: (context, maxAge, _) => shell(
+              accountPage: (context, scroll, openSettings) => ProfilePage(
+                uid: '12',
+                scrollController: scroll,
+                refreshRevision: rev,
+                revisitRefreshInterval: maxAge,
+                getJson: (uri) async {
+                  if (uri.host == 'weibo.com') return {'ok': 0};
+                  if (!uri.queryParameters.containsKey('containerid')) {
+                    profileFetches++;
+                    return {
+                      'ok': 1,
+                      'data': {
+                        'userInfo': {
+                          'id': 12,
+                          'screen_name': '我自己',
+                          'followers_count': 8,
+                          'follow_count': 37,
+                        },
+                        'tabsInfo': {
+                          'tabs': [
+                            {'tab_type': 'weibo', 'containerid': 'posts'},
+                          ],
+                        },
+                      },
+                    };
+                  }
+                  return {
+                    'ok': 1,
+                    'data': {
+                      'statuses': [
+                        {'idstr': '$postVersion', 'text': '我的微博第$postVersion版'},
+                      ],
+                    },
+                  };
+                },
+                onOpenSettings: openSettings,
+                selfTabs: const [
+                  ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博'),
+                ],
+              ),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(buildHost());
+    await tester.pumpAndSettle();
+    expect(profileFetches, 0);
+
+    await openBottomPage(tester, '我的');
+    await tester.pumpAndSettle();
+    expect(profileFetches, 1);
+    expect(find.text('我的微博第1版'), findsOneWidget);
+
+    // Rapid switch away and back within revisitRefreshInterval skips duplicate refresh.
+    await openBottomPage(tester, '首页');
+    await openBottomPage(tester, '我的');
+    await tester.pumpAndSettle();
+    expect(profileFetches, 1);
+
+    // Explicit refreshRevision (e.g. after publishing a post) forces refresh even when not stale.
+    postVersion = 2;
+    refreshRevision.value++;
+    await tester.pumpAndSettle();
+    expect(profileFetches, 2);
+    expect(find.text('我的微博第2版'), findsOneWidget);
+
+    // Stale revisit (interval == 0) automatically refreshes when returning to Me.
+    interval.value = Duration.zero;
+    await openBottomPage(tester, '首页');
+    postVersion = 3;
+    await openBottomPage(tester, '我的');
+    await tester.pumpAndSettle();
+    expect(profileFetches, 3);
+    expect(find.text('我的微博第3版'), findsOneWidget);
   });
 }
 

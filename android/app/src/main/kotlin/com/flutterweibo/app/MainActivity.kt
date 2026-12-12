@@ -96,6 +96,9 @@ class MainActivity : FlutterActivity() {
         }
         mainHandler.removeCallbacks(refreshProbe)
         refreshProbeScheduled = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode) {
+            mediaPlaybackController?.onPictureInPictureModeChanged(true)
+        }
         super.onPause()
     }
 
@@ -172,8 +175,8 @@ class MainActivity : FlutterActivity() {
         super.onUserLeaveHint()
     }
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         mediaPlaybackController?.onPictureInPictureModeChanged(isInPictureInPictureMode)
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
     }
     override fun onDestroy() {
         mediaPlaybackController?.dispose()

@@ -71,6 +71,50 @@ void main() {
     expect(reposts.hasMore, isTrue);
   });
 
+  test('time-sorted replies restart with a mobile cursor after desktop failure',
+      () async {
+    final requests = <Uri>[];
+    Map<String, dynamic> row(String id, String time) => {
+          'idstr': id,
+          'text': '回复 $id',
+          'created_at': 'Mon Nov 23 16:$time:00 +0800 2026',
+          'user': {'screen_name': '作者'},
+        };
+    final api = PostDetailApi(
+      canReadDesktopMedia: () => true,
+      getJson: (uri) async {
+        requests.add(uri);
+        final cursor = uri.queryParameters['max_id'];
+        if (uri.host == 'weibo.com') {
+          if (cursor != null) throw StateError('Desktop unavailable');
+          return {
+            'ok': 1,
+            'data': [row('12', '58')],
+            'max_id': 'desktop-next',
+          };
+        }
+        expect(uri.path, '/comments/hotFlowChild');
+        expect(uri.queryParameters['flow'], isNull);
+        return {
+          'ok': 1,
+          'data': [row('11', '41'), row('10', '57')],
+          'max_id': cursor == '0' ? 'mobile-next' : '0',
+        };
+      },
+    );
+    Future<DetailEntries> page([FeedCursor? cursor]) => api.fetchReplies('1',
+        authorUid: '42', order: DetailOrder.time, cursor: cursor);
+
+    final first = await page();
+    final fallback = await page(first.cursor);
+    expect(fallback.entries.map((entry) => entry.id), ['10', '11']);
+    await page(fallback.cursor);
+    expect(requests.map((uri) => uri.queryParameters['max_id']),
+        [null, 'desktop-next', '0', 'mobile-next']);
+    expect(requests.map((uri) => uri.host),
+        ['weibo.com', 'weibo.com', 'm.weibo.cn', 'm.weibo.cn']);
+  });
+
   test(
       'detail extends truncated body and keeps media and explicit restrictions',
       () async {

@@ -170,7 +170,8 @@ void main() {
       '/ajax/message/attitudes',
       '/ajax/profile/info',
       '/ajax/statuses/searchProfile',
-      '/ajax/statuses/mentions'
+      '/ajax/statuses/mentions',
+      '/ajax/statuses/editHistory',
     ]) {
       final uri = Uri.https('weibo.com', path);
       expect(isWeiboApiUri(uri), false);

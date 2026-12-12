@@ -277,6 +277,34 @@ List<EditHistoryEntry> parseEditHistoryResponse(Map<String, dynamic> json) {
   return List.unmodifiable(result);
 }
 
+/// Fetches server-side edit revisions from desktop `/ajax/statuses/editHistory`.
+Future<List<EditHistoryEntry>> fetchWeiboEditHistory(
+  Future<Map<String, dynamic>> Function(Uri) getJson,
+  String postId, {
+  int maxPages = 5,
+}) async {
+  if (postId.isEmpty) return const [];
+  final collected = <EditHistoryEntry>[];
+  for (var page = 1; page <= maxPages; page++) {
+    final json = await getJson(
+      Uri.https('weibo.com', '/ajax/statuses/editHistory', {
+        'mid': postId,
+        'page': '$page',
+      }),
+    );
+    final batch = parseEditHistoryResponse(json);
+    if (batch.isEmpty) break;
+    collected.addAll(batch);
+    final total =
+        integer(json['total']) ?? integer(asMap(json['data'])['total']);
+    if (total == null || collected.length >= total) break;
+  }
+  if (collected.isEmpty) return const [];
+  return List<EditHistoryEntry>.unmodifiable(
+    EditHistoryStore._mergeEntries(collected),
+  );
+}
+
 /// Persistent local archive of Weibo post edit histories.
 ///
 /// Automatically records revisions whenever a previously seen post becomes
@@ -354,7 +382,7 @@ class EditHistoryStore extends ChangeNotifier {
                         EditHistoryEntry.fromJson(Map<String, dynamic>.from(m)))
                     .toList();
                 final deduped = _mergeEntries(parsed);
-                if (!verified && deduped.length < 2) {
+                if (deduped.length < 2) {
                   dirty = true;
                   continue;
                 }
@@ -412,7 +440,7 @@ class EditHistoryStore extends ChangeNotifier {
       List.unmodifiable(_archive[postId] ?? const []);
 
   bool hasLocalHistory(String postId) =>
-      _verified.contains(postId) && (_archive[postId]?.isNotEmpty ?? false);
+      _verified.contains(postId) && (_archive[postId]?.length ?? 0) >= 2;
 
   @visibleForTesting
   void clearForTest() {
@@ -462,9 +490,12 @@ class EditHistoryStore extends ChangeNotifier {
     if (post.id.isEmpty) return;
     final previous = _lastSeenSnapshot[post.id];
     if (post.editCount <= 0) {
-      if (_archive.containsKey(post.id) && !_verified.contains(post.id)) {
+      if (_archive.containsKey(post.id) &&
+          (!_verified.contains(post.id) ||
+              (_archive[post.id]?.length ?? 0) < 2)) {
         _archive.remove(post.id);
         _recordedEditCount.remove(post.id);
+        _verified.remove(post.id);
         _scheduleSave();
         scheduleMicrotask(notifyListeners);
       }
@@ -514,29 +545,18 @@ class EditHistoryStore extends ChangeNotifier {
     if (recorded >= post.editCount || !_inFlight.add(key)) return;
     try {
       final remote = await fetcher(post.id);
-      if (remote.isNotEmpty) {
+      if (remote.isEmpty) return;
+      final merged = _mergeEntries([...remote, ...?_archive[post.id]]);
+      if (remote.length >= 2 || merged.length >= 2) {
         recordSnapshots(
           post.id,
           remote,
           editCount: post.editCount,
           verified: true,
         );
-      } else {
-        recordSnapshots(
-          post.id,
-          [current],
-          editCount: post.editCount,
-          verified: true,
-        );
       }
     } catch (_) {
-      // Keep local snapshot if remote editHistory is unavailable.
-      recordSnapshots(
-        post.id,
-        [current],
-        editCount: post.editCount,
-        verified: true,
-      );
+      // Do not poison local archives with a lone snapshot when remote history fails.
     } finally {
       _inFlight.remove(key);
     }

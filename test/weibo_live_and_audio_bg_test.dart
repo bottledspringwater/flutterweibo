@@ -8,7 +8,8 @@ import 'package:flutterweibo/feed/video_playback_settings.dart';
 import 'package:flutterweibo/feed/video_viewer.dart';
 import 'package:flutterweibo/feed/weibo_live_api.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
-import 'package:flutterweibo/main.dart' show runWithCancelableLoading;
+import 'package:flutterweibo/main.dart'
+    show runWithCancelableLoading, showUnplayableLinkDialog;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
@@ -105,10 +106,49 @@ void main() {
     );
   });
 
+  test('recognizes replay links and identifies malformed Weibo live links', () {
+    const id = '1022:123456';
+    for (final url in [
+      'https://weibo.com/l/wblive/replay/$id/',
+      'https://m.weibo.cn/l/wblive/m/replay/$id',
+      'https://zhibo.weibo.com/room/view?live_id=$id',
+      'https://zhibo.weibo.com/?id=$id',
+      'https://zhibo.weibo.com/$id',
+      'sinaweibo://wblive?live_id=$id',
+    ]) {
+      expect(weiboLiveIdFromUrl(url), id, reason: url);
+      expect(isWeiboLiveUri(Uri.parse(url)), isTrue, reason: url);
+    }
+
+    for (final url in [
+      'https://weibo.com/l/wblive/p/replay/',
+      'https://www.weibo.com/l/wblive/m/show/bad.id',
+      'https://weibo.com/l/pc/anchor/live',
+      'https://live.weibo.com/',
+      'https://zhibo.weibo.com/',
+      'sinaweibo://wblive',
+    ]) {
+      expect(weiboLiveIdFromUrl(url), isNull, reason: url);
+      expect(isWeiboLiveUri(Uri.parse(url)), isTrue, reason: url);
+    }
+
+    for (final url in [
+      'https://weibo.com:444/l/wblive/replay/$id',
+      'https://user@zhibo.weibo.com/$id',
+      'https://plwb20.live.weibo.com/stream.m3u8',
+      'https://weibo.com/u/123456',
+    ]) {
+      expect(weiboLiveIdFromUrl(url), isNull, reason: url);
+      expect(isWeiboLiveUri(Uri.parse(url)), isFalse, reason: url);
+    }
+    expect(isWeiboLiveUri(null), isFalse);
+  });
+
   test('WeiboLiveApi.fetchRoom resolves live, replay, restricted, and anchor fallback',
       () async {
     final liveApi = WeiboLiveApi(
       getDesktopJson: (uri) async {
+        if (uri.path == '/l/pc/anchor/live') return {'data': {}};
         expect(uri.path, '/l/!/2/wblive/room/show_pc_live.json');
         return {
           'data': {
@@ -164,6 +204,155 @@ void main() {
     expect(restricted.state, WeiboLiveState.restricted);
     expect(restricted.canPlayNatively, isFalse);
   });
+
+  group('live room fallback', () {
+    final uri = Uri.parse('https://weibo.com/l/wblive/p/replay/1022:123456');
+
+    Future<WeiboLiveRoom> fetch(
+      Map<String, dynamic> pc,
+      Map<String, dynamic> anchor,
+    ) =>
+        WeiboLiveApi(
+          getDesktopJson: (request) async =>
+              request.path == '/l/pc/anchor/live' ? anchor : pc,
+        ).fetchRoom('1022:123456', originalUri: uri);
+
+    test('keeps the top-level ended message when replay is unavailable',
+        () async {
+      final room = await fetch(
+        {'ok': 0, 'msg': '直播已结束'},
+        {'error_code': 123, 'error_msg': '无法访问'},
+      );
+      expect(room.state, WeiboLiveState.ended);
+      expect(room.message, '直播已结束');
+      expect(room.pageUrl, uri.toString());
+      expect(room.canPlayNatively, isFalse);
+    });
+
+    for (final replay in [
+      '',
+      'https://www.weibo.com/l/wblive/p/replay/1022:123456',
+      'https://m.weibo.cn/l/wblive/invalid',
+      'https://live.weibo.com/rooms/replay.HTML',
+      'https://zhibo.weibo.com/room?live_id=1022:123456',
+    ]) {
+      test('status 2 without a media URL is ended ($replay)', () async {
+        final room = await fetch(
+          {'ok': 0, 'msg': '无法访问'},
+          {
+            'data': {
+              'item': {'status': 2, 'replay_url': replay, 'notice': '暂无回放'},
+            },
+          },
+        );
+        expect(room.state, WeiboLiveState.ended);
+        expect(room.message, '暂无回放');
+        expect(room.streamUrl, isNull);
+        expect(room.streamCandidates, isEmpty);
+      });
+    }
+
+    test('uses an anchor message to break a tie only when PC has none',
+        () async {
+      final anchor = {'ok': 0, 'message': 'Replay EXPIRED'};
+      final room = await fetch({
+        'data': {'status': 2},
+      }, anchor);
+      expect(room.message, 'Replay EXPIRED');
+
+      final pcWithMessage = await fetch({
+        'data': {'status': 2, 'msg': '直播已结束'},
+      }, anchor);
+      expect(pcWithMessage.message, '直播已结束');
+    });
+
+    test('a playable anchor replay wins over a restricted PC result', () async {
+      final room = await fetch({
+        'data': {'status': 1, 'watch_limit': 1},
+      }, {
+        'data': {
+          'item': {'replay_url': 'https://vod.weibo.com/replay.m3u8'},
+        },
+      });
+      expect(room.canPlayNatively, isTrue);
+      expect(room.state, WeiboLiveState.replay);
+    });
+  });
+
+  for (final (room, title, message) in <(WeiboLiveRoom?, String, String)>[
+    (
+      const WeiboLiveRoom(
+        liveId: '1022:123456',
+        state: WeiboLiveState.ended,
+        title: '测试直播间',
+        message: '暂无回放',
+      ),
+      '直播已结束',
+      '「测试直播间」\n暂无回放',
+    ),
+    (
+      const WeiboLiveRoom(liveId: '1022:123456', state: WeiboLiveState.ended),
+      '直播已结束',
+      '该直播已结束，暂无可播放的回放视频。',
+    ),
+    (
+      const WeiboLiveRoom(
+        liveId: '1022:123456',
+        state: WeiboLiveState.restricted,
+      ),
+      '无法播放该直播',
+      '该直播受观看权限或付费限制，暂不支持应用内播放。',
+    ),
+    (
+      const WeiboLiveRoom(liveId: '', state: WeiboLiveState.unavailable),
+      '无法打开该链接',
+      '未能识别或解析该直播链接，可能已失效、无回放或暂不支持应用内打开。',
+    ),
+    (null, '无法打开该链接', '未能识别该链接内容，暂不支持在应用内直接打开。'),
+  ]) {
+    testWidgets(
+        'link dialog offers cancel and browser for ${room?.state}: $message',
+        (tester) async {
+      final uri =
+          Uri.parse('https://weibo.com/l/wblive/replay/?from=feed#room');
+      final opened = <Uri>[];
+      late BuildContext context;
+      await tester.pumpWidget(buildApp(Scaffold(
+        body: Builder(
+          builder: (innerContext) {
+            context = innerContext;
+            return const SizedBox.shrink();
+          },
+        ),
+      )));
+
+      Future<void> show() => showUnplayableLinkDialog(
+            context,
+            uri: uri,
+            liveRoom: room,
+            openExternal: (target) async {
+              opened.add(target);
+              return true;
+            },
+          );
+
+      final cancelled = show();
+      await tester.pumpAndSettle();
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(message), findsOneWidget);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      await cancelled;
+      expect(opened, isEmpty);
+
+      final confirmed = show();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('在系统浏览器中打开'));
+      await tester.pumpAndSettle();
+      await confirmed;
+      expect(opened.single, same(uri));
+    });
+  }
 
   testWidgets(
       'VideoViewer live mode hides seekbar/loop/speed and sends isLive metadata',

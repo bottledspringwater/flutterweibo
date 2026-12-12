@@ -6,6 +6,8 @@ import '../reading/cached_image.dart';
 import '../messages/chat_links.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import '../navigation/tab_page_controller.dart';
+import '../navigation/tab_swipe_pages.dart';
+import '../navigation/top_tab_double_tap_settings.dart';
 import '../l10n/app_localizations.dart';
 import '../profile/profile_page.dart';
 import '../widgets/auto_pagination.dart';
@@ -62,10 +64,21 @@ class SearchPage extends StatefulWidget {
   State<SearchPage> createState() => _SearchPageState();
 }
 
+// HotSearchFeed exposes a forced reload of its selected board through its tab
+// controller. Run that reload inside the indicator so the spinner awaits it.
+class _HotSearchRefreshController extends AppRefreshController {
+  final tab = TabPageController();
+
+  @override
+  Future<void> runRefresh(Future<void> Function() action) =>
+      super.runRefresh(tab.refresh);
+}
+
 class _SearchPageState extends State<SearchPage> {
   final _text = TextEditingController();
   final _selectedTab = GlobalKey();
   final _scrolls = <SearchKind, ScrollController>{};
+  final _tabPageProgress = ValueNotifier<double?>(null);
   final _hotScroll = ScrollController();
   final _suggestionScroll = ScrollController();
   Timer? _suggestionTimer;
@@ -105,7 +118,20 @@ class _SearchPageState extends State<SearchPage> {
       : _showHot
           ? _hotScroll
           : _resultScroll(_controller.kind);
-  final _hotRefresh = TabPageController();
+  final _hotRefreshController = _HotSearchRefreshController();
+  final _resultRefreshControllers = <SearchKind, AppRefreshController>{};
+  AppRefreshController? _shellRefresh;
+
+  AppRefreshController _resultRefresh(SearchKind kind) =>
+      _resultRefreshControllers.putIfAbsent(kind, AppRefreshController.new);
+
+  Future<void> _manualRefreshActive() async {
+    if (!mounted || !_sessionCurrent || _showSuggestions) return;
+    final active =
+        _showHot ? _hotRefreshController : _resultRefresh(_controller.kind);
+    await active.trigger();
+  }
+
   ScrollController _resultScroll(SearchKind kind) =>
       _scrolls.putIfAbsent(kind, ScrollController.new);
   bool get _showHot =>
@@ -114,7 +140,7 @@ class _SearchPageState extends State<SearchPage> {
       !_controller.advancedFilter.isActive &&
       !_controller.hasSearch;
   void _bindTab() => widget.tabController?.attach(this,
-      refresh: () => _showHot ? _hotRefresh.refresh() : _controller.refresh(),
+      refresh: _manualRefreshActive,
       scroll: () => _activeScroll);
 
   late final _controller = WeiboSearchController(api: widget.api);
@@ -143,6 +169,23 @@ class _SearchPageState extends State<SearchPage> {
         });
       }
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final slot = AppRefreshSlot.maybeOf(context);
+    if (identical(slot, _shellRefresh)) return;
+    _shellRefresh?.setFallback(null);
+    _shellRefresh = slot;
+    slot?.setFallback(_manualRefreshActive);
+  }
+
+  @override
+  void deactivate() {
+    _shellRefresh?.setFallback(null);
+    _shellRefresh = null;
+    super.deactivate();
   }
 
   @override
@@ -186,7 +229,8 @@ class _SearchPageState extends State<SearchPage> {
     _cancelSuggestions();
     _suggestionScroll.dispose();
     _hotScroll.dispose();
-    _hotRefresh.dispose();
+    _hotRefreshController.tab.dispose();
+    _tabPageProgress.dispose();
     _text.dispose();
     _controller.dispose();
     super.dispose();
@@ -552,6 +596,13 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
+  void _selectKind(SearchKind kind) {
+    if (!_sessionCurrent || kind == _controller.kind) return;
+    unawaited(AppHaptics.selection(context));
+    setState(_cancelSuggestions);
+    unawaited(_controller.select(kind, localQuery: _text.text));
+  }
+
   Widget _scopeTabs(BuildContext context) {
     final strings = _strings(context);
     return Semantics(
@@ -578,13 +629,13 @@ class _SearchPageState extends State<SearchPage> {
         },
         selected: _controller.kind,
         selectedTabKey: _selectedTab,
-        onDoubleTapSelected: () => scrollControllerToTop(_activeScroll),
-        onSelected: (kind) {
-          if (!_sessionCurrent || kind == _controller.kind) return;
-          unawaited(AppHaptics.selection(context));
-          setState(_cancelSuggestions);
-          unawaited(_controller.select(kind, localQuery: _text.text));
-        },
+        onDoubleTapSelected: () => unawaited(performTopTabDoubleTap(
+          scroll: _activeScroll,
+          scrollToTop: () => scrollControllerToTop(_activeScroll),
+          onRefresh: _manualRefreshActive,
+        )),
+        page: _tabPageProgress,
+        onSelected: _selectKind,
       ),
     );
   }
@@ -925,23 +976,26 @@ class _SearchPageState extends State<SearchPage> {
                             Offstage(
                               offstage: _showSuggestions,
                               child: _showHot
-                                  ? HotSearchFeed(
-                                      api: HotSearchApi(widget.api.getJson),
-                                      onSearch: _searchHotWord,
-                                      scrollController: _hotScroll,
-                                      tabController: _hotRefresh,
-                                      leading: _showRecent
-                                          ? _recentSearches(context)
-                                          : null,
+                                  ? AppRefreshSlot(
+                                      controller: _hotRefreshController,
+                                      child: HotSearchFeed(
+                                        api: HotSearchApi(widget.api.getJson),
+                                        onSearch: _searchHotWord,
+                                        scrollController: _hotScroll,
+                                        tabController: _hotRefreshController.tab,
+                                        leading: _showRecent
+                                            ? _recentSearches(context)
+                                            : null,
+                                      ),
                                     )
-                                  : IndexedStack(
-                                      index: _kinds
-                                          .indexOf(_controller.kind)
-                                          .clamp(0, _kinds.length - 1),
-                                      children: [
-                                          for (final kind in _kinds)
-                                            _results(kind),
-                                        ]),
+                                  : SwipeableTabPages<SearchKind>(
+                                      tabs: _kinds,
+                                      selected: _controller.kind,
+                                      onSelected: _selectKind,
+                                      pageProgress: _tabPageProgress,
+                                      pageBuilder: (context, kind) =>
+                                          _results(kind),
+                                    ),
                             ),
                             if (_showSuggestions) _suggestionList(context),
                           ])),
@@ -1039,6 +1093,8 @@ class _SearchPageState extends State<SearchPage> {
     final showRecent = _showRecent && isCurrent;
     final showRelated = kind == SearchKind.posts && state.users.isNotEmpty;
     return AppRefreshIndicator(
+        controller: _resultRefresh(kind),
+        attachToSlot: false,
         onRefresh: _controller.refresh,
         child: AutoPagination(
             enabled: !_showSuggestions &&

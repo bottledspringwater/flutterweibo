@@ -1,16 +1,23 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:video_player/video_player.dart' show VideoPlayer;
+import 'package:video_player/video_player.dart'
+    show VideoPlayer, VideoPlayerController;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/floating_video_overlay.dart';
 import 'package:flutterweibo/feed/media_system_control.dart';
+import 'package:flutterweibo/feed/post_videos.dart';
 import 'package:flutterweibo/feed/video_playback_settings.dart';
 import 'package:flutterweibo/feed/video_viewer.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/messages/chat_media_bubbles.dart';
+import 'package:flutterweibo/reading/media_cache.dart';
 
 import 'video_viewer_test.dart' show TestVideoPlatform;
 
@@ -111,6 +118,141 @@ void main() {
         ),
         home: home,
       );
+
+  Future<VideoPlayerController> startFloating({
+    required bool audioOnly,
+  }) async {
+    final controller = VideoPlayerController.networkUrl(
+      Uri.parse(video.streamUrl!),
+    );
+    await controller.initialize();
+    await controller.play();
+    FloatingVideoManager.instance.minimize(FloatingVideoSession(
+      video: video,
+      controller: controller,
+      audioOnly: audioOnly,
+    ));
+    return controller;
+  }
+
+  Future<VideoPlayerController> openFloating(
+    WidgetTester tester, {
+    required bool audioOnly,
+  }) async {
+    final controller = await startFloating(audioOnly: audioOnly);
+    await tester.pumpAndSettle();
+    return controller;
+  }
+
+  testWidgets('a fullscreen video closes the floating session during build',
+      (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    const next = PostVideo(
+      title: '新视频',
+      streamUrl: 'https://f.video.weibocdn.com/next.mp4',
+    );
+    await tester.pumpWidget(
+      buildApp(const Scaffold(), navKey: navigator),
+    );
+    await openFloating(tester, audioOnly: true);
+    expect(find.byKey(const ValueKey('floating-audio-pill')), findsOneWidget);
+
+    unawaited(navigator.currentState!.push<void>(MaterialPageRoute(
+      builder: (_) => const VideoViewer(video: next),
+    )));
+    await tester.pumpAndSettle();
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump();
+
+    expect(FloatingVideoManager.instance.session, isNull);
+    expect(nativeVideo.disposed, [1]);
+    expect(nativeVideo.sources.last.uri, next.streamUrl);
+    expect(find.byKey(const ValueKey('floating-audio-pill')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tapping a post video closes floating audio before route build',
+      (tester) async {
+    const next = PostVideo(
+      title: '新视频',
+      streamUrl: 'https://f.video.weibocdn.com/next.mp4',
+    );
+    await tester.pumpWidget(buildApp(
+      const Scaffold(body: Center(child: PostVideos(videos: [next]))),
+    ));
+    await openFloating(tester, audioOnly: true);
+    await tester.tap(find.byType(PostVideoCover));
+
+    expect(FloatingVideoManager.instance.session, isNull);
+    await tester.pumpAndSettle();
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump();
+    expect(find.byType(VideoViewer), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('activating a video slide closes the floating window',
+      (tester) async {
+    final active = ValueNotifier(false);
+    addTearDown(active.dispose);
+    const next = PostVideo(
+      title: '混合图库视频',
+      streamUrl: 'https://f.video.weibocdn.com/gallery.mp4',
+    );
+    await tester.pumpWidget(buildApp(ValueListenableBuilder<bool>(
+      valueListenable: active,
+      builder: (_, value, __) => MediaVideoPlayback(video: next, active: value),
+    )));
+    await openFloating(tester, audioOnly: false);
+    expect(find.byKey(const ValueKey('floating-video-window')), findsOneWidget);
+
+    active.value = true;
+    await tester.pumpAndSettle();
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump();
+
+    expect(FloatingVideoManager.instance.session, isNull);
+    expect(nativeVideo.disposed, [1]);
+    expect(nativeVideo.sources.last.uri, next.streamUrl);
+    expect(tester.takeException(), isNull);
+  });
+
+  test('starting and resuming chat voice close floating audio', () async {
+    final floating = FloatingVideoManager.instance;
+    final voice = ChatVoicePlayback();
+    Future<void> toggle() => voice.toggle(
+          'voice',
+          store: null,
+          current: () => true,
+          load: (_) async => MediaFileLease(File('/tmp/test-voice.m4a'), () {}),
+        );
+    try {
+      await startFloating(audioOnly: true);
+      expect(floating.isActive, isTrue);
+      await toggle();
+      expect(floating.session, isNull);
+      expect(voice.isPlaying('voice'), isTrue);
+
+      await toggle();
+      expect(voice.isPlaying('voice'), isFalse);
+      await startFloating(audioOnly: true);
+      expect(floating.isActive, isTrue);
+      await toggle();
+      expect(floating.session, isNull);
+      expect(voice.isPlaying('voice'), isTrue);
+      expect(
+        nativeVideo.sources
+            .where((source) => source.sourceType == DataSourceType.file),
+        hasLength(1),
+      );
+    } finally {
+      await voice.stop();
+      voice.dispose();
+    }
+  });
 
   testWidgets('default mute setting mutes video and mute button toggles volume',
       (tester) async {
@@ -219,7 +361,7 @@ void main() {
 
     expect(FloatingVideoManager.instance.isActive, isTrue);
     expect(find.byKey(const ValueKey('floating-video-window')), findsOneWidget);
-    // Floating overlay keeps only close, expand fullscreen, play/pause, mute.
+    expect(find.byIcon(Icons.open_in_full_rounded), findsNothing);
     expect(find.byIcon(Icons.headphones_rounded), findsNothing);
     expect(find.byIcon(Icons.picture_in_picture_rounded), findsNothing);
     // Controller was handed off, NOT disposed!
@@ -393,11 +535,15 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Tap audio pill to expand back to fullscreen video.
+    final controller = FloatingVideoManager.instance.session!.controller;
     await tester.tap(find.byKey(const ValueKey('floating-audio-pill')));
     await tester.pumpAndSettle();
     expect(FloatingVideoManager.instance.isActive, isFalse);
     expect(find.byType(VideoViewer), findsOneWidget);
     expect(find.byType(VideoPlayer), findsOneWidget);
+    expect(tester.widget<VideoPlayer>(find.byType(VideoPlayer)).controller,
+        same(controller));
+    expect(nativeVideo.disposed, isEmpty);
     expect(tester.takeException(), isNull);
 
     // Switch page exit to auto floating window, pop back, and close cleanly.
@@ -416,6 +562,173 @@ void main() {
     await tester.pumpAndSettle();
     expect(FloatingVideoManager.instance.isActive, isFalse);
     expect(tester.takeException(), isNull);
+  });
+
+  for (final audioOnly in [false, true]) {
+    final player = audioOnly ? 'audio pill' : 'video window';
+    testWidgets('floating $player defaults to bottom-left and collapses',
+        (tester) async {
+      final navKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(buildApp(const Scaffold(), navKey: navKey));
+      final controller = await openFloating(tester, audioOnly: audioOnly);
+      final window = find.byKey(const ValueKey('floating-video-window'));
+      final handle = find.byKey(const ValueKey('floating-collapsed-handle'));
+      final screen = tester.getSize(find.byType(FloatingVideoHost));
+      final pauses = nativeVideo.pauseCount;
+
+      expect(tester.getRect(window).left, 12);
+      expect(tester.getRect(window).bottom, screen.height - 76);
+      expect(find.byIcon(Icons.open_in_full_rounded), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('floating-collapse-button')));
+      await tester.pumpAndSettle();
+      expect(window, findsNothing);
+      expect(tester.getRect(handle).left, 0);
+      expect(nativeVideo.disposeCount, 0);
+      expect(nativeVideo.pauseCount, pauses);
+      expect(controller.value.isPlaying, isTrue);
+      expect(find.byType(VideoPlayer, skipOffstage: false),
+          audioOnly ? findsNothing : findsOneWidget);
+
+      await tester.tap(handle);
+      await tester.pumpAndSettle();
+      expect(handle, findsNothing);
+      expect(tester.getRect(window).left, 12);
+      expect(nativeVideo.disposeCount, 0);
+      expect(nativeVideo.pauseCount, pauses);
+
+      await tester.tap(window);
+      await tester.pumpAndSettle();
+      expect(find.byType(VideoViewer), findsOneWidget);
+      expect(FloatingVideoManager.instance.isActive, isFalse);
+    });
+  }
+
+  testWidgets('dragged audio pill restores its top-right dock after reload',
+      (tester) async {
+    await tester.pumpWidget(buildApp(const Scaffold()));
+    await openFloating(tester, audioOnly: true);
+    final pill = find.byKey(const ValueKey('floating-audio-pill'));
+    final screen = tester.getSize(find.byType(FloatingVideoHost));
+
+    final drag = await tester.startGesture(tester.getCenter(pill));
+    await drag.moveBy(const Offset(24, -24));
+    await drag.moveTo(const Offset(670, 95));
+    await drag.up();
+    await tester.pumpAndSettle();
+
+    final docked = tester.getRect(pill);
+    expect(docked.right, screen.width - 12);
+    final saved = VideoPlaybackSettings.floatingPosition.value;
+    expect(saved.dockedLeft, isFalse);
+    expect(saved.verticalFraction, lessThan(.5));
+
+    FloatingVideoManager.instance.close();
+    await tester.pumpAndSettle();
+    VideoPlaybackSettings.resetForTest();
+    await VideoPlaybackSettings.load();
+    expect(VideoPlaybackSettings.floatingPosition.value.dockedLeft, isFalse);
+    expect(VideoPlaybackSettings.floatingPosition.value.verticalFraction,
+        closeTo(saved.verticalFraction, .00005));
+
+    await openFloating(tester, audioOnly: true);
+    expect(tester.getRect(pill).right, screen.width - 12);
+    expect(tester.getRect(pill).top, closeTo(docked.top, .05));
+    FloatingVideoManager.instance.close();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'skips redundant 1.0x setPlaybackSpeed on startup and applies non-default speeds',
+      (tester) async {
+    VideoPlaybackSettings.resetForTest(autoPlayVideo: false);
+    await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+    await tester.pumpAndSettle();
+
+    expect(nativeVideo.playCount, 0);
+    expect(nativeVideo.speeds, isEmpty);
+
+    await tester.tap(find.byKey(const ValueKey('video-center-play-button')));
+    await tester.pumpAndSettle();
+
+    expect(nativeVideo.playCount, 1);
+    expect(nativeVideo.speeds, [1.0]);
+
+    await tester.tap(find.text('1.0x'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1.5x'));
+    await tester.pumpAndSettle();
+
+    expect(nativeVideo.speeds, [1.0, 1.5]);
+  });
+
+  testWidgets(
+      'awaits setAudioMixWithOthers before creating or starting native playback',
+      (tester) async {
+    Completer<void>? mixGate = Completer<void>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(MediaSystemControl.channel, (call) async {
+      mediaCalls.add(call);
+      final gate = mixGate;
+      if (call.method == 'setAudioMixWithOthers' &&
+          gate != null &&
+          !gate.isCompleted) {
+        await gate.future;
+      }
+      if (call.method == 'getScreenBrightness') return 0.5;
+      if (call.method == 'getSystemVolume') return 0.5;
+      if (call.method == 'setScreenBrightness' ||
+          call.method == 'setSystemVolume' ||
+          call.method == 'enterPictureInPicture') {
+        return true;
+      }
+      return null;
+    });
+
+    VideoPlaybackSettings.resetForTest(autoPlayVideo: true);
+    await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+    await tester.pump();
+
+    expect(
+      mediaCalls.where((c) => c.method == 'setAudioMixWithOthers'),
+      hasLength(1),
+    );
+    expect(nativeVideo.sources, isEmpty);
+    expect(nativeVideo.playCount, 0);
+
+    mixGate.complete();
+    mixGate = null;
+    await tester.pumpAndSettle();
+
+    expect(nativeVideo.sources, hasLength(1));
+    expect(nativeVideo.playCount, 1);
+
+    // Manual start must also await setAudioMixWithOthers before calling play().
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    mediaCalls.clear();
+    nativeVideo.playCount = 0;
+
+    VideoPlaybackSettings.resetForTest(autoPlayVideo: false);
+    await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+    await tester.pumpAndSettle();
+    expect(nativeVideo.playCount, 0);
+
+    mixGate = Completer<void>();
+    await tester.tap(find.byKey(const ValueKey('video-center-play-button')));
+    await tester.pump();
+
+    expect(
+      mediaCalls.where((c) => c.method == 'setAudioMixWithOthers'),
+      hasLength(1),
+    );
+    expect(nativeVideo.playCount, 0);
+
+    mixGate.complete();
+    mixGate = null;
+    await tester.pumpAndSettle();
+
+    expect(nativeVideo.playCount, 1);
   });
 }
 

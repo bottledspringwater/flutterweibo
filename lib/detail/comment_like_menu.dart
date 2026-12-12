@@ -3,35 +3,55 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../feed/feed_data.dart';
+import '../feed/keyword_filters.dart';
 import '../l10n/ui_text.dart';
 import '../l10n/app_localizations.dart';
+import '../emoji/emoji_text.dart';
+import '../identity/user_name.dart';
+import '../reading/cached_image.dart';
+import 'comment_images.dart';
+import 'entry_meta_line.dart';
 import 'text_translation.dart';
 import 'post_actions.dart';
 import 'post_detail_api.dart';
 import '../ui/app_ui.dart';
 
-enum _CommentChoice { like, copyFullText, translate }
+enum _CommentChoice { reply, like, copyFullText, translate, viewProfile, viewImages, delete, block }
 
 /// Each menu targets its own comment, including replies.
 
 class CommentLikeMenu extends StatefulWidget {
-  const CommentLikeMenu(
-      {super.key,
-      required this.entry,
-      this.enabled = true,
-      this.compact = false});
+  const CommentLikeMenu({
+    super.key,
+    required this.entry,
+    this.enabled = true,
+    this.compact = false,
+    this.onReply,
+    this.onOpenAuthor,
+    this.showMenuButton = true,
+    this.likedOverride,
+    this.onLikeChanged,
+    this.canDelete = false,
+    this.onDelete,
+  });
   final DetailEntry entry;
   final bool enabled;
-  final bool compact;
+  final bool compact, showMenuButton, canDelete;
+  final bool? likedOverride;
+  final ValueChanged<bool>? onLikeChanged;
+  final Future<bool> Function()? onDelete;
+  final VoidCallback? onReply;
+  final VoidCallback? onOpenAuthor;
   @override
-  State<CommentLikeMenu> createState() => _CommentLikeMenuState();
+  State<CommentLikeMenu> createState() => CommentLikeMenuState();
 }
 
-class _CommentLikeMenuState extends State<CommentLikeMenu> {
+class CommentLikeMenuState extends State<CommentLikeMenu> {
   bool _busy = false;
+  bool _menuOpen = false;
   bool? _liked;
   int? _generation;
-  bool get _value => _liked ?? widget.entry.liked ?? false;
+  bool get _value => _liked ?? widget.likedOverride ?? widget.entry.liked ?? false;
   int get _likeCount {
     final base = widget.entry.likeCount ?? 0;
     final initial = widget.entry.liked ?? false;
@@ -43,7 +63,17 @@ class _CommentLikeMenuState extends State<CommentLikeMenu> {
   @override
   void didUpdateWidget(CommentLikeMenu oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.entry, widget.entry)) _liked = null;
+    if (!identical(oldWidget.entry, widget.entry) ||
+        oldWidget.likedOverride != widget.likedOverride) {
+      _liked = null;
+    }
+  }
+
+  bool get _canMuteAuthor {
+    final uid = widget.entry.uid;
+    return uid != null &&
+        RegExp(r'^[1-9]\d*$').hasMatch(uid) &&
+        widget.entry.author.trim().isNotEmpty;
   }
 
   Future<void> _setLike(PostActionsApi actions, bool value) async {
@@ -61,6 +91,7 @@ class _CommentLikeMenuState extends State<CommentLikeMenu> {
           widget.entry.id == id &&
           actions.generation?.call() == generation) {
         setState(() => _liked = value);
+        widget.onLikeChanged?.call(value);
       }
     } catch (error) {
       if (mounted) {
@@ -82,74 +113,45 @@ class _CommentLikeMenuState extends State<CommentLikeMenu> {
     }
   }
 
-  Future<void> _openMenu(PostActionsApi? actions) async {
+  Future<void> openMenu() async {
+    if (_menuOpen || _busy) return;
     final id = widget.entry.id;
-    final generation = actions?.generation?.call();
-    final liked = _value;
-    final strings = AppLocalizations.of(context) ??
-        lookupAppLocalizations(Localizations.localeOf(context));
-    final value = await showAppActionSheet<_CommentChoice>(
-      context,
-      title: strings.commentOptions,
-      actions: [
-        if (actions != null)
-          AppSheetAction(
-            value: _CommentChoice.like,
-            enabled: widget.enabled,
-            hapticOnSelect: false,
-            icon:
-                liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
-            label: ui(context, liked ? Copy.unlike : Copy.like),
-          ),
-        if (widget.entry.text.trim().isNotEmpty) ...[
-          AppSheetAction(
-            value: _CommentChoice.copyFullText,
-            icon: Icons.content_copy_outlined,
-            label: strings.copyFullText,
-          ),
-          AppSheetAction(
-            value: _CommentChoice.translate,
-            icon: Icons.translate,
-            label: strings.translateText,
-          ),
-        ],
-      ],
-    );
-    if (!mounted ||
-        widget.entry.id != id ||
-        actions?.generation?.call() != generation) return;
-    if (value == _CommentChoice.copyFullText) {
-      try {
-        await Clipboard.setData(ClipboardData(text: widget.entry.text));
-        if (mounted &&
-            widget.entry.id == id &&
-            actions?.generation?.call() == generation) {
-          showAppToast(context, strings.shareCopied, tone: AppToastTone.success);
-        }
-      } catch (_) {
-        if (mounted) {
-          showAppToast(
-            context,
-            ui(context, Copy.actionFailedCheckTheResultBeforeTrying),
-            tone: AppToastTone.error,
-          );
-        }
-      }
-    } else if (value == _CommentChoice.translate) {
-      await showTextTranslation(context, widget.entry.text);
-    } else if (value == _CommentChoice.like &&
-        widget.enabled &&
-        actions != null) {
-      unawaited(AppHaptics.light(context));
-      await _setLike(actions, !liked);
+    _menuOpen = true;
+    try {
+      await showCommentActionMenu(context,
+        entry: widget.entry,
+        enabled: widget.enabled,
+        likedOverride: _value,
+        onLikeChanged: (value) {
+          if (!mounted || widget.entry.id != id) return;
+          setState(() => _liked = value);
+          widget.onLikeChanged?.call(value);
+        },
+        onReply: widget.onReply,
+        onOpenAuthor: widget.onOpenAuthor,
+        canDelete: widget.canDelete,
+        onDelete: widget.onDelete,
+      );
+    } finally {
+      _menuOpen = false;
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final actions = PostActions.maybeOf(context);
+    final filters = KeywordFilterScope.of(context);
     final hasText = widget.entry.text.trim().isNotEmpty;
-    if (actions == null && !hasText) return const SizedBox.shrink();
+    final canBlock = filters != null && (_canMuteAuthor || hasText);
+    if (actions == null &&
+        widget.onReply == null &&
+        widget.entry.images.isEmpty &&
+        !widget.canDelete &&
+        !hasText &&
+        widget.onOpenAuthor == null &&
+        !canBlock) {
+      return const SizedBox.shrink();
+    }
     if (_generation != actions?.generation?.call()) {
       _generation = actions?.generation?.call();
       _liked = null;
@@ -159,6 +161,8 @@ class _CommentLikeMenuState extends State<CommentLikeMenu> {
     final liked = _value;
     final count = _likeCount;
     final likeColor = liked ? colors.error : colors.onSurfaceVariant;
+    final canOpen =
+        widget.enabled || widget.entry.images.isNotEmpty || hasText || widget.onOpenAuthor != null || canBlock;
     final menuButton = IconButton(
       key: ValueKey('comment-menu-${widget.entry.id}'),
       tooltip: ui(context, Copy.commentOptions),
@@ -171,11 +175,9 @@ class _CommentLikeMenuState extends State<CommentLikeMenu> {
       style: widget.compact
           ? const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap)
           : null,
-      onPressed: (widget.enabled || hasText) && !_busy
-          ? () => _openMenu(actions)
-          : null,
+      onPressed: canOpen && !_busy ? openMenu : null,
     );
-    if (actions == null) return menuButton;
+    if (actions == null) return widget.showMenuButton ? menuButton : const SizedBox.shrink();
     final likeLabel = ui(context, liked ? Copy.unlike : Copy.like);
     final likeButton = Semantics(
       button: true,
@@ -186,7 +188,7 @@ class _CommentLikeMenuState extends State<CommentLikeMenu> {
         child: AppPressable(
           key: ValueKey('comment-like-${widget.entry.id}'),
           borderRadius: BorderRadius.circular(16),
-          onPressed: widget.enabled && !_busy
+          onPressed: widget.enabled && !_busy && !_menuOpen
               ? () {
                   unawaited(AppHaptics.light(context));
                   unawaited(_setLike(actions, !liked));
@@ -220,9 +222,179 @@ class _CommentLikeMenuState extends State<CommentLikeMenu> {
         ),
       ),
     );
+    if (!widget.showMenuButton) return likeButton;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       likeButton,
       menuButton,
     ]);
+  }
+}
+
+Future<void> showCommentActionMenu(
+  BuildContext context, {
+  required DetailEntry entry,
+  required bool enabled,
+  bool? likedOverride,
+  ValueChanged<bool>? onLikeChanged,
+  VoidCallback? onReply,
+  VoidCallback? onOpenAuthor,
+  bool canDelete = false,
+  Future<bool> Function()? onDelete,
+}) async {
+  final actions = PostActions.maybeOf(context);
+  final filters = KeywordFilterScope.of(context);
+  final generation = actions?.generation?.call();
+  final liked = likedOverride ?? entry.liked ?? false;
+  final hasText = entry.text.trim().isNotEmpty;
+  final canMuteAuthor = RegExp(r'^[1-9]\d*$').hasMatch(entry.uid ?? '') &&
+      entry.author.trim().isNotEmpty;
+  final strings = AppLocalizations.of(context) ??
+      lookupAppLocalizations(Localizations.localeOf(context));
+  final items = <AppSheetAction<_CommentChoice>>[
+    if (onReply != null)
+      AppSheetAction(value: _CommentChoice.reply, enabled: enabled,
+          icon: Icons.reply_rounded, label: ui(context, Copy.reply)),
+    if (actions != null)
+      AppSheetAction(value: _CommentChoice.like, enabled: enabled,
+          hapticOnSelect: false,
+          icon: liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          label: ui(context, liked ? Copy.unlike : Copy.like)),
+    if (entry.images.isNotEmpty)
+      AppSheetAction(value: _CommentChoice.viewImages,
+          icon: Icons.photo_library_outlined,
+          label: entry.images.length == 1 ? strings.viewCommentImages
+              : strings.viewCommentImagesCount(entry.images.length)),
+    if (hasText) ...[
+      AppSheetAction(value: _CommentChoice.copyFullText,
+          icon: Icons.content_copy_outlined, label: strings.copyFullText),
+      AppSheetAction(value: _CommentChoice.translate,
+          icon: Icons.translate, label: strings.translateText),
+    ],
+    if (onOpenAuthor != null)
+      AppSheetAction(value: _CommentChoice.viewProfile,
+          icon: Icons.person_outline_rounded, label: strings.viewAuthorProfile),
+    if (canDelete && onDelete != null)
+      AppSheetAction(value: _CommentChoice.delete, enabled: enabled,
+          destructive: true, icon: Icons.delete_outline, label: strings.deleteComment),
+  ];
+  final block = filters != null && (canMuteAuthor || hasText)
+      ? AppSheetAction(value: _CommentChoice.block, icon: Icons.block_outlined,
+          label: strings.feedBlock)
+      : null;
+  if (items.isEmpty && block == null) return;
+  var imageIndex = 0;
+  final choice = await showAppActionSheet<_CommentChoice>(context,
+    header: Builder(builder: (sheetContext) => _CommentQuote(
+      entry: entry, strings: strings,
+      onImage: (index) {
+        imageIndex = index;
+        Navigator.of(sheetContext).pop(_CommentChoice.viewImages);
+      },
+    )),
+    actions: items.isEmpty ? [block!] : items,
+    footerAction: items.isEmpty ? null : block,
+  );
+  if (!context.mounted || choice == null || actions?.generation?.call() != generation) return;
+  try {
+    switch (choice) {
+      case _CommentChoice.reply:
+        onReply?.call();
+      case _CommentChoice.like:
+        if (actions == null || !enabled) return;
+        unawaited(AppHaptics.light(context));
+        await actions.setCommentLiked(entry.id, !liked);
+        if (context.mounted && actions.generation?.call() == generation) {
+          onLikeChanged?.call(!liked);
+        }
+      case _CommentChoice.copyFullText:
+        await Clipboard.setData(ClipboardData(text: entry.text));
+        if (context.mounted) {
+          showAppToast(context, strings.shareCopied, tone: AppToastTone.success);
+        }
+      case _CommentChoice.translate:
+        await showTextTranslation(context, entry.text);
+      case _CommentChoice.viewImages:
+        await openCommentImages(context, entry.images, initialIndex: imageIndex);
+      case _CommentChoice.viewProfile:
+        onOpenAuthor?.call();
+      case _CommentChoice.delete:
+        if (onDelete == null || !canDelete || !enabled) return;
+        final confirmed = await showAppConfirmDialog(context,
+            title: strings.deleteCommentQuestion, message: strings.deleteCommentWarning,
+            cancelLabel: ui(context, Copy.cancel), confirmLabel: strings.deleteComment,
+            destructive: true);
+        if (confirmed && context.mounted && actions?.generation?.call() == generation) {
+          await onDelete();
+        }
+      case _CommentChoice.block:
+        if (filters != null) {
+          await showEntryBlockMenu(context, filters, uid: entry.uid, author: entry.author);
+        }
+    }
+  } catch (error) {
+    if (context.mounted) {
+      showAppToast(context, ui(context, error is FeedException
+          ? error.displayMessage : Copy.actionFailedCheckTheResultBeforeTrying),
+          tone: AppToastTone.error);
+    }
+  }
+}
+
+class _CommentQuote extends StatelessWidget {
+  const _CommentQuote({required this.entry, required this.strings, required this.onImage});
+  final DetailEntry entry;
+  final AppLocalizations strings;
+  final ValueChanged<int> onImage;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: colors.surfaceContainer, borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          CachedAvatar(url: entry.avatar, radius: 12),
+          const SizedBox(width: 8),
+          Expanded(child: UserName(name: entry.author, identity: entry.identity,
+              style: theme.textTheme.labelLarge)),
+          if (entry.time.isNotEmpty || entry.region.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 8),
+                child: EntryMetaLine(entry: entry, padding: EdgeInsets.zero, style: muted),
+              ),
+            ),
+        ]),
+        if (entry.text.trim().isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top: 6),
+            child: EmojiText(entry.text, mentions: entry.mentionLinks,
+                observed: entry.emojiImages, maxLines: 4, overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium))
+        else if (entry.images.isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top: 6),
+              child: Text(strings.imageCommentPlaceholder, style: muted)),
+        if (entry.images.isNotEmpty)
+          Padding(padding: const EdgeInsets.only(top: 6),
+            child: Wrap(spacing: 4, runSpacing: 4, children: [
+              for (final (i, img) in entry.images.take(4).indexed)
+                Semantics(button: true, label: '${strings.viewCommentImages} ${i + 1}',
+                  child: InkWell(onTap: () => onImage(i),
+                    child: ClipRRect(borderRadius: BorderRadius.circular(6),
+                      child: SizedBox.square(dimension: 44,
+                        child: Stack(fit: StackFit.expand, children: [
+                          CachedImage(img.thumbnailUrl.isEmpty ? img.viewerUrl : img.thumbnailUrl,
+                              thumbnail: true, fit: BoxFit.cover),
+                          if (i == 3 && entry.images.length > 4)
+                            ColoredBox(color: Colors.black54, child: Center(
+                              child: Text('+${entry.images.length - 4}',
+                                  style: const TextStyle(color: Colors.white)))),
+                        ]))))),
+            ])),
+      ]),
+    );
   }
 }

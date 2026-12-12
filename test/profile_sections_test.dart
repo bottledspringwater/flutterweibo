@@ -1,13 +1,18 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
 import 'package:flutterweibo/feed/live_photo_indicator.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/l10n/copy.dart';
+import 'package:flutterweibo/profile/profile_api.dart';
 import 'package:flutterweibo/profile/profile_cache.dart';
 import 'package:flutterweibo/profile/profile_section_controller.dart';
 import 'package:flutterweibo/profile/profile_section_view.dart';
 import 'package:flutterweibo/profile/profile_sections.dart';
+import 'package:flutterweibo/reading/reading_store.dart';
 
 Map<String, dynamic> post(String id, [String text = '内容']) => {
       'idstr': id,
@@ -688,5 +693,274 @@ void main() {
         'https://livephoto.us.sinaimg.cn/grid.mov');
 
     controller.dispose();
+  });
+
+  test('featured ignores HTTP 400 from featuredetail and still loads and paginates myhot',
+      () async {
+    final requests = <Uri>[];
+    final api = ProfileSectionsApi(getJson: (uri) async {
+      requests.add(uri);
+      if (uri.path == '/ajax/profile/featuredetail') {
+        throw const FeedException(
+          Copy.networkRequestFailedTryAgainOrCheck,
+          kind: FeedErrorKind.serverError,
+          httpStatus: 400,
+          endpoint: '/ajax/profile/featuredetail',
+          source: 'desktop',
+        );
+      }
+      expect(uri.path, '/ajax/profile/myhot');
+      final page = uri.queryParameters['page'];
+      return {
+        'ok': 1,
+        'data': {
+          'list': page == '1' ? [post('10', '热门1')] : [post('11', '热门2')],
+        }
+      };
+    });
+    const section =
+        ProfileSection(id: 'home', label: '精选', desktopName: 'home');
+    final first = await api.fetch('12', section);
+    expect(first.posts.map((p) => p.id), ['10']);
+    expect(first.next!.parameters, {'page': '2'});
+    final second = await api.fetch('12', section, cursor: first.next);
+    expect(second.posts.map((p) => p.id), ['11']);
+    expect(requests.map((r) => r.path), [
+      '/ajax/profile/featuredetail',
+      '/ajax/profile/myhot',
+      '/ajax/profile/myhot',
+    ]);
+  });
+
+  test('featured rethrows accountChanged from featuredetail', () async {
+    final requests = <Uri>[];
+    final api = ProfileSectionsApi(getJson: (uri) async {
+      requests.add(uri);
+      throw const FeedException(
+        Copy.yourAccountHasChanged,
+        kind: FeedErrorKind.accountChanged,
+      );
+    });
+    const section =
+        ProfileSection(id: 'home', label: '精选', desktopName: 'home');
+    await expectLater(
+      api.fetch('12', section),
+      throwsA(isA<FeedException>().having(
+        (e) => e.effectiveKind,
+        'effectiveKind',
+        FeedErrorKind.accountChanged,
+      )),
+    );
+    expect(requests.map((r) => r.path), ['/ajax/profile/featuredetail']);
+  });
+
+  test('featured keeps curated items when myhot fails without fallbackContainer',
+      () async {
+    final api = ProfileSectionsApi(getJson: (uri) async {
+      if (uri.path == '/ajax/profile/featuredetail') {
+        return {
+          'ok': 1,
+          'data': {
+            'mblog': {
+              'title': '精选微博',
+              'list': [post('1', '精选1')],
+            },
+          },
+        };
+      }
+      throw const FeedException(
+        Copy.networkRequestFailedTryAgainOrCheck,
+        kind: FeedErrorKind.serverError,
+        httpStatus: 400,
+        endpoint: '/ajax/profile/myhot',
+        source: 'desktop',
+      );
+    });
+    const section =
+        ProfileSection(id: 'home', label: '精选', desktopName: 'home');
+    final page = await api.fetch('12', section);
+    expect(page.posts.map((p) => p.id), ['1']);
+    expect(page.next, isNull);
+  });
+
+  test(
+      'desktop section falls back to mobile fallbackContainer on page 1 failure and continues pagination on mobile',
+      () async {
+    final requests = <Uri>[];
+    final api = ProfileSectionsApi(getJson: (uri) async {
+      requests.add(uri);
+      if (uri.host == 'weibo.com') {
+        throw FeedException(
+          Copy.networkRequestFailedTryAgainOrCheck,
+          kind: FeedErrorKind.serverError,
+          httpStatus: 400,
+          endpoint: uri.path,
+          source: 'desktop',
+        );
+      }
+      expect(uri.host, 'm.weibo.cn');
+      expect(uri.path, '/api/container/getIndex');
+      expect(uri.queryParameters['containerid'], '23028312');
+      final sinceId = uri.queryParameters['since_id'];
+      if (sinceId == null) {
+        return {
+          'ok': 1,
+          'data': {
+            'cards': [
+              {'card_type': 9, 'mblog': post('m1', '移动精选1')},
+            ],
+            'cardlistInfo': {'since_id': 'm2'},
+          },
+        };
+      }
+      expect(sinceId, 'm2');
+      return {
+        'ok': 1,
+        'data': {
+          'cards': [
+            {'card_type': 9, 'mblog': post('m2', '移动精选2')},
+          ],
+          'cardlistInfo': {'since_id': '0'},
+        },
+      };
+    });
+    const section = ProfileSection(
+      id: 'home',
+      label: '精选',
+      desktopName: 'home',
+      fallbackContainer: '23028312',
+    );
+    final first = await api.fetch('12', section);
+    expect(first.posts.map((p) => p.id), ['m1']);
+    expect(first.next!.parameters, {'since_id': 'm2', 'containerid': '23028312'});
+    final second = await api.fetch('12', section, cursor: first.next);
+    expect(second.posts.map((p) => p.id), ['m2']);
+    expect(second.next, isNull);
+    expect(requests.map((r) => '${r.host}${r.path}'), [
+      'weibo.com/ajax/profile/featuredetail',
+      'weibo.com/ajax/profile/myhot',
+      'm.weibo.cn/api/container/getIndex',
+      'm.weibo.cn/api/container/getIndex',
+    ]);
+  });
+
+  test(
+      'featured section falls back to mobile fallbackContainer when desktop page 1 is empty',
+      () async {
+    final requests = <Uri>[];
+    final api = ProfileSectionsApi(getJson: (uri) async {
+      requests.add(uri);
+      if (uri.path == '/ajax/profile/featuredetail') {
+        throw const FeedException(
+          Copy.networkRequestFailedTryAgainOrCheck,
+          kind: FeedErrorKind.serverError,
+          httpStatus: 400,
+          endpoint: '/ajax/profile/featuredetail',
+          source: 'desktop',
+        );
+      }
+      if (uri.path == '/ajax/profile/myhot') {
+        return {'ok': 1, 'data': {'list': <dynamic>[]}};
+      }
+      expect(uri.host, 'm.weibo.cn');
+      expect(uri.path, '/api/container/getIndex');
+      expect(uri.queryParameters['containerid'], '23028312');
+      final sinceId = uri.queryParameters['since_id'];
+      if (sinceId == null) {
+        return {
+          'ok': 1,
+          'data': {
+            'cards': [
+              {'card_type': 9, 'mblog': post('m1', '动态1')},
+            ],
+            'cardlistInfo': {'since_id': 'm2'},
+          },
+        };
+      }
+      expect(sinceId, 'm2');
+      return {
+        'ok': 1,
+        'data': {
+          'cards': [
+            {'card_type': 9, 'mblog': post('m2', '动态2')},
+          ],
+          'cardlistInfo': {'since_id': '0'},
+        },
+      };
+    });
+    const section = ProfileSection(
+      id: 'home',
+      label: '精选',
+      desktopName: 'home',
+      fallbackContainer: '23028312',
+    );
+    final first = await api.fetch('12', section);
+    expect(first.posts.map((p) => p.id), ['m1']);
+    expect(first.next!.parameters, {'since_id': 'm2', 'containerid': '23028312'});
+    final second = await api.fetch('12', section, cursor: first.next);
+    expect(second.posts.map((p) => p.id), ['m2']);
+    expect(second.next, isNull);
+    expect(requests.map((r) => '${r.host}${r.path}'), [
+      'weibo.com/ajax/profile/featuredetail',
+      'weibo.com/ajax/profile/myhot',
+      'm.weibo.cn/api/container/getIndex',
+      'm.weibo.cn/api/container/getIndex',
+    ]);
+  });
+
+  test('ProfileCache round-trips fallbackContainer and decodes legacy cache without it',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('profile-section-cache-');
+    final store = ReadingStore(directory: () async => dir)..owner.value = '1';
+    addTearDown(() async {
+      store.dispose();
+      await dir.delete(recursive: true);
+    });
+    final cache = ProfileCache(store, '1', '12');
+    await cache.saveProfile(const UserProfile(
+      uid: '12',
+      name: 'Alice',
+      description: '',
+      containerId: '10760312',
+      sections: [
+        ProfileSection(
+          id: 'home',
+          label: '精选',
+          desktopName: 'home',
+          fallbackContainer: '23028312',
+          filters: [
+            ProfileSection(
+              id: 'home:filter:sub',
+              label: '子栏',
+              fallbackContainer: 'sub-fallback',
+            ),
+          ],
+        ),
+      ],
+    ));
+    final loaded = (await cache.loadProfile())!;
+    expect(loaded.sections.single.fallbackContainer, '23028312');
+    expect(loaded.sections.single.filters.single.fallbackContainer, 'sub-fallback');
+
+    await store.saveSharedSnapshot('1', 'profile:12:info', {
+      'uid': '12',
+      'name': 'Alice',
+      'description': '',
+      'container': '10760312',
+      'covers': <String>[],
+      'ipLocation': '',
+      'sections': [
+        {
+          'id': 'home',
+          'label': '精选',
+          'container': null,
+          'desktop': 'home',
+          'filters': <Map<String, dynamic>>[],
+        },
+      ],
+    });
+    final legacyLoaded = (await cache.loadProfile())!;
+    expect(legacyLoaded.sections.single.id, 'home');
+    expect(legacyLoaded.sections.single.fallbackContainer, isNull);
   });
 }

@@ -15,6 +15,7 @@ import 'package:flutterweibo/profile/profile_chrome.dart';
 import 'package:flutterweibo/search/search_api.dart';
 import 'package:flutterweibo/search/search_page.dart';
 import 'package:flutterweibo/settings/app_preferences_store.dart';
+import 'package:flutterweibo/ui/app_refresh_indicator.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -159,7 +160,7 @@ void main() {
 
   group('Top tab double-tap scroll to top across pages', () {
     testWidgets(
-        'ClientShell scrolls Home & Messages lists and Settings switch toggles behavior',
+        'ClientShell scrolls Home & Messages lists and Settings mode controls scrolling and refresh',
         (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -170,20 +171,29 @@ void main() {
       ScrollController? chatsScroll;
       ScrollController? mentionsScroll;
 
+      final refreshes = <String>[];
+      Widget list(ScrollController? scroll, String label) => AppRefreshIndicator(
+            onRefresh: () async => refreshes.add(label),
+            child: ListView.builder(
+              controller: scroll,
+              itemCount: 40,
+              itemExtent: 80,
+              itemBuilder: (_, i) => ListTile(title: Text('$label $i')),
+            ),
+          );
+
       await tester.pumpWidget(
         MaterialApp(
           locale: const Locale('zh'),
           supportedLocales: AppLocalizations.supportedLocales,
-          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
           home: ClientShell(
             feedBuilder: (id, scroll) {
               homeScroll ??= scroll;
-              return ListView.builder(
-                controller: scroll,
-                itemCount: 40,
-                itemExtent: 80,
-                itemBuilder: (_, i) => ListTile(title: Text('Home $i')),
-              );
+              return list(scroll, 'Home');
             },
             onFeedSelected: (_) {},
             accountStatus: 'Tester',
@@ -194,21 +204,11 @@ void main() {
             onClearSession: () async {},
             chatsBuilder: (_, scroll, __) {
               chatsScroll = scroll;
-              return ListView.builder(
-                controller: scroll,
-                itemCount: 40,
-                itemExtent: 80,
-                itemBuilder: (_, i) => ListTile(title: Text('Chat $i')),
-              );
+              return list(scroll, 'Chat');
             },
             notificationFeedBuilder: (_, kind, scroll, __) {
               if (kind == MessageKind.reposts) mentionsScroll = scroll;
-              return ListView.builder(
-                controller: scroll,
-                itemCount: 40,
-                itemExtent: 80,
-                itemBuilder: (_, i) => ListTile(title: Text('${kind.name} $i')),
-              );
+              return list(scroll, kind.name);
             },
           ),
         ),
@@ -227,11 +227,13 @@ void main() {
       await tester.tap(homeTab);
       await tester.pump(const Duration(milliseconds: 50));
       expect(homeScroll!.offset, greaterThan(400));
+      expect(refreshes, isEmpty);
 
       // Second tap within double-tap timeout scrolls back to top.
       await tester.tap(homeTab);
       await tester.pumpAndSettle();
       expect(homeScroll!.offset, 0);
+      expect(refreshes, ['Home']);
 
       // Switch to Messages (@我的 is active initially).
       await tester.tap(find.byTooltip('消息'));
@@ -247,6 +249,7 @@ void main() {
       await tester.tap(mentionsTab);
       await tester.pumpAndSettle();
       expect(mentionsScroll!.offset, 0);
+      expect(refreshes, ['Home', MessageKind.reposts.name]);
 
       // Switch to Chats (null key) tab in Messages and verify double-tap scroll.
       final chatsTab = find.byKey(const ValueKey('messages-tab-null'));
@@ -261,6 +264,7 @@ void main() {
       await tester.tap(chatsTab);
       await tester.pumpAndSettle();
       expect(chatsScroll!.offset, 0);
+      expect(refreshes, ['Home', MessageKind.reposts.name, 'Chat']);
 
       // Open Settings via Account tab and toggle off top tab double-tap.
       await tester.tap(find.byTooltip('我的'));
@@ -269,13 +273,17 @@ void main() {
       await tester.pumpAndSettle();
 
       final searchField = find.byType(TextField);
-      await tester.enterText(searchField, '双击顶部导航栏');
+      await tester.enterText(searchField, '顶部导航栏');
       await tester.pumpAndSettle();
 
-      final toggleTitle = find.text('双击顶部导航栏标签返回顶部');
+      final toggleTitle = find.text('顶部导航栏双击');
       expect(toggleTitle, findsOneWidget);
+      expect(find.text('回顶并刷新'), findsOneWidget);
       await tester.tap(toggleTitle);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      expect(TopTabDoubleTapSettings.mode.value, TopTabDoubleTapMode.off);
       expect(TopTabDoubleTapSettings.enabled.value, isFalse);
 
       // Close settings, return to Home, and confirm double-tap no longer scrolls.
@@ -284,13 +292,15 @@ void main() {
       await tester.tap(find.byTooltip('首页'));
       await tester.pumpAndSettle();
 
+      await tester.pump(AppRefreshController.manualCooldown);
       homeScroll!.jumpTo(550);
       await tester.pump();
       await tester.tap(homeTab);
       await tester.pump(const Duration(milliseconds: 60));
       await tester.tap(homeTab);
       await tester.pumpAndSettle();
-      expect(homeScroll!.offset, greaterThan(400));
+      expect(homeScroll!.offset, 550);
+      expect(refreshes, ['Home', MessageKind.reposts.name, 'Chat']);
     });
 
     testWidgets('SearchPage scope tab double-tap scrolls results back to top',

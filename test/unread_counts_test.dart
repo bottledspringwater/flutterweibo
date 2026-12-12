@@ -68,4 +68,33 @@ void main() {
     expect(counts.withGroups(9).groups, 9);
     expect(counts.withGroups(9).direct, 2);
   });
+
+  test('withAllMessagesRead zeroes interactions, direct messages, and groups while preserving followers',
+      () {
+    const before = UnreadCounts(
+      comments: 2,
+      likes: 1,
+      mentions: 4,
+      mentionPosts: 1,
+      mentionComments: 3,
+      followers: 5,
+      direct: 7,
+      groups: 3,
+      completeMentions: false,
+    );
+    expect(before.hasChatsUnread, isTrue);
+    expect(before.chatsRead, isFalse);
+
+    final cleared = before.withAllMessagesRead();
+    expect(cleared.notificationsRead, isTrue);
+    expect(cleared.chatsRead, isTrue);
+    expect(cleared.hasChatsUnread, isFalse);
+    expect(cleared.direct, 0);
+    expect(cleared.groups, 0);
+    expect(cleared.followers, 5);
+
+    const nullChats = UnreadCounts(comments: 0, likes: 0, mentions: 0);
+    expect(nullChats.chatsRead, isTrue);
+    expect(nullChats.hasChatsUnread, isFalse);
+  });
 }

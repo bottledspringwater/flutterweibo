@@ -5673,6 +5673,12 @@ abstract class AppLocalizations {
   /// **'Open on the web'**
   String get articleOpenWeb;
 
+  /// No description provided for @articleRetryLoad.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry loading'**
+  String get articleRetryLoad;
+
   /// No description provided for @articleReadOnWeb.
   ///
   /// In en, this message translates to:
@@ -6381,23 +6387,11 @@ abstract class AppLocalizations {
   /// **'Long-press to compose'**
   String get longPressToCompose;
 
-  /// No description provided for @homeHorizontalSwipe.
+  /// No description provided for @tabHorizontalSwipe.
   ///
   /// In en, this message translates to:
-  /// **'Swipe between Home boards'**
-  String get homeHorizontalSwipe;
-
-  /// No description provided for @messagesHorizontalSwipe.
-  ///
-  /// In en, this message translates to:
-  /// **'Swipe between Messages tabs'**
-  String get messagesHorizontalSwipe;
-
-  /// No description provided for @profileHorizontalSwipe.
-  ///
-  /// In en, this message translates to:
-  /// **'Swipe between Profile tabs'**
-  String get profileHorizontalSwipe;
+  /// **'Swipe horizontally between tabs'**
+  String get tabHorizontalSwipe;
 
   /// No description provided for @composeAccidentalTap.
   ///
@@ -7461,6 +7455,18 @@ abstract class AppLocalizations {
   /// **'Close floating player'**
   String get videoCloseFloating;
 
+  /// No description provided for @videoCollapseFloating.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse floating player'**
+  String get videoCollapseFloating;
+
+  /// No description provided for @videoUnfoldFloating.
+  ///
+  /// In en, this message translates to:
+  /// **'Expand floating player'**
+  String get videoUnfoldFloating;
+
   /// No description provided for @profileViewAvatar.
   ///
   /// In en, this message translates to:
@@ -7533,11 +7539,59 @@ abstract class AppLocalizations {
   /// **'Loading live stream…'**
   String get liveLoading;
 
-  /// No description provided for @liveFallbackWebToast.
+  /// No description provided for @liveEndedTitle.
   ///
   /// In en, this message translates to:
-  /// **'Opening this live room in web view'**
-  String get liveFallbackWebToast;
+  /// **'Live stream ended'**
+  String get liveEndedTitle;
+
+  /// No description provided for @liveEndedNoReplayMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This live stream has ended and has no replay available.'**
+  String get liveEndedNoReplayMessage;
+
+  /// No description provided for @liveUnavailableTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to play live stream'**
+  String get liveUnavailableTitle;
+
+  /// No description provided for @liveRestrictedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This live stream is paid or restricted and cannot be played in-app.'**
+  String get liveRestrictedMessage;
+
+  /// No description provided for @unrecognizedLinkTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to open link'**
+  String get unrecognizedLinkTitle;
+
+  /// No description provided for @liveUnavailableMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not recognize or resolve this live link. It may have expired, have no replay, or be unsupported in-app.'**
+  String get liveUnavailableMessage;
+
+  /// No description provided for @unrecognizedLinkMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This link could not be recognized for in-app viewing.'**
+  String get unrecognizedLinkMessage;
+
+  /// No description provided for @openInSystemBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Open in browser'**
+  String get openInSystemBrowser;
+
+  /// No description provided for @linkDialogClose.
+  ///
+  /// In en, this message translates to:
+  /// **'Close'**
+  String get linkDialogClose;
 
   /// No description provided for @videoAudioOnly.
   ///
@@ -7592,18 +7646,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Prefer muted videos? Enable mute by default'**
   String get videoMuteHabitPrompt;
-
-  /// No description provided for @commentReplyButtonOnly.
-  ///
-  /// In en, this message translates to:
-  /// **'Reply to comments only via reply button'**
-  String get commentReplyButtonOnly;
-
-  /// No description provided for @commentReplyAccidentalTap.
-  ///
-  /// In en, this message translates to:
-  /// **'Just browsing comments? Require reply button to reply'**
-  String get commentReplyAccidentalTap;
 
   /// No description provided for @followsYouBadge.
   ///
@@ -7947,11 +7989,35 @@ abstract class AppLocalizations {
   /// **'On exit page: {mode}'**
   String videoPageExitToast(String mode);
 
-  /// No description provided for @topTabDoubleTapToTop.
+  /// No description provided for @topTabDoubleTapSetting.
   ///
   /// In en, this message translates to:
-  /// **'Double-tap top tab to scroll to top'**
-  String get topTabDoubleTapToTop;
+  /// **'Double-tap top tab'**
+  String get topTabDoubleTapSetting;
+
+  /// No description provided for @topTabDoubleTapScrollAndRefresh.
+  ///
+  /// In en, this message translates to:
+  /// **'Scroll to top & refresh'**
+  String get topTabDoubleTapScrollAndRefresh;
+
+  /// No description provided for @topTabDoubleTapRefreshAtTop.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh only at top'**
+  String get topTabDoubleTapRefreshAtTop;
+
+  /// No description provided for @topTabDoubleTapScrollOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Scroll to top only'**
+  String get topTabDoubleTapScrollOnly;
+
+  /// No description provided for @topTabDoubleTapOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Off'**
+  String get topTabDoubleTapOff;
 
   /// No description provided for @detailFoldedCommentsDivider.
   ///
@@ -7982,6 +8048,168 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No folded comments found (they may be deleted or restricted by Weibo)'**
   String get detailNoFoldedCommentsFound;
+
+  /// No description provided for @repostOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Repost options'**
+  String get repostOptions;
+
+  /// No description provided for @viewPostDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'View post details'**
+  String get viewPostDetail;
+
+  /// No description provided for @viewAuthorProfile.
+  ///
+  /// In en, this message translates to:
+  /// **'View profile'**
+  String get viewAuthorProfile;
+
+  /// No description provided for @chatCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy'**
+  String get chatCopy;
+
+  /// No description provided for @chatCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get chatCopied;
+
+  /// No description provided for @chatRecall.
+  ///
+  /// In en, this message translates to:
+  /// **'Recall'**
+  String get chatRecall;
+
+  /// No description provided for @chatRecalled.
+  ///
+  /// In en, this message translates to:
+  /// **'Message recalled'**
+  String get chatRecalled;
+
+  /// No description provided for @chatRecallExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Messages can only be recalled within 3 minutes'**
+  String get chatRecallExpired;
+
+  /// No description provided for @chatReact.
+  ///
+  /// In en, this message translates to:
+  /// **'React'**
+  String get chatReact;
+
+  /// No description provided for @chatReactFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Reaction failed, please try again'**
+  String get chatReactFailed;
+
+  /// No description provided for @chatDeleteMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete'**
+  String get chatDeleteMessage;
+
+  /// No description provided for @chatDeleteMessageConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this message?'**
+  String get chatDeleteMessageConfirm;
+
+  /// No description provided for @chatForward.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward'**
+  String get chatForward;
+
+  /// No description provided for @chatActionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Action failed, please try again'**
+  String get chatActionFailed;
+
+  /// No description provided for @chatQuoteAttachment.
+  ///
+  /// In en, this message translates to:
+  /// **'[Attachment]'**
+  String get chatQuoteAttachment;
+
+  /// No description provided for @viewAllRepliesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{View all 1 reply} other{View all {count} replies}}'**
+  String viewAllRepliesCount(int count);
+
+  /// No description provided for @repliesCountHeader.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 reply} other{{count} replies}}'**
+  String repliesCountHeader(int count);
+
+  /// No description provided for @allRepliesSheetTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'All replies ({count})'**
+  String allRepliesSheetTitle(int count);
+
+  /// No description provided for @viewCommentImages.
+  ///
+  /// In en, this message translates to:
+  /// **'View image'**
+  String get viewCommentImages;
+
+  /// No description provided for @viewCommentImagesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'View images ({count})'**
+  String viewCommentImagesCount(int count);
+
+  /// No description provided for @deleteComment.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete comment'**
+  String get deleteComment;
+
+  /// No description provided for @deleteCommentQuestion.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete this comment?'**
+  String get deleteCommentQuestion;
+
+  /// No description provided for @deleteCommentWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'This comment cannot be restored after deletion.'**
+  String get deleteCommentWarning;
+
+  /// No description provided for @commentDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Comment deleted'**
+  String get commentDeleted;
+
+  /// No description provided for @replyInputHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply to @{author}...'**
+  String replyInputHint(String author);
+
+  /// No description provided for @replyingToTarget.
+  ///
+  /// In en, this message translates to:
+  /// **'Replying to @{author}'**
+  String replyingToTarget(String author);
+
+  /// No description provided for @imageCommentPlaceholder.
+  ///
+  /// In en, this message translates to:
+  /// **'Photo comment'**
+  String get imageCommentPlaceholder;
 }
 
 class _AppLocalizationsDelegate

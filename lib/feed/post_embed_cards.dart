@@ -12,6 +12,7 @@ class PostEmbedScope extends InheritedWidget {
     super.key,
     this.loadArticle,
     required this.onOpenWeb,
+    this.onOpenArticleWeb,
     this.resolveShortLink,
     this.sessionGeneration,
     this.sessionChanges,
@@ -20,6 +21,7 @@ class PostEmbedScope extends InheritedWidget {
 
   final ArticleHtmlLoader? loadArticle;
   final void Function(BuildContext, Uri) onOpenWeb;
+  final void Function(BuildContext, Uri)? onOpenArticleWeb;
   final Future<Uri?> Function(Uri)? resolveShortLink;
   final int Function()? sessionGeneration;
   final Listenable? sessionChanges;
@@ -31,6 +33,7 @@ class PostEmbedScope extends InheritedWidget {
   bool updateShouldNotify(PostEmbedScope oldWidget) =>
       loadArticle != oldWidget.loadArticle ||
       onOpenWeb != oldWidget.onOpenWeb ||
+      onOpenArticleWeb != oldWidget.onOpenArticleWeb ||
       resolveShortLink != oldWidget.resolveShortLink ||
       sessionGeneration != oldWidget.sessionGeneration ||
       sessionChanges != oldWidget.sessionChanges;
@@ -59,7 +62,8 @@ class PostArticleCard extends StatelessWidget {
             sessionChanges: scope?.sessionChanges,
             onOpenWeb: scope == null
                 ? null
-                : (uri) => scope.onOpenWeb(readerContext, uri),
+                : (uri) => (scope.onOpenArticleWeb ?? scope.onOpenWeb)(
+                    readerContext, uri),
           ),
         ));
       },

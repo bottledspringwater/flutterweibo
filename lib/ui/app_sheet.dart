@@ -33,6 +33,7 @@ Future<T?> showAppBottomSheet<T>(
   required WidgetBuilder builder,
   String? title,
   String? subtitle,
+  Widget? header,
 }) {
   final theme = Theme.of(context);
   final colors = theme.colorScheme;
@@ -91,6 +92,15 @@ Future<T?> showAppBottomSheet<T>(
                         ),
                       ),
                     ),
+                  if (header != null)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.42),
+                      child: SingleChildScrollView(
+                        primary: false,
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                        child: header,
+                      ),
+                    ),
                   Flexible(child: Builder(builder: builder)),
                 ],
               ),
@@ -109,6 +119,7 @@ Future<T?> showAppActionSheet<T>(
   bool selectionFeedback = true,
   String? title,
   String? subtitle,
+  Widget? header,
 }) {
   final hasIcons = footerAction?.icon != null ||
       actions.any((action) => action.icon != null);
@@ -116,6 +127,7 @@ Future<T?> showAppActionSheet<T>(
     context,
     title: title,
     subtitle: subtitle,
+    header: header,
     builder: (sheetContext) {
       Widget actionRow(AppSheetAction<T> action, {bool selection = false}) {
         final theme = Theme.of(sheetContext);

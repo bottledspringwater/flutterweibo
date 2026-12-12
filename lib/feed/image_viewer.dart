@@ -1,9 +1,11 @@
 import '../ui/app_ui.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart'
     show LongPressGestureRecognizer, kLongPressTimeout;
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
@@ -26,6 +28,50 @@ import 'video_playback_settings.dart';
 import 'video_viewer.dart';
 
 const _tabularFigures = [FontFeature.tabularFigures()];
+
+@visibleForTesting
+double imageFitWidthScale(Size imageSize, Size viewport) {
+  if (imageSize.width <= 0 ||
+      imageSize.height <= 0 ||
+      viewport.width <= 0 ||
+      viewport.height <= 0) {
+    return 1;
+  }
+  final fitted = applyBoxFit(BoxFit.contain, imageSize, viewport).destination;
+  if (fitted.width <= 0) return 1;
+  return math.max(1.0, viewport.width / fitted.width);
+}
+
+@visibleForTesting
+bool isUltraTallImage(Size imageSize, Size viewport) {
+  if (imageSize.width <= 0 ||
+      imageSize.height <= 0 ||
+      viewport.width <= 0 ||
+      viewport.height <= 0) {
+    return false;
+  }
+  return (imageSize.height / imageSize.width) >= 2.5 &&
+      imageFitWidthScale(imageSize, viewport) >= 1.2;
+}
+
+@visibleForTesting
+double imageMaxScale(Size? imageSize, Size viewport) {
+  if (imageSize == null) return 4;
+  final fitWidth = imageFitWidthScale(imageSize, viewport);
+  return math.max(4.0, math.min(200.0, fitWidth * 2.5));
+}
+
+@visibleForTesting
+Matrix4 buildFitWidthTopTransform(Size imageSize, Size viewport) {
+  final fitted = applyBoxFit(BoxFit.contain, imageSize, viewport).destination;
+  final bounds = Alignment.center.inscribe(fitted, Offset.zero & viewport);
+  final scale = imageFitWidthScale(imageSize, viewport);
+  final tx = -bounds.left * scale;
+  final ty = -bounds.top * scale;
+  return Matrix4.identity()
+    ..translateByDouble(tx, ty, 0, 1)
+    ..scaleByDouble(scale, scale, 1, 1);
+}
 
 AppLocalizations _strings(BuildContext context) =>
     AppLocalizations.of(context) ??
@@ -335,6 +381,25 @@ class _GalleryImageState extends State<_GalleryImage>
   Matrix4Tween? _zoomTween;
   Offset _doubleTapPosition = Offset.zero;
   DecodedImageDetails? _decoded;
+  Size? _viewport;
+  bool _appliedInitialFit = false;
+  bool _userInteracted = false;
+  bool _isZoomed = false;
+  bool _initialFitScheduled = false;
+
+  Size? get _imageSize {
+    final decoded = _decoded;
+    if (decoded != null && decoded.width > 0 && decoded.height > 0) {
+      return Size(decoded.width.toDouble(), decoded.height.toDouble());
+    }
+    final width = widget.image.width ?? 0;
+    final height = widget.image.height ?? 0;
+    if (width > 0 && height > 0) {
+      return Size(width.toDouble(), height.toDouble());
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -350,21 +415,72 @@ class _GalleryImageState extends State<_GalleryImage>
   }
 
   void _zoomChanged() {
-    if (widget.active)
-      widget.onZoomChanged(_transform.value.getMaxScaleOnAxis() > 1.01);
+    final zoomed = _transform.value.getMaxScaleOnAxis() > 1.01;
+    if (zoomed != _isZoomed) {
+      _isZoomed = zoomed;
+      final phase = SchedulerBinding.instance.schedulerPhase;
+      if (mounted &&
+          (phase == SchedulerPhase.idle ||
+              phase == SchedulerPhase.postFrameCallbacks)) {
+        setState(() {});
+      }
+    }
+    if (widget.active) widget.onZoomChanged(zoomed);
+  }
+
+  void _applyInitialFitIfNeeded(Size viewport) {
+    final decoded = _decoded;
+    if (!mounted ||
+        !widget.active ||
+        _appliedInitialFit ||
+        _userInteracted ||
+        decoded == null ||
+        viewport.width <= 0 ||
+        viewport.height <= 0) {
+      return;
+    }
+    _appliedInitialFit = true;
+    final imageSize = Size(decoded.width.toDouble(), decoded.height.toDouble());
+    if (isUltraTallImage(imageSize, viewport)) {
+      _transform.value = buildFitWidthTopTransform(imageSize, viewport);
+    }
+  }
+
+  void _scheduleInitialFit() {
+    if (_initialFitScheduled ||
+        !widget.active ||
+        _appliedInitialFit ||
+        _userInteracted ||
+        _decoded == null) {
+      return;
+    }
+    _initialFitScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _initialFitScheduled = false;
+      final viewport = _viewport;
+      if (mounted && viewport != null) {
+        _applyInitialFitIfNeeded(viewport);
+      }
+    });
   }
 
   void _doubleTap(Size viewport) {
+    _userInteracted = true;
     _zoomAnimation.stop();
     final target = Matrix4.identity();
     if (_transform.value.getMaxScaleOnAxis() <= 1.05) {
       final decoded = _decoded;
       if (decoded == null) return;
-      const scale = 2.5;
+      final imageSize =
+          Size(decoded.width.toDouble(), decoded.height.toDouble());
+      final scale = math.min(
+        imageMaxScale(imageSize, viewport),
+        math.max(2.5, imageFitWidthScale(imageSize, viewport)),
+      );
       final scenePoint = _transform.toScene(_doubleTapPosition);
       final fitted = applyBoxFit(
         BoxFit.contain,
-        Size(decoded.width.toDouble(), decoded.height.toDouble()),
+        imageSize,
         viewport,
       ).destination;
       final bounds = Alignment.center.inscribe(fitted, Offset.zero & viewport);
@@ -413,6 +529,9 @@ class _GalleryImageState extends State<_GalleryImage>
       owner: store?.owner.value,
       evictDiskCache: true,
     );
+    _appliedInitialFit = false;
+    _userInteracted = false;
+    _transform.value = Matrix4.identity();
     setState(() {
       _decoded = null;
       _attempt++;
@@ -650,7 +769,11 @@ class _GalleryImageState extends State<_GalleryImage>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.active && !widget.active) {
       _zoomAnimation.stop();
+      _appliedInitialFit = false;
+      _userInteracted = false;
       _transform.value = Matrix4.identity();
+    } else if (!oldWidget.active && widget.active) {
+      _scheduleInitialFit();
     }
     if (!widget.active ||
         widget.image.liveVideoUrl != oldWidget.image.liveVideoUrl) {
@@ -684,7 +807,15 @@ class _GalleryImageState extends State<_GalleryImage>
           MediaViewerGestureRegion(
               controller: widget.chrome,
               child: LayoutBuilder(
-                builder: (context, constraints) => RawGestureDetector(
+                builder: (context, constraints) {
+                  _viewport = constraints.biggest;
+                  if (widget.active &&
+                      _decoded != null &&
+                      !_appliedInitialFit &&
+                      !_userInteracted) {
+                    _scheduleInitialFit();
+                  }
+                  return RawGestureDetector(
                   key: ValueKey(isLive),
                   behavior: HitTestBehavior.opaque,
                   gestures: {
@@ -723,10 +854,13 @@ class _GalleryImageState extends State<_GalleryImage>
                         : () => _doubleTap(constraints.biggest),
                     child: InteractiveViewer(
                       transformationController: _transform,
-                      onInteractionStart: (_) => _zoomAnimation.stop(),
-                      panEnabled: _transform.value.getMaxScaleOnAxis() > 1.01,
+                      onInteractionStart: (_) {
+                        _userInteracted = true;
+                        _zoomAnimation.stop();
+                      },
+                      panEnabled: _isZoomed,
                       minScale: 1,
-                      maxScale: 4,
+                      maxScale: imageMaxScale(_imageSize, constraints.biggest),
                       child: Stack(fit: StackFit.expand, children: [
                         CachedImage(
                           _higherQuality
@@ -739,8 +873,13 @@ class _GalleryImageState extends State<_GalleryImage>
                               child: CircularProgressIndicator(
                                   color: Colors.white)),
                           onDecoded: (details) {
-                            if (_decoded != details)
-                              setState(() => _decoded = details);
+                            if (_decoded == details) return;
+                            _decoded = details;
+                            final viewport = _viewport;
+                            if (details != null && viewport != null) {
+                              _applyInitialFitIfNeeded(viewport);
+                            }
+                            if (mounted) setState(() {});
                           },
                           loadingBuilder: (context, child, progress) =>
                               progress == null
@@ -779,7 +918,8 @@ class _GalleryImageState extends State<_GalleryImage>
                       ]),
                     ),
                   ),
-                ),
+                );
+                },
               )),
           if (isLive && widget.active)
             PositionedDirectional(

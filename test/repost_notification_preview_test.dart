@@ -1,7 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/messages/message_cache.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
+import 'package:flutterweibo/messages/messages_controller.dart';
 import 'package:flutterweibo/messages/messages_page.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
 
@@ -174,5 +180,198 @@ void main() {
     expect(restored.post!.retweet!.id, '100');
     expect(restored.post!.retweet!.author, '原作者');
     expect(restored.post!.retweet!.text, '原帖正文');
+  });
+
+  test('WeiboPost parses retweeted_status images from pic_ids, pic_urls, and top-level *_pic',
+      () {
+    const pid = '006abc123y5678901234567890abcdef';
+    final fromPicIds = WeiboPost.fromJson({
+      'idstr': '201',
+      'text': '转发微博',
+      'user': {'idstr': '42', 'screen_name': '转发者'},
+      'retweeted_status': {
+        'idstr': '101',
+        'text': '仅返回 pic_ids 的原帖',
+        'user': {'idstr': '7', 'screen_name': '原作者'},
+        'pic_ids': [pid],
+      },
+    });
+    expect(fromPicIds.retweet!.images, hasLength(1));
+    expect(fromPicIds.retweet!.images.single.picId, pid);
+    expect(fromPicIds.retweet!.images.single.thumbnailUrl,
+        contains('/orj360/$pid.jpg'));
+
+    final fromPicUrls = WeiboPost.fromJson({
+      'idstr': '202',
+      'text': '转发微博',
+      'user': {'idstr': '42', 'screen_name': '转发者'},
+      'retweeted_status': {
+        'idstr': '102',
+        'text': '仅返回 pic_urls 的原帖',
+        'user': {'idstr': '7', 'screen_name': '原作者'},
+        'pic_urls': [
+          {
+            'thumbnail_pic':
+                'https://wx1.sinaimg.cn/thumbnail/006abc123456789012345678.jpg',
+          }
+        ],
+      },
+    });
+    expect(fromPicUrls.retweet!.images, hasLength(1));
+    expect(fromPicUrls.retweet!.images.single.thumbnailUrl,
+        'https://wx1.sinaimg.cn/thumbnail/006abc123456789012345678.jpg');
+    expect(fromPicUrls.retweet!.images.single.viewerUrl,
+        'https://wx1.sinaimg.cn/large/006abc123456789012345678.jpg');
+
+    final fromTopLevel = WeiboPost.fromJson({
+      'idstr': '203',
+      'text': '转发微博',
+      'user': {'idstr': '42', 'screen_name': '转发者'},
+      'retweeted_status': {
+        'idstr': '103',
+        'text': '仅返回顶级 *_pic 的原帖',
+        'user': {'idstr': '7', 'screen_name': '原作者'},
+        'thumbnail_pic': 'https://wx2.sinaimg.cn/thumbnail/abc123.jpg',
+        'bmiddle_pic': 'https://wx2.sinaimg.cn/bmiddle/abc123.jpg',
+        'original_pic': 'https://wx2.sinaimg.cn/large/abc123.jpg',
+      },
+    });
+    expect(fromTopLevel.retweet!.images, hasLength(1));
+    expect(fromTopLevel.retweet!.images.single.thumbnailUrl,
+        'https://wx2.sinaimg.cn/bmiddle/abc123.jpg');
+    expect(fromTopLevel.retweet!.images.single.fullUrl,
+        'https://wx2.sinaimg.cn/large/abc123.jpg');
+
+    final fromThumbOnly = WeiboPost.fromJson({
+      'idstr': '204',
+      'text': '转发微博',
+      'user': {'idstr': '42', 'screen_name': '转发者'},
+      'retweeted_status': {
+        'idstr': '104',
+        'text': '仅返回 thumbnail_pic 的原帖',
+        'user': {'idstr': '7', 'screen_name': '原作者'},
+        'thumbnail_pic': 'https://wx2.sinaimg.cn/thumbnail/abc123.jpg',
+      },
+    });
+    expect(fromThumbOnly.retweet!.images, hasLength(1));
+    expect(fromThumbOnly.retweet!.images.single.thumbnailUrl,
+        'https://wx2.sinaimg.cn/thumbnail/abc123.jpg');
+    expect(fromThumbOnly.retweet!.images.single.viewerUrl,
+        'https://wx2.sinaimg.cn/large/abc123.jpg');
+  });
+
+  test('MessagesController refresh preserves cached retweet thumbnail when online omits images',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('msg_cache_test_');
+    addTearDown(() async {
+      if (await dir.exists()) await dir.delete(recursive: true);
+    });
+    final cache = MessageCache(directory: () async => dir)
+        .notifications('123', MessageKind.reposts, MentionCategory.followingPosts);
+    final cachedEntry = (await api(notification(MessageKind.reposts)).fetch(
+      MessageKind.reposts,
+      1,
+      mentionCategory: MentionCategory.posts,
+    ))
+        .items
+        .single;
+    await cache.write([cachedEntry]);
+
+    final freshSparseRow = {
+      'idstr': '200',
+      'text': '通知正文（已更新计数或格式）',
+      'user': {'idstr': '42', 'screen_name': '转发者'},
+      'retweeted_status': {
+        'idstr': '100',
+        'text': '原帖正文',
+        // Desktop mentions payload omits user & pics on the quoted original
+      },
+    };
+    final controller = MessagesController(
+      cache: cache,
+      load: (_, __) async => MessagePage(
+        [
+          (await api(freshSparseRow).fetch(
+            MessageKind.reposts,
+            1,
+            mentionCategory: MentionCategory.followingPosts,
+          ))
+              .items
+              .single,
+        ],
+        sourceIds: const ['200:42'],
+        hasMore: false,
+      ),
+    );
+    addTearDown(controller.dispose);
+    await controller.open();
+    final retweet = controller.items.single.post!.retweet!;
+    expect(retweet.author, '原作者');
+    expect(retweet.images, hasLength(1));
+    expect(retweet.images.single.thumbnailUrl,
+        'https://example.invalid/original.jpg');
+  });
+
+  testWidgets(
+      'MessagesPage retains cached retweet thumbnail after filtered desktop refresh completes',
+      (tester) async {
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('msg_widget_cache_');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final messageCache = MessageCache(directory: () async => dir);
+      final snapshot = messageCache.notifications(
+          '123', MessageKind.reposts, MentionCategory.followingPosts);
+      final cachedEntry = (await api(notification(MessageKind.reposts)).fetch(
+        MessageKind.reposts,
+        1,
+        mentionCategory: MentionCategory.posts,
+      ))
+          .items
+          .single;
+      await snapshot.write([cachedEntry]);
+
+      final freshSparseRow = {
+        'idstr': '200',
+        'text': '通知正文',
+        'user': {'idstr': '42', 'screen_name': '转发者'},
+        'retweeted_status': {
+          'idstr': '100',
+          'text': '原帖正文',
+          'user': {'idstr': '7', 'screen_name': '原作者'},
+        },
+      };
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: Scaffold(
+          body: MessagesPage(
+            api: api(freshSparseRow),
+            kind: MessageKind.reposts,
+            embedded: true,
+            embeddedCategory: MentionCategory.followingPosts.index,
+            cache: messageCache,
+            cacheUid: '123',
+            onLogin: () async {},
+            sessionGeneration: () => 0,
+          ),
+        ),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('原作者：原帖正文'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate((w) =>
+            w is CachedImage &&
+            w.url == 'https://example.invalid/original.jpg'),
+        findsOneWidget,
+      );
+    });
   });
 }

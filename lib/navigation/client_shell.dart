@@ -6,6 +6,7 @@ import 'top_tab_double_tap_settings.dart';
 import '../detail/detail_action_bar_settings.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import 'tab_page_controller.dart';
+import 'tab_swipe_settings.dart';
 import 'glass_bottom_navigation.dart';
 import 'scroll_chrome_scaffold.dart';
 import 'home_board_navigation.dart';
@@ -25,7 +26,6 @@ import '../settings/official_blocking.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../reading/reading_text_settings.dart';
 import '../feed/keyword_filters.dart';
-import '../profile/profile_tab_swipe_settings.dart';
 import '../profile/subscription_store.dart';
 import '../settings/backup/backup_payload.dart';
 import '../settings/backup/backup_restore_page.dart';
@@ -208,15 +208,11 @@ enum _NavigationOption {
   bottomRefresh('bottom_double_refresh', Copy.doubleTapTheCurrentTabToRefresh),
   bottomDoubleTapTopOnly(
       'bottom_double_tap_top_only', Copy.tapTheCurrentTabToScrollTo),
-  searchHotFeed('search_hot_feed', Copy.showHotSearchFeed),
-  homeHorizontalSwipe('home_horizontal_swipe', Copy.homeHorizontalSwipe),
-  messagesHorizontalSwipe(
-      'messages_horizontal_swipe', Copy.messagesHorizontalSwipe);
+  searchHotFeed('search_hot_feed', Copy.showHotSearchFeed);
 
   const _NavigationOption(this.key, this.label);
   bool get enabledByDefault =>
-      this != hideBarsOnScroll &&
-      this != bottomDoubleTapTopOnly;
+      this != hideBarsOnScroll && this != bottomDoubleTapTopOnly;
   final String key;
   final Copy label;
   String get storageKey => 'weibo.appearance.$key';
@@ -263,8 +259,8 @@ class ClientShellPreferences {
     ];
     final entries = await Future.wait(keys.map((key) async {
       try {
-        return MapEntry(
-            key, await AppPreferencesStore.instance.read(key, legacy: _storage));
+        return MapEntry(key,
+            await AppPreferencesStore.instance.read(key, legacy: _storage));
       } catch (_) {
         return MapEntry<String, String?>(key, null);
       }
@@ -397,6 +393,17 @@ class ClientShellPreferences {
   }
 }
 
+// Nested destinations can forward a shell gesture to their visible indicator.
+class _NestedPageRefreshController extends AppRefreshController {
+  Future<void> Function()? nestedRefresh;
+
+  @override
+  void setFallback(Future<void> Function()? fallback) {
+    nestedRefresh = fallback;
+    super.setFallback(fallback);
+  }
+}
+
 class _ClientShellState extends State<ClientShell> with RestorationMixin {
   late ClientShellPreferences? _preferences = widget.preferences;
   late Set<String>? _storedPins = _preferences?._boards;
@@ -412,6 +419,8 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   String? get _landingBoardKey => _savedLastBoard ?? _savedDefaultBoard;
   bool _showBoardPanel = false;
   bool _editingBoards = false;
+  final _boardSheetRevision = ValueNotifier<int>(0);
+  BuildContext? _boardSheetContext;
   final _visitedFeeds = <int>{};
   final _selectedTabKey = GlobalKey();
   late final _homePages = PageController(
@@ -448,6 +457,15 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   final _feedScrolls = <int, ScrollController>{};
   ScrollController _feedScroll(int id) =>
       _feedScrolls.putIfAbsent(id, ScrollController.new);
+  final _homeRefreshControllers = <int, AppRefreshController>{};
+  AppRefreshController _homeRefresh(int id) =>
+      _homeRefreshControllers.putIfAbsent(id, AppRefreshController.new);
+  final _chatsRefreshController = AppRefreshController();
+  final _notificationRefreshControllers = {
+    for (final kind in MessageKind.values) kind: AppRefreshController(),
+  };
+  final _accountRefreshController = _NestedPageRefreshController();
+  final _searchRefreshController = _NestedPageRefreshController();
   final _notificationScrolls = {
     for (final kind in MessageKind.values) kind: ScrollController(),
   };
@@ -524,10 +542,9 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       return;
     }
     // Hot remains the legacy guest landing until a board is explicitly chosen.
-    _temporaryFeed =
-        _storedPins == null && desiredKey == null && landing == 1
-            ? landing
-            : null;
+    _temporaryFeed = _storedPins == null && desiredKey == null && landing == 1
+        ? landing
+        : null;
     _setCurrentFeed(_temporaryFeed ?? _defaultPinnedFeed,
         visited: !_awaitingDefaultBoard);
   }
@@ -592,9 +609,9 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     if (tab == null) return;
     final duration = MediaQuery.disableAnimationsOf(tab)
         ? Duration.zero
-        : const Duration(milliseconds: 180);
+        : const Duration(milliseconds: 140);
     unawaited(Scrollable.ensureVisible(tab,
-        alignment: .5, duration: duration, curve: Curves.easeOut));
+        alignment: .5, duration: duration, curve: Curves.easeOutCubic));
   }
 
   bool _barsHidden = false;
@@ -663,16 +680,20 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     final wasAwaiting = _awaitingDefaultBoard;
     final catalogResolved = wasAwaiting &&
         (!widget.homeBoardCatalogPending ||
-            widget.boards.values
-                .any((board) => board.key == _landingBoardKey));
+            widget.boards.values.any((board) => board.key == _landingBoardKey));
     if (goHome || needsHome) {
       _resetExitBack();
       _restoredDestination.value = _ShellPage.home.index;
       _visitedPages.add(_ShellPage.home);
     }
-    if (ownerChanged) _visitedFeeds.clear();
+    if (ownerChanged) {
+      _visitedFeeds.clear();
+      _homeRefreshControllers.clear();
+    }
     if (catalogChanged) {
       _visitedFeeds.removeWhere((id) => !widget.boards.containsKey(id));
+      _homeRefreshControllers
+          .removeWhere((id, _) => !widget.boards.containsKey(id));
     }
     if (goHome ||
         ownerChanged ||
@@ -685,6 +706,11 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     }
     if (catalogChanged || oldFeed != _currentFeed || ownerChanged || goHome) {
       _syncHomePage();
+    }
+    if (catalogChanged ||
+        ownerChanged ||
+        widget.authenticated != oldWidget.authenticated) {
+      _notifyBoardSheet();
     }
     if (oldFeed != _currentFeed ||
         needsHome ||
@@ -729,6 +755,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       _resetHomeLanding();
     });
     _syncHomePage();
+    _notifyBoardSheet();
     _reportFeed();
   }
 
@@ -797,16 +824,31 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         _destination == _ShellPage.home ? _currentFeed : null,
       );
 
-  ScrollController? get _currentScroll => switch (_destination) {
+  ScrollController? get _activeDestinationScroll => switch (_destination) {
         _ShellPage.home => _feedScroll(_currentFeed),
         _ShellPage.messages => _selectedMessageTab == null
             ? _chatsScroll
-            : _notificationScrolls[_notificationKind],
+            : _notificationScrolls[_selectedMessageTab],
         _ShellPage.account => _accountScroll,
-        _ => _activeTab?.scroll,
+        _ShellPage.search => _searchTab.scroll,
       };
 
-  void _scrollToTop() => scrollControllerToTop(_currentScroll);
+  AppRefreshController get _activeRefreshController => switch (_destination) {
+        _ShellPage.home => _homeRefresh(_currentFeed),
+        _ShellPage.messages => _selectedMessageTab == null
+            ? _chatsRefreshController
+            : _notificationRefreshControllers[_selectedMessageTab]!,
+        _ShellPage.account => _accountRefreshController,
+        _ShellPage.search => _searchRefreshController,
+      };
+
+  Future<void> _handleTopTabDoubleTap() => performTopTabDoubleTap(
+        scroll: _activeDestinationScroll,
+        scrollToTop: _scrollToTop,
+        onRefresh: _refreshPage,
+      );
+
+  void _scrollToTop() => scrollControllerToTop(_activeDestinationScroll);
 
   void _cancelBottomTap() {
     _pendingBottomTap?.cancel();
@@ -869,7 +911,11 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       return;
     }
     final canRefresh = _enabled(_NavigationOption.bottomRefresh) &&
-        (widget.onRefreshPage != null || _activeTab != null);
+        (widget.onRefreshPage != null ||
+            _activeTab != null ||
+            _activeRefreshController.hasIndicator ||
+            (_destination == _ShellPage.account &&
+                _accountRefreshController.nestedRefresh != null));
     if (!canRefresh) {
       if (_enabled(_NavigationOption.bottomTop)) {
         _recordSingleTapScrollToTop();
@@ -897,16 +943,28 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   }
 
   Future<void> _refreshPage() async {
+    if (!mounted) return;
     final tab = _activeTab;
     final refresh = widget.onRefreshPage;
-    if ((refresh == null && tab == null) || _refreshingPage != null) return;
+    final activeController = _activeRefreshController;
+    if (activeController.isRefreshing || _refreshingPage != null) return;
+    final useNativeIndicator = activeController.hasIndicator;
+    final nestedRefresh = activeController is _NestedPageRefreshController
+        ? activeController.nestedRefresh
+        : null;
+    final showProgress = !useNativeIndicator && nestedRefresh == null;
+    if (showProgress && refresh == null && tab == null) return;
     final page = _currentPage;
-    setState(() => _refreshingPage = page);
+    if (showProgress) setState(() => _refreshingPage = page);
     try {
-      if (tab != null) {
+      if (useNativeIndicator) {
+        await activeController.trigger();
+      } else if (nestedRefresh != null) {
+        await nestedRefresh();
+      } else if (tab != null) {
         await tab.refresh();
-      } else {
-        await refresh!(page.$2);
+      } else if (refresh != null) {
+        await refresh(page.$2);
       }
     } catch (_) {
       if (mounted && _currentPage == page) {
@@ -914,7 +972,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
             tone: AppToastTone.error);
       }
     } finally {
-      if (mounted) setState(() => _refreshingPage = null);
+      if (mounted && showProgress) setState(() => _refreshingPage = null);
     }
   }
 
@@ -962,6 +1020,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     });
     _syncHomePage();
     if (current != _currentFeed) _reportFeed();
+    _notifyBoardSheet();
     _saveBoardPreference(
         ClientShellPreferences._boardPreference, next.toList());
     if (removingDefault) _saveDefaultHomeBoard();
@@ -975,6 +1034,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         !_pinnedFeeds.any((id) => widget.boards[id]!.key == key)) return;
     unawaited(AppHaptics.selection(context));
     setState(() => _defaultHomeBoards[_boardOwner] = key);
+    _notifyBoardSheet();
     _saveDefaultHomeBoard();
   }
 
@@ -1009,28 +1069,93 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     final next = {...pins, ..._boardOrder}.toList();
     setState(() => _boardOrder = next);
     _syncHomePage();
+    _notifyBoardSheet();
     _saveBoardPreference(ClientShellPreferences._boardOrderPreference, next);
+  }
+
+  void _notifyBoardSheet() => _boardSheetRevision.value++;
+
+  void _popBoardSheet() {
+    final sheetContext = _boardSheetContext;
+    _boardSheetContext = null;
+    if (sheetContext != null && sheetContext.mounted) {
+      final route = ModalRoute.of(sheetContext);
+      if (route != null && route.isCurrent) {
+        Navigator.of(sheetContext).pop();
+      }
+    }
   }
 
   void _closeBoardPanel() {
     _showBoardPanel = false;
     _editingBoards = false;
+    _popBoardSheet();
   }
 
   void _toggleBoardPanel() {
+    if (_showBoardPanel) {
+      setState(_closeBoardPanel);
+      return;
+    }
     _cancelBottomTap();
     _resetExitBack();
     unawaited(AppHaptics.tap(context));
-    var opening = false;
     setState(() {
-      if (_showBoardPanel) {
-        _closeBoardPanel();
-      } else {
-        _showBoardPanel = true;
-        opening = true;
-      }
+      _showBoardPanel = true;
+      _editingBoards = false;
     });
-    if (opening) widget.onBoardPanelOpened?.call();
+    widget.onBoardPanelOpened?.call();
+    unawaited(_presentBoardSheet());
+  }
+
+  Future<void> _presentBoardSheet() async {
+    try {
+      await showAppBottomSheet<void>(
+        context,
+        builder: (sheetContext) {
+          _boardSheetContext = sheetContext;
+          return ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetContext).height * .82,
+            ),
+            child: ValueListenableBuilder<int>(
+              valueListenable: _boardSheetRevision,
+              builder: (context, _, __) => HomeBoardPanel(
+                key: const ValueKey('home-board-panel'),
+                boards: widget.boards.values.toList(),
+                pinned: [for (final id in _pinnedFeeds) widget.boards[id]!],
+                selected: widget.boards[_currentFeed]!.key,
+                editing: _editingBoards,
+                defaultBoard: widget.boards[_defaultPinnedFeed]!.key,
+                onDefaultBoard: _setDefaultHomeBoard,
+                onToggleEditing: () {
+                  setState(() => _editingBoards = !_editingBoards);
+                  _notifyBoardSheet();
+                },
+                onBoardPressed: (key) =>
+                    _editingBoards ? _toggleBoard(key) : _selectHomeBoard(key),
+                onReorder: _reorderBoards,
+                onFollowGroups:
+                    widget.authenticated && widget.onFollowGroups != null
+                        ? () {
+                            setState(_closeBoardPanel);
+                            widget.onFollowGroups!();
+                          }
+                        : null,
+              ),
+            ),
+          );
+        },
+      );
+    } finally {
+      _boardSheetContext = null;
+      if (mounted && (_showBoardPanel || _editingBoards)) {
+        setState(() {
+          _showBoardPanel = false;
+          _editingBoards = false;
+        });
+      }
+    }
   }
 
   void _selectHomeBoard(String key) {
@@ -1064,7 +1189,6 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       return;
     }
     _cancelBottomTap();
-    _homePageProgress.value = index.toDouble();
     final nextId = ids[index];
     setState(() => _setCurrentFeed(nextId));
     if (widget.boards[nextId]?.key case final key?) {
@@ -1121,44 +1245,67 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       return const SizedBox.expand();
     }
     final ids = _homeFeedIds;
-    return PageView.builder(
-      key: const ValueKey('home-board-pages'),
-      controller: _homePages,
-      physics: _enabled(_NavigationOption.homeHorizontalSwipe)
-          ? const PageScrollPhysics()
-          : const NeverScrollableScrollPhysics(),
-      itemCount: ids.length,
-      onPageChanged: (index) => _homePageChanged(index, ids),
-      findChildIndexCallback: (key) {
-        final (owner, id) = (key as ValueKey<(String?, int)>).value;
-        if (owner != widget.homeFeedOwner) return null;
-        final index = ids.indexOf(id);
-        return index < 0 ? null : index;
-      },
-      itemBuilder: (context, index) {
-        final id = ids[index];
-        final active = _destination == _ShellPage.home && id == _currentFeed;
-        return _HomeFeedPage(
-          key: ValueKey((widget.homeFeedOwner, id)),
-          visited: _visitedFeeds.contains(id),
-          child: () => TickerMode(
-            enabled: active,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (notification) => _onFeedScroll(id, notification),
-              child: Listener(
-                onPointerSignal: (event) {
-                  if (event is PointerScrollEvent) {
-                    _wheelInput = true;
-                    // Scrollable resolves the signal after hit-test dispatch.
-                    scheduleMicrotask(() => _wheelInput = false);
-                  }
-                },
-                child: widget.feedBuilder(id, _feedScroll(id)),
+    return ValueListenableBuilder<bool>(
+      valueListenable: TabSwipeSettings.enabled,
+      builder: (context, enabled, _) =>
+          NotificationListener<ScrollEndNotification>(
+        onNotification: (event) {
+          if (event.metrics case PageMetrics(:final page?)
+              when !_syncingHomePage && event.depth == 0 && enabled) {
+            final index = page.round();
+            if ((page - index).abs() < .01 &&
+                index >= 0 &&
+                index < ids.length) {
+              _homePageProgress.value = index.toDouble();
+              _homePageChanged(index, ids);
+            }
+          }
+          return false;
+        },
+        child: PageView.builder(
+          key: const ValueKey('home-board-pages'),
+          controller: _homePages,
+          physics: enabled
+              ? const SnappyPageScrollPhysics()
+              : const NeverScrollableScrollPhysics(),
+          itemCount: ids.length,
+          findChildIndexCallback: (key) {
+            final (owner, id) = (key as ValueKey<(String?, int)>).value;
+            if (owner != widget.homeFeedOwner) return null;
+            final index = ids.indexOf(id);
+            return index < 0 ? null : index;
+          },
+          itemBuilder: (context, index) {
+            final id = ids[index];
+            final active =
+                _destination == _ShellPage.home && id == _currentFeed;
+            return _HomeFeedPage(
+              key: ValueKey((widget.homeFeedOwner, id)),
+              visited: _visitedFeeds.contains(id),
+              child: () => TickerMode(
+                enabled: active,
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: (notification) =>
+                      _onFeedScroll(id, notification),
+                  child: Listener(
+                    onPointerSignal: (event) {
+                      if (event is PointerScrollEvent) {
+                        _wheelInput = true;
+                        // Scrollable resolves the signal after hit-test dispatch.
+                        scheduleMicrotask(() => _wheelInput = false);
+                      }
+                    },
+                    child: AppRefreshSlot(
+                      controller: _homeRefresh(id),
+                      child: widget.feedBuilder(id, _feedScroll(id)),
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
-        );
-      },
+            );
+          },
+        ),
+      ),
     );
   }
 
@@ -1167,55 +1314,9 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         selected: widget.boards[_currentFeed]!.key,
         selectedTabKey: _selectedTabKey,
         onSelected: _selectHomeBoard,
-        onDoubleTapSelected: _showBoardPanel ? null : _scrollToTop,
+        onDoubleTapSelected:
+            _showBoardPanel ? null : () => unawaited(_handleTopTabDoubleTap()),
         page: _homePageProgress,
-      );
-
-  Widget _boardOverlay(BuildContext context, double top) => Positioned.fill(
-        top: top,
-        child: Stack(fit: StackFit.expand, children: [
-          ModalBarrier(
-            color: Colors.black.withValues(alpha: .40),
-            onDismiss: _toggleBoardPanel,
-            semanticsLabel:
-                MaterialLocalizations.of(context).modalBarrierDismissLabel,
-          ),
-          Align(
-            alignment: Alignment.topCenter,
-            child: FractionallySizedBox(
-              heightFactor: .82,
-              alignment: Alignment.topCenter,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 550),
-                  child: HomeBoardPanel(
-                    key: const ValueKey('home-board-panel'),
-                    boards: widget.boards.values.toList(),
-                    pinned: [for (final id in _pinnedFeeds) widget.boards[id]!],
-                    selected: widget.boards[_currentFeed]!.key,
-                    editing: _editingBoards,
-                    defaultBoard: widget.boards[_defaultPinnedFeed]!.key,
-                    onDefaultBoard: _setDefaultHomeBoard,
-                    onToggleEditing: () =>
-                        setState(() => _editingBoards = !_editingBoards),
-                    onBoardPressed: (key) => _editingBoards
-                        ? _toggleBoard(key)
-                        : _selectHomeBoard(key),
-                    onReorder: _reorderBoards,
-                    onFollowGroups:
-                        widget.authenticated && widget.onFollowGroups != null
-                            ? () {
-                                setState(_closeBoardPanel);
-                                widget.onFollowGroups!();
-                              }
-                            : null,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ]),
       );
 
   void _reportFeed() {
@@ -1296,14 +1397,18 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         enabled: _destination == _ShellPage.search,
         child: !_visitedPages.contains(_ShellPage.search)
             ? const SizedBox.shrink()
-            : Builder(
-                builder: (context) =>
-                    widget.searchBuilder?.call(
-                      context,
-                      _searchTab,
-                      _enabled(_NavigationOption.searchHotFeed),
-                    ) ??
-                    const SizedBox.shrink()),
+            : AppRefreshSlot(
+                controller: _searchRefreshController,
+                child: Builder(
+                  builder: (context) =>
+                      widget.searchBuilder?.call(
+                        context,
+                        _searchTab,
+                        _enabled(_NavigationOption.searchHotFeed),
+                      ) ??
+                      const SizedBox.shrink(),
+                ),
+              ),
       );
 
   @override
@@ -1311,6 +1416,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     _homePages.removeListener(_onHomePageScroll);
     _homePageProgress.dispose();
     _messagePageProgress.dispose();
+    _boardSheetRevision.dispose();
     _resetExitBack();
     _restoredDestination.dispose();
     _searchTab.dispose();
@@ -1383,11 +1489,44 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
             onTap: () async {
               final next = await _chooseSetting(
                   context, title, choices, doubleTapTopOnly);
-              if (!context.mounted || next == null || next == doubleTapTopOnly) {
+              if (!context.mounted ||
+                  next == null ||
+                  next == doubleTapTopOnly) {
                 return;
               }
               _setNavigationOption(
                   _NavigationOption.bottomDoubleTapTopOnly, next);
+            },
+          );
+        },
+      );
+
+  Widget _topTabDoubleTapSetting() =>
+      ValueListenableBuilder<TopTabDoubleTapMode>(
+        valueListenable: TopTabDoubleTapSettings.mode,
+        builder: (context, mode, _) {
+          final strings = _strings(context);
+          final title = strings.topTabDoubleTapSetting;
+          final choices = {
+            TopTabDoubleTapMode.scrollAndRefresh:
+                strings.topTabDoubleTapScrollAndRefresh,
+            TopTabDoubleTapMode.refreshAtTopOnly:
+                strings.topTabDoubleTapRefreshAtTop,
+            TopTabDoubleTapMode.scrollOnly: strings.topTabDoubleTapScrollOnly,
+            TopTabDoubleTapMode.off: strings.topTabDoubleTapOff,
+          };
+          return AppRow(
+            title: title,
+            value: choices[mode],
+            haptic: false,
+            onTap: () async {
+              final next = await _chooseSetting(context, title, choices, mode);
+              if (!context.mounted || next == null || next == mode) return;
+              await _saveSettings(
+                context,
+                () => TopTabDoubleTapSettings.setMode(next),
+                strings.settingsSaveFailed,
+              );
             },
           );
         },
@@ -1639,14 +1778,6 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       writeBoards: (boards) => _restoreBackupBoards(boards, owner),
       readPageLimit: () => limit.value,
       writePageLimit: writeLimit,
-      readHorizontalSwipe: () => (
-        home: _enabled(_NavigationOption.homeHorizontalSwipe),
-        messages: _enabled(_NavigationOption.messagesHorizontalSwipe),
-      ),
-      writeHomeHorizontalSwipe: (enabled) => _restoreSwipePreference(
-          _NavigationOption.homeHorizontalSwipe, enabled),
-      writeMessagesHorizontalSwipe: (enabled) => _restoreSwipePreference(
-          _NavigationOption.messagesHorizontalSwipe, enabled),
       isCurrent: () =>
           mounted &&
           owner == _boardOwner &&
@@ -1670,670 +1801,652 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       builder: (_) => _TextControllerOwner(
         builder: (_, searchController) =>
             StatefulBuilder(builder: (context, update) {
-        final strings = _strings(context);
-        final readingText = ReadingTextScope.of(context);
-        final imageSettings = TimelineImageScope.of(context);
-        final filters = KeywordFilterScope.of(context);
-        final identity = IdentityDisplayScope.of(context);
+          final strings = _strings(context);
+          final readingText = ReadingTextScope.of(context);
+          final imageSettings = TimelineImageScope.of(context);
+          final filters = KeywordFilterScope.of(context);
+          final identity = IdentityDisplayScope.of(context);
 
-        Future<void> saveAppearance(Future<void> Function() write,
-            {required ThemeMode nextMode, required bool nextBlack}) async {
-          final previous = (mode, pureBlack);
-          update(() {
-            mode = nextMode;
-            pureBlack = nextBlack;
-            savingTheme = true;
-          });
-          try {
-            await write();
-          } catch (_) {
-            if (context.mounted) {
-              update(() => (mode, pureBlack) = previous);
-              showAppToast(context,
-                  ui(context, Copy.couldNotSaveThemePreferencePleaseTry),
-                  tone: AppToastTone.error);
+          Future<void> saveAppearance(Future<void> Function() write,
+              {required ThemeMode nextMode, required bool nextBlack}) async {
+            final previous = (mode, pureBlack);
+            update(() {
+              mode = nextMode;
+              pureBlack = nextBlack;
+              savingTheme = true;
+            });
+            try {
+              await write();
+            } catch (_) {
+              if (context.mounted) {
+                update(() => (mode, pureBlack) = previous);
+                showAppToast(context,
+                    ui(context, Copy.couldNotSaveThemePreferencePleaseTry),
+                    tone: AppToastTone.error);
+              }
+            } finally {
+              if (context.mounted) update(() => savingTheme = false);
             }
-          } finally {
-            if (context.mounted) update(() => savingTheme = false);
           }
-        }
 
-        return Scaffold(
-          appBar: AppBar(title: const UiText(Copy.settings)),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            children: [
-              _settingsSearchField(context, searchController, strings,
-                  (value) => update(() => query = value)),
-              ..._settingsSections(
-                  strings,
-                  query,
-                  [
-                    if (widget.authenticated || widget.onSwitchAccount != null)
-                      (
-                        strings.settingsAccountProfile,
-                        [
-                          if (widget.onSwitchAccount != null)
-                            (
-                              'switch account 切换账号 账号',
-                              [_switchAccountRow(strings)]
-                            ),
-                          if (widget.authenticated) ...[
-                            (
-                              '${strings.settingsEditProfile} profile edit 资料 编辑',
-                              [
-                                AppRow(
-                                    icon: Icons.manage_accounts_outlined,
-                                    title: strings.settingsEditProfile,
-                                    onTap: widget.onEditProfile)
-                              ]
-                            ),
-                            (
-                              '${strings.settingsPrivacyWatermark} privacy watermark official 隐私 水印 官方',
-                              [
-                                AppRow(
-                                    icon: Icons.shield_outlined,
-                                    title: strings.settingsPrivacyWatermark,
-                                    onTap: widget.onOfficialSettings)
-                              ]
-                            ),
-                            (
-                              '${ui(context, Copy.accountAndLogin)} account login 账号 登录',
-                              [
-                                AppRow(
-                                    icon: Icons.login_outlined,
-                                    title: ui(context, Copy.accountAndLogin),
-                                    onTap: _showAccount)
-                              ]
-                            ),
-                          ],
-                        ]
-                      ),
-                    (
-                      strings.settingsAppearanceDisplay,
-                      [
+          return Scaffold(
+            appBar: AppBar(title: const UiText(Copy.settings)),
+            body: ListView(
+              padding: const EdgeInsets.all(16),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              children: [
+                _settingsSearchField(context, searchController, strings,
+                    (value) => update(() => query = value)),
+                ..._settingsSections(
+                    strings,
+                    query,
+                    [
+                      if (widget.authenticated ||
+                          widget.onSwitchAccount != null)
                         (
-                          '${strings.settingsAppearanceMode} theme mode light dark system 主题 模式 浅色 深色 跟随系统 ${ui(context, Copy.systemDefault)} ${ui(context, Copy.light)} ${ui(context, Copy.dark)}',
+                          strings.settingsAccountProfile,
                           [
-                            AppRow(title: strings.settingsAppearanceMode),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-                              child: AppSegmentedControl<ThemeMode>(
-                                value: mode,
-                                segments: {
-                                  ThemeMode.system:
-                                      ui(context, Copy.systemDefault),
-                                  ThemeMode.light: ui(context, Copy.light),
-                                  ThemeMode.dark: ui(context, Copy.dark),
-                                },
-                                onChanged:
-                                    widget.onThemeChanged == null || savingTheme
-                                        ? null
-                                        : (value) => saveAppearance(
-                                            () => widget.onThemeChanged!(value),
-                                            nextMode: value,
-                                            nextBlack: pureBlack),
+                            if (widget.onSwitchAccount != null)
+                              (
+                                'switch account 切换账号 账号',
+                                [_switchAccountRow(strings)]
                               ),
-                            )
+                            if (widget.authenticated) ...[
+                              (
+                                '${strings.settingsEditProfile} profile edit 资料 编辑',
+                                [
+                                  AppRow(
+                                      icon: Icons.manage_accounts_outlined,
+                                      title: strings.settingsEditProfile,
+                                      onTap: widget.onEditProfile)
+                                ]
+                              ),
+                              (
+                                '${strings.settingsPrivacyWatermark} privacy watermark official 隐私 水印 官方',
+                                [
+                                  AppRow(
+                                      icon: Icons.shield_outlined,
+                                      title: strings.settingsPrivacyWatermark,
+                                      onTap: widget.onOfficialSettings)
+                                ]
+                              ),
+                              (
+                                '${ui(context, Copy.accountAndLogin)} account login 账号 登录',
+                                [
+                                  AppRow(
+                                      icon: Icons.login_outlined,
+                                      title: ui(context, Copy.accountAndLogin),
+                                      onTap: _showAccount)
+                                ]
+                              ),
+                            ],
                           ]
                         ),
-                        (
-                          '${strings.pureBlackAppearance} amoled black dark 纯黑 深色',
-                          [
-                            AppSwitchRow(
-                              title: strings.pureBlackAppearance,
-                              value: pureBlack,
-                              onChanged: widget.onPureBlackChanged == null ||
-                                      savingTheme
-                                  ? null
-                                  : (enabled) => saveAppearance(
-                                      () => widget.onPureBlackChanged!(enabled),
-                                      nextMode:
-                                          enabled && mode == ThemeMode.light
-                                              ? ThemeMode.dark
-                                              : mode,
-                                      nextBlack: enabled),
-                            )
-                          ]
-                        ),
-                        (
-                          '${strings.homeTopBarGlass} glass blur top bar 毛玻璃 顶栏 玻璃',
-                          [
-                            _deviceSwitch(
-                                strings.homeTopBarGlass,
-                                HomeTopBarGlassSettings.enabled,
-                                HomeTopBarGlassSettings.setEnabled)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsBackgroundBlur} 后台 模糊 多任务 隐私 blur privacy switcher recents',
-                          [
-                            _deviceSwitch(
-                                strings.settingsBackgroundBlur,
-                                BackgroundBlurSettings.enabled,
-                                BackgroundBlurSettings.setEnabled)
-                          ]
-                        ),
-                        if (readingText != null)
+                      (
+                        strings.settingsAppearanceDisplay,
+                        [
                           (
-                            '${strings.settingsBodyTextSize} font text size 字号 字体 正文',
+                            '${strings.settingsAppearanceMode} theme mode light dark system 主题 模式 浅色 深色 跟随系统 ${ui(context, Copy.systemDefault)} ${ui(context, Copy.light)} ${ui(context, Copy.dark)}',
                             [
-                              AppRow(title: strings.settingsBodyTextSize),
-                              _textSizeSettings(readingText),
+                              AppRow(title: strings.settingsAppearanceMode),
+                              Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(14, 8, 14, 10),
+                                child: AppSegmentedControl<ThemeMode>(
+                                  value: mode,
+                                  segments: {
+                                    ThemeMode.system:
+                                        ui(context, Copy.systemDefault),
+                                    ThemeMode.light: ui(context, Copy.light),
+                                    ThemeMode.dark: ui(context, Copy.dark),
+                                  },
+                                  onChanged: widget.onThemeChanged == null ||
+                                          savingTheme
+                                      ? null
+                                      : (value) => saveAppearance(
+                                          () => widget.onThemeChanged!(value),
+                                          nextMode: value,
+                                          nextBlack: pureBlack),
+                                ),
+                              )
                             ]
                           ),
-                        (
-                          '${strings.settingsInterfaceLanguage} language 语言 界面语言',
-                          [_languageSetting(context)]
-                        ),
-                      ]
-                    ),
-                    (
-                      strings.settingsInteractionGestures,
-                      [
-                        (
-                          '${strings.longPressToCompose} long press compose 长按 发帖 发布',
-                          [
-                            _deviceSwitch(strings.longPressToCompose,
-                                _longPressToCompose, _setLongPressToCompose)
-                          ]
-                        ),
-                        (
-                          '${strings.longPressToRepostAndComment} long press repost comment like feed 长按 转发 评论 点赞 转评赞 信息流 误触',
-                          [
-                            _deviceSwitch(
-                              strings.longPressToRepostAndComment,
-                              FeedActionsSettings.longPressActions,
-                              FeedActionsSettings.setLongPressActions,
-                            )
-                          ]
-                        ),
-                        (
-                          '${strings.commentReplyButtonOnly} comment reply button only 仅点回复 按钮 回复 评论 误触',
-                          [
-                            _deviceSwitch(
-                              strings.commentReplyButtonOnly,
-                              FeedActionsSettings.commentReplyButtonOnly,
-                              FeedActionsSettings.setCommentReplyButtonOnly,
-                            )
-                          ]
-                        ),
-                        (
-                          'home horizontal swipe tab 横滑 首页 滑动 切换',
-                          [
-                            _navigationSwitch(
-                                _NavigationOption.homeHorizontalSwipe)
-                          ]
-                        ),
-                        (
-                          'messages horizontal swipe tab 横滑 消息 滑动 切换',
-                          [
-                            _navigationSwitch(
-                                _NavigationOption.messagesHorizontalSwipe)
-                          ]
-                        ),
-                        (
-                          '${strings.profileHorizontalSwipe} profile horizontal swipe tab 横滑 个人主页 我的 主页 滑动 切换',
-                          [
-                            _deviceSwitch(
-                              strings.profileHorizontalSwipe,
-                              ProfileTabSwipeSettings.enabled,
-                              ProfileTabSwipeSettings.setEnabled,
-                            )
-                          ]
-                        ),
-                        (
-                          'bottom tab tap double top refresh 底栏 图标 单击 双击 返回 顶部 刷新',
-                          [_bottomTabTapSetting()]
-                        ),
-                        (
-                          '${strings.topTabDoubleTapToTop} top bar tab double tap scroll to top 顶栏 顶部 导航栏 标签 tab 双击 返回 顶部 回顶',
-                          [
-                            _deviceSwitch(
-                              strings.topTabDoubleTapToTop,
-                              TopTabDoubleTapSettings.enabled,
-                              TopTabDoubleTapSettings.setEnabled,
-                            )
-                          ]
-                        ),
-                        (
-                          'detail action bar side 详情 操作栏 左右 位置',
-                          [_detailActionBarSetting()]
-                        ),
-                        (
-                          '${strings.settingsHaptics} haptics vibration feedback 震动 触感 触觉 反馈',
-                          [_hapticsSetting()]
-                        ),
-                      ]
-                    ),
-                    (
-                      strings.settingsVideoMedia,
-                      [
-                        (
-                          '${strings.settingsAutoPlayVideo} video autoplay auto play start 点进 打开 视频 自动 播放 不自动播放 手动',
-                          [
-                            _deviceSwitch(
-                                strings.settingsAutoPlayVideo,
-                                VideoPlaybackSettings.autoPlayVideo,
-                                VideoPlaybackSettings.setAutoPlayVideo)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsMuteVideo} video mute silent 视频 静音 播放',
-                          [
-                            _deviceSwitch(
-                                strings.settingsMuteVideo,
-                                VideoPlaybackSettings.muteVideo,
-                                VideoPlaybackSettings.setMuteVideo)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsLoopVideo} video loop repeat 视频 循环 重复 播放',
-                          [
-                            _deviceSwitch(
-                                strings.settingsLoopVideo,
-                                VideoPlaybackSettings.loopVideo,
-                                VideoPlaybackSettings.setLoopVideo)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsMuteLivePhoto} live photo mute silent 实况 照片 动态图 静音',
-                          [
-                            _deviceSwitch(
-                                strings.settingsMuteLivePhoto,
-                                VideoPlaybackSettings.muteLivePhoto,
-                                VideoPlaybackSettings.setMuteLivePhoto)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsVideoGestures} video gesture brightness volume seek 视频 手势 亮度 音量 快进 倍速',
-                          [
-                            _deviceSwitch(
-                                strings.settingsVideoGestures,
-                                VideoPlaybackSettings.gesturesEnabled,
-                                VideoPlaybackSettings.setGesturesEnabled)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsVideoBackgroundExit} video background exit pip floating audio playback 视频 直播 退出 后台 悬浮窗 画中画 仅音频 播放 熄屏 锁屏',
-                          [
-                            ValueListenableBuilder<VideoExitBehavior>(
-                              valueListenable:
-                                  VideoPlaybackSettings.backgroundExitBehavior,
-                              builder: (context, mode, _) => AppRow(
-                                icon: mode == VideoExitBehavior.audioOnly
-                                    ? Icons.headphones_rounded
-                                    : Icons.picture_in_picture_rounded,
-                                title: strings.settingsVideoBackgroundExit,
-                                value: videoExitBehaviorLabel(strings, mode),
-                                haptic: false,
-                                onTap: () async {
-                                  final picked = await pickVideoExitBehavior(
-                                    context,
-                                    title: strings.settingsVideoBackgroundExit,
-                                    current: mode,
-                                  );
-                                  if (picked == null) return;
-                                  await VideoPlaybackSettings
-                                      .setBackgroundExitBehavior(picked);
-                                  await MediaSystemControl
-                                      .setBackgroundPlaybackEnabled(
-                                    picked == VideoExitBehavior.audioOnly,
-                                  );
-                                  if (context.mounted) update(() {});
-                                },
-                              ),
-                            )
-                          ]
-                        ),
-                        (
-                          '${strings.settingsVideoPageExit} video page back exit floating mini audio 视频 直播 退出 前一页 返回 悬浮窗 小窗 仅音频',
-                          [
-                            ValueListenableBuilder<VideoExitBehavior>(
-                              valueListenable:
-                                  VideoPlaybackSettings.pageExitBehavior,
-                              builder: (context, mode, _) => AppRow(
-                                icon: mode == VideoExitBehavior.audioOnly
-                                    ? Icons.headphones_rounded
-                                    : Icons.picture_in_picture_alt_rounded,
-                                title: strings.settingsVideoPageExit,
-                                value: videoExitBehaviorLabel(strings, mode),
-                                haptic: false,
-                                onTap: () async {
-                                  final picked = await pickVideoExitBehavior(
-                                    context,
-                                    title: strings.settingsVideoPageExit,
-                                    current: mode,
-                                  );
-                                  if (picked == null) return;
-                                  await VideoPlaybackSettings
-                                      .setPageExitBehavior(picked);
-                                  if (context.mounted) update(() {});
-                                },
-                              ),
-                            )
-                          ]
-                        ),
-                      ]
-                    ),
-                    (
-                      strings.settingsReadingFeedBlocking,
-                      [
-                        (
-                          '${strings.homeDefaultBoard} default home board 默认 首页 板块 分组',
-                          [
-                            AppRow(
-                              icon: Icons.star_outline_rounded,
-                              title: strings.homeDefaultBoard,
-                              value: homeBoardLabel(
-                                  context, widget.boards[_defaultPinnedFeed]!),
-                              haptic: false,
-                              onTap: () async {
-                                await _pickDefaultHomeBoard(context);
-                                if (context.mounted) update(() {});
-                              },
-                            )
-                          ]
-                        ),
-                        (
-                          '${strings.settingsAutoRefreshOnColdStart} 冷启动 启动 打开 自动 刷新 不自动刷新 手动 cold start auto refresh',
-                          [
-                            _deviceSwitch(
-                                strings.settingsAutoRefreshOnColdStart,
-                                FeedRefreshSettings.autoRefreshOnColdStart,
-                                FeedRefreshSettings.setAutoRefreshOnColdStart)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsGroupReposts} repost group 转发 合并 分组',
-                          [
-                            _deviceSwitch(
-                                strings.settingsGroupReposts,
-                                RepostGroupingSettings.enabled,
-                                RepostGroupingSettings.setEnabled)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsShowFeedActions} 转评赞 转发 评论 点赞 actions buttons',
-                          [
-                            _deviceSwitch(
-                                strings.settingsShowFeedActions,
-                                FeedActionsSettings.enabled,
-                                FeedActionsSettings.setEnabled)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsShowIpLocation} ip location 属地 归属地',
-                          [
-                            _deviceSwitch(
-                                strings.settingsShowIpLocation,
-                                IpLocationSettings.enabled,
-                                IpLocationSettings.setEnabled)
-                          ]
-                        ),
-                        (
-                          '${strings.showMembershipBadges} member badge vip 会员 徽章',
-                          [
-                            ListenableBuilder(
-                              listenable: identity,
-                              builder: (context, _) => AppSwitchRow(
-                                title: strings.showMembershipBadges,
-                                value: identity.showMembership,
-                                onChanged: (show) => _saveSettings(
-                                    context,
-                                    () => identity.setShowMembership(show),
-                                    strings.settingsSaveFailed),
-                              ),
-                            )
-                          ]
-                        ),
-                        if (imageSettings != null)
                           (
-                            '${strings.settingsSquareSingleImage} square single image 图片 单图 方形',
-                            [_timelineImageLayout(imageSettings)]
-                          ),
-                        (
-                          '${strings.settingsShowTrending} trending hot search 热搜 热门 趋势',
-                          [
-                            _navigationSwitch(_NavigationOption.searchHotFeed,
-                                title: strings.settingsShowTrending)
-                          ]
-                        ),
-                        (
-                          '${strings.settingsReadingPosition} reading position history 阅读 位置 记录',
-                          [
-                            AppRow(
-                              icon: Icons.history,
-                              title: strings.settingsReadingPosition,
-                              onTap: () => showAppBottomSheet<void>(
-                                context,
-                                title: strings.settingsReadingPosition,
-                                builder: (_) => SingleChildScrollView(
-                                  child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        for (final (option, label) in [
-                                          (
-                                            ReadingPositionOption.home,
-                                            strings.settingsHomeReadingPosition
-                                          ),
-                                          (
-                                            ReadingPositionOption
-                                                .profileRecording,
-                                            strings.settingsProfileRecording
-                                          ),
-                                          (
-                                            ReadingPositionOption.profilePrompt,
-                                            strings.settingsProfilePrompt
-                                          ),
-                                        ])
-                                          _deviceSwitch(
-                                              label,
-                                              ReadingPositionSettings.enabled(
-                                                  option),
-                                              (value) => ReadingPositionSettings
-                                                  .setEnabled(option, value)),
-                                      ]),
-                                ),
-                              ),
-                            )
-                          ]
-                        ),
-                        if (imageSettings != null)
-                          (
-                            '${strings.settingsImageLoading} image loading wifi data 图片 加载 流量',
-                            [_timelineImageOptions(imageSettings)]
-                          ),
-                        if (widget.timelinePageLimit case final limit?)
-                          (
-                            '${strings.settingsRefreshPages} refresh pages timeline 刷新 页数',
+                            '${strings.pureBlackAppearance} amoled black dark 纯黑 深色',
                             [
-                              ValueListenableBuilder(
-                                valueListenable: limit,
-                                builder: (context, pages, _) => AppRow(
-                                  title: strings.settingsRefreshPages,
-                                  value: '$pages',
+                              AppSwitchRow(
+                                title: strings.pureBlackAppearance,
+                                value: pureBlack,
+                                onChanged: widget.onPureBlackChanged == null ||
+                                        savingTheme
+                                    ? null
+                                    : (enabled) => saveAppearance(
+                                        () =>
+                                            widget.onPureBlackChanged!(enabled),
+                                        nextMode:
+                                            enabled && mode == ThemeMode.light
+                                                ? ThemeMode.dark
+                                                : mode,
+                                        nextBlack: enabled),
+                              )
+                            ]
+                          ),
+                          (
+                            '${strings.homeTopBarGlass} glass blur top bar 毛玻璃 顶栏 玻璃',
+                            [
+                              _deviceSwitch(
+                                  strings.homeTopBarGlass,
+                                  HomeTopBarGlassSettings.enabled,
+                                  HomeTopBarGlassSettings.setEnabled)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsBackgroundBlur} 后台 模糊 多任务 隐私 blur privacy switcher recents',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsBackgroundBlur,
+                                  BackgroundBlurSettings.enabled,
+                                  BackgroundBlurSettings.setEnabled)
+                            ]
+                          ),
+                          if (readingText != null)
+                            (
+                              '${strings.settingsBodyTextSize} font text size 字号 字体 正文',
+                              [
+                                AppRow(title: strings.settingsBodyTextSize),
+                                _textSizeSettings(readingText),
+                              ]
+                            ),
+                          (
+                            '${strings.settingsInterfaceLanguage} language 语言 界面语言',
+                            [_languageSetting(context)]
+                          ),
+                        ]
+                      ),
+                      (
+                        strings.settingsInteractionGestures,
+                        [
+                          (
+                            '${strings.longPressToCompose} long press compose 长按 发帖 发布',
+                            [
+                              _deviceSwitch(strings.longPressToCompose,
+                                  _longPressToCompose, _setLongPressToCompose)
+                            ]
+                          ),
+                          (
+                            '${strings.longPressToRepostAndComment} long press repost comment like feed 长按 转发 评论 点赞 转评赞 信息流 误触',
+                            [
+                              _deviceSwitch(
+                                strings.longPressToRepostAndComment,
+                                FeedActionsSettings.longPressActions,
+                                FeedActionsSettings.setLongPressActions,
+                              )
+                            ]
+                          ),
+                          (
+                            '${strings.tabHorizontalSwipe} home messages profile me search detail tab horizontal swipe 首页 消息 个人主页 我的 搜索 详情 标签 横滑 滑动切换',
+                            [
+                              _deviceSwitch(
+                                strings.tabHorizontalSwipe,
+                                TabSwipeSettings.enabled,
+                                TabSwipeSettings.setEnabled,
+                              )
+                            ]
+                          ),
+                          (
+                            'bottom tab tap double top refresh 底栏 图标 单击 双击 返回 顶部 刷新',
+                            [_bottomTabTapSetting()]
+                          ),
+                          (
+                            '${strings.topTabDoubleTapSetting} top bar tab double tap scroll refresh 顶栏 顶部 导航栏 标签 tab 双击 返回 顶部 回顶 刷新',
+                            [_topTabDoubleTapSetting()]
+                          ),
+                          (
+                            'detail action bar side 详情 操作栏 左右 位置',
+                            [_detailActionBarSetting()]
+                          ),
+                          (
+                            '${strings.settingsHaptics} haptics vibration feedback 震动 触感 触觉 反馈',
+                            [_hapticsSetting()]
+                          ),
+                        ]
+                      ),
+                      (
+                        strings.settingsVideoMedia,
+                        [
+                          (
+                            '${strings.settingsAutoPlayVideo} video autoplay auto play start 点进 打开 视频 自动 播放 不自动播放 手动',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsAutoPlayVideo,
+                                  VideoPlaybackSettings.autoPlayVideo,
+                                  VideoPlaybackSettings.setAutoPlayVideo)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsMuteVideo} video mute silent 视频 静音 播放',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsMuteVideo,
+                                  VideoPlaybackSettings.muteVideo,
+                                  VideoPlaybackSettings.setMuteVideo)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsLoopVideo} video loop repeat 视频 循环 重复 播放',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsLoopVideo,
+                                  VideoPlaybackSettings.loopVideo,
+                                  VideoPlaybackSettings.setLoopVideo)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsMuteLivePhoto} live photo mute silent 实况 照片 动态图 静音',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsMuteLivePhoto,
+                                  VideoPlaybackSettings.muteLivePhoto,
+                                  VideoPlaybackSettings.setMuteLivePhoto)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsVideoGestures} video gesture brightness volume seek 视频 手势 亮度 音量 快进 倍速',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsVideoGestures,
+                                  VideoPlaybackSettings.gesturesEnabled,
+                                  VideoPlaybackSettings.setGesturesEnabled)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsVideoBackgroundExit} video background exit pip floating audio playback 视频 直播 退出 后台 悬浮窗 画中画 仅音频 播放 熄屏 锁屏',
+                            [
+                              ValueListenableBuilder<VideoExitBehavior>(
+                                valueListenable: VideoPlaybackSettings
+                                    .backgroundExitBehavior,
+                                builder: (context, mode, _) => AppRow(
+                                  icon: mode == VideoExitBehavior.audioOnly
+                                      ? Icons.headphones_rounded
+                                      : Icons.picture_in_picture_rounded,
+                                  title: strings.settingsVideoBackgroundExit,
+                                  value: videoExitBehaviorLabel(strings, mode),
+                                  haptic: false,
                                   onTap: () async {
-                                    final value = await _chooseSetting(
-                                        context,
-                                        strings.settingsRefreshPages,
-                                        const {1: '1', 3: '3', 5: '5'},
-                                        pages);
-                                    if (context.mounted && value != null)
-                                      limit.value = value;
+                                    final picked = await pickVideoExitBehavior(
+                                      context,
+                                      title:
+                                          strings.settingsVideoBackgroundExit,
+                                      current: mode,
+                                    );
+                                    if (picked == null) return;
+                                    await VideoPlaybackSettings
+                                        .setBackgroundExitBehavior(picked);
+                                    await MediaSystemControl
+                                        .setBackgroundPlaybackEnabled(
+                                      picked == VideoExitBehavior.audioOnly,
+                                    );
+                                    if (context.mounted) update(() {});
                                   },
                                 ),
                               )
                             ]
                           ),
-                        (
-                          '${strings.settingsBlocking} filter block keyword mute 屏蔽 过滤 关键词',
-                          [
-                            AppRow(
-                              icon: Icons.filter_alt_outlined,
-                              title: strings.settingsBlocking,
-                              onTap: filters == null
-                                  ? null
-                                  : () => _openSettingsPage(
-                                      context,
-                                      KeywordFiltersPage(
-                                          filters: filters,
-                                          officialBlocking: widget.authenticated
-                                              ? widget.officialBlocking
-                                              : null)),
-                            )
-                          ]
-                        ),
-                      ]
-                    ),
-                    (
-                      strings.settingsNotificationsMessages,
-                      [
-                        (
-                          '${strings.settingsBackgroundNotifications} background notification push 通知 后台 推送',
-                          [
-                            ListenableBuilder(
-                              listenable: widget.backgroundNotifications ??
-                                  const AlwaysStoppedAnimation(false),
-                              builder: (context, _) => AppRow(
-                                icon: Icons.notifications_outlined,
-                                title: strings.settingsBackgroundNotifications,
-                                value: widget.backgroundNotifications
-                                            ?.preferences?.enabled ==
-                                        true
-                                    ? strings.settingsEnabled
-                                    : strings.settingsDisabled,
-                                onTap: widget.onNotificationSettings,
-                              ),
-                            )
-                          ]
-                        ),
-                      ]
-                    ),
-                    (
-                      strings.settingsStorageDiagnosticsAbout,
-                      [
-                        if (widget.onOpenSetupWizard case final openWizard?)
                           (
-                            '${strings.settingsSetupWizard} ${strings.settingsSetupWizardSubtitle} setup wizard onboarding welcome permission notification autostart 设置向导 启动引导 欢迎 权限 通知 自启动',
+                            '${strings.settingsVideoPageExit} video page back exit floating mini audio 视频 直播 退出 前一页 返回 悬浮窗 小窗 仅音频',
                             [
-                              AppRow(
-                                icon: Icons.auto_awesome_outlined,
-                                title: strings.settingsSetupWizard,
-                                subtitle: strings.settingsSetupWizardSubtitle,
-                                onTap: openWizard,
-                              )
-                            ]
-                          ),
-                        if (filters != null &&
-                            readingText != null &&
-                            imageSettings != null &&
-                            widget.timelinePageLimit != null &&
-                            widget.onRestoreTimelinePageLimit != null)
-                          (
-                            '${strings.backupSettings} backup restore export import 备份 恢复 导出 导入',
-                            [
-                              AppRow(
-                                icon: Icons.backup_outlined,
-                                title: strings.backupSettings,
-                                onTap: () async {
-                                  await _openBackup(
+                              ValueListenableBuilder<VideoExitBehavior>(
+                                valueListenable:
+                                    VideoPlaybackSettings.pageExitBehavior,
+                                builder: (context, mode, _) => AppRow(
+                                  icon: mode == VideoExitBehavior.audioOnly
+                                      ? Icons.headphones_rounded
+                                      : Icons.picture_in_picture_alt_rounded,
+                                  title: strings.settingsVideoPageExit,
+                                  value: videoExitBehaviorLabel(strings, mode),
+                                  haptic: false,
+                                  onTap: () async {
+                                    final picked = await pickVideoExitBehavior(
                                       context,
-                                      filters,
-                                      readingText,
-                                      imageSettings,
-                                      widget.timelinePageLimit!,
-                                      widget.onRestoreTimelinePageLimit!);
-                                  if (context.mounted) {
-                                    update(() {
-                                      mode = widget.themeMode;
-                                      pureBlack = widget.pureBlackDark;
-                                    });
-                                  }
-                                },
-                              )
-                            ]
-                          ),
-                        if (widget.readingStore case final store?)
-                          (
-                            '${strings.settingsStorageCache} storage cache clear 存储 缓存 清理 空间',
-                            [
-                              ValueListenableBuilder(
-                                valueListenable: store.usage,
-                                builder: (context, usage, _) => AppRow(
-                                  icon: Icons.storage_outlined,
-                                  title: strings.settingsStorageCache,
-                                  value:
-                                      '${(usage.usedBytes / ReadingStore.bytesPerMb).toStringAsFixed(1)} / ${usage.limitMb} MB',
-                                  onTap: () => _openSettingsPage(
-                                      context,
-                                      StoragePage(
-                                        store: store,
-                                        onLibrary: widget.onOfflineLibrary,
-                                        onClearSearchHistory:
-                                            widget.onClearSearchHistory,
-                                      )),
+                                      title: strings.settingsVideoPageExit,
+                                      current: mode,
+                                    );
+                                    if (picked == null) return;
+                                    await VideoPlaybackSettings
+                                        .setPageExitBehavior(picked);
+                                    if (context.mounted) update(() {});
+                                  },
                                 ),
                               )
                             ]
                           ),
-                        (
-                          '${strings.settingsRuntimeDiagnostics} diagnostics log debug 诊断 日志 运行',
-                          [
-                            AppRow(
-                              icon: Icons.bug_report_outlined,
-                              title: strings.settingsRuntimeDiagnostics,
-                              onTap: () => _openSettingsPage(context,
-                                  DiagnosticReportPage(log: DiagnosticLog.app)),
-                            )
-                          ]
-                        ),
-                        (
-                          '${strings.settingsAboutLicenses} about licenses version 关于 许可 版本 开源',
-                          [
-                            FutureBuilder<String>(
-                              future: version,
-                              builder: (context, snapshot) {
-                                final current = snapshot.data ?? '1.6';
-                                return AppRow(
-                                  icon: Icons.info_outline,
-                                  title: strings.settingsAboutLicenses,
-                                  value: 'v$current',
-                                  onTap: () => showLicensePage(
-                                    context: context,
-                                    applicationName: 'flutterweibo',
-                                    applicationVersion: 'v$current',
-                                  ),
-                                );
-                              },
-                            )
-                          ]
-                        ),
-                      ]
-                    ),
-                    if (widget.authenticated)
+                        ]
+                      ),
                       (
-                        null,
+                        strings.settingsReadingFeedBlocking,
                         [
                           (
-                            '${strings.settingsLogoutCurrent} logout sign out 退出 登出',
+                            '${strings.homeDefaultBoard} default home board 默认 首页 板块 分组',
                             [
                               AppRow(
-                                  icon: Icons.logout,
-                                  title: strings.settingsLogoutCurrent,
-                                  destructive: true,
-                                  onTap: () => _confirmLogout(context))
+                                icon: Icons.star_outline_rounded,
+                                title: strings.homeDefaultBoard,
+                                value: homeBoardLabel(context,
+                                    widget.boards[_defaultPinnedFeed]!),
+                                haptic: false,
+                                onTap: () async {
+                                  await _pickDefaultHomeBoard(context);
+                                  if (context.mounted) update(() {});
+                                },
+                              )
+                            ]
+                          ),
+                          (
+                            '${strings.settingsAutoRefreshOnColdStart} 冷启动 启动 打开 自动 刷新 不自动刷新 手动 cold start auto refresh',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsAutoRefreshOnColdStart,
+                                  FeedRefreshSettings.autoRefreshOnColdStart,
+                                  FeedRefreshSettings.setAutoRefreshOnColdStart)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsGroupReposts} repost group 转发 合并 分组',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsGroupReposts,
+                                  RepostGroupingSettings.enabled,
+                                  RepostGroupingSettings.setEnabled)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsShowFeedActions} 转评赞 转发 评论 点赞 actions buttons',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsShowFeedActions,
+                                  FeedActionsSettings.enabled,
+                                  FeedActionsSettings.setEnabled)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsShowIpLocation} ip location 属地 归属地',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsShowIpLocation,
+                                  IpLocationSettings.enabled,
+                                  IpLocationSettings.setEnabled)
+                            ]
+                          ),
+                          (
+                            '${strings.showMembershipBadges} member badge vip 会员 徽章',
+                            [
+                              ListenableBuilder(
+                                listenable: identity,
+                                builder: (context, _) => AppSwitchRow(
+                                  title: strings.showMembershipBadges,
+                                  value: identity.showMembership,
+                                  onChanged: (show) => _saveSettings(
+                                      context,
+                                      () => identity.setShowMembership(show),
+                                      strings.settingsSaveFailed),
+                                ),
+                              )
+                            ]
+                          ),
+                          if (imageSettings != null)
+                            (
+                              '${strings.settingsSquareSingleImage} square single image 图片 单图 方形',
+                              [_timelineImageLayout(imageSettings)]
+                            ),
+                          (
+                            '${strings.settingsShowTrending} trending hot search 热搜 热门 趋势',
+                            [
+                              _navigationSwitch(_NavigationOption.searchHotFeed,
+                                  title: strings.settingsShowTrending)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsReadingPosition} reading position history 阅读 位置 记录',
+                            [
+                              AppRow(
+                                icon: Icons.history,
+                                title: strings.settingsReadingPosition,
+                                onTap: () => showAppBottomSheet<void>(
+                                  context,
+                                  title: strings.settingsReadingPosition,
+                                  builder: (_) => SingleChildScrollView(
+                                    child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          for (final (option, label) in [
+                                            (
+                                              ReadingPositionOption.home,
+                                              strings
+                                                  .settingsHomeReadingPosition
+                                            ),
+                                            (
+                                              ReadingPositionOption
+                                                  .profileRecording,
+                                              strings.settingsProfileRecording
+                                            ),
+                                            (
+                                              ReadingPositionOption
+                                                  .profilePrompt,
+                                              strings.settingsProfilePrompt
+                                            ),
+                                          ])
+                                            _deviceSwitch(
+                                                label,
+                                                ReadingPositionSettings.enabled(
+                                                    option),
+                                                (value) =>
+                                                    ReadingPositionSettings
+                                                        .setEnabled(
+                                                            option, value)),
+                                        ]),
+                                  ),
+                                ),
+                              )
+                            ]
+                          ),
+                          if (imageSettings != null)
+                            (
+                              '${strings.settingsImageLoading} image loading wifi data 图片 加载 流量',
+                              [_timelineImageOptions(imageSettings)]
+                            ),
+                          if (widget.timelinePageLimit case final limit?)
+                            (
+                              '${strings.settingsRefreshPages} refresh pages timeline 刷新 页数',
+                              [
+                                ValueListenableBuilder(
+                                  valueListenable: limit,
+                                  builder: (context, pages, _) => AppRow(
+                                    title: strings.settingsRefreshPages,
+                                    value: '$pages',
+                                    onTap: () async {
+                                      final value = await _chooseSetting(
+                                          context,
+                                          strings.settingsRefreshPages,
+                                          const {1: '1', 3: '3', 5: '5'},
+                                          pages);
+                                      if (context.mounted && value != null)
+                                        limit.value = value;
+                                    },
+                                  ),
+                                )
+                              ]
+                            ),
+                          (
+                            '${strings.settingsBlocking} filter block keyword mute 屏蔽 过滤 关键词',
+                            [
+                              AppRow(
+                                icon: Icons.filter_alt_outlined,
+                                title: strings.settingsBlocking,
+                                onTap: filters == null
+                                    ? null
+                                    : () => _openSettingsPage(
+                                        context,
+                                        KeywordFiltersPage(
+                                            filters: filters,
+                                            officialBlocking:
+                                                widget.authenticated
+                                                    ? widget.officialBlocking
+                                                    : null)),
+                              )
                             ]
                           ),
                         ]
                       ),
-                  ],
-                  emptyText: strings.settingsSearchEmpty),
-            ],
-          ),
-        );
-      }),
+                      (
+                        strings.settingsNotificationsMessages,
+                        [
+                          (
+                            '${strings.settingsBackgroundNotifications} background notification push 通知 后台 推送',
+                            [
+                              ListenableBuilder(
+                                listenable: widget.backgroundNotifications ??
+                                    const AlwaysStoppedAnimation(false),
+                                builder: (context, _) => AppRow(
+                                  icon: Icons.notifications_outlined,
+                                  title:
+                                      strings.settingsBackgroundNotifications,
+                                  value: widget.backgroundNotifications
+                                              ?.preferences?.enabled ==
+                                          true
+                                      ? strings.settingsEnabled
+                                      : strings.settingsDisabled,
+                                  onTap: widget.onNotificationSettings,
+                                ),
+                              )
+                            ]
+                          ),
+                        ]
+                      ),
+                      (
+                        strings.settingsStorageDiagnosticsAbout,
+                        [
+                          if (widget.onOpenSetupWizard case final openWizard?)
+                            (
+                              '${strings.settingsSetupWizard} ${strings.settingsSetupWizardSubtitle} setup wizard onboarding welcome permission notification autostart 设置向导 启动引导 欢迎 权限 通知 自启动',
+                              [
+                                AppRow(
+                                  icon: Icons.auto_awesome_outlined,
+                                  title: strings.settingsSetupWizard,
+                                  subtitle: strings.settingsSetupWizardSubtitle,
+                                  onTap: openWizard,
+                                )
+                              ]
+                            ),
+                          if (filters != null &&
+                              readingText != null &&
+                              imageSettings != null &&
+                              widget.timelinePageLimit != null &&
+                              widget.onRestoreTimelinePageLimit != null)
+                            (
+                              '${strings.backupSettings} backup restore export import 备份 恢复 导出 导入',
+                              [
+                                AppRow(
+                                  icon: Icons.backup_outlined,
+                                  title: strings.backupSettings,
+                                  onTap: () async {
+                                    await _openBackup(
+                                        context,
+                                        filters,
+                                        readingText,
+                                        imageSettings,
+                                        widget.timelinePageLimit!,
+                                        widget.onRestoreTimelinePageLimit!);
+                                    if (context.mounted) {
+                                      update(() {
+                                        mode = widget.themeMode;
+                                        pureBlack = widget.pureBlackDark;
+                                      });
+                                    }
+                                  },
+                                )
+                              ]
+                            ),
+                          if (widget.readingStore case final store?)
+                            (
+                              '${strings.settingsStorageCache} storage cache clear 存储 缓存 清理 空间',
+                              [
+                                ValueListenableBuilder(
+                                  valueListenable: store.usage,
+                                  builder: (context, usage, _) => AppRow(
+                                    icon: Icons.storage_outlined,
+                                    title: strings.settingsStorageCache,
+                                    value:
+                                        '${(usage.usedBytes / ReadingStore.bytesPerMb).toStringAsFixed(1)} / ${usage.limitMb} MB',
+                                    onTap: () => _openSettingsPage(
+                                        context,
+                                        StoragePage(
+                                          store: store,
+                                          onLibrary: widget.onOfflineLibrary,
+                                          onClearSearchHistory:
+                                              widget.onClearSearchHistory,
+                                        )),
+                                  ),
+                                )
+                              ]
+                            ),
+                          (
+                            '${strings.settingsRuntimeDiagnostics} diagnostics log debug 诊断 日志 运行',
+                            [
+                              AppRow(
+                                icon: Icons.bug_report_outlined,
+                                title: strings.settingsRuntimeDiagnostics,
+                                onTap: () => _openSettingsPage(
+                                    context,
+                                    DiagnosticReportPage(
+                                        log: DiagnosticLog.app)),
+                              )
+                            ]
+                          ),
+                          (
+                            '${strings.settingsAboutLicenses} about licenses version 关于 许可 版本 开源',
+                            [
+                              FutureBuilder<String>(
+                                future: version,
+                                builder: (context, snapshot) {
+                                  final current = snapshot.data ?? '1.6';
+                                  return AppRow(
+                                    icon: Icons.info_outline,
+                                    title: strings.settingsAboutLicenses,
+                                    value: 'v$current',
+                                    onTap: () => showLicensePage(
+                                      context: context,
+                                      applicationName: 'flutterweibo',
+                                      applicationVersion: 'v$current',
+                                    ),
+                                  );
+                                },
+                              )
+                            ]
+                          ),
+                        ]
+                      ),
+                      if (widget.authenticated)
+                        (
+                          null,
+                          [
+                            (
+                              '${strings.settingsLogoutCurrent} logout sign out 退出 登出',
+                              [
+                                AppRow(
+                                    icon: Icons.logout,
+                                    title: strings.settingsLogoutCurrent,
+                                    destructive: true,
+                                    onTap: () => _confirmLogout(context))
+                              ]
+                            ),
+                          ]
+                        ),
+                    ],
+                    emptyText: strings.settingsSearchEmpty),
+              ],
+            ),
+          );
+        }),
       ),
     ));
   }
@@ -2456,14 +2569,6 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     if (_selectedMessageTab == kind) return;
     FocusManager.instance.primaryFocus?.unfocus();
     _cancelBottomTap();
-    final tabs = [
-      if (widget.chatsBuilder != null) null,
-      ...MessageKind.values,
-    ];
-    final targetIndex = tabs.indexOf(kind);
-    if (targetIndex >= 0) {
-      _messagePageProgress.value = targetIndex.toDouble();
-    }
     setState(() {
       _showChats = kind == null;
       if (kind != null) _notificationKind = kind;
@@ -2477,30 +2582,40 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         alignment: .5,
         duration: MediaQuery.disableAnimationsOf(tab)
             ? Duration.zero
-            : const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
+            : const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
       ));
     });
   }
 
   Widget _notificationBody() {
     if (!_openedMessages) return const SizedBox.expand();
-    return MessagesTabPages(
-      selected: _selectedMessageTab,
-      hasChats: widget.chatsBuilder != null,
-      swipeEnabled: _enabled(_NavigationOption.messagesHorizontalSwipe),
-      pageProgress: _messagePageProgress,
-      onSelected: _selectMessageTab,
-      pageBuilder: (context, kind) =>
-          (kind == null
-              ? widget.chatsBuilder?.call(context, _chatsScroll, const [])
-              : widget.notificationFeedBuilder?.call(
-                  context,
-                  kind,
-                  _notificationScrolls[kind]!,
-                  _notificationCategories[kind] ?? 0,
-                )) ??
-          const SizedBox.shrink(),
+    return ValueListenableBuilder<bool>(
+      valueListenable: TabSwipeSettings.enabled,
+      builder: (context, enabled, _) => MessagesTabPages(
+        selected: _selectedMessageTab,
+        hasChats: widget.chatsBuilder != null,
+        swipeEnabled: enabled,
+        pageProgress: _messagePageProgress,
+        onSelected: _selectMessageTab,
+        pageBuilder: (context, kind) => AppRefreshSlot(
+          controller: kind == null
+              ? _chatsRefreshController
+              : _notificationRefreshControllers[kind]!,
+          child: Builder(
+            builder: (context) =>
+                (kind == null
+                    ? widget.chatsBuilder?.call(context, _chatsScroll, const [])
+                    : widget.notificationFeedBuilder?.call(
+                        context,
+                        kind,
+                        _notificationScrolls[kind]!,
+                        _notificationCategories[kind] ?? 0,
+                      )) ??
+                const SizedBox.shrink(),
+          ),
+        ),
+      ),
     );
   }
 
@@ -2585,7 +2700,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
           kind == null ? _chatBadge(label) : _notificationBadge(kind, label),
       onCategoryChanged: (value) => _setNotificationCategory(kind, value),
       onSelected: _selectMessageTab,
-      onDoubleTapSelected: _scrollToTop,
+      onDoubleTapSelected: () => unawaited(_handleTopTabDoubleTap()),
     );
   }
 
@@ -2763,20 +2878,6 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     );
   }
 
-  Future<void> _restoreSwipePreference(
-      _NavigationOption option, bool enabled) async {
-    final key = option.storageKey;
-    final value = '$enabled';
-    final write = _pendingPreferenceWrite.then((_) => AppPreferencesStore
-        .instance
-        .write(key, value, legacy: ClientShellPreferences._storage));
-    _pendingPreferenceWrite =
-        write.then<void>((_) {}, onError: (Object _, StackTrace __) {});
-    await write;
-    _preferences?._values[key] = value;
-    if (mounted) _updateNavigationOption(option, enabled);
-  }
-
   Future<void> _setLongPressToCompose(bool enabled) async {
     _editedComposeGuard = true;
     _longPressToCompose.value = enabled;
@@ -2924,7 +3025,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                 if (!didPop) _handleRootBack();
               },
               child: StatusBarScrollToTop(
-                  controller: () => _currentScroll,
+                  controller: () => _activeDestinationScroll,
                   canScroll: () => !_showBoardPanel,
                   child: ScrollChromeScaffold(
                     hidden: hideBars,
@@ -3046,58 +3147,64 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                           return BottomTabTapGuardScope(
                               onReturnToReading: _onReturnToReadingTapped,
                               child: Stack(fit: StackFit.expand, children: [
-                            ExcludeSemantics(
-                              excluding: _showBoardPanel,
-                              child: IndexedStack(
-                                  sizing: StackFit.expand,
-                                  index: _destination.index,
-                                  children: [
-                                    root(_ShellPage.home, _homeBody()),
-                                    root(
-                                        _ShellPage.messages,
-                                        TickerMode(
-                                          enabled: messages,
-                                          child: _notificationBody(),
-                                        )),
-                                    root(
-                                        _ShellPage.account,
-                                        _embeddedAccount
-                                            ? Builder(
-                                                builder: (context) => widget
-                                                        .accountPageBuilder!(
-                                                    context,
-                                                    _accountScroll,
-                                                    () =>
-                                                        unawaited(_settings())))
-                                            : Builder(builder: _accountPage)),
-                                    root(_ShellPage.search, _searchBody()),
-                                  ]),
-                            ),
-                            if (home && _showBoardPanel)
-                              _boardOverlay(context, top),
-                            if ((glassEnabled && (home || messages)) ||
-                                (home &&
-                                    options.contains(
-                                        _NavigationOption.hideBarsOnScroll)))
-                              Positioned(
-                                top: 0,
-                                left: 0,
-                                right: 0,
-                                child: MediaQuery(
-                                  data: deviceInsets,
-                                  child: const StatusBarScrim(),
+                                ExcludeSemantics(
+                                  excluding: _showBoardPanel,
+                                  child: IndexedStack(
+                                      sizing: StackFit.expand,
+                                      index: _destination.index,
+                                      children: [
+                                        root(_ShellPage.home, _homeBody()),
+                                        root(
+                                            _ShellPage.messages,
+                                            TickerMode(
+                                              enabled: messages,
+                                              child: _notificationBody(),
+                                            )),
+                                        root(
+                                            _ShellPage.account,
+                                            TickerMode(
+                                              enabled: _destination ==
+                                                  _ShellPage.account,
+                                              child: AppRefreshSlot(
+                                                controller: _accountRefreshController,
+                                                child: _embeddedAccount
+                                                    ? Builder(
+                                                        builder: (context) =>
+                                                            widget.accountPageBuilder!(
+                                                              context,
+                                                              _accountScroll,
+                                                              () => unawaited(_settings()),
+                                                            ),
+                                                      )
+                                                    : Builder(builder: _accountPage),
+                                              ),
+                                            )),
+                                        root(_ShellPage.search, _searchBody()),
+                                      ]),
                                 ),
-                              ),
-                            if (_refreshingPage == _currentPage)
-                              Positioned(
-                                top: hasOuterBar ? top : 0,
-                                left: 0,
-                                right: 0,
-                                child: const IgnorePointer(
-                                    child:
-                                        LinearProgressIndicator(minHeight: 2)),
-                              ),
-                          ]));
+                                if ((glassEnabled && (home || messages)) ||
+                                    (home &&
+                                        options.contains(_NavigationOption
+                                            .hideBarsOnScroll)))
+                                  Positioned(
+                                    top: 0,
+                                    left: 0,
+                                    right: 0,
+                                    child: MediaQuery(
+                                      data: deviceInsets,
+                                      child: const StatusBarScrim(),
+                                    ),
+                                  ),
+                                if (_refreshingPage == _currentPage)
+                                  Positioned(
+                                    top: hasOuterBar ? top : 0,
+                                    left: 0,
+                                    right: 0,
+                                    child: const IgnorePointer(
+                                        child: LinearProgressIndicator(
+                                            minHeight: 2)),
+                                  ),
+                              ]));
                         })),
                     bottomNavigationBar: _bottomNavigation(context),
                   )));

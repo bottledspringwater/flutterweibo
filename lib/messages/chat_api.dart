@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:clock/clock.dart';
 import '../l10n/copy.dart';
 import '../feed/feed_data.dart';
 import 'chat_links.dart';
@@ -25,6 +26,8 @@ extension ChatConversationHistoryPolicy on ChatConversation {
   bool get requiresExplicitHistoryRead => !group && id == '2016713117';
 }
 
+typedef ChatMessageReaction = ({String name, int count, bool selected});
+
 typedef ChatMessage = ({
   String id,
   String sender,
@@ -35,9 +38,110 @@ typedef ChatMessage = ({
   bool isNotice,
   bool deleted,
   List<ChatLink> links,
+  List<ChatMessageReaction> reactions,
   PostImage? image,
   ChatFileAttachment? attachment,
+  DateTime? sentAt,
 });
+
+String normalizeChatReactionName(String value) {
+  final name = value.trim();
+  return name.startsWith('[') && name.endsWith(']')
+      ? name.substring(1, name.length - 1).trim()
+      : name;
+}
+
+List<ChatMessageReaction> parseChatReactions(Object? rowOrInfo) {
+  final row = asMap(rowOrInfo);
+  final info = row['attitude_info'];
+  final raw = switch (rowOrInfo) {
+    List() => rowOrInfo,
+    _ when info is List => info,
+    _ => asMap(info)['attitudes'] ?? row['attitudes'],
+  };
+  if (raw is! List) return const [];
+  final reactions = <ChatMessageReaction>[];
+  for (final value in raw) {
+    final item = asMap(value);
+    final rawName = item['name'];
+    if (rawName is! String) continue;
+    final name = normalizeChatReactionName(rawName);
+    final count = integer(item['count']);
+    if (name.isEmpty || count == null || count <= 0) continue;
+    final selected = item['selected'];
+    reactions.add((
+      name: name,
+      count: count,
+      selected: selected == 1 || selected == true || selected == '1',
+    ));
+  }
+  return List.unmodifiable(reactions);
+}
+
+DateTime? _parseChatTimeCandidate(Object? value) {
+  if (value == null) return null;
+  if (value is num) {
+    final epoch = value.toInt();
+    if (epoch >= 100000000000) {
+      return DateTime.fromMillisecondsSinceEpoch(epoch, isUtc: true);
+    }
+    if (epoch >= 1000000000) {
+      return DateTime.fromMillisecondsSinceEpoch(epoch * 1000, isUtc: true);
+    }
+    return null;
+  }
+  final trimmed = '$value'.trim();
+  if (trimmed.isEmpty || trimmed == '0') return null;
+  if (RegExp(r'^\d{10,13}$').hasMatch(trimmed)) {
+    final epoch = int.tryParse(trimmed);
+    if (epoch == null) return null;
+    return trimmed.length >= 12
+        ? DateTime.fromMillisecondsSinceEpoch(epoch, isUtc: true)
+        : DateTime.fromMillisecondsSinceEpoch(epoch * 1000, isUtc: true);
+  }
+  final parsed = parseWeiboTime(trimmed);
+  if (parsed != null) return parsed;
+  final fallback = RegExp(
+    r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?$',
+  ).firstMatch(trimmed);
+  if (fallback == null) return null;
+  return DateTime(
+    int.parse(fallback[1]!),
+    int.parse(fallback[2]!),
+    int.parse(fallback[3]!),
+    int.parse(fallback[4] ?? '0'),
+    int.parse(fallback[5] ?? '0'),
+    int.parse(fallback[6] ?? '0'),
+  );
+}
+
+DateTime? parseChatMessageTime(Object? createdAt,
+    [Object? time, Object? createTime]) {
+  for (final candidate in [createdAt, time, createTime]) {
+    final parsed = _parseChatTimeCandidate(candidate);
+    if (parsed != null) return parsed;
+  }
+  return null;
+}
+
+Object formatChatMessageTime(DateTime sentAt, {DateTime? now}) {
+  final local = sentAt.toLocal();
+  final reference = (now ?? clock.now()).toLocal();
+  final diff = reference.difference(local);
+  if (diff < const Duration(days: 7) && diff > const Duration(minutes: -5)) {
+    if (diff < const Duration(minutes: 1)) return Copy.justNow;
+    if (diff < const Duration(hours: 1)) {
+      return CopyMessage(Copy.message0minago, ['${diff.inMinutes}']);
+    }
+    if (diff < const Duration(days: 1)) {
+      return CopyMessage(Copy.message0hrago, ['${diff.inHours}']);
+    }
+    return CopyMessage(Copy.message0daysago, ['${diff.inDays}']);
+  }
+  String two(int value) => '$value'.padLeft(2, '0');
+  final clockText = '${two(local.hour)}:${two(local.minute)}';
+  return '${local.year == reference.year ? '' : '${local.year}-'}${two(local.month)}-${two(local.day)} $clockText';
+}
 
 Map<String, dynamic> chatConversationToCache(ChatConversation chat) => {
       'id': chat.id,
@@ -71,6 +175,7 @@ Map<String, dynamic> chatMessageToCache(ChatMessage message) => {
       'isNotice': message.isNotice,
       'attachment': message.deleted ? null : message.attachment?.toJson(),
       'deleted': message.deleted,
+      'sentAt': message.sentAt?.millisecondsSinceEpoch,
       'image': message.deleted || message.image == null
           ? null
           : {
@@ -85,6 +190,11 @@ Map<String, dynamic> chatMessageToCache(ChatMessage message) => {
         for (final link in message.links)
           {'url': link.url, 'title': link.title},
       ],
+      'reactions': [
+        if (!message.deleted)
+          for (final r in message.reactions)
+            {'name': r.name, 'count': r.count, 'selected': r.selected},
+      ],
     };
 
 ChatMessage chatMessageFromCache(Map<String, dynamic> row) => (
@@ -97,10 +207,18 @@ ChatMessage chatMessageFromCache(Map<String, dynamic> row) => (
       isNotice: row['isNotice'] == true,
       deleted: row['deleted'] == true,
       links: parseChatLinks('', {'url_objects': row['links']}),
+      reactions: row['deleted'] == true
+          ? const []
+          : parseChatReactions(row['reactions']),
       image: row['deleted'] == true ? null : _chatImage(row['image']),
       attachment: row['deleted'] == true
           ? null
           : ChatFileAttachment.parse(row['attachment']),
+      sentAt: switch (row['sentAt']) {
+        final int ms => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true),
+        final String raw => parseChatMessageTime(raw),
+        _ => null,
+      },
     );
 
 PostImage? _chatImage(Object? value) {
@@ -250,8 +368,9 @@ class ChatApi {
       final deleted = explicitlyDeleted(row);
       final body = '${row['text'] ?? row['content'] ?? ''}';
       final image = deleted ? null : _chatImage(row['attachment']);
-      final attachment =
-          deleted || image != null ? null : ChatFileAttachment.parse(row['attachment']);
+      final attachment = deleted || image != null
+          ? null
+          : ChatFileAttachment.parse(row['attachment']);
       final text = plainText(body);
       final links = deleted ? const <ChatLink>[] : parseChatLinks(body, row);
       final notice = type != 0 &&
@@ -261,6 +380,8 @@ class ChatApi {
           (type != 321 ||
               (subtype ?? 0) > 0 ||
               (integer(row['dm_type']) == 9 && subtype == 0));
+      final sentAt = parseChatMessageTime(
+          row['created_at'], row['time'], row['create_time']);
       messages.add((
         id: id,
         mine: sender == uid,
@@ -268,6 +389,7 @@ class ChatApi {
             '${row['sender_screen_name'] ?? member['screen_name'] ?? fromUser['screen_name'] ?? ''}'),
         deleted: deleted,
         links: links,
+        reactions: deleted ? const [] : parseChatReactions(row),
         image: image,
         attachment: attachment,
         senderAvatar: imageUrl(member['profile_image_url']) ??
@@ -275,9 +397,11 @@ class ChatApi {
         showMemberAvatar:
             chat.group && sender.isNotEmpty && sender != uid && !notice,
         isNotice: chat.group && notice,
-        text: text.isEmpty && image == null && links.isEmpty && attachment == null
-            ? '此消息类型暂不支持显示'
-            : text,
+        text:
+            text.isEmpty && image == null && links.isEmpty && attachment == null
+                ? '此消息类型暂不支持显示'
+                : text,
+        sentAt: sentAt,
       ));
     }
     if (raw.isNotEmpty && messages.isEmpty) {

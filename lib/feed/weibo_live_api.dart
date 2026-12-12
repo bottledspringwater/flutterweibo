@@ -15,6 +15,7 @@ class WeiboLiveRoom {
     this.author,
     this.coverUrl,
     this.pageUrl,
+    this.message,
     this.streamUrl,
     this.streamCandidates = const [],
     this.width,
@@ -29,6 +30,7 @@ class WeiboLiveRoom {
   final String? author;
   final String? coverUrl;
   final String? pageUrl;
+  final String? message;
   final String? streamUrl;
   final List<String> streamCandidates;
   final int? width;
@@ -94,12 +96,9 @@ class WeiboLiveApi {
     final parsedPc = pcJson == null
         ? null
         : _parsePcLive(trimmed, pcJson, fallbackPageUrl: fallbackPageUrl);
-    if (parsedPc != null &&
-        (parsedPc.canPlayNatively ||
-            parsedPc.state == WeiboLiveState.restricted)) {
+    if (parsedPc != null && parsedPc.canPlayNatively) {
       return parsedPc;
     }
-
     final anchorUri = Uri.https(
       'weibo.com',
       '/l/pc/anchor/live',
@@ -111,11 +110,16 @@ class WeiboLiveApi {
         ? null
         : _parseAnchorLive(trimmed, anchorJson,
             fallbackPageUrl: fallbackPageUrl);
-    if (parsedAnchor != null &&
-        (parsedAnchor.canPlayNatively ||
-            parsedAnchor.state == WeiboLiveState.restricted ||
-            parsedPc == null)) {
-      return parsedAnchor;
+    if (parsedAnchor != null) {
+      if (parsedPc == null) return parsedAnchor;
+      final pcRank = _roomRank(parsedPc);
+      final anchorRank = _roomRank(parsedAnchor);
+      if (anchorRank > pcRank ||
+          (anchorRank == pcRank &&
+              parsedPc.message == null &&
+              parsedAnchor.message != null)) {
+        return parsedAnchor;
+      }
     }
 
     return parsedPc ??
@@ -125,6 +129,13 @@ class WeiboLiveApi {
           pageUrl: fallbackPageUrl,
         );
   }
+
+  static int _roomRank(WeiboLiveRoom room) => switch (room.state) {
+        _ when room.canPlayNatively => 3,
+        WeiboLiveState.restricted => 2,
+        WeiboLiveState.ended => 1,
+        _ => 0,
+      };
 
   Future<Map<String, dynamic>?> _fetchLiveJson(
     Uri uri, {
@@ -173,7 +184,10 @@ class WeiboLiveApi {
     required String fallbackPageUrl,
   }) {
     final data = asMap(json['data']);
-    if (data.isEmpty) return null;
+    if (data.isEmpty) return _parseRoomError(liveId, json, fallbackPageUrl);
+    final serverMsg =
+        _cleanText(data['msg'] ?? data['error_msg'] ?? data['notice']) ??
+            _cleanText(json['msg']);
     final status = integer(data['status']);
     final user = asMap(data['user']);
     final author = _cleanText(user['screenName'] ?? user['screen_name']);
@@ -212,6 +226,7 @@ class WeiboLiveApi {
       author: author,
       coverUrl: cover,
       pageUrl: fallbackPageUrl,
+      message: serverMsg,
       liveCandidates: liveCandidates,
       replayCandidates: replayCandidates,
       width: width,
@@ -228,7 +243,10 @@ class WeiboLiveApi {
   }) {
     final data = asMap(json['data']);
     final item = asMap(data['item']);
-    if (item.isEmpty) return null;
+    if (item.isEmpty) return _parseRoomError(liveId, json, fallbackPageUrl);
+    final serverMsg =
+        _cleanText(item['msg'] ?? item['error_msg'] ?? item['notice']) ??
+            _cleanText(json['msg']);
     final userInfo = asMap(data['user_info']);
     final status = integer(item['status']);
     final author = _cleanText(
@@ -269,12 +287,42 @@ class WeiboLiveApi {
       author: author,
       coverUrl: cover,
       pageUrl: fallbackPageUrl,
+      message: serverMsg,
       liveCandidates: liveCandidates,
       replayCandidates: replayCandidates,
       width: integer(item['width']),
       height: integer(item['height']),
       watchLimit: watchLimit,
       payLiveStatus: payLiveStatus,
+    );
+  }
+
+  static bool _looksLikeEndedMessage(String? message) {
+    final text = message?.toLowerCase();
+    return text != null &&
+        const ['结束', '回放', 'ended', 'expired'].any(text.contains);
+  }
+
+  static WeiboLiveRoom? _parseRoomError(
+    String liveId,
+    Map<String, dynamic> json,
+    String fallbackPageUrl,
+  ) {
+    final message = _cleanText(
+      json['msg'] ?? json['message'] ?? json['error_msg'] ?? json['error'],
+    );
+    final ok = integer(json['ok']);
+    final errorCode = integer(json['error_code'] ?? json['errno']);
+    if (message == null && ok != 0 && (errorCode == null || errorCode == 0)) {
+      return null;
+    }
+    return WeiboLiveRoom(
+      liveId: liveId,
+      state: _looksLikeEndedMessage(message)
+          ? WeiboLiveState.ended
+          : WeiboLiveState.unavailable,
+      message: message,
+      pageUrl: fallbackPageUrl,
     );
   }
 
@@ -288,6 +336,20 @@ class WeiboLiveApi {
       final url = mediaUrl(raw);
       if (url == null) continue;
       if (!allowFlv && isFlvUrl(url)) continue;
+      final uri = Uri.tryParse(url);
+      if (uri != null &&
+          const {
+            'weibo.com',
+            'www.weibo.com',
+            'm.weibo.cn',
+            'live.weibo.com',
+            'zhibo.weibo.com',
+          }.contains(uri.host) &&
+          (weiboLiveIdFromUri(uri) != null ||
+              uri.path.startsWith('/l/wblive') ||
+              uri.path.toLowerCase().endsWith('.html'))) {
+        continue;
+      }
       if (seen.add(url)) candidates.add(url);
     }
     return List.unmodifiable(candidates);
@@ -300,6 +362,7 @@ class WeiboLiveApi {
     required String? author,
     required String? coverUrl,
     required String pageUrl,
+    required String? message,
     required List<String> liveCandidates,
     required List<String> replayCandidates,
     required int? width,
@@ -337,7 +400,9 @@ class WeiboLiveApi {
       state = WeiboLiveState.replay;
     } else if (watchLimit != 0) {
       state = WeiboLiveState.restricted;
-    } else if (status != null) {
+    } else if (stream == null &&
+        watchLimit == 0 &&
+        (status != null || _looksLikeEndedMessage(message))) {
       state = WeiboLiveState.ended;
     } else {
       state = WeiboLiveState.unavailable;
@@ -349,6 +414,7 @@ class WeiboLiveApi {
       author: author,
       coverUrl: coverUrl,
       pageUrl: pageUrl,
+      message: message,
       streamUrl: stream,
       streamCandidates: List.unmodifiable(merged),
       width: width,

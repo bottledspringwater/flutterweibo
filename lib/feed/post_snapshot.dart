@@ -1,6 +1,13 @@
 import 'feed_data.dart';
 import '../identity/user_identity.dart';
 
+WeiboPost applyPostFavorite(WeiboPost original, PostFavorite favorite) =>
+    postFromSnapshot({
+      ...postToSnapshot(original),
+      'favorited': favorite.favorited,
+      'favoritedObservedAt': favorite.observedAt,
+    }, createdAt: original.createdAt);
+
 WeiboPost applyPostPin(WeiboPost original, PostPin pin) => postFromSnapshot({
       ...postToSnapshot(original),
       'pinned': pin.pinned,
@@ -41,6 +48,17 @@ Map<String, dynamic> postToSnapshot(WeiboPost post) => {
       'likes': post.likes,
       'liked': post.liked,
       if (post.favorited != null) 'favorited': post.favorited,
+      if (post.favoritedObservedAt != null)
+        'favoritedObservedAt': post.favoritedObservedAt,
+      if (post.favoriteTags case final tags?)
+        'favoriteTags': [
+          for (final tag in tags)
+            {
+              'id': tag.id,
+              'name': tag.name,
+              if (tag.count != null) 'count': tag.count,
+            },
+        ],
       'canRepost': post.canRepost,
       if (post.isLongText) 'isLongText': true,
       if (post.editCount > 0) 'editCount': post.editCount,
@@ -92,6 +110,7 @@ Map<String, dynamic> postToSnapshot(WeiboPost post) => {
 
 WeiboPost postFromSnapshot(Map<String, dynamic> row, {DateTime? createdAt}) {
   final media = _mediaFromSnapshot(row);
+  final tags = row['favoriteTags'];
   return WeiboPost(
     id: row['id'] as String,
     author: row['author'] as String,
@@ -117,6 +136,16 @@ WeiboPost postFromSnapshot(Map<String, dynamic> row, {DateTime? createdAt}) {
     likes: row['likes'] as int,
     liked: row['liked'] as bool?,
     favorited: row['favorited'] as bool?,
+    favoritedObservedAt: row['favoritedObservedAt'] as int?,
+    favoriteTags: tags is List
+        ? List<FavoriteTag>.unmodifiable(tags.map((entry) {
+            final tag = asMap(entry);
+            return FavoriteTag(
+                id: tag['id'] as String,
+                name: tag['name'] as String,
+                count: tag['count'] as int?);
+          }))
+        : null,
     canRepost: row['canRepost'] as bool?,
     isLongText: row['isLongText'] == true,
     editCount: row['editCount'] as int? ?? 0,
@@ -275,6 +304,11 @@ WeiboPost reconcilePostMedia(WeiboPost post, WeiboPost? fallback) {
   final snapshot = {
     ...postToSnapshot(post),
     ..._mediaToSnapshot(media),
+    if (post.favorited == null && fallback.favorited != null) ...{
+      'favorited': fallback.favorited,
+      if (fallback.favoritedObservedAt != null)
+        'favoritedObservedAt': fallback.favoritedObservedAt,
+    },
     if (post.shortLinks.isEmpty &&
         fallback.shortLinks.isNotEmpty &&
         post.text == fallback.text)

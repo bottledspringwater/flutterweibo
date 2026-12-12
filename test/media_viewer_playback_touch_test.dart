@@ -9,6 +9,7 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
+import 'package:flutterweibo/feed/media_system_control.dart';
 import 'package:flutterweibo/feed/video_viewer.dart';
 import 'package:flutterweibo/feed/media_viewer_surface.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
@@ -78,13 +79,18 @@ Future<void> _open(WidgetTester tester, Widget viewer,
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late _Player player;
   setUp(() {
     FlutterSecureStorage.setMockInitialValues({});
     final previous = VideoPlayerPlatform.instance;
     player = _Player();
     VideoPlayerPlatform.instance = player;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(MediaSystemControl.channel, (_) async => null);
     addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(MediaSystemControl.channel, null);
       VideoPlayerPlatform.instance = previous;
       for (final stream in player.streams.values) {
         await stream.close();

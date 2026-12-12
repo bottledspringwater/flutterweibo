@@ -34,7 +34,6 @@ Future<bool?> openInteractionComposer(
   VoidCallback? onDraftCleanupFailure,
   bool quoteBelow = false,
   bool offerLongPressGuard = false,
-  bool offerCommentReplyGuard = false,
 }) async {
   final generation = actions.generation?.call();
   final scope = DraftsBoxScope.of(context);
@@ -48,8 +47,6 @@ Future<bool?> openInteractionComposer(
   }
 
   final guardEnabledOnOpen = FeedActionsSettings.longPressRepostComment.value;
-  final replyGuardEnabledOnOpen =
-      FeedActionsSettings.commentReplyButtonOnly.value;
   final openedAt = clock.now();
   final navigator = Navigator.of(context);
   var emptyExit = false;
@@ -105,46 +102,19 @@ Future<bool?> openInteractionComposer(
       strings.repostCommentAccidentalTap,
       actionLabel: strings.composeGuardEnable,
       persist: false,
-        onAction: () {
-          unawaited(FeedActionsSettings.setLongPressRepostComment(true));
-          if (toastContext.mounted) {
-            showAppToast(
-              toastContext,
-              strings.settingsEnabled,
-              tone: AppToastTone.success,
-            );
-          }
-        },
-      );
-    } else if (offerCommentReplyGuard &&
-        sent != true &&
-        emptyExit &&
-        !replyGuardEnabledOnOpen &&
-        !FeedActionsSettings.commentReplyButtonOnly.value &&
-        !FeedActionsSettings.showedCommentReplyGuardHint &&
-        clock.now().difference(openedAt) <= const Duration(seconds: 3) &&
-        toastContext.mounted) {
-      FeedActionsSettings.markCommentReplyGuardHintShown();
-      final strings = AppLocalizations.of(toastContext) ??
-          lookupAppLocalizations(Localizations.localeOf(toastContext));
-      showAppToast(
-        toastContext,
-        strings.commentReplyAccidentalTap,
-        actionLabel: strings.composeGuardEnable,
-        persist: false,
-        onAction: () {
-          unawaited(FeedActionsSettings.setCommentReplyButtonOnly(true));
-          if (toastContext.mounted) {
-            showAppToast(
-              toastContext,
-              strings.settingsEnabled,
-              tone: AppToastTone.success,
-            );
-          }
-        },
-      );
-    }
-    return sent;
+      onAction: () {
+        unawaited(FeedActionsSettings.setLongPressRepostComment(true));
+        if (toastContext.mounted) {
+          showAppToast(
+            toastContext,
+            strings.settingsEnabled,
+            tone: AppToastTone.success,
+          );
+        }
+      },
+    );
+  }
+  return sent;
 }
 
 class ActionComposer extends StatefulWidget {

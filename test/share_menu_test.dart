@@ -13,6 +13,7 @@ void main() {
   const post = WeiboPost(id: '123', author: 'Author', text: 'Body #topic# 😀');
   Future<void> open(WidgetTester tester,
       {SystemShare? share,
+      WeiboPost sharedPost = post,
       Future<void> Function(BuildContext, String)? onSendToChat}) async {
     await tester.pumpWidget(ShareScope(
         systemShare: share,
@@ -24,9 +25,9 @@ void main() {
               AppLocalizations.delegate,
               ...GlobalMaterialLocalizations.delegates
             ],
-            home: const Scaffold(body: PostCard(post: post)))));
+            home: Scaffold(body: PostCard(post: sharedPost)))));
     expect(find.byTooltip('Share'), findsNothing);
-    await tester.longPress(find.text(post.text));
+    await tester.longPress(find.text(sharedPost.text));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Share'));
     await tester.pumpAndSettle();
@@ -67,7 +68,41 @@ void main() {
         findsOneWidget);
     await tester.tap(find.text('Send in Weibo'));
     await tester.pumpAndSettle();
-    expect(sent, ShareContent.post(post).text);
+    expect(sent, 'https://m.weibo.cn/detail/123');
+  });
+
+  testWidgets('Send in Weibo uses the native URL and Copy link uses mobile',
+      (tester) async {
+    const sharedPost = WeiboPost(
+        id: '5371373963970679',
+        authorUid: '6575819332',
+        author: 'Author',
+        text: 'Shared post');
+    String? sent;
+    String? copied;
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() => tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(SystemChannels.platform, null));
+
+    await open(tester,
+        sharedPost: sharedPost, onSendToChat: (_, text) async => sent = text);
+    await tester.tap(find.text('Send in Weibo'));
+    await tester.pumpAndSettle();
+    expect(sent, 'http://weibo.com/6575819332/RtWLigEXd');
+
+    await tester.longPress(find.text(sharedPost.text));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy link'));
+    await tester.pumpAndSettle();
+    expect(copied, 'https://m.weibo.cn/detail/5371373963970679');
   });
 
   testWidgets('video sheet retains the original-video action', (tester) async {

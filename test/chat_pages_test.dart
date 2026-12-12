@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
@@ -8,6 +9,7 @@ import 'package:flutterweibo/emoji/emoji_text.dart';
 import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_pages.dart';
 import 'package:flutterweibo/messages/chat_remote_api.dart';
+import 'package:flutterweibo/messages/message_cache.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
@@ -940,7 +942,7 @@ void main() {
   });
 
   testWidgets(
-      'enriches stripped group card messages via ChatRemoteApi.queryGroupMessageLinks',
+      'enriches stripped group card messages from WebIM message details',
       (tester) async {
     const ChatConversation groupChat = (
       id: '90',
@@ -1015,5 +1017,260 @@ void main() {
     await tester.tap(find.text('群内分享卡片'));
     await tester.pumpAndSettle();
     expect(opened, [Uri.parse('https://example.org/from-webim')]);
+  });
+
+  testWidgets(
+      'ChatInbox immediately clears visible unread badges on markReadRevision and persists zeroed counts',
+      (tester) async {
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('chat-mark-read-');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final cache = MessageCache(directory: () async => dir);
+      final snapshot = cache.conversations('1', false);
+      var msgReads = 0;
+      final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (_) async {
+          msgReads++;
+          return {
+            'ok': 1,
+            'data': {
+              'maxPage': 1,
+              'data': [
+                {
+                  'scheme': '/message/chat?uid=2',
+                  'title': 'Alice',
+                  'text': 'hi',
+                  'unread': 4,
+                },
+                {
+                  'scheme': '/message/chat?gid=9',
+                  'title': 'Group',
+                  'text': 'yo',
+                  'unread': 2,
+                },
+              ],
+            },
+          };
+        },
+      );
+
+      Widget host(int markRev, int syncRev) => MaterialApp(
+            locale: const Locale('zh'),
+            supportedLocales: const [Locale('zh'), Locale('en')],
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            home: Scaffold(
+              body: ChatInbox(
+                api: api,
+                cache: cache,
+                markReadRevision: markRev,
+                syncRevision: syncRev,
+              ),
+            ),
+          );
+
+      await tester.pumpWidget(host(0, 0));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await tester.pump();
+      expect(find.byType(Badge), findsNWidgets(2));
+      expect(find.text('4'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+
+      await tester.pumpWidget(host(1, 0));
+      await tester.pump();
+      expect(find.byType(Badge), findsNothing);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      final saved = await snapshot.read();
+      expect(saved.every((chat) => chat.unread == 0), isTrue);
+
+      final beforeSyncReads = msgReads;
+      await tester.pumpWidget(host(1, 1));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await tester.pump();
+      expect(msgReads, greaterThan(beforeSyncReads));
+    });
+  });
+
+  group('chat bubble timestamps', () {
+    testWidgets(
+        'DM and group chat show relative XX前 within 7 days and real time beyond 7 days below bubbles',
+        (tester) async {
+      final fixedNow = DateTime(2026, 12, 10, 15, 0);
+      final recentSec =
+          DateTime(2026, 12, 10, 14, 42).millisecondsSinceEpoch ~/ 1000;
+      final sixDaysAgoSec =
+          DateTime(2026, 12, 4, 9, 15).millisecondsSinceEpoch ~/ 1000;
+      final oldSameYearSec =
+          DateTime(2026, 12, 1, 8, 5).millisecondsSinceEpoch ~/ 1000;
+      final oldPrevYearSec =
+          DateTime(2025, 11, 20, 21, 30).millisecondsSinceEpoch ~/ 1000;
+
+      await withClock(Clock.fixed(fixedNow), () async {
+        // 1. Direct message (私信)
+        const dmChat = (
+          id: '2',
+          group: false,
+          request: false,
+          title: '私信好友',
+          preview: '',
+          unread: 0,
+          avatar: null,
+          ext: null,
+        );
+        final dmApi = ChatApi(
+          uid: '1',
+          sendText: (_, __) async {},
+          getJson: (_) async => {
+            'ok': 1,
+            'data': {
+              'msgs': [
+                {
+                  'id': '104',
+                  'sender_id': '1',
+                  'text': '我刚发的消息',
+                  'time': recentSec,
+                },
+                {
+                  'id': '103',
+                  'sender_id': '2',
+                  'text': '六天前的私信',
+                  'time': sixDaysAgoSec,
+                },
+                {
+                  'id': '102',
+                  'sender_id': '2',
+                  'text': '两周前的私信',
+                  'time': oldSameYearSec,
+                },
+                {
+                  'id': '101',
+                  'sender_id': '1',
+                  'text': '去年的私信',
+                  'time': oldPrevYearSec,
+                },
+              ],
+            },
+          },
+        );
+        await tester.pumpWidget(MaterialApp(
+          locale: const Locale('zh'),
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: ChatThread(
+            key: const ValueKey('dm-thread'),
+            api: dmApi,
+            chat: dmChat,
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('chat-time-104')), findsOneWidget);
+        expect(find.text('18分钟前'), findsOneWidget);
+        expect(find.text('6天前'), findsOneWidget);
+        expect(find.text('12-01 08:05'), findsOneWidget);
+        expect(find.text('2025-11-20 21:30'), findsOneWidget);
+
+        // Timestamps are placed below their respective bubbles and keep bubble alignment.
+        final myBubble =
+            find.ancestor(of: find.text('我刚发的消息'), matching: find.byType(Card));
+        final myTime = find.byKey(const ValueKey('chat-time-104'));
+        expect(
+          tester.getTopLeft(myTime).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(myBubble).dy - 1),
+        );
+        final peerBubble = find.ancestor(
+            of: find.text('两周前的私信'), matching: find.byType(Card));
+        final peerTime = find.byKey(const ValueKey('chat-time-102'));
+        expect(
+          tester.getTopLeft(myTime).dx,
+          greaterThan(tester.getTopLeft(peerTime).dx),
+        );
+        expect(
+          tester.getTopLeft(peerTime).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(peerBubble).dy - 1),
+        );
+
+        // 2. Group chat (群聊)
+        const groupChat = (
+          id: '90',
+          group: true,
+          request: false,
+          title: '技术交流群',
+          preview: '',
+          unread: 0,
+          avatar: null,
+          ext: null,
+        );
+        final groupApi = ChatApi(
+          uid: '1',
+          sendText: (_, __) async {},
+          getJson: (_) async => {
+            'ok': 1,
+            'data': {
+              'msgs': [
+                {
+                  'id': '201',
+                  'type': 322,
+                  'text': '小明加入了群聊',
+                  'time': recentSec,
+                },
+                {
+                  'id': '202',
+                  'sender_id': '2',
+                  'sender_screen_name': '群友甲',
+                  'text': '几天前的群消息',
+                  'time': sixDaysAgoSec,
+                },
+                {
+                  'id': '203',
+                  'sender_id': '1',
+                  'text': '一周外的群消息',
+                  'time': oldSameYearSec,
+                },
+              ],
+            },
+          },
+        );
+        await tester.pumpWidget(MaterialApp(
+          locale: const Locale('zh'),
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: ChatThread(
+            key: const ValueKey('group-thread'),
+            api: groupApi,
+            chat: groupChat,
+          ),
+        ));
+        await tester.pumpAndSettle();
+
+        // System notice should not render a bubble timestamp.
+        expect(find.text('小明加入了群聊'), findsOneWidget);
+        expect(find.byKey(const ValueKey('chat-time-201')), findsNothing);
+
+        final memberBubble = find.ancestor(
+            of: find.text('几天前的群消息'), matching: find.byType(Card));
+        final memberTime = find.byKey(const ValueKey('chat-time-202'));
+        expect(tester.widget<Text>(memberTime).data, '6天前');
+        expect(
+          tester.getTopLeft(memberTime).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(memberBubble).dy - 1),
+        );
+
+        final ownGroupTime = find.byKey(const ValueKey('chat-time-203'));
+        expect(tester.widget<Text>(ownGroupTime).data, '12-01 08:05');
+      });
+    });
   });
 }

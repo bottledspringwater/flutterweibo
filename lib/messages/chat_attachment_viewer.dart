@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
+import '../feed/floating_video_overlay.dart';
 import '../feed/video_playback_settings.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
@@ -63,6 +64,9 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
   }
 
   Future<void> _load() async {
+    if (widget.preview && widget.attachment.kind == ChatAttachmentKind.video) {
+      FloatingVideoManager.instance.close();
+    }
     setState(() {
       _loading = true;
       _error = null;

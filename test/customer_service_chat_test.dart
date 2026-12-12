@@ -31,6 +31,8 @@ const _cached = (
   links: <Never>[],
   image: null,
   attachment: null,
+  reactions: <ChatMessageReaction>[],
+  sentAt: null,
 );
 Map<String, dynamic> _response() => {
       'ok': 1,

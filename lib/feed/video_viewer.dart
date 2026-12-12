@@ -1078,11 +1078,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (widget.initialSession case final adopted?) {
       _adoptSession(adopted);
     } else {
-      // Close any existing in-app floating video when starting a fresh video.
-      if (widget.active && FloatingVideoManager.instance.isActive) {
-        FloatingVideoManager.instance.close();
-      }
-      unawaited(_start());
+      _startNewPlayback();
     }
   }
 
@@ -1127,11 +1123,14 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       _stop();
     } else if ((!oldWidget.active && widget.active) ||
         oldWidget.video != widget.video) {
-      if (widget.active && FloatingVideoManager.instance.isActive) {
-        FloatingVideoManager.instance.close();
-      }
-      unawaited(_start());
+      _startNewPlayback();
     }
+  }
+
+  void _startNewPlayback() {
+    if (!_canPlay) return;
+    FloatingVideoManager.instance.close();
+    unawaited(_start());
   }
 
   bool _isCurrent(int attempt) => mounted && _canPlay && attempt == _attempt;
@@ -1245,7 +1244,12 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       _localVideo = local;
       final autoPlay = VideoPlaybackSettings.autoPlayVideo.value;
       if (autoPlay) {
-        unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
+        await MediaSystemControl.setAudioMixWithOthers(_muted);
+        if (!_isCurrent(attempt)) {
+          if (identical(_localVideo, local)) _localVideo = null;
+          local?.release();
+          return;
+        }
       }
       final options = VideoPlayerOptions(
         mixWithOthers: _muted,
@@ -1270,7 +1274,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       created.addListener(_onControllerTick);
       if (!_isLive) {
         await created.setLooping(VideoPlaybackSettings.loopVideo.value);
-        await created.setPlaybackSpeed(_baseSpeed);
+        if (_baseSpeed != 1.0) {
+          await created.setPlaybackSpeed(_baseSpeed);
+        }
         if (resumePosition != null && resumePosition > Duration.zero) {
           final duration = created.value.duration;
           final target = duration > Duration.zero && resumePosition > duration
@@ -1424,10 +1430,13 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         }
         if (_isCurrent(attempt) &&
             (_foreground || allowBackground || _effectiveBackgroundAudio)) {
-          unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
-          await controller.play();
-          _playbackStartedAt ??= clock.now();
-          _clearedQuickMuteStreak = false;
+          await MediaSystemControl.setAudioMixWithOthers(_muted);
+          if (_isCurrent(attempt) &&
+              (_foreground || allowBackground || _effectiveBackgroundAudio)) {
+            await controller.play();
+            _playbackStartedAt ??= clock.now();
+            _clearedQuickMuteStreak = false;
+          }
         }
       }
       _syncAutoPip();

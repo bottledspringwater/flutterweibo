@@ -30,7 +30,7 @@ String? unwrapWeiboRedirectUrl(String value) {
   var current = value.trim();
   if (current.isEmpty || current.length > 4096) return null;
   for (var hop = 0; hop < 4; hop++) {
-    final uri = Uri.tryParse(current);
+    final uri = Uri.tryParse(webUrl(current) ?? current);
     if (uri == null) return null;
     final scheme = uri.scheme.toLowerCase();
     final host = uri.host.toLowerCase();
@@ -76,7 +76,9 @@ String? unwrapWeiboRedirectUrl(String value) {
           params['url'] ??
           params['target'] ??
           params['scheme'];
-      if (target != null && target.trim().isNotEmpty && target.trim() != current) {
+      if (target != null &&
+          target.trim().isNotEmpty &&
+          target.trim() != current) {
         current = target.trim();
         continue;
       }
@@ -107,18 +109,49 @@ String? _normalizedWebUrl(Object? value) {
   if (value is! String) return null;
   final trimmed = value.trim();
   if (trimmed.isEmpty || trimmed.length > 4096) return null;
-  return unwrapWeiboRedirectUrl(trimmed) ?? webUrl(trimmed);
+  final web = webUrl(trimmed);
+  return unwrapWeiboRedirectUrl(web ?? trimmed) ?? web;
+}
+
+bool _isInlineReferenceLink(String url, String title) {
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      !const {'weibo.com', 'www.weibo.com', 'm.weibo.cn'}.contains(uri.host)) {
+    return false;
+  }
+  if (uri.path.startsWith('/n/') || uri.path.startsWith('/k/')) return true;
+  final label = plainText(title).trim().replaceFirstMapped(
+        RegExp(r'^%(?:40|23)'),
+        (match) => match[0] == '%40' ? '@' : '#',
+      );
+  if (uri.path.startsWith('/u/')) return label.startsWith('@');
+  return uri.path == '/search' &&
+      label.startsWith('#') &&
+      (_safeQueryParams(uri)['containerid']?.startsWith('100103') ?? false);
+}
+
+bool isInlineChatReferenceLink(String url, String title) {
+  final target = _normalizedWebUrl(url);
+  return target != null && _isInlineReferenceLink(target, title);
 }
 
 List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
   final links = <String, ChatLink>{};
   final suppressedShortUrls = <String>{};
+  final inlineUrls = <String>{};
 
   void add(Object? value, Object? label) {
     if (links.length >= 20) return;
     final url = _normalizedWebUrl(value);
-    if (url == null || suppressedShortUrls.contains(url)) return;
+    if (url == null ||
+        suppressedShortUrls.contains(url) ||
+        inlineUrls.contains(url)) return;
     final title = label is String ? plainText(label).trim() : '';
+    if (_isInlineReferenceLink(url, title)) {
+      inlineUrls.add(url);
+      links.remove(url);
+      return;
+    }
     final previous = links[url];
     if (previous == null ||
         (title.isNotEmpty &&
@@ -153,7 +186,8 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
 
   String statusTitle(Map<String, dynamic> status, Object? fallback) {
     final user = asMap(status['user']);
-    final author = plainText('${user['screen_name'] ?? user['name'] ?? ''}').trim();
+    final author =
+        plainText('${user['screen_name'] ?? user['name'] ?? ''}').trim();
     final text = plainText('${status['text'] ?? ''}').trim();
     if (author.isNotEmpty && text.isNotEmpty) return '$author: $text';
     if (text.isNotEmpty) return text;
@@ -161,7 +195,8 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
     return fallback is String ? fallback : '';
   }
 
-  void collectMap(Map<String, dynamic> item, {Object? fallbackTitle, int depth = 0}) {
+  void collectMap(Map<String, dynamic> item,
+      {Object? fallbackTitle, Object? inheritedShort, int depth = 0}) {
     if (item.isEmpty || depth > 4 || links.length >= 20) return;
     final title = item['url_title'] ??
         item['title'] ??
@@ -187,25 +222,43 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
 
     final shortRaw = item['url_short'] ?? item['short_url'] ?? item['shortUrl'];
     final short = _normalizedWebUrl(shortRaw);
-    final long = _normalizedWebUrl(
-      item['url_long'] ??
-          item['long_url'] ??
-          item['longUrl'] ??
-          item['target_url'] ??
-          item['h5_url'] ??
-          item['page_url'] ??
-          item['scheme'],
-    );
-    final direct = _normalizedWebUrl(item['url'] ?? item['link']);
+    final targets = [
+      item['url_long'] ?? item['long_url'] ?? item['longUrl'],
+      item['target_url'],
+      item['h5_url'],
+      item['page_url'],
+      item['scheme'],
+      item['url'],
+      item['link'],
+    ].map(_normalizedWebUrl).nonNulls.toList();
 
     final candidates = <String>[
-      ...?long == null ? null : [long],
-      ...?direct == null ? null : [direct],
+      ...targets,
       if (derivedStatusUrl != null) derivedStatusUrl,
-      ...?short == null ? null : [short],
+      if (short != null) short,
     ];
-    final canonical =
-        candidates.where(_isCanonicalWeiboUrl).firstOrNull ??
+    final label = title is String ? title : '';
+    final inline = [
+      for (final url in candidates)
+        if (_isInlineReferenceLink(url, label)) url,
+      if (candidates.isEmpty &&
+          derivedUserUrl != null &&
+          _isInlineReferenceLink(derivedUserUrl, label))
+        derivedUserUrl,
+    ];
+    if (inline.isNotEmpty) {
+      inlineUrls.addAll(inline);
+      for (final url in inline) {
+        links.remove(url);
+      }
+      suppressShort(shortRaw);
+      suppressShort(inheritedShort);
+      for (final target in targets) {
+        suppressShort(target);
+      }
+      return;
+    }
+    final canonical = candidates.where(_isCanonicalWeiboUrl).firstOrNull ??
         candidates.where((url) => !_isShortenerUrl(url)).firstOrNull;
     final canonicalPostId =
         canonical == null ? null : sharedWeiboPostId(canonical);
@@ -227,7 +280,7 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
           : title;
       add(canonical, label);
     } else if (canonical == null) {
-      final fallback = short ?? direct ?? long;
+      final fallback = short ?? targets.firstOrNull;
       if (fallback != null) {
         add(fallback, title);
       } else if (derivedUserUrl != null) {
@@ -243,7 +296,10 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
       }
       final nested = asMap(item[nestedKey]);
       if (nested.isNotEmpty) {
-        collectMap(nested, fallbackTitle: title, depth: depth + 1);
+        collectMap(nested,
+            fallbackTitle: title,
+            inheritedShort: shortRaw ?? inheritedShort,
+            depth: depth + 1);
       }
     }
     for (final listKey in const ['url_objects', 'url_struct']) {
@@ -305,7 +361,11 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
     }
   }
   for (final url in _urlsIn(fragment.text ?? '')) {
-    add(url, null);
+    final postId = sharedWeiboPostId(url);
+    if (postId == null ||
+        !links.keys.any((link) => sharedWeiboPostId(link) == postId)) {
+      add(url, null);
+    }
   }
   return List.unmodifiable(links.values);
 }
@@ -387,8 +447,8 @@ String? sharedWeiboPostId(String value) => _sharedWeiboPost(value)?.id;
     if (qid != null && RegExp(r'^[1-9]\d{0,19}$').hasMatch(qid)) {
       return (id: qid, slug: qid);
     }
-    final match = RegExp(r'^/share/(?:\d+,)?([1-9]\d{0,19})\.html$')
-        .firstMatch(uri.path);
+    final match =
+        RegExp(r'^/share/(?:\d+,)?([1-9]\d{0,19})\.html$').firstMatch(uri.path);
     if (match != null) {
       final id = match.group(1)!;
       return (id: id, slug: id);
@@ -432,16 +492,40 @@ String? sharedWeiboPostId(String value) => _sharedWeiboPost(value)?.id;
   return _decodeBase62PostSlug(slug);
 }
 
+const _postSlugAlphabet =
+    '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+String? encodeWeiboPostSlug(String id) {
+  if (!RegExp(r'^[1-9]\d{0,19}$').hasMatch(id)) return null;
+  var result = '';
+  for (var end = id.length; end > 0; end -= 7) {
+    final start = end > 7 ? end - 7 : 0;
+    var number = int.parse(id.substring(start, end));
+    var chunk = '';
+    do {
+      chunk = _postSlugAlphabet[number % 62] + chunk;
+      number ~/= 62;
+    } while (number > 0);
+    result = (start > 0 ? chunk.padLeft(4, '0') : chunk) + result;
+  }
+  return result;
+}
+
+String? weiboNativeChatPostUrl({required String postId, String? authorUid}) {
+  final uid = authorUid?.trim();
+  if (uid == null || !RegExp(r'^[1-9]\d{0,19}$').hasMatch(uid)) return null;
+  final slug = encodeWeiboPostSlug(postId.trim());
+  return slug == null ? null : 'http://weibo.com/$uid/$slug';
+}
+
 ({String id, String slug})? _decodeBase62PostSlug(String slug) {
   if (!RegExp(r'^[a-zA-Z0-9]{1,11}$').hasMatch(slug)) return null;
-  const alphabet =
-      '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
   var result = '';
   for (var end = slug.length; end > 0; end -= 4) {
     final start = end > 4 ? end - 4 : 0;
     var number = 0;
     for (final char in slug.substring(start, end).split('')) {
-      number = number * 62 + alphabet.indexOf(char);
+      number = number * 62 + _postSlugAlphabet.indexOf(char);
     }
     if (start > 0 && number >= 10000000) return null;
     result = (start == 0 ? '$number' : '$number'.padLeft(7, '0')) + result;

@@ -2,6 +2,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../feed/media_system_control.dart';
 import '../settings/background_blur_settings.dart';
 
 class BackgroundBlurShield extends StatefulWidget {
@@ -31,6 +32,7 @@ class _BackgroundBlurShieldState extends State<BackgroundBlurShield> {
   bool get _shouldShow {
     if (!BackgroundBlurSettings.enabled.value) return false;
     if (BackgroundBlurSettings.screenLockedOrOff.value) return false;
+    if (MediaSystemControl.isInPictureInPicture.value) return false;
     if (_returningToForeground) return false;
     return switch (WidgetsBinding.instance.lifecycleState) {
       AppLifecycleState.inactive ||
@@ -45,11 +47,13 @@ class _BackgroundBlurShieldState extends State<BackgroundBlurShield> {
   void initState() {
     super.initState();
     BackgroundBlurSettings.ensurePlatformListener();
+    MediaSystemControl.ensureInitialized();
     _previousState = WidgetsBinding.instance.lifecycleState;
     _visible = _shouldShow;
     _lifecycle = AppLifecycleListener(onStateChange: _onLifecycleChanged);
     BackgroundBlurSettings.enabled.addListener(_updateVisibility);
     BackgroundBlurSettings.screenLockedOrOff.addListener(_updateVisibility);
+    MediaSystemControl.isInPictureInPicture.addListener(_updateVisibility);
   }
 
   void _onLifecycleChanged(AppLifecycleState state) {
@@ -78,6 +82,7 @@ class _BackgroundBlurShieldState extends State<BackgroundBlurShield> {
   void dispose() {
     BackgroundBlurSettings.enabled.removeListener(_updateVisibility);
     BackgroundBlurSettings.screenLockedOrOff.removeListener(_updateVisibility);
+    MediaSystemControl.isInPictureInPicture.removeListener(_updateVisibility);
     _lifecycle.dispose();
     super.dispose();
   }

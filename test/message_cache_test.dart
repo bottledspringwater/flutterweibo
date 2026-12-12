@@ -137,6 +137,8 @@ void main() {
             links: [],
             image: null,
             attachment: null,
+            reactions: const [],
+            sentAt: null,
           ),
         ]));
     final (network, started) = (await tester.runAsync(
