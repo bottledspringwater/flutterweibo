@@ -72,6 +72,11 @@ bool? inferredFavoriteStateFromError(Object error) {
   return null;
 }
 
+class _ServerRejectedWrite implements Exception {
+  const _ServerRejectedWrite(this.error);
+  final FeedException error;
+}
+
 class PostActionsApi {
   PostActionsApi(
       {required this.getJson,
@@ -216,7 +221,8 @@ class PostActionsApi {
       }
       state = UserFollowState(owner, after);
     }, expectedUid: expectedUid);
-    AppMutationBus.instance.markDirty(AppMutationDomain.followGroups);
+    AppMutationBus.instance
+        .markDirty(AppMutationDomain.followGroups, ownerUid: state.owner);
     return state;
   }
 
@@ -524,22 +530,50 @@ class PostActionsApi {
     return post;
   }
 
+  FeedException _writeFailure(Map<String, dynamic> result) {
+    final message = plainText('${result['msg'] ?? result['message'] ?? ''}');
+    return FeedException(
+        message.isEmpty ? Copy.actionFailedCheckYourLoginOrComplete : message,
+        needsSession: result['ok'] == -100);
+  }
+
   Future<void> deleteComment(String commentId, {required String expectedUid}) async {
     if (!RegExp(r'^[1-9]\d*$').hasMatch(commentId)) {
       throw const FeedException(Copy.invalidCommentId);
     }
     final desktopBefore = desktopGeneration?.call();
+    late String owner;
     await _withPostingSession((token, uid, ensureCurrent) async {
+      owner = uid;
       try {
         await _submit('/comments/destroy', {'cid': commentId}, token, ensureCurrent);
+      } on _ServerRejectedWrite catch (rejected) {
+        throw rejected.error;
       } catch (error) {
         if (desktopPostJson == null ||
-            (error is FeedException && (error.needsSession || error.rateLimited))) {
+            (error is FeedException &&
+                (error.needsSession ||
+                    error.rateLimited ||
+                    error.displayMessage ==
+                        Copy.unableToConfirmTheResultRefreshBefore))) {
           rethrow;
         }
         ensureCurrent(submitted: true);
         if (desktopGeneration?.call() != desktopBefore) {
           throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck);
+        }
+        if (desktopGetJson case final readDesktop?) {
+          final desktopConfig = await readDesktop(
+              Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+          ensureCurrent(submitted: true);
+          if (desktopGeneration?.call() != desktopBefore) {
+            throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck);
+          }
+          if (weiboFlag(desktopConfig['ok']) != true ||
+              '${desktopConfig['data']}' != uid) {
+            throw const FeedException(Copy.weiboBlockNeedsMatchingDesktopLogin,
+                needsSession: true);
+          }
         }
         final res = await desktopPostJson!(
             Uri.https('weibo.com', '/ajax/comments/destroy'), {'cid': commentId});
@@ -547,10 +581,13 @@ class PostActionsApi {
         if (desktopGeneration?.call() != desktopBefore) {
           throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck);
         }
-        requireSuccess(res);
+        if (res['ok'] != 1 && res['ok'] != true) {
+          throw _writeFailure(res);
+        }
       }
     }, expectedUid: expectedUid);
-    AppMutationBus.instance.markDirty(AppMutationDomain.myComments);
+    AppMutationBus.instance
+        .markDirty(AppMutationDomain.myComments, ownerUid: owner);
   }
 
   Future<void> deletePost(String id, {required String expectedUid}) =>
@@ -558,7 +595,8 @@ class PostActionsApi {
         await _requireOwner(id, uid);
         ensureCurrent();
         await _submit('/profile/delMyblog', {'mid': id}, token, ensureCurrent);
-        AppMutationBus.instance.markDirty(AppMutationDomain.myPosts);
+        AppMutationBus.instance
+            .markDirty(AppMutationDomain.myPosts, ownerUid: uid);
       }, expectedUid: expectedUid);
 
   Future<PostEditDraft> _readEdit(String id, String uid,
@@ -720,7 +758,9 @@ class PostActionsApi {
     }
 
     current();
+    late String owner;
     await _withPostingSession((_, uid, ensureCurrent) async {
+      owner = uid;
       void check() {
         current();
         ensureCurrent();
@@ -749,7 +789,8 @@ class PostActionsApi {
             : Copy.actionFailedCheckTheResultBeforeTrying);
       }
     }, expectedUid: draft.owner);
-    AppMutationBus.instance.markDirty(AppMutationDomain.myPosts);
+    AppMutationBus.instance
+        .markDirty(AppMutationDomain.myPosts, ownerUid: owner);
   }
 
   Future<void> checkPhotoAccess({String? expectedUid}) =>
@@ -801,7 +842,8 @@ class PostActionsApi {
     }
   }
 
-  Future<void> setFavorited(String id, bool favorited) async {
+  Future<void> setFavorited(String id, bool favorited,
+      {String? expectedUid}) async {
     if (!RegExp(r'^[1-9]\d*$').hasMatch(id)) {
       throw const FeedException(Copy.invalidPostId);
     }
@@ -809,9 +851,13 @@ class PostActionsApi {
     final desktopBefore = desktopGeneration?.call();
     try {
       await _send(
-          favorited ? '/api/statuses/createfav' : '/api/statuses/destroyfav',
-          id,
-          {'id': id});
+        favorited ? '/api/statuses/createfav' : '/api/statuses/destroyfav',
+        id,
+        {'id': id},
+        mutation: AppMutationDomain.myFavorites,
+        expectedUid: expectedUid,
+      );
+      return;
     } on FeedException catch (mobileError) {
       final writeJson = desktopPostJson;
       if (writeJson == null ||
@@ -872,8 +918,9 @@ class PostActionsApi {
       } finally {
         _sending = false;
       }
+      AppMutationBus.instance
+          .markDirty(AppMutationDomain.myFavorites, ownerUid: expectedUid);
     }
-    AppMutationBus.instance.markDirty(AppMutationDomain.myFavorites);
   }
 
   Future<void> setLiked(String id, bool liked) => _send(
@@ -917,7 +964,9 @@ class PostActionsApi {
           },
           token,
           ensureCurrent);
-      if (mutation != null) AppMutationBus.instance.markDirty(mutation);
+      if (mutation != null) {
+        AppMutationBus.instance.markDirty(mutation, ownerUid: uid);
+      }
     }, expectedUid: expectedUid);
   }
 
@@ -994,19 +1043,16 @@ class PostActionsApi {
     final result =
         await postForm(Uri.https('m.weibo.cn', path), {...fields, 'st': token});
     ensureCurrent(submitted: true);
-    if (path == '/comments/destroy') {
-      requireSuccess(result);
-      return;
-    }
     if (const {'/api/chat/send', '/api/groupchat/send'}.contains(path) &&
         !const {1, 0, true, false, -100, '-100'}.contains(result['ok'])) {
       throw const FeedException(Copy.deliveryCouldNotBeConfirmedRefreshThe);
     }
     if (result['ok'] != 1 && result['ok'] != true) {
-      final message = plainText('${result['msg'] ?? result['message'] ?? ''}');
-      throw FeedException(
-          message.isEmpty ? Copy.actionFailedCheckYourLoginOrComplete : message,
-          needsSession: result['ok'] == -100);
+      final failure = _writeFailure(result);
+      if (path == '/comments/destroy' && !failure.needsSession) {
+        throw _ServerRejectedWrite(failure);
+      }
+      throw failure;
     }
   }
 }

@@ -1443,8 +1443,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         (_selfTab == null && !_showPosts && _sectionState?.error != null);
     if (!_loadedInitial ||
         _pendingRefresh ||
-        (hasError && (!widget.embedded || !backedOff)) ||
-        (!backedOff && (_postsDirty || stale))) {
+        (!backedOff && (hasError || _postsDirty || stale))) {
       _pendingRefresh = false;
       unawaited(_load());
     }

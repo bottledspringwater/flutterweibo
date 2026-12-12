@@ -234,11 +234,11 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
       final bus = AppMutationBus.instance;
       final dirty = bus.isDirty(range.domain,
           since: range.feed.lastRefreshedAt, ownerUid: widget.uid);
-      if (range.feed.error != null ||
-          dirty ||
+      if (dirty ||
           (!bus.isBackedOff(range.scope) &&
-              range.feed.isRefreshStale(widget.revisitRefreshInterval,
-                  now: clock.now()))) {
+              (range.feed.error != null ||
+                  range.feed.isRefreshStale(widget.revisitRefreshInterval,
+                      now: clock.now())))) {
         unawaited(range.feed.refresh());
       }
     }

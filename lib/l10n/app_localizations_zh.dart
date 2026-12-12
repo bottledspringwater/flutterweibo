@@ -2928,6 +2928,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get articleRetryLoad => '重试加载';
 
   @override
+  String get articleLockedNotice => '完整内容需要会员或付费后查看，可前往网页会话解锁后重试加载';
+
+  @override
+  String get articleBodyUnavailable => '暂未获取到完整正文，可重试加载或前往网页会话查看';
+
+  @override
   String get articleReadOnWeb => '在网页会话中查看全文';
 
   @override

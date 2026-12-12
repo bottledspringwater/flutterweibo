@@ -1024,7 +1024,7 @@ class WeiboTransport {
       acquired = true;
       await coordinator.pace();
       var target = uri.host == 'weibo.com'
-          ? uri.removeFragment()
+          ? uri.removeFragment().replace(scheme: 'https', port: 443)
           : Uri.https('weibo.com', '/ttarticle/p/show', {'id': id});
       var shouldTryDetailJson = false;
       String? fallbackHtml;
@@ -1054,7 +1054,7 @@ class WeiboTransport {
           final next = target.resolve(location);
           if (articleIdFromUrl(next) == id) {
             if (redirects == 2) return null;
-            target = next;
+            target = next.removeFragment().replace(scheme: 'https', port: 443);
             continue;
           }
           if (!_isWeiboArticleGateHost(next)) return null;
@@ -1098,12 +1098,13 @@ class WeiboTransport {
   static const _articleRateLimitStatuses = {403, 418, 429, 432};
 
   static bool _isWeiboArticleGateHost(Uri uri) =>
-      uri.scheme == 'https' &&
-      uri.port == 443 &&
+      ((uri.scheme == 'https' && uri.port == 443) ||
+          (uri.scheme == 'http' && uri.port == 80)) &&
       uri.userInfo.isEmpty &&
       const {
         'passport.weibo.com',
         'visitor.passport.weibo.cn',
+        'login.sina.com.cn',
         'media.weibo.cn',
         'm.weibo.cn',
       }.contains(uri.host);
@@ -1113,6 +1114,11 @@ class WeiboTransport {
     if (document.querySelector(
             '.paywall, .article-paywall, .artical_pay, .article_pay, .vip_article_pay, [data-paywall="true"]') !=
         null) {
+      return false;
+    }
+    final vplus = document.querySelector('#vplus_payread');
+    if (vplus != null &&
+        weiboFlag(vplusPayreadData(document)['pay_status']) != true) {
       return false;
     }
     final root =
@@ -1247,6 +1253,7 @@ class WeiboTransport {
           '/ajax/statuses/negativesUpdate',
           '/ajax/statuses/createFavorites',
           '/ajax/statuses/destoryFavorites',
+          '/ajax/comments/destroy',
           '/ajax/profile/createGroup',
           '/ajax/profile/updateGroup',
           '/ajax/profile/destroyGroup',

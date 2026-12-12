@@ -1372,6 +1372,8 @@
   "articleCardLabel": "Article",
   "articleOpenWeb": "Open on the web",
   "articleRetryLoad": "Retry loading",
+  "articleLockedNotice": "Full article requires membership or payment. Open in web session to unlock, then retry.",
+  "articleBodyUnavailable": "Could not load the full article body. Retry or open in web session.",
   "articleReadOnWeb": "Read full article on the web",
   "pollCardLabel": "Poll",
   "pollOpenWeb": "View poll",

@@ -151,10 +151,12 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     final stale = nearTop &&
         (_lastSyncedAt == null ||
             clock.now().difference(_lastSyncedAt!) >= _revisitRefreshInterval);
-    if (_initialError != null ||
-        _feed.error != null ||
-        dirty ||
-        ((_feedStale || stale) && !bus.isBackedOff(_scope))) {
+    if (dirty ||
+        (!bus.isBackedOff(_scope) &&
+            (_initialError != null ||
+                _feed.error != null ||
+                _feedStale ||
+                stale))) {
       unawaited(_refreshTimeline());
     }
   }

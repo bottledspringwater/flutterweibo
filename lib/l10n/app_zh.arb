@@ -989,6 +989,8 @@
   "articleCardLabel": "头条文章",
   "articleOpenWeb": "网页打开",
   "articleRetryLoad": "重试加载",
+  "articleLockedNotice": "完整内容需要会员或付费后查看，可前往网页会话解锁后重试加载",
+  "articleBodyUnavailable": "暂未获取到完整正文，可重试加载或前往网页会话查看",
   "articleReadOnWeb": "在网页会话中查看全文",
   "pollCardLabel": "投票",
   "pollOpenWeb": "查看投票",

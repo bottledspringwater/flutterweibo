@@ -102,9 +102,6 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
 
   void minimize(FloatingVideoSession next) {
     final prev = _session;
-    if (prev != null && !identical(prev, next)) {
-      _detachSession(prev);
-    }
     _session = next;
     _pausedForNativePip = false;
     _recoveringError = false;
@@ -116,6 +113,9 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     _syncAutoPip();
     _syncNowPlaying(force: true);
     notifyListeners();
+    if (prev != null && !identical(prev, next)) {
+      _detachSession(prev);
+    }
   }
 
   /// Transfers ownership back to a fullscreen [VideoViewer] without disposing
@@ -137,21 +137,31 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     _session = null;
     _recoveringError = false;
     _recoveryGeneration++;
-    _detachSession(current);
     unawaited(MediaSystemControl.setAutoPip(enabled: false));
     unawaited(MediaSystemControl.clearNowPlaying());
     notifyListeners();
+    _detachSession(current);
   }
 
   void _detachSession(FloatingVideoSession s) {
     s.controller.removeListener(_onControllerTick);
+    if (!hasHost &&
+        SchedulerBinding.instance.schedulerPhase !=
+            SchedulerPhase.persistentCallbacks) {
+      unawaited(_disposeSession(s));
+      return;
+    }
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(_disposeSession(s));
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          unawaited(_disposeSession(s));
+        });
       });
     } else {
-      unawaited(_disposeSession(s));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_disposeSession(s));
+      });
     }
   }
 

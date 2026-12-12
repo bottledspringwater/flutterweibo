@@ -188,7 +188,7 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
         child: AppPressable(
           key: ValueKey('comment-like-${widget.entry.id}'),
           borderRadius: BorderRadius.circular(16),
-          onPressed: widget.enabled && !_busy && !_menuOpen
+          onPressed: widget.enabled && !_busy
               ? () {
                   unawaited(AppHaptics.light(context));
                   unawaited(_setLike(actions, !liked));

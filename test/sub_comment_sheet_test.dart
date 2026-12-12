@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/comment_images.dart';
+import 'package:flutterweibo/detail/comment_like_menu.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
@@ -587,5 +588,47 @@ void main() {
     );
     expect(find.text('来自通知'), findsOneWidget);
     expect(find.text('兜底展示的通知回复'), findsOneWidget);
+  });
+
+  testWidgets('CommentLikeMenu like button stays active after rebuild while menu is open',
+      (tester) async {
+    var likes = 0;
+    final actions = PostActionsApi(
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {'login': 1, 'st': 'tok', 'uid': '1'},
+      },
+      postForm: (uri, fields) async {
+        if (uri.path == '/api/likes/update') likes++;
+        return {'ok': 1};
+      },
+    );
+    final menuKey = GlobalKey<CommentLikeMenuState>();
+    final rebuild = ValueNotifier<int>(0);
+    addTearDown(rebuild.dispose);
+
+    await tester.pumpWidget(wrapApp(
+      actions: actions,
+      Scaffold(
+        body: ValueListenableBuilder<int>(
+          valueListenable: rebuild,
+          builder: (_, __, ___) => CommentLikeMenu(
+            key: menuKey,
+            entry: const DetailEntry(id: '601', author: '作者', text: '评论正文'),
+          ),
+        ),
+      ),
+    ));
+
+    unawaited(menuKey.currentState!.openMenu());
+    await tester.pumpAndSettle();
+    rebuild.value++;
+    await tester.pump();
+    Navigator.of(tester.element(find.byType(CommentLikeMenu))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('comment-like-601')));
+    await tester.pumpAndSettle();
+    expect(likes, 1);
   });
 }

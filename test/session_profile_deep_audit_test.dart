@@ -324,6 +324,37 @@ void main() {
     expect(transport.isRateLimited, isTrue);
   });
 
+  test('vplus_payread HTML falls back to authenticated detail JSON and http redirects normalize to https',
+      () async {
+    final session =
+        WebSession(store: MemoryCookieStore(), site: WeiboSite.desktop);
+    addTearDown(session.dispose);
+    const vplusHtml = '<div class="WB_editor_iframe_new">Preview</div>'
+        '<div id="vplus_payread" action-data=\'{"pay_status":0}\'></div>';
+    const unlockedDetail =
+        '{"code":"100000","data":{"is_vclub":1,"pay_status":0,"pay_info":{"member":true},"content":"<p>Unlocked body</p>"}}';
+    final client = _RecordingClient((uri) => _Request(() async {
+          if (uri.path.endsWith('/detail')) {
+            return _articleResponse(unlockedDetail, 'application/json');
+          }
+          if (uri.path.contains('geoshow')) {
+            return _Response(status: 302, headers: {
+              io.HttpHeaders.locationHeader:
+                  'http://weibo.com/ttarticle/p/show?id=1000000001',
+            });
+          }
+          return _articleResponse(vplusHtml, 'text/html');
+        }));
+    final result = await _transport(session, client).getArticleHtml(
+      Uri.parse('http://weibo.com/ttarticle/x/m/geoshow/id/1000000001'),
+    );
+    expect(result, unlockedDetail);
+    expect(client.locations[0].toString(),
+        'https://weibo.com/ttarticle/x/m/geoshow/id/1000000001');
+    expect(client.locations[1].toString(),
+        'https://weibo.com/ttarticle/p/show?id=1000000001');
+  });
+
   test('content navigation accepts only approved HTTPS origins', () {
     expect(isWeiboContentUri(Uri.https('weibo.com', '/p/1')), isTrue);
     expect(isWeiboContentUri(Uri.https('card.weibo.com', '/article/m/show')),
