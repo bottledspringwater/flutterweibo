@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
+import '../feed/floating_video_overlay.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
@@ -93,6 +94,7 @@ class ChatVoicePlayback extends ChangeNotifier with WidgetsBindingObserver {
             await player.seekTo(Duration.zero);
           }
           if (!_disposed && current() && identical(_player, player)) {
+            FloatingVideoManager.instance.close();
             await player.play();
           }
         }
@@ -127,7 +129,10 @@ class ChatVoicePlayback extends ChangeNotifier with WidgetsBindingObserver {
       _player = player;
       player.addListener(_playerChanged);
       await player.initialize().timeout(const Duration(seconds: 20));
-      if (valid()) await player.play();
+      if (valid()) {
+        FloatingVideoManager.instance.close();
+        await player.play();
+      }
     } catch (_) {
       if (valid()) _playbackFailed(id);
     } finally {

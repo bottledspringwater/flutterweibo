@@ -398,4 +398,79 @@ void main() {
     expect(find.text('全部内容 1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'AccountLibraryPage embeddedTab defers fetch while hidden and auto-refreshes on stale revisit',
+      (tester) async {
+    var version = 1;
+    var fetches = 0;
+    Future<Map<String, dynamic>> get(Uri uri) async {
+      if (uri.path == '/ajax/statuses/config') {
+        return {'ok': 1, 'data': '42'};
+      }
+      fetches++;
+      return {
+        'ok': 1,
+        'total_page': 1,
+        'data': {
+          'list': [
+            {'idstr': '$version', 'text_raw': '赞列表第$version版'},
+          ],
+        },
+      };
+    }
+
+    final api = AccountLibraryApi(getJson: get);
+    final detailApi = PostDetailApi(getJson: get);
+
+    Widget host({required bool visible, required Duration interval}) =>
+        MaterialApp(
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: Scaffold(
+            body: TickerMode(
+              enabled: visible,
+              child: AccountLibraryPage(
+                uid: '42',
+                embeddedTab: AccountLibraryTab.likes,
+                revisitRefreshInterval: interval,
+                api: api,
+                detailApi: detailApi,
+                onLogin: () {},
+              ),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(
+        host(visible: false, interval: const Duration(minutes: 5)));
+    await tester.pumpAndSettle();
+    expect(fetches, 0);
+
+    await tester.pumpWidget(
+        host(visible: true, interval: const Duration(minutes: 5)));
+    await tester.pumpAndSettle();
+    expect(fetches, 1);
+    expect(find.text('赞列表第1版'), findsOneWidget);
+
+    await tester.pumpWidget(
+        host(visible: false, interval: const Duration(minutes: 5)));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(
+        host(visible: true, interval: const Duration(minutes: 5)));
+    await tester.pumpAndSettle();
+    expect(fetches, 1);
+
+    await tester.pumpWidget(host(visible: false, interval: Duration.zero));
+    await tester.pumpAndSettle();
+    version = 2;
+    await tester.pumpWidget(host(visible: true, interval: Duration.zero));
+    await tester.pumpAndSettle();
+    expect(fetches, 2);
+    expect(find.text('赞列表第2版'), findsOneWidget);
+  });
 }

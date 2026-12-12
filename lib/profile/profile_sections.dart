@@ -9,17 +9,19 @@ class ProfileSection {
     required this.id,
     required this.label,
     this.container,
+    this.fallbackContainer,
     this.desktopName,
     this.filters = const [],
   });
 
   final String id, label;
-  final String? container, desktopName;
+  final String? container, fallbackContainer, desktopName;
   final List<ProfileSection> filters;
 
   bool get isPosts => desktopName == 'feed' || id == 'weibo' || id == 'feed';
   bool get isSupported =>
       (container?.isNotEmpty ?? false) ||
+      (fallbackContainer?.isNotEmpty ?? false) ||
       const {
         'feed',
         'home',
@@ -72,6 +74,48 @@ class ProfileSectionsApi {
   ProfileSectionsApi({required this.getJson});
   final Future<Map<String, dynamic>> Function(Uri) getJson;
 
+  static bool _isAccountChanged(Object error) =>
+      error is FeedException &&
+      (error.effectiveKind == FeedErrorKind.accountChanged ||
+          error.displayMessage == Copy.yourAccountHasChanged ||
+          error.displayMessage == Copy.yourLoginHasChangedTryAgain2 ||
+          error.displayMessage == Copy.yourLoginHasChangedRefreshToCheck2 ||
+          error.displayMessage == Copy.yourLoginHasChangedRefreshToCheck ||
+          error.displayMessage == Copy.yourLoginHasChangedTryAgain);
+
+  Future<ProfileSectionPage> _fetchMobileContainer(
+    String uid,
+    String containerId,
+    _SectionContent content, {
+    FeedCursor? cursor,
+    bool tagFallbackContainer = false,
+  }) async {
+    final data = await _request('m.weibo.cn', '/api/container/getIndex', {
+      'type': 'uid',
+      'value': uid,
+      'containerid': containerId,
+      'openApp': '0',
+      ...?cursor?.parameters,
+    });
+    content.collect(data['cards']);
+    final info = asMap(data['cardlistInfo'] ?? data['pageInfo']);
+    content.addLink('', info['scheme']);
+    final since = _continuation(info['since_id'], zeroEnds: true);
+    final page = integer(info['page']);
+    final rawNext = since != null
+        ? {'since_id': since}
+        : page != null && page > 0
+            ? {'page': '$page'}
+            : null;
+    final next = rawNext == null
+        ? null
+        : FeedCursor({
+            ...rawNext,
+            if (tagFallbackContainer) 'containerid': containerId,
+          });
+    return content.page(_progress(next, cursor));
+  }
+
   Future<ProfileSectionPage> fetch(String uid, ProfileSection section,
       {FeedCursor? cursor}) async {
     if (!RegExp(r'^\d+$').hasMatch(uid)) {
@@ -86,52 +130,114 @@ class ProfileSectionsApi {
     if ((section.container?.isNotEmpty ?? false) &&
         !const {'albumDetail', 'videoCollection'}
             .contains(section.desktopName)) {
-      final data = await _request('m.weibo.cn', '/api/container/getIndex', {
-        'type': 'uid',
-        'value': uid,
-        'containerid': section.container!,
-        'openApp': '0',
-        ...?cursor?.parameters,
-      });
-      content.collect(data['cards']);
-      final info = asMap(data['cardlistInfo'] ?? data['pageInfo']);
-      content.addLink('', info['scheme']);
-      final since = _continuation(info['since_id'], zeroEnds: true);
-      final page = integer(info['page']);
-      final next = since != null
-          ? FeedCursor({'since_id': since})
-          : page != null && page > 0
-              ? FeedCursor({'page': '$page'})
-              : null;
-      return content.page(_progress(next, cursor));
+      return _fetchMobileContainer(uid, section.container!, content,
+          cursor: cursor);
+    }
+    final fallback = section.fallbackContainer;
+    if (cursor != null &&
+        fallback != null &&
+        fallback.isNotEmpty &&
+        cursor.parameters['containerid'] == fallback) {
+      return _fetchMobileContainer(uid, fallback, content,
+          cursor: cursor, tagFallbackContainer: true);
     }
 
+    try {
+      final desktopPage =
+          await _fetchDesktop(uid, section, name, content, cursor: cursor);
+      if (cursor == null &&
+          (name == 'home' || name == 'select') &&
+          desktopPage.posts.isEmpty &&
+          desktopPage.images.isEmpty &&
+          desktopPage.links.isEmpty &&
+          fallback != null &&
+          fallback.isNotEmpty) {
+        try {
+          return await _fetchMobileContainer(
+            uid,
+            fallback,
+            _SectionContent(album: content.album),
+            tagFallbackContainer: true,
+          );
+        } catch (mobileError) {
+          if (_isAccountChanged(mobileError)) rethrow;
+        }
+      }
+      return desktopPage;
+    } catch (desktopError) {
+      if (cursor == null &&
+          !_isAccountChanged(desktopError) &&
+          fallback != null &&
+          fallback.isNotEmpty) {
+        try {
+          return await _fetchMobileContainer(
+            uid,
+            fallback,
+            _SectionContent(album: content.album),
+            tagFallbackContainer: true,
+          );
+        } catch (mobileError) {
+          if (_isAccountChanged(mobileError)) rethrow;
+          if (content.posts.isNotEmpty ||
+              content.images.isNotEmpty ||
+              content.links.isNotEmpty) {
+            return content.page(null);
+          }
+        }
+      }
+      rethrow;
+    }
+  }
+
+  Future<ProfileSectionPage> _fetchDesktop(
+    String uid,
+    ProfileSection section,
+    String name,
+    _SectionContent content, {
+    FeedCursor? cursor,
+  }) async {
     final page = integer(cursor?.parameters['page']) ?? 1;
     final value = cursor?.parameters['cursor'] ?? '0';
     switch (name) {
       case 'home':
       case 'select':
         if (cursor == null) {
-          final featured = await _request(
-              'weibo.com', '/ajax/profile/featuredetail', {'uid': uid});
-          for (final type in ['mblog', 'video', 'topic']) {
-            final block = asMap(featured[type]);
-            content.collect(block['list']);
-            final rows = block['list'];
-            if (weiboFlag(block['hasMore']) == true ||
-                (rows is List &&
-                    (integer(block['total']) ?? 0) > rows.length)) {
-              content.addLink(
-                  plainText('${block['title'] ?? ''}'),
-                  Uri.https('weibo.com', '/u/page/feature/$uid/$type')
-                      .toString());
+          try {
+            final featured = await _request(
+                'weibo.com', '/ajax/profile/featuredetail', {'uid': uid});
+            for (final type in ['mblog', 'video', 'topic']) {
+              final block = asMap(featured[type]);
+              content.collect(block['list']);
+              final rows = block['list'];
+              if (weiboFlag(block['hasMore']) == true ||
+                  (rows is List &&
+                      (integer(block['total']) ?? 0) > rows.length)) {
+                content.addLink(
+                    plainText('${block['title'] ?? ''}'),
+                    Uri.https('weibo.com', '/u/page/feature/$uid/$type')
+                        .toString());
+              }
             }
+          } catch (error) {
+            if (_isAccountChanged(error)) rethrow;
           }
         }
-        final data = await _request('weibo.com', '/ajax/profile/myhot',
-            {'uid': uid, 'page': '$page', 'feature': '2'});
-        content.collect(data['list']);
-        return content.page(_pageNext(data['list'], page, cursor));
+        try {
+          final data = await _request('weibo.com', '/ajax/profile/myhot',
+              {'uid': uid, 'page': '$page', 'feature': '2'});
+          content.collect(data['list']);
+          return content.page(_pageNext(data['list'], page, cursor));
+        } catch (error) {
+          if (_isAccountChanged(error)) rethrow;
+          if (cursor == null &&
+              (section.fallbackContainer?.isEmpty ?? true) &&
+              (content.posts.isNotEmpty ||
+                  content.images.isNotEmpty ||
+                  content.links.isNotEmpty)) {
+            return content.page(null);
+          }
+          rethrow;
+        }
       case 'feed':
       case 'article':
         final data = await _request('weibo.com', '/ajax/statuses/mymblog', {

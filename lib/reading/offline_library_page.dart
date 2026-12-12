@@ -5,6 +5,7 @@ import '../detail/post_detail_page.dart';
 import '../feed/post_card.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
+import '../navigation/tab_swipe_pages.dart';
 import '../widgets/auto_pagination.dart';
 import 'offline_library.dart';
 import 'reading_store.dart';
@@ -33,7 +34,8 @@ enum _ReadingTab { offline, history }
 class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
   final _search = TextEditingController();
   var _tab = _ReadingTab.offline;
-  bool _openedHistory = false;
+  final _tabPageProgress = ValueNotifier<double?>(null);
+  final _historyActions = ValueNotifier<List<Widget>>(const []);
   final _items = <OfflineEntry>[];
   ReadingQuery _query = ReadingQuery();
   Set<String>? _selected;
@@ -75,6 +77,8 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
   void dispose() {
     _unlisten(widget.store);
     _search.dispose();
+    _tabPageProgress.dispose();
+    _historyActions.dispose();
     super.dispose();
   }
 
@@ -232,71 +236,75 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
     if (mounted) await _load(reset: true);
   }
 
+  void _selectTab(_ReadingTab tab) {
+    if (tab == _tab) return;
+    FocusScope.of(context).unfocus();
+    setState(() => _tab = tab);
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = AppLocalizations.of(context)!;
     if (!widget.includeHistory) {
       return _offline(context, activeTab: true);
     }
-    final showHistory = _tab == _ReadingTab.history;
-    PreferredSizeWidget appBar(List<Widget> actions) => AppBar(
-          title: Text(s.offlineAndHistory),
-          actions: actions,
-          bottom: PreferredSize(
-            preferredSize: Size.fromHeight(56 +
-                (MediaQuery.textScalerOf(context).scale(14) - 14)
-                        .clamp(0, double.infinity) *
-                    2),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: AppSegmentedControl<_ReadingTab>(
-                value: _tab,
-                segments: {
-                  _ReadingTab.offline: s.offlineLibrary,
-                  _ReadingTab.history: s.readingHistory,
-                },
-                onChanged: (tab) {
-                  FocusScope.of(context).unfocus();
-                  setState(() {
-                    _tab = tab;
-                    if (tab == _ReadingTab.history) _openedHistory = true;
-                  });
-                },
-              ),
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(s.offlineAndHistory),
+        actions: _tab == _ReadingTab.offline
+            ? _offlineActions(s)
+            : [
+                ValueListenableBuilder<List<Widget>>(
+                  valueListenable: _historyActions,
+                  builder: (_, actions, __) => actions.isEmpty
+                      ? const SizedBox.shrink()
+                      : Row(mainAxisSize: MainAxisSize.min, children: actions),
+                ),
+              ],
+        bottom: PreferredSize(
+          preferredSize: Size.fromHeight(56 +
+              (MediaQuery.textScalerOf(context).scale(14) - 14)
+                      .clamp(0, double.infinity) *
+                  2),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: AppSegmentedControl<_ReadingTab>(
+              value: _tab,
+              segments: {
+                _ReadingTab.offline: s.offlineLibrary,
+                _ReadingTab.history: s.readingHistory,
+              },
+              page: _tabPageProgress,
+              onChanged: _selectTab,
             ),
           ),
-        );
-
-    return IndexedStack(
-      sizing: StackFit.expand,
-      index: _tab.index,
-      children: [
-        TickerMode(
-          enabled: !showHistory,
-          child: _offline(context, activeTab: !showHistory, appBar: appBar),
         ),
-        if (_openedHistory)
-          TickerMode(
-            enabled: showHistory,
-            child: ReadingHistoryPage(
+      ),
+      body: SwipeableTabPages<_ReadingTab>(
+        tabs: _ReadingTab.values,
+        selected: _tab,
+        onSelected: _selectTab,
+        pageProgress: _tabPageProgress,
+        pageBuilder: (context, tab) => switch (tab) {
+          _ReadingTab.offline =>
+            _offline(context, activeTab: _tab == tab, omitAppBar: true),
+          _ReadingTab.history => ReadingHistoryPage(
               store: widget.store,
               uid: widget.uid,
               api: widget.api,
-              appBarBuilder: appBar,
-              active: showHistory,
+              omitAppBar: true,
+              actionsTarget: _historyActions,
+              active: _tab == tab,
             ),
-          ),
-      ],
+        },
+      ),
     );
   }
 
-  Widget _offline(BuildContext context,
-      {required bool activeTab,
-      PreferredSizeWidget Function(List<Widget>)? appBar}) {
-    final s = AppLocalizations.of(context)!;
+  List<Widget> _offlineActions(AppLocalizations s) {
     final active = widget.store.owner.value == widget.uid;
     final selecting = _selected != null;
-    final actions = <Widget>[
+    return [
       if (active && (selecting || _items.isNotEmpty))
         TextButton(
           onPressed: _busy || _loading
@@ -307,20 +315,25 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
           child: Text(selecting ? s.cancel : s.readingSelect),
         ),
     ];
-    return Scaffold(
-      appBar: appBar?.call(actions) ??
-          AppBar(title: Text(s.offlineLibrary), actions: actions),
-      bottomNavigationBar: !active || !selecting
-          ? null
-          : ReadingSelectionBar(
-              count: _selected!.length,
-              total: _total,
-              onSelectAll: _busy || _loading ? null : _selectAll,
-              onRemove: _busy ? null : _removeSelected,
-            ),
-      body: !active
-          ? const SizedBox.shrink()
-          : Column(children: [
+  }
+
+  Widget _offline(BuildContext context,
+      {required bool activeTab, bool omitAppBar = false}) {
+    final s = AppLocalizations.of(context)!;
+    final active = widget.store.owner.value == widget.uid;
+    final selecting = _selected != null;
+    final actions = _offlineActions(s);
+    final selectionBar = !active || !selecting
+        ? null
+        : ReadingSelectionBar(
+            count: _selected!.length,
+            total: _total,
+            onSelectAll: _busy || _loading ? null : _selectAll,
+            onRemove: _busy ? null : _removeSelected,
+          );
+    final body = !active
+        ? const SizedBox.shrink()
+        : Column(children: [
               ReadingCollectionFilters(
                   controller: _search,
                   searchHint: s.offlineSearch,
@@ -454,7 +467,17 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
                   ),
                 ),
               )),
-            ]),
+            ]);
+    if (omitAppBar) {
+      return Column(children: [
+        Expanded(child: body),
+        if (selectionBar != null) selectionBar,
+      ]);
+    }
+    return Scaffold(
+      appBar: AppBar(title: Text(s.offlineLibrary), actions: actions),
+      bottomNavigationBar: selectionBar,
+      body: body,
     );
   }
 }

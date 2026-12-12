@@ -7,6 +7,7 @@ import 'package:video_player/video_player.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
+import 'package:flutterweibo/feed/media_system_control.dart';
 import 'package:flutterweibo/feed/video_viewer.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
@@ -41,6 +42,7 @@ class _TrackingVideoPlatform extends TestVideoPlatform {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late _MemoryStore store;
   late _TrackingVideoPlatform platform;
   setUp(() {
@@ -49,7 +51,11 @@ void main() {
     platform = _TrackingVideoPlatform();
     final old = VideoPlayerPlatform.instance;
     VideoPlayerPlatform.instance = platform;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(MediaSystemControl.channel, (_) async => null);
     addTearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(MediaSystemControl.channel, null);
       store.dispose();
       VideoPlayerPlatform.instance = old;
       for (final stream in platform.streams.values) await stream.close();

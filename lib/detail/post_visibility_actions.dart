@@ -3,6 +3,7 @@ import 'dart:io';
 import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
+import '../session/app_mutation_bus.dart';
 import 'original_post_draft.dart';
 import 'post_actions.dart';
 import 'post_visibility.dart';
@@ -152,6 +153,7 @@ extension PostVisibilityActions on PostActionsApi {
           if (after.policy.current != target)
             throw const FormatException('Unconfirmed audience');
           span.finish(DiagnosticOutcome.succeeded, count: 1);
+          AppMutationBus.instance.markDirty(AppMutationDomain.myPosts);
           return after.post;
         } catch (_) {
           throw const FeedException(Copy.postVisibilityUnconfirmed);
@@ -230,5 +232,6 @@ extension PostVisibilityActions on PostActionsApi {
         throw const FeedException(Copy.postVisibilityUnconfirmed);
       }
     }, expectedUid: owner);
+    AppMutationBus.instance.markDirty(AppMutationDomain.myPosts);
   }
 }

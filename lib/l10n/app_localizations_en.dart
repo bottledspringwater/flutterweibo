@@ -3112,6 +3112,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get articleOpenWeb => 'Open on the web';
 
   @override
+  String get articleRetryLoad => 'Retry loading';
+
+  @override
   String get articleReadOnWeb => 'Read full article on the web';
 
   @override
@@ -3521,13 +3524,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get longPressToCompose => 'Long-press to compose';
 
   @override
-  String get homeHorizontalSwipe => 'Swipe between Home boards';
-
-  @override
-  String get messagesHorizontalSwipe => 'Swipe between Messages tabs';
-
-  @override
-  String get profileHorizontalSwipe => 'Swipe between Profile tabs';
+  String get tabHorizontalSwipe => 'Swipe horizontally between tabs';
 
   @override
   String get composeAccidentalTap =>
@@ -4126,6 +4123,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get videoCloseFloating => 'Close floating player';
 
   @override
+  String get videoCollapseFloating => 'Collapse floating player';
+
+  @override
+  String get videoUnfoldFloating => 'Expand floating player';
+
+  @override
   String get profileViewAvatar => 'View avatar';
 
   @override
@@ -4162,7 +4165,35 @@ class AppLocalizationsEn extends AppLocalizations {
   String get liveLoading => 'Loading live stream…';
 
   @override
-  String get liveFallbackWebToast => 'Opening this live room in web view';
+  String get liveEndedTitle => 'Live stream ended';
+
+  @override
+  String get liveEndedNoReplayMessage =>
+      'This live stream has ended and has no replay available.';
+
+  @override
+  String get liveUnavailableTitle => 'Unable to play live stream';
+
+  @override
+  String get liveRestrictedMessage =>
+      'This live stream is paid or restricted and cannot be played in-app.';
+
+  @override
+  String get unrecognizedLinkTitle => 'Unable to open link';
+
+  @override
+  String get liveUnavailableMessage =>
+      'Could not recognize or resolve this live link. It may have expired, have no replay, or be unsupported in-app.';
+
+  @override
+  String get unrecognizedLinkMessage =>
+      'This link could not be recognized for in-app viewing.';
+
+  @override
+  String get openInSystemBrowser => 'Open in browser';
+
+  @override
+  String get linkDialogClose => 'Close';
 
   @override
   String get videoAudioOnly => 'Audio-only mode';
@@ -4196,14 +4227,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get videoMuteHabitPrompt =>
       'Prefer muted videos? Enable mute by default';
-
-  @override
-  String get commentReplyButtonOnly =>
-      'Reply to comments only via reply button';
-
-  @override
-  String get commentReplyAccidentalTap =>
-      'Just browsing comments? Require reply button to reply';
 
   @override
   String get followsYouBadge => 'Follows you';
@@ -4402,7 +4425,19 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get topTabDoubleTapToTop => 'Double-tap top tab to scroll to top';
+  String get topTabDoubleTapSetting => 'Double-tap top tab';
+
+  @override
+  String get topTabDoubleTapScrollAndRefresh => 'Scroll to top & refresh';
+
+  @override
+  String get topTabDoubleTapRefreshAtTop => 'Refresh only at top';
+
+  @override
+  String get topTabDoubleTapScrollOnly => 'Scroll to top only';
+
+  @override
+  String get topTabDoubleTapOff => 'Off';
 
   @override
   String get detailFoldedCommentsDivider => 'Folded comments below';
@@ -4419,4 +4454,111 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get detailNoFoldedCommentsFound =>
       'No folded comments found (they may be deleted or restricted by Weibo)';
+
+  @override
+  String get repostOptions => 'Repost options';
+
+  @override
+  String get viewPostDetail => 'View post details';
+
+  @override
+  String get viewAuthorProfile => 'View profile';
+
+  @override
+  String get chatCopy => 'Copy';
+
+  @override
+  String get chatCopied => 'Copied';
+
+  @override
+  String get chatRecall => 'Recall';
+
+  @override
+  String get chatRecalled => 'Message recalled';
+
+  @override
+  String get chatRecallExpired =>
+      'Messages can only be recalled within 3 minutes';
+
+  @override
+  String get chatReact => 'React';
+
+  @override
+  String get chatReactFailed => 'Reaction failed, please try again';
+
+  @override
+  String get chatDeleteMessage => 'Delete';
+
+  @override
+  String get chatDeleteMessageConfirm => 'Delete this message?';
+
+  @override
+  String get chatForward => 'Forward';
+
+  @override
+  String get chatActionFailed => 'Action failed, please try again';
+
+  @override
+  String get chatQuoteAttachment => '[Attachment]';
+
+  @override
+  String viewAllRepliesCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'View all $count replies',
+      one: 'View all 1 reply',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String repliesCountHeader(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count replies',
+      one: '1 reply',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String allRepliesSheetTitle(int count) {
+    return 'All replies ($count)';
+  }
+
+  @override
+  String get viewCommentImages => 'View image';
+
+  @override
+  String viewCommentImagesCount(int count) {
+    return 'View images ($count)';
+  }
+
+  @override
+  String get deleteComment => 'Delete comment';
+
+  @override
+  String get deleteCommentQuestion => 'Delete this comment?';
+
+  @override
+  String get deleteCommentWarning =>
+      'This comment cannot be restored after deletion.';
+
+  @override
+  String get commentDeleted => 'Comment deleted';
+
+  @override
+  String replyInputHint(String author) {
+    return 'Reply to @$author...';
+  }
+
+  @override
+  String replyingToTarget(String author) {
+    return 'Replying to @$author';
+  }
+
+  @override
+  String get imageCommentPlaceholder => 'Photo comment';
 }

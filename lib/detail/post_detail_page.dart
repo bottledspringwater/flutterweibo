@@ -1,3 +1,5 @@
+import '../navigation/tab_swipe_pages.dart';
+import '../navigation/top_tab_double_tap_settings.dart';
 import '../diagnostics/diagnostic_log.dart';
 import '../sharing/share_content.dart';
 import '../sharing/share_menu.dart';
@@ -32,6 +34,7 @@ import '../feed/post_card.dart';
 import '../feed/post_embed_cards.dart';
 import 'post_detail_api.dart';
 import 'comment_images.dart';
+import 'sub_comment_sheet.dart';
 import 'entry_meta_line.dart';
 import 'post_actions.dart';
 import 'original_post_draft.dart';
@@ -64,6 +67,7 @@ class PostDetailPage extends StatefulWidget {
     this.focusCommentId,
     this.focusParentCommentId,
     this.focusParent,
+    this.focusComment,
   });
   final WeiboPost initial;
   final PostDetailApi api;
@@ -75,6 +79,7 @@ class PostDetailPage extends StatefulWidget {
 
   /// Optional seed for the parent comment while the comment list loads.
   final DetailEntry? focusParent;
+  final DetailEntry? focusComment;
   @override
   State<PostDetailPage> createState() => _PostDetailPageState();
 }
@@ -89,6 +94,18 @@ enum _PostMenuAction {
   removeOffline,
   copyFullText,
   translate,
+}
+
+enum _RepostChoice {
+  viewPost,
+  repost,
+  comment,
+  like,
+  copyFullText,
+  translate,
+  share,
+  viewProfile,
+  block,
 }
 
 class _EntryState {
@@ -128,13 +145,21 @@ class _EntryState {
 }
 
 class _PostDetailPageState extends State<PostDetailPage> {
+  final _refreshController = AppRefreshController();
   final _scroll = ScrollController();
+  final _tabSwipeProgress = ValueNotifier<double?>(null);
   final _lists = {for (final tab in DetailTab.values) tab: _EntryState()};
   late DetailTab _selected = widget.focusParentCommentId != null
       ? DetailTab.comments
       : widget.notificationTarget?.tab ?? DetailTab.comments;
   final _notificationKey = GlobalKey();
   // Bumped on every user-driven scroll so an inline seek can stand down.
+  final _commentLikes = ValueNotifier<Map<String, bool>>({});
+  final _deletedCommentIds = ValueNotifier<Set<String>>({});
+  final _replyCountOverrides = <String, int>{};
+  final _threadCaches = <String, SubCommentCacheSnapshot>{};
+  bool _notificationDrawerOpened = false;
+  int _threadEpoch = 0;
   final _userScrolls = ValueNotifier<int>(0);
   Timer? _notificationHighlight;
   bool _highlightNotification = true;
@@ -147,7 +172,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
   DateTime? _likedAt;
   int _likeWriteVersion = 0;
   bool? _favoriteOverride;
-  bool get _favorited => _favoriteOverride ?? _detail?.favorited ?? false;
+  int _favoriteWriteVersion = 0;
+  bool get _favorited =>
+      _favoriteOverride ??
+      _post.favorited ??
+      _detail?.favorited ??
+      widget.initial.favorited ??
+      false;
   bool? get _liked =>
       _likedOverride ?? _detail?.liked ?? _post.liked ?? widget.initial.liked;
   Object? _error;
@@ -163,6 +194,16 @@ class _PostDetailPageState extends State<PostDetailPage> {
     if (pin != null && pin.observedAt > (value.pinnedObservedAt ?? 0)) {
       value = applyPostPin(value, pin);
     }
+    final favorite = _localStore?.favorites.value[value.id];
+    if (favorite != null &&
+        favorite.observedAt > (value.favoritedObservedAt ?? 0)) {
+      value = applyPostFavorite(value, favorite);
+    }
+    if (_favoriteOverride case final override?
+        when value.favorited != override) {
+      value = applyPostFavorite(value,
+          (favorited: override, observedAt: value.favoritedObservedAt ?? 0));
+    }
     return value;
   }
 
@@ -175,6 +216,26 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   void _pinChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _favoritesChanged() {
+    if (!mounted) return;
+    final favorite = _localStore?.favorites.value[widget.initial.id];
+    setState(() {
+      if (favorite != null && favorite.favorited != _favoriteOverride) {
+        _favoriteOverride = null;
+      }
+    });
+  }
+
+  void _recordFavorite(bool favorited) {
+    setState(() {
+      _favoriteOverride = favorited;
+      _favoriteWriteVersion++;
+    });
+    if (_localStore?.owner.value case final uid?) {
+      _localStore!.recordFavorite(uid, widget.initial.id, favorited);
+    }
   }
 
   Future<void> _saveOffline(ReadingStore store, String uid) async {
@@ -249,8 +310,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final local = ReadingScope.of(context);
     if (!identical(_localStore, local)) {
       _localStore?.pins.removeListener(_pinChanged);
+      _localStore?.favorites.removeListener(_favoritesChanged);
       _localStore = local;
       local?.pins.addListener(_pinChanged);
+      local?.favorites.addListener(_favoritesChanged);
     }
     if (local?.owner.value case final uid?) _localOwner = uid;
     if (!_ownerChecked) {
@@ -289,9 +352,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
   @override
   void dispose() {
     _localStore?.pins.removeListener(_pinChanged);
+    _localStore?.favorites.removeListener(_favoritesChanged);
     _notificationHighlight?.cancel();
+    _commentLikes.dispose();
+    _deletedCommentIds.dispose();
     _userScrolls.dispose();
     _scroll.dispose();
+    _tabSwipeProgress.dispose();
     super.dispose();
   }
 
@@ -320,42 +387,52 @@ class _PostDetailPageState extends State<PostDetailPage> {
       _error = null;
       _errorDiagnosticTag = null;
     });
-    final localOwner = _localOwner;
+    final store = _localStore;
+    final localOwner = store?.owner.value;
+    final storeGeneration = store?.generation;
+    final postId = widget.initial.id;
     final likeWriteVersion = _likeWriteVersion;
+    final favoriteWriteVersion = _favoriteWriteVersion;
+    final fetchStartedAt = DateTime.now().microsecondsSinceEpoch;
     try {
-      final detail =
-          await widget.api.fetchPost(widget.initial.id, initial: _post);
+      final detail = await widget.api.fetchPost(postId, initial: _post);
       if (!mounted ||
-          (_localStore != null && _localStore!.owner.value != localOwner))
-        return;
-      if (mounted) {
-        final store = ReadingScope.of(context);
-        if (store?.owner.value case final uid?) {
-          if (!_historyRecorded) {
-            _historyRecorded = true;
-            if (detail.post.authorUid?.trim() != uid) {
-              unawaited(store!.record(uid, detail.post));
-            } else {
-              unawaited(
-                  store!.updatePost(uid, detail.post).catchError((Object _) {}));
-            }
+          widget.initial.id != postId ||
+          !identical(_localStore, store) ||
+          store?.owner.value != localOwner ||
+          store?.generation != storeGeneration) return;
+      if (store?.owner.value case final uid?) {
+        if (detail.favorited != null &&
+            _favoriteWriteVersion == favoriteWriteVersion) {
+          store!.recordFavorite(uid, detail.post.id, detail.favorited!,
+              observedAt: fetchStartedAt);
+        }
+        if (!_historyRecorded) {
+          _historyRecorded = true;
+          if (detail.post.authorUid?.trim() != uid) {
+            unawaited(store!.record(uid, detail.post));
           } else {
             unawaited(
                 store!.updatePost(uid, detail.post).catchError((Object _) {}));
           }
+        } else {
+          unawaited(
+              store!.updatePost(uid, detail.post).catchError((Object _) {}));
         }
       }
-      if (mounted)
-        setState(() {
-          _detail = detail;
-          if (!_mutating) {
-            // An in-flight detail read may predate a successful like action.
-            if (detail.liked != null && _likeWriteVersion == likeWriteVersion) {
-              _likedOverride = null;
-            }
-            if (detail.favorited != null) _favoriteOverride = null;
+      setState(() {
+        _detail = detail;
+        if (!_mutating) {
+          // An in-flight detail read may predate a successful like action.
+          if (detail.liked != null && _likeWriteVersion == likeWriteVersion) {
+            _likedOverride = null;
           }
-        });
+          if (detail.favorited != null &&
+              _favoriteWriteVersion == favoriteWriteVersion) {
+            _favoriteOverride = null;
+          }
+        }
+      });
     } catch (error) {
       if (mounted) {
         final classified = classifyUnexpectedError(
@@ -520,6 +597,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   Future<void> _refresh() async {
     if (_mutating) return;
+    _commentLikes.value = const {};
+    _replyCountOverrides.clear();
+    _threadCaches.clear();
+    _threadEpoch++;
     await Future.wait([_loadPost(), _loadEntries(_selected, refresh: true)]);
   }
 
@@ -553,10 +634,40 @@ class _PostDetailPageState extends State<PostDetailPage> {
     if (mounted) setState(() => _mutating = false);
   }
 
+  Future<void> _composeForPost(
+    PostActionsApi api,
+    WeiboPost target, {
+    required bool repost,
+  }) async {
+    if (_mutating || _loading || !ShareContent.validId(target.id)) return;
+    setState(() => _mutating = true);
+    try {
+      final sent = await openInteractionComposer(
+        context,
+        actions: api,
+        title: repost ? Copy.repost : Copy.comment,
+        target:
+            DraftTarget(postId: target.id, quote: ComposerQuote.post(target)),
+        quoteBelow: repost,
+        allowEmpty: repost,
+        send: (text, photo) => repost
+            ? api.repost(target.id, text, photo: photo)
+            : api.comment(target.id, text, photo: photo),
+      );
+      if (sent == true && mounted) {
+        showAppToast(
+            context, ui(context, repost ? Copy.reposted : Copy.commentSent),
+            tone: AppToastTone.success);
+      }
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
   Future<bool> _replyToComment(
     PostActionsApi actions,
     DetailEntry entry, {
-    bool fromRowTap = false,
+    bool refreshTopList = true,
   }) async {
     if (_mutating) return false;
     setState(() => _mutating = true);
@@ -569,18 +680,44 @@ class _PostDetailPageState extends State<PostDetailPage> {
             postId: widget.initial.id,
             commentId: entry.id,
             quote: ComposerQuote.comment(entry)),
-        offerCommentReplyGuard: fromRowTap,
         send: (text, photo) =>
             actions.reply(widget.initial.id, entry.id, text, photo: photo),
       );
       if (sent != true || !mounted) return false;
       showAppToast(context, ui(context, Copy.replySent),
           tone: AppToastTone.success);
-      await _afterAction(DetailTab.comments);
+      if (refreshTopList) await _afterAction(DetailTab.comments);
       return true;
     } finally {
       if (mounted) setState(() => _mutating = false);
     }
+  }
+
+  bool _canDeleteComment(DetailEntry entry) => _ownerUid != null &&
+      (entry.uid == _ownerUid || _post.authorUid == _ownerUid);
+
+  Future<bool> _deleteComment(PostActionsApi actions, DetailEntry entry) async {
+    if (!mounted || _mutating || !_canDeleteComment(entry)) return false;
+    setState(() => _mutating = true);
+    try {
+      await actions.deleteComment(entry.id, expectedUid: _ownerUid!);
+      if (!mounted) return false;
+      _lists[DetailTab.comments]!.entries.removeWhere((e) => e.id == entry.id);
+      _deletedCommentIds.value = {..._deletedCommentIds.value, entry.id};
+      final strings = AppLocalizations.of(context) ??
+          lookupAppLocalizations(Localizations.localeOf(context));
+      showAppToast(context, strings.commentDeleted, tone: AppToastTone.success);
+      return true;
+    } catch (error) {
+      if (mounted) _actionError(error);
+      return false;
+    } finally {
+      if (mounted) setState(() => _mutating = false);
+    }
+  }
+
+  void _commentLikeChanged(String id, bool liked) {
+    if (mounted) _commentLikes.value = {..._commentLikes.value, id: liked};
   }
 
   Future<void> _toggleLike(PostActionsApi api) async {
@@ -642,19 +779,32 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   Future<void> _toggleFavorite(PostActionsApi api) async {
-    if (_mutating || _loading) return;
+    if (_mutating) return;
+    final store = _localStore;
+    final owner = store?.owner.value;
+    final generation = store?.generation;
+    final id = widget.initial.id;
+    bool current() =>
+        mounted &&
+        widget.initial.id == id &&
+        identical(_localStore, store) &&
+        store?.owner.value == owner &&
+        store?.generation == generation;
     unawaited(AppHaptics.light(context));
     final target = !_favorited;
     setState(() => _mutating = true);
     try {
-      await api.setFavorited(widget.initial.id, target);
-      if (!mounted) return;
-      setState(() => _favoriteOverride = target);
+      await api.setFavorited(id, target);
+      if (!current()) return;
+      _recordFavorite(target);
       showAppToast(
           context, ui(context, target ? Copy.bookmarked : Copy.bookmarkRemoved),
           tone: AppToastTone.success);
     } catch (error) {
-      if (mounted) {
+      if (current()) {
+        if (inferredFavoriteStateFromError(error) case final inferred?) {
+          _recordFavorite(inferred);
+        }
         showAppToast(
             context,
             ui(
@@ -967,8 +1117,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
           value: _PostMenuAction.favorite,
           label: ui(context, _favorited ? Copy.removeBookmark : Copy.bookmark),
           icon: _favorited ? Icons.bookmark : Icons.bookmark_border,
+          highlighted: _favorited,
           hapticOnSelect: false,
-          enabled: enabled,
+          enabled: actions != null && !_mutating,
         ),
         if (_post.text.trim().isNotEmpty) ...[
           AppSheetAction(
@@ -1106,8 +1257,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
                   ),
               },
               selected: _selected,
+              page: _tabSwipeProgress,
               onSelected: _select,
-              onDoubleTapSelected: () => scrollControllerToTop(_scroll),
+              onDoubleTapSelected: () => unawaited(performTopTabDoubleTap(
+                scroll: _scroll,
+                scrollToTop: () => scrollControllerToTop(_scroll),
+                onRefresh: _refreshController.trigger,
+              )),
               labelBuilder: (tab, label) => DefaultTextStyle.merge(
                 style: const TextStyle(
                   fontFeatures: [FontFeature.tabularFigures()],
@@ -1149,7 +1305,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
               ));
   }
 
-  Widget _buildDetail(BuildContext context) {
+  Widget _buildDetail(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([_deletedCommentIds, _commentLikes]),
+    builder: (context, _) => _detailContent(context),
+  );
+
+  Widget _detailContent(BuildContext context) {
     final state = _lists[_selected]!;
     final actions = PostActions.maybeOf(context);
     final enabled =
@@ -1159,15 +1320,16 @@ class _PostDetailPageState extends State<PostDetailPage> {
         ReadingScope.of(context)?.owner.value != null && localizations != null;
     final parentId =
         _selected == DetailTab.comments ? widget.focusParentCommentId : null;
+    final deleted = _deletedCommentIds.value;
     final target = parentId != null ? null : widget.notificationTarget;
-    final focused = target != null && target.tab == _selected ? target : null;
+    final focused = target != null && target.tab == _selected &&
+        (_selected != DetailTab.comments || !deleted.contains(target.entry.id))
+        ? target : null;
     final focusedId = parentId ?? focused?.entry.id;
-    final targetInList = focusedId == null
-        ? null
-        : state.entries.where((entry) => entry.id == focusedId).firstOrNull;
-    final rows = focusedId == null
-        ? state.entries
-        : state.entries.where((entry) => entry.id != focusedId).toList();
+    final visible = state.entries.where((e) =>
+        _selected != DetailTab.comments || !deleted.contains(e.id));
+    final targetInList = visible.where((e) => e.id == focusedId).firstOrNull;
+    final rows = visible.where((e) => e.id != focusedId).toList();
 
     Widget interaction(DetailEntry entry,
             {Key? key,
@@ -1175,39 +1337,63 @@ class _PostDetailPageState extends State<PostDetailPage> {
             String? focusReplyId,
             bool placeholder = false}) =>
         _DetailInteractionRow(
-          key: key ?? ValueKey((_selected, entry.id)),
+          key: key ?? ValueKey((_selected, entry.id, _threadEpoch)),
+          postId: widget.initial.id,
+          postAuthorUid: _post.authorUid,
+          likedOverrides: _commentLikes,
+          onLikeChanged: _commentLikeChanged,
+          deletedIds: _deletedCommentIds,
+          canDeleteEntry: _canDeleteComment,
+          onDeleteEntry: actions == null ? null : (entry) => _deleteComment(actions, entry),
+          onOpenReplyComposer: actions == null ? null :
+              (target) => _replyToComment(actions, target, refreshTopList: false),
+          focusReplyFallback: focusReplyId == null ? null : widget.focusComment,
+          initialCache: _threadCaches[entry.id],
+          countOverride: _replyCountOverrides[entry.id],
+          onCacheUpdated: (cache) {
+            if (!mounted) return;
+            _threadCaches[entry.id] = cache;
+            _replyCountOverrides[entry.id] = cache.totalCount;
+          },
+          onAutoOpen: () => _notificationDrawerOpened = true,
           entry: entry,
           getJson: widget.api.getJson,
           comment: _selected == DetailTab.comments,
+          repost: _selected == DetailTab.reposts,
           actionsEnabled: !_mutating,
           onOpenPost: entry.post == null ? null : () => _openPost(entry.post!),
+          onRepostEntry:
+              _selected == DetailTab.reposts && actions != null && !_mutating
+                  ? (post) => _composeForPost(actions, post, repost: true)
+                  : null,
+          onCommentEntry:
+              _selected == DetailTab.reposts && actions != null && !_mutating
+                  ? (post) => _composeForPost(actions, post, repost: false)
+                  : null,
           onReply:
               _selected == DetailTab.comments && actions != null && !_mutating
-                  ? (comment, {fromRowTap = false}) => _replyToComment(
-                        actions,
-                        comment,
-                        fromRowTap: fromRowTap,
-                      )
+                  ? (comment) => _replyToComment(actions, comment, refreshTopList: false)
                   : null,
           loadReplies: _selected == DetailTab.comments && !preview
-              ? (cursor) => widget.api.fetchReplies(
+              ? (cursor, order) => widget.api.fetchReplies(
                     entry.id,
                     authorUid: _post.authorUid,
                     cursor: cursor,
+                    order: order,
                   )
               : null,
           focusReplyId: focusReplyId,
           userScrolls: _userScrolls,
           placeholder: placeholder,
         );
-    final focusedThread = parentId == null
+    final focusedThread = parentId == null || deleted.contains(parentId)
         ? null
         : interaction(
             targetInList ??
                 widget.focusParent ??
                 DetailEntry(id: parentId, author: '', text: ''),
-            key: ValueKey(('focus-thread', parentId)),
-            focusReplyId: widget.focusCommentId,
+            key: ValueKey(('focus-thread', parentId, _threadEpoch)),
+            focusReplyId: _notificationDrawerOpened ? null : widget.focusCommentId,
             placeholder: targetInList == null && widget.focusParent == null,
           );
     final strings = AppLocalizations.of(context) ??
@@ -1217,6 +1403,98 @@ class _PostDetailPageState extends State<PostDetailPage> {
         : -1;
     final showFoldedPrompt = _hasPossibleFoldedComments(state);
     final colors = Theme.of(context).colorScheme;
+    final interactionSlivers = <Widget>[
+      if (focusedThread != null)
+        SliverToBoxAdapter(
+            child: KeyedSubtree(key: _notificationKey, child: focusedThread)),
+      if (focused != null)
+        SliverToBoxAdapter(
+          child: AnimatedContainer(
+            key: _notificationKey,
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 300),
+            color: _highlightNotification
+                ? Theme.of(context).colorScheme.primaryContainer
+                : Colors.transparent,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (targetInList == null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Text(
+                      strings.detailFromNotification,
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ),
+                interaction(
+                  targetInList ?? focused.entry,
+                  preview: targetInList == null,
+                ),
+              ],
+            ),
+          ),
+        ),
+      SliverList.builder(
+        itemCount: rows.length,
+        itemBuilder: (_, index) {
+          final row = interaction(rows[index]);
+          if (index != firstFoldedIndex) {
+            return row;
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _foldedDivider(context, strings.detailFoldedCommentsDivider),
+              row,
+            ],
+          );
+        },
+      ),
+      if (state.loading ||
+          state.error != null ||
+          state.hasMore ||
+          focusedId == null ||
+          rows.isNotEmpty)
+        SliverToBoxAdapter(
+            child: PaginationFooter(
+          loading: state.loading,
+          hasMore: state.hasMore,
+          showEnd: !(_selected == DetailTab.comments &&
+              state.entries.isEmpty &&
+              showFoldedPrompt),
+          error: state.error,
+          diagnosticTag: state.diagnosticTag,
+          onLoadMore: () => _loadEntries(_selected),
+          onRetry: () => _loadEntries(_selected, refresh: state.retryRefresh),
+          endLabel: state.entries.isEmpty
+              ? switch (_selected) {
+                  DetailTab.reposts => Copy.noRepostsYet,
+                  DetailTab.comments => Copy.noCommentsYet,
+                  DetailTab.likes => Copy.noLikesYet,
+                }
+              : Copy.youReAllCaughtUp,
+        )),
+      if (_selected == DetailTab.comments &&
+          state.attempted &&
+          !state.loading &&
+          !state.hasMore &&
+          state.error == null &&
+          (state.foldedLoading ||
+              state.foldedError != null ||
+              showFoldedPrompt))
+        SliverToBoxAdapter(
+          child: _foldedCommentsFooter(context, state, strings),
+        ),
+      // Reserve the floating bar's height so the last row can scroll clear.
+      const SliverSafeArea(
+        top: false,
+        left: false,
+        right: false,
+        sliver: SliverToBoxAdapter(child: SizedBox(height: 84)),
+      ),
+    ];
     return StatusBarScrollToTop(
         controller: () => _scroll,
         child: Scaffold(
@@ -1272,11 +1550,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
                   GlassTopAction(
                     tooltip: ui(context, Copy.moreOptions),
                     icon: const Icon(Icons.more_vert),
-                    onPressed:
-                        enabled || localEnabled || _post.text.trim().isNotEmpty
-                            ? () => _openPostMenu(actions,
-                                enabled: enabled, localEnabled: localEnabled)
-                            : null,
+                    onPressed: actions != null ||
+                            localEnabled ||
+                            _post.text.trim().isNotEmpty
+                        ? () => _openPostMenu(actions,
+                            enabled: enabled, localEnabled: localEnabled)
+                        : null,
                   ),
               ]),
             ],
@@ -1286,199 +1565,100 @@ class _PostDetailPageState extends State<PostDetailPage> {
               bottom: false,
               child: Stack(
                 children: [
-                  AppRefreshIndicator(
-                      onRefresh: _refresh,
-                      child: AutoPagination(
-                          key: ValueKey(_selected),
-                          enabled: state.attempted &&
-                              state.hasMore &&
-                              !state.loading &&
-                              state.error == null &&
-                              !_mutating &&
-                              !_revealingNotification,
-                          progress: (
-                            state.entries.length,
-                            state.cursor?.parameters.toString(),
-                            state.page
-                          ),
-                          onLoadMore: () => _loadEntries(_selected),
-                          child: NotificationListener<ScrollNotification>(
-                              onNotification: _onScroll,
-                              child: CustomScrollView(
-                                  controller: _scroll,
-                                  physics:
-                                      const AlwaysScrollableScrollPhysics(),
-                                  slivers: [
-                                    if (_loading)
-                                      const SliverToBoxAdapter(
-                                          child: LinearProgressIndicator()),
-                                    SliverToBoxAdapter(
-                                        child: PostCard(
-                                            post: _post,
-                                            metadataFallback: widget.initial,
-                                            getJson: widget.api.getJson,
-                                            showMetrics: false,
-                                            detailLayout: true,
-                                            onOpenRetweet: (post) => Navigator.of(
-                                                    context)
-                                                .push(MaterialPageRoute<void>(
-                                                    builder: (_) =>
-                                                        PostDetailPage(
-                                                            initial: post,
-                                                            api: widget.api))))),
-                                    if (_detail?.canRepost == false)
-                                      SliverToBoxAdapter(
-                                        child: Container(
-                                          margin: const EdgeInsets.fromLTRB(
-                                              16, 4, 16, 8),
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 12, vertical: 8),
-                                          decoration: BoxDecoration(
-                                            color: colors.surfaceContainerLow,
-                                            borderRadius: BorderRadius.circular(
-                                                appInputRadius),
-                                          ),
-                                          child: UiText(
-                                            Copy
-                                                .repostingIsUnavailableForThisPost,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(
-                                                    color: colors
-                                                        .onSurfaceVariant),
-                                          ),
-                                        ),
-                                      ),
-                                    if (_error ?? _detail?.warning
-                                        case final message?)
-                                      SliverToBoxAdapter(
-                                          child: _message(message, _loadPost,
-                                              diagnosticTag: _error != null
-                                                  ? _errorDiagnosticTag
-                                                  : null)),
-                                    SliverToBoxAdapter(
-                                        child: _buildTabs(context)),
-                                    if (focusedThread != null)
-                                      SliverToBoxAdapter(
-                                          child: KeyedSubtree(
-                                              key: _notificationKey,
-                                              child: focusedThread)),
-                                    if (focused != null)
-                                      SliverToBoxAdapter(
-                                        child: AnimatedContainer(
-                                          key: _notificationKey,
-                                          duration:
-                                              MediaQuery.disableAnimationsOf(
-                                                      context)
-                                                  ? Duration.zero
-                                                  : const Duration(
-                                                      milliseconds: 300),
-                                          color: _highlightNotification
-                                              ? Theme.of(context)
-                                                  .colorScheme
-                                                  .primaryContainer
-                                              : Colors.transparent,
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              if (targetInList == null)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.fromLTRB(
-                                                          16, 8, 16, 0),
-                                                  child: Text(
-                                                    (AppLocalizations.of(
-                                                                context) ??
-                                                            lookupAppLocalizations(
-                                                                Localizations
-                                                                    .localeOf(
-                                                                        context)))
-                                                        .detailFromNotification,
-                                                    style: Theme.of(context)
-                                                        .textTheme
-                                                        .labelMedium,
-                                                  ),
-                                                ),
-                                              interaction(
-                                                targetInList ?? focused.entry,
-                                                preview: targetInList == null,
+                  TabSwipeDetector<DetailTab>(
+                      tabs: DetailTab.values,
+                      selected: _selected,
+                      progress: _tabSwipeProgress,
+                      onSelected: _select,
+                      child: AppRefreshIndicator(
+                          controller: _refreshController,
+                          onRefresh: _refresh,
+                          child: AutoPagination(
+                              key: ValueKey(_selected),
+                              enabled: state.attempted &&
+                                  state.hasMore &&
+                                  !state.loading &&
+                                  state.error == null &&
+                                  !_mutating &&
+                                  !_revealingNotification,
+                              progress: (
+                                state.entries.length,
+                                state.cursor?.parameters.toString(),
+                                state.page
+                              ),
+                              onLoadMore: () => _loadEntries(_selected),
+                              child: NotificationListener<ScrollNotification>(
+                                  onNotification: _onScroll,
+                                  child: CustomScrollView(
+                                      controller: _scroll,
+                                      physics:
+                                          const AlwaysScrollableScrollPhysics(),
+                                      slivers: [
+                                        if (_loading)
+                                          const SliverToBoxAdapter(
+                                              child: LinearProgressIndicator()),
+                                        SliverToBoxAdapter(
+                                            child: PostCard(
+                                                post: _post,
+                                                metadataFallback:
+                                                    widget.initial,
+                                                getJson: widget.api.getJson,
+                                                showMetrics: false,
+                                                detailLayout: true,
+                                                onOpenRetweet: (post) =>
+                                                    Navigator.of(context).push(
+                                                        MaterialPageRoute<void>(
+                                                            builder: (_) =>
+                                                                PostDetailPage(
+                                                                    initial:
+                                                                        post,
+                                                                    api: widget
+                                                                        .api))))),
+                                        if (_detail?.canRepost == false)
+                                          SliverToBoxAdapter(
+                                            child: Container(
+                                              margin: const EdgeInsets.fromLTRB(
+                                                  16, 4, 16, 8),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 12,
+                                                      vertical: 8),
+                                              decoration: BoxDecoration(
+                                                color:
+                                                    colors.surfaceContainerLow,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                        appInputRadius),
                                               ),
-                                            ],
+                                              child: UiText(
+                                                Copy.repostingIsUnavailableForThisPost,
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodySmall
+                                                    ?.copyWith(
+                                                        color: colors
+                                                            .onSurfaceVariant),
+                                              ),
+                                            ),
+                                          ),
+                                        if (_error ?? _detail?.warning
+                                            case final message?)
+                                          SliverToBoxAdapter(
+                                              child: _message(
+                                                  message, _loadPost,
+                                                  diagnosticTag: _error != null
+                                                      ? _errorDiagnosticTag
+                                                      : null)),
+                                        SliverToBoxAdapter(
+                                            child: _buildTabs(context)),
+                                        SliverHorizontalSlide(
+                                          progress: _tabSwipeProgress,
+                                          activeIndex: _selected.index,
+                                          sliver: SliverMainAxisGroup(
+                                            slivers: interactionSlivers,
                                           ),
                                         ),
-                                      ),
-                                    SliverList.builder(
-                                      itemCount: rows.length,
-                                      itemBuilder: (_, index) {
-                                        final row = interaction(rows[index]);
-                                        if (index != firstFoldedIndex) {
-                                          return row;
-                                        }
-                                        return Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            _foldedDivider(
-                                                context,
-                                                strings
-                                                    .detailFoldedCommentsDivider),
-                                            row,
-                                          ],
-                                        );
-                                      },
-                                    ),
-                                    if (state.loading ||
-                                        state.error != null ||
-                                        state.hasMore ||
-                                        focusedId == null ||
-                                        rows.isNotEmpty)
-                                      SliverToBoxAdapter(
-                                          child: PaginationFooter(
-                                        loading: state.loading,
-                                        hasMore: state.hasMore,
-                                        showEnd: !(_selected ==
-                                                DetailTab.comments &&
-                                            state.entries.isEmpty &&
-                                            showFoldedPrompt),
-                                        error: state.error,
-                                        diagnosticTag: state.diagnosticTag,
-                                        onLoadMore: () =>
-                                            _loadEntries(_selected),
-                                        onRetry: () => _loadEntries(_selected,
-                                            refresh: state.retryRefresh),
-                                        endLabel: state.entries.isEmpty
-                                            ? switch (_selected) {
-                                                DetailTab.reposts =>
-                                                  Copy.noRepostsYet,
-                                                DetailTab.comments =>
-                                                  Copy.noCommentsYet,
-                                                DetailTab.likes =>
-                                                  Copy.noLikesYet,
-                                              }
-                                            : Copy.youReAllCaughtUp,
-                                      )),
-                                    if (_selected == DetailTab.comments &&
-                                        state.attempted &&
-                                        !state.loading &&
-                                        !state.hasMore &&
-                                        state.error == null &&
-                                        (state.foldedLoading ||
-                                            state.foldedError != null ||
-                                            showFoldedPrompt))
-                                      SliverToBoxAdapter(
-                                        child: _foldedCommentsFooter(
-                                            context, state, strings),
-                                      ),
-                                    // Scaffold reports the floating bar's height as body
-                                    // padding so the last row can scroll clear of it.
-                                    const SliverSafeArea(
-                                      top: false,
-                                      left: false,
-                                      right: false,
-                                      sliver: SliverToBoxAdapter(),
-                                    ),
-                                  ])))),
+                                      ]))))),
                 ],
               )),
         ));
@@ -1536,7 +1716,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
             child: CircularProgressIndicator(strokeWidth: 2),
           ),
           const SizedBox(width: 8),
-          Flexible(child: Text(strings.detailLoadingFoldedComments, style: mutedStyle)),
+          Flexible(
+              child:
+                  Text(strings.detailLoadingFoldedComments, style: mutedStyle)),
         ],
       );
     } else if (state.foldedError != null) {
@@ -1544,7 +1726,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
         key: const ValueKey('folded-comments-error'),
         mainAxisSize: MainAxisSize.min,
         children: [
-          UiText(state.foldedError!, textAlign: TextAlign.center, style: mutedStyle),
+          UiText(state.foldedError!,
+              textAlign: TextAlign.center, style: mutedStyle),
           if (state.foldedDiagnosticTag case final tag?
               when tag.isNotEmpty) ...[
             const SizedBox(height: 4),
@@ -1650,8 +1833,8 @@ class _DetailActionBar extends StatelessWidget {
       valueListenable: FeedActionsSettings.longPressActions,
       builder: (context, longPressActions, _) {
         VoidCallback? shortTapHint() => longPressActions
-            ? () => showAppToast(
-                context, strings.longPressToRepostAndCommentHint)
+            ? () =>
+                showAppToast(context, strings.longPressToRepostAndCommentHint)
             : null;
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -1731,11 +1914,27 @@ class _DetailActionBar extends StatelessWidget {
 class _DetailInteractionRow extends StatefulWidget {
   const _DetailInteractionRow({
     super.key,
+    required this.postId,
+    required this.postAuthorUid,
+    required this.likedOverrides,
+    required this.deletedIds,
+    required this.onLikeChanged,
+    required this.canDeleteEntry,
+    required this.onDeleteEntry,
+    required this.onOpenReplyComposer,
+    required this.onCacheUpdated,
+    required this.onAutoOpen,
+    this.initialCache,
+    this.countOverride,
+    this.focusReplyFallback,
     required this.entry,
     required this.getJson,
     required this.comment,
+    this.repost = false,
     required this.actionsEnabled,
     required this.onOpenPost,
+    this.onRepostEntry,
+    this.onCommentEntry,
     required this.onReply,
     required this.loadReplies,
     this.focusReplyId,
@@ -1743,12 +1942,26 @@ class _DetailInteractionRow extends StatefulWidget {
     this.placeholder = false,
   });
 
+  final String postId;
+  final String? postAuthorUid;
+  final ValueListenable<Map<String, bool>> likedOverrides;
+  final ValueListenable<Set<String>> deletedIds;
+  final void Function(String, bool) onLikeChanged;
+  final bool Function(DetailEntry) canDeleteEntry;
+  final Future<bool> Function(DetailEntry)? onDeleteEntry, onOpenReplyComposer;
+  final ValueChanged<SubCommentCacheSnapshot> onCacheUpdated;
+  final VoidCallback onAutoOpen;
+  final SubCommentCacheSnapshot? initialCache;
+  final int? countOverride;
+  final DetailEntry? focusReplyFallback;
   final DetailEntry entry;
   final Future<Map<String, dynamic>> Function(Uri) getJson;
-  final bool comment, actionsEnabled;
+  final bool comment, repost, actionsEnabled;
   final VoidCallback? onOpenPost;
-  final Future<bool> Function(DetailEntry, {bool fromRowTap})? onReply;
-  final Future<DetailEntries> Function(FeedCursor? cursor)? loadReplies;
+  final Future<void> Function(WeiboPost)? onRepostEntry, onCommentEntry;
+  final Future<bool> Function(DetailEntry)? onReply;
+  final Future<DetailEntries> Function(FeedCursor? cursor, DetailOrder order)?
+      loadReplies;
 
   /// A sub-comment to locate, reveal and briefly highlight inline.
   final String? focusReplyId;
@@ -1765,20 +1978,28 @@ class _DetailInteractionRow extends StatefulWidget {
 
 class _DetailInteractionRowState extends State<_DetailInteractionRow> {
   static const _previewCount = 2;
+  static const _inlineSubCommentLimit = 5;
   static const _maxLocatePages = 5;
 
-  final _replies = <String, DetailEntry>{};
-  final _seenCursors = <FeedCursor>[];
+  late SubCommentCacheSnapshot _cache;
   final _focusKey = GlobalKey();
-  bool _expanded = false;
-  bool _loaded = false;
-  bool _loading = false;
-  bool _failed = false;
-  bool _hasMore = false;
-  bool _highlight = false;
-  bool _locating = false;
-  FeedCursor? _cursor;
-  DetailEntry? _root;
+  final _commentMenuKey = GlobalKey<CommentLikeMenuState>();
+  final _replyMenuKeys = <String, GlobalKey<CommentLikeMenuState>>{};
+  final _knownReplyIds = <String>{};
+  bool _expanded = false, _loading = false, _failed = false;
+  bool _highlight = false, _locating = false, _fallback = false;
+  bool _autoOpenedDrawer = false, _drawerOpen = false;
+  DetailOrder? _pendingOrder, _retryOrder;
+  bool get _orderSwitching => _pendingOrder != null;
+  bool get _loaded => _cache.loaded;
+  bool get _hasMore => _cache.hasMore;
+  DetailOrder get _replyOrder => _cache.order;
+  Map<String, DetailEntry> get _replies => _cache.replies;
+  bool? _repostLiked;
+  bool _repostLikeBusy = false;
+  bool _repostMenuOpen = false;
+  int? _repostLikeGeneration;
+  DetailEntry? get _root => _cache.rootEntry;
   Timer? _highlightTimer;
   int _requestVersion = 0;
 
@@ -1788,11 +2009,24 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
   @override
   void initState() {
     super.initState();
+    _cache = widget.initialCache ?? SubCommentCacheSnapshot.empty(widget.entry);
+    _rememberReplies();
     if (widget.focusReplyId != null && widget.loadReplies != null) {
       _expanded = true;
       _locating = true;
       widget.userScrolls?.addListener(_cancelLocate);
       unawaited(_locate(widget.focusReplyId!));
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _DetailInteractionRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.entry, widget.entry)) {
+      _repostLiked = null;
+    }
+    if (oldWidget.entry.id != widget.entry.id) {
+      _replyMenuKeys.clear();
     }
   }
 
@@ -1812,20 +2046,40 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     });
   }
 
+  void _rememberReplies() {
+    _knownReplyIds.addAll(widget.entry.replies.map((e) => e.id));
+    _knownReplyIds.addAll(_entry.replies.map((e) => e.id));
+    _knownReplyIds.addAll(_replies.keys);
+    if (widget.focusReplyFallback case final entry?) _knownReplyIds.add(entry.id);
+  }
+
+  int get _deletedReplyCount => _knownReplyIds.where(widget.deletedIds.value.contains).length;
+  int get _displayCount => math.max(0, math.max(
+      math.max(_entry.replyCount ?? 0, _entry.replies.length),
+      math.max(_cache.totalCount, widget.countOverride ?? 0)) - _deletedReplyCount);
+
   Future<void> _locate(String id) async {
     try {
-      for (var page = 0; page < _maxLocatePages; page++) {
-        await _load(more: page > 0);
-        if (!mounted || !_locating) return;
-        if (_replies.containsKey(id)) {
-          await _reveal();
-          return;
-        }
-        if (!_hasMore || _failed) return;
+      if (!_loaded) await _load();
+      if (!mounted || !_locating || _failed) return;
+      if (_displayCount > _inlineSubCommentLimit || _hasMore) {
+        setState(() => _expanded = false);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _autoOpenedDrawer || widget.deletedIds.value.contains(id)) return;
+          _autoOpenedDrawer = true;
+          widget.onAutoOpen();
+          unawaited(_openDrawer(focusId: id));
+        });
+      } else if (!widget.deletedIds.value.contains(id) &&
+          (_replies.containsKey(id) || widget.focusReplyFallback?.id == id)) {
+        _fallback = !_replies.containsKey(id);
+        await _reveal();
       }
     } finally {
-      _locating = false;
-      widget.userScrolls?.removeListener(_cancelLocate);
+      if (mounted) {
+        _locating = false;
+        widget.userScrolls?.removeListener(_cancelLocate);
+      }
     }
   }
 
@@ -1849,65 +2103,77 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     });
   }
 
-  /// Loads the first page, or with [more] the next page after [_cursor].
-  /// With [merge] the first page is fetched again and only new replies are
-  /// appended, so pages already shown stay in place.
-  Future<void> _load({bool more = false, bool merge = false}) async {
+  Future<void> _load({bool more = false, bool merge = false, DetailOrder? order}) async {
     final loader = widget.loadReplies;
-    if (loader == null) return;
-    if (_loading && !merge) return;
-    if (more && (!_hasMore || _cursor == null)) return;
+    if (loader == null || (_loading && !merge && order == null) || (more && !_hasMore)) return;
+    final requested = order ?? _replyOrder;
     final version = ++_requestVersion;
     setState(() {
       _loading = true;
       _failed = false;
+      _retryOrder = null;
+      _pendingOrder = requested == _replyOrder ? null : requested;
     });
     try {
-      final result = await loader(more ? _cursor : null);
+      final result = await loader(more ? _cache.cursor : null, requested);
       if (!mounted || version != _requestVersion) return;
-      setState(() {
-        final reset = !more && !merge;
-        if (reset) {
-          _replies.clear();
-          _seenCursors.clear();
-        }
-        final previewById = {
-          for (final item in widget.entry.replies) item.id: item,
-        };
-        for (final reply in result.entries) {
-          if (reply.id == widget.entry.id) {
-            if (widget.placeholder) _root = reply;
-          } else {
-            final preview = previewById[reply.id];
-            _replies[reply.id] = _mergeReplyMedia(reply, preview);
-          }
-        }
-        if (merge && _loaded && _seenCursors.isNotEmpty) return;
-        final next = result.cursor;
-        _hasMore =
-            result.hasMore && next != null && !_seenCursors.any(next.sameAs);
-        _cursor = _hasMore ? next : null;
-        if (_hasMore) _seenCursors.add(next!);
-        _loaded = true;
-      });
+      _acceptCache(_cache.withPage(widget.entry, result,
+          requestedOrder: requested, more: more, merge: merge));
     } catch (_) {
       if (mounted && version == _requestVersion) {
-        setState(() => _failed = true);
+        setState(() { _failed = true; _retryOrder = _pendingOrder; });
       }
     } finally {
       if (mounted && version == _requestVersion) {
-        setState(() => _loading = false);
+        setState(() { _loading = false; _pendingOrder = null; });
       }
     }
   }
 
-  Future<void> _reply(DetailEntry entry, {bool fromRowTap = false}) async {
+  void _acceptCache(SubCommentCacheSnapshot cache) {
+    setState(() {
+      _cache = cache;
+      _rememberReplies();
+    });
+    widget.onCacheUpdated(cache);
+  }
+
+  Future<void> _openDrawer({String? focusId}) async {
+    final loader = widget.loadReplies;
+    if (loader == null || _drawerOpen) return;
+    _drawerOpen = true;
+    final update = widget.onCacheUpdated;
+    try {
+      await showSubCommentSheet(context,
+        postId: widget.postId, postAuthorUid: widget.postAuthorUid,
+        rootEntry: widget.entry, rootIsPlaceholder: widget.placeholder,
+        getJson: widget.getJson, loadReplies: loader,
+        likeOverrides: widget.likedOverrides, onLikeChanged: widget.onLikeChanged,
+        deletedIds: widget.deletedIds, canDeleteEntry: widget.canDeleteEntry,
+        onDeleteEntry: widget.onDeleteEntry, initialCache: _cache,
+        onCacheUpdated: (cache) {
+          if (mounted) {
+            _acceptCache(cache);
+          } else {
+            update(cache);
+          }
+        },
+        focusReplyId: focusId, focusReplyFallback: widget.focusReplyFallback,
+        onOpenFullComposerReply: widget.onOpenReplyComposer,
+        actionsEnabled: widget.actionsEnabled,
+        maxLocatePages: _maxLocatePages,
+      );
+    } finally {
+      _drawerOpen = false;
+    }
+  }
+
+  Future<void> _reply(DetailEntry entry) async {
     final onReply = widget.onReply;
-    if (onReply == null ||
-        !await onReply(entry, fromRowTap: fromRowTap) ||
-        !mounted) {
+    if (onReply == null || !await onReply(entry) || !mounted) {
       return;
     }
+    _acceptCache(_cache.withCount(_displayCount + 1));
     // Show the new reply inline without dropping the pages already loaded.
     if (_expanded || _loaded) await _load(merge: _loaded);
   }
@@ -1923,144 +2189,278 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     setState(() => _expanded = false);
   }
 
+  void _changeReplyOrder(DetailOrder order) {
+    if (order == (_pendingOrder ?? _replyOrder)) return;
+    _cancelLocate();
+    unawaited(_load(order: order));
+  }
+
   VoidCallback? _authorTap(DetailEntry entry) => profileTap(context,
       uid: entry.uid,
       name: entry.author,
       avatar: entry.avatar,
       getJson: widget.getJson);
 
-  Widget _replyRow(BuildContext context, DetailEntry reply,
-      {required bool replyButtonOnly}) {
-    final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall
-        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final openAuthor = _authorTap(reply);
-    final buttonTap = widget.onReply == null ? null : () => _reply(reply);
-    final rowTap = widget.onReply == null || replyButtonOnly
-        ? null
-        : () => _reply(reply, fromRowTap: true);
-    final focused = reply.id == widget.focusReplyId;
-    final row = FilteredContent(
-        identity: 'reply:${reply.id}',
-        match: (filters) =>
-            filters.matchAccount(reply.uid) ?? filters.matchText(reply.text),
-        child: InkWell(
-          onTap: rowTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: openAuthor,
-                  child: CachedAvatar(
-                    url: reply.avatar,
-                    radius: 12,
-                    child: const Icon(Icons.person_outline, size: 14),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onTap: openAuthor,
-                                  child: UserName(
-                                      name: reply.author,
-                                      identity: reply.identity,
-                                      style: theme.textTheme.labelLarge),
-                                ),
-                                EntryMetaLine(entry: reply, style: muted),
-                              ],
-                            ),
-                          ),
-                          if (widget.onReply != null)
-                            TextButton(
-                              style: TextButton.styleFrom(
-                                minimumSize: const Size(40, 32),
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 8),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              onPressed: buttonTap,
-                              child: const UiText(Copy.reply),
-                            ),
-                          CommentLikeMenu(
-                              entry: reply,
-                              compact: true,
-                              enabled: widget.actionsEnabled),
-                        ],
-                      ),
-                      if (reply.text.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: FilterableSelection(
-                            enableTranslation: true,
-                            child: GestureDetector(
-                              onTap: rowTap,
-                              child: Builder(builder: (linkContext) {
-                                final scope = reply.webLinks.isEmpty
-                                    ? null
-                                    : PostEmbedScope.of(linkContext);
-                                return EmojiText(reply.text,
-                                    mentions: reply.mentionLinks,
-                                    observed: reply.emojiImages,
-                                    webLinks: reply.webLinks,
-                                    onOpenWeb: scope == null
-                                        ? null
-                                        : (uri) =>
-                                            scope.onOpenWeb(linkContext, uri),
-                                    imageLinkAction: (label, uri) =>
-                                        label == postImageLinkLabel &&
-                                                isPostImageLink(uri)
-                                            ? () => unawaited(
-                                                openInlineImageLink(
-                                                    linkContext, uri))
-                                            : null,
-                                    style: theme.textTheme.bodyMedium);
-                              }),
-                            ),
-                          ),
-                        ),
-                      if (reply.images.isNotEmpty)
-                        CommentImages(
-                            key: ValueKey(reply.id), images: reply.images),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ));
-    if (!focused) return KeyedSubtree(key: ValueKey(reply.id), child: row);
-    return AnimatedContainer(
-      key: _focusKey,
-      duration: MediaQuery.disableAnimationsOf(context) ||
-              MediaQuery.accessibleNavigationOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 280),
-      decoration: BoxDecoration(
-        color: _highlight
-            ? theme.colorScheme.primary.withValues(alpha: .16)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: row,
-    );
+  bool _hasCommentMenuActions(
+    BuildContext context,
+    DetailEntry entry,
+    VoidCallback? openAuthor,
+  ) {
+    final actions = PostActions.maybeOf(context);
+    final filters = KeywordFilterScope.of(context);
+    final hasText = entry.text.trim().isNotEmpty;
+    final canMuteAuthor = entry.uid != null &&
+        RegExp(r'^[1-9]\d*$').hasMatch(entry.uid!) &&
+        entry.author.trim().isNotEmpty;
+    return entry.images.isNotEmpty || widget.onReply != null ||
+        actions != null ||
+        hasText ||
+        openAuthor != null ||
+        (filters != null && (canMuteAuthor || hasText));
   }
 
-  Widget _threadButton(Object label, VoidCallback? onPressed,
-          {Widget? leading}) =>
+  bool _hasRepostMenuActions(BuildContext context, VoidCallback? openAuthor) {
+    final entry = _entry;
+    final post = entry.post;
+    final hasValidPost = post != null && ShareContent.validId(post.id);
+    final hasText = entry.text.trim().isNotEmpty;
+    final filters = KeywordFilterScope.of(context);
+    final canMuteAuthor = entry.uid != null &&
+        RegExp(r'^[1-9]\d*$').hasMatch(entry.uid!) &&
+        entry.author.trim().isNotEmpty;
+    return widget.onOpenPost != null ||
+        hasValidPost ||
+        hasText ||
+        openAuthor != null ||
+        (filters != null && (post != null || canMuteAuthor || hasText));
+  }
+
+  Future<void> _toggleRepostLike(
+    PostActionsApi actions,
+    String postId,
+    bool value,
+  ) async {
+    if (_repostLikeBusy) return;
+    final entryId = widget.entry.id;
+    final generation = actions.generation?.call();
+    final previous = _repostLiked;
+    setState(() {
+      _repostLikeBusy = true;
+      _repostLiked = value;
+    });
+    try {
+      await actions.setLiked(postId, value);
+      if (mounted &&
+          widget.entry.id == entryId &&
+          actions.generation?.call() == generation) {
+        setState(() => _repostLiked = value);
+      }
+    } catch (error) {
+      if (mounted) {
+        if (widget.entry.id == entryId &&
+            actions.generation?.call() == generation) {
+          setState(() => _repostLiked = previous);
+        }
+        showAppToast(
+          context,
+          ui(
+            context,
+            error is FeedException
+                ? error.displayMessage
+                : Copy.actionFailedCheckTheResultBeforeTrying,
+          ),
+          tone: AppToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _repostLikeBusy = false);
+    }
+  }
+
+  Future<void> _openRepostMenu() async {
+    if (_repostMenuOpen || _repostLikeBusy) return;
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(
+            Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
+    final actions = PostActions.maybeOf(context);
+    final filters = KeywordFilterScope.of(context);
+    final entry = _entry;
+    final post = entry.post;
+    final hasValidPost = post != null && ShareContent.validId(post.id);
+    final hasText = entry.text.trim().isNotEmpty;
+    final openAuthor = _authorTap(entry);
+    final liked = _repostLiked ?? post?.liked ?? entry.liked ?? false;
+    final canMuteAuthor = entry.uid != null &&
+        RegExp(r'^[1-9]\d*$').hasMatch(entry.uid!) &&
+        entry.author.trim().isNotEmpty;
+    final primaryActions = <AppSheetAction<_RepostChoice>>[
+      if (widget.onOpenPost != null)
+        AppSheetAction(
+          value: _RepostChoice.viewPost,
+          icon: Icons.article_outlined,
+          label: strings.viewPostDetail,
+        ),
+      if (widget.onRepostEntry != null && hasValidPost)
+        AppSheetAction(
+          value: _RepostChoice.repost,
+          enabled: widget.actionsEnabled,
+          icon: Icons.repeat_rounded,
+          label: ui(context, Copy.repost),
+        ),
+      if (widget.onCommentEntry != null && hasValidPost)
+        AppSheetAction(
+          value: _RepostChoice.comment,
+          enabled: widget.actionsEnabled,
+          icon: Icons.chat_bubble_outline_rounded,
+          label: ui(context, Copy.comment),
+        ),
+      if (actions != null && hasValidPost)
+        AppSheetAction(
+          value: _RepostChoice.like,
+          enabled: widget.actionsEnabled && !_repostLikeBusy,
+          hapticOnSelect: false,
+          icon: liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+          label: ui(context, liked ? Copy.unlike : Copy.like),
+        ),
+      if (hasText) ...[
+        AppSheetAction(
+          value: _RepostChoice.copyFullText,
+          icon: Icons.content_copy_outlined,
+          label: strings.copyFullText,
+        ),
+        AppSheetAction(
+          value: _RepostChoice.translate,
+          icon: Icons.translate,
+          label: strings.translateText,
+        ),
+      ],
+      if (hasValidPost)
+        AppSheetAction(
+          value: _RepostChoice.share,
+          icon: Icons.ios_share_outlined,
+          label: strings.share,
+        ),
+      if (openAuthor != null)
+        AppSheetAction(
+          value: _RepostChoice.viewProfile,
+          icon: Icons.person_outline_rounded,
+          label: strings.viewAuthorProfile,
+        ),
+    ];
+    final blockAction =
+        filters != null && (post != null || canMuteAuthor || hasText)
+            ? AppSheetAction(
+                value: _RepostChoice.block,
+                icon: Icons.block_outlined,
+                label: strings.feedBlock,
+              )
+            : null;
+    if (primaryActions.isEmpty && blockAction == null) return;
+
+    final id = entry.id;
+    final generation = actions?.generation?.call();
+    _repostMenuOpen = true;
+    final _RepostChoice? choice;
+    try {
+      choice = await showAppActionSheet<_RepostChoice>(
+        context,
+        title: strings.repostOptions,
+        subtitle: entry.author.trim().isNotEmpty ? entry.author : null,
+        actions: primaryActions.isEmpty ? [blockAction!] : primaryActions,
+        footerAction: primaryActions.isEmpty ? null : blockAction,
+      );
+    } finally {
+      _repostMenuOpen = false;
+    }
+    if (!mounted ||
+        choice == null ||
+        widget.entry.id != id ||
+        actions?.generation?.call() != generation) return;
+    switch (choice) {
+      case _RepostChoice.viewPost:
+        widget.onOpenPost?.call();
+      case _RepostChoice.repost:
+        if (widget.actionsEnabled && hasValidPost) {
+          await widget.onRepostEntry?.call(post);
+        }
+      case _RepostChoice.comment:
+        if (widget.actionsEnabled && hasValidPost) {
+          await widget.onCommentEntry?.call(post);
+        }
+      case _RepostChoice.like:
+        if (widget.actionsEnabled && actions != null && hasValidPost) {
+          unawaited(AppHaptics.light(context));
+          await _toggleRepostLike(actions, post.id, !liked);
+        }
+      case _RepostChoice.copyFullText:
+        try {
+          await Clipboard.setData(ClipboardData(text: entry.text));
+          if (mounted &&
+              widget.entry.id == id &&
+              actions?.generation?.call() == generation) {
+            showAppToast(context, strings.shareCopied,
+                tone: AppToastTone.success);
+          }
+        } catch (_) {
+          if (mounted) {
+            showAppToast(
+              context,
+              ui(context, Copy.actionFailedCheckTheResultBeforeTrying),
+              tone: AppToastTone.error,
+            );
+          }
+        }
+      case _RepostChoice.translate:
+        await showTextTranslation(context, entry.text);
+      case _RepostChoice.share:
+        if (hasValidPost) {
+          await showShareMenu(context, ShareContent.post(post),
+              getJson: widget.getJson);
+        }
+      case _RepostChoice.viewProfile:
+        openAuthor?.call();
+      case _RepostChoice.block:
+        if (filters != null) {
+          if (post != null) {
+            await showPostBlockMenu(context, filters, post);
+          } else {
+            await showEntryBlockMenu(
+              context,
+              filters,
+              uid: entry.uid,
+              author: entry.author,
+            );
+          }
+        }
+    }
+  }
+
+  Future<bool> Function()? _deleteCallback(DetailEntry entry) {
+    final delete = widget.onDeleteEntry;
+    return delete == null ? null : () => delete(entry);
+  }
+
+  Widget _replyRow(DetailEntry reply) {
+    Widget row = ThreadCommentRow(
+      entry: reply, inline: true, getJson: widget.getJson, enabled: widget.actionsEnabled,
+      menuKey: _replyMenuKeys.putIfAbsent(reply.id, GlobalKey<CommentLikeMenuState>.new),
+      likedOverride: widget.likedOverrides.value[reply.id],
+      onLikeChanged: (liked) => widget.onLikeChanged(reply.id, liked),
+      canDelete: widget.canDeleteEntry(reply), onDelete: _deleteCallback(reply),
+      onReply: widget.onReply == null ? null : () => _reply(reply),
+    );
+    if (reply.id == widget.focusReplyId) {
+      row = AnimatedContainer(key: _focusKey,
+          duration: MediaQuery.disableAnimationsOf(context) || MediaQuery.accessibleNavigationOf(context)
+              ? Duration.zero : const Duration(milliseconds: 280),
+          color: _highlight ? Theme.of(context).colorScheme.primary.withValues(alpha: .16)
+              : Colors.transparent,
+          child: row);
+    }
+    return KeyedSubtree(key: ValueKey(reply.id), child: row);
+  }
+
+  Widget _threadButton(Object label, VoidCallback? onPressed, {Widget? leading, Widget? trailing}) =>
       TextButton(
         style: TextButton.styleFrom(
           padding: const EdgeInsetsDirectional.only(end: 8),
@@ -2070,232 +2470,286 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
         onPressed: onPressed,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (leading != null) ...[leading, const SizedBox(width: 8)],
-          UiText(label,
-              style: const TextStyle(
-                  fontFeatures: [FontFeature.tabularFigures()])),
+          Flexible(child: UiText(label,
+              style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]))),
+          if (trailing != null) trailing,
         ]),
       );
 
-  DetailEntry _mergeReplyMedia(DetailEntry incoming, DetailEntry? preview) {
-    if (preview == null || preview.images.isEmpty) return incoming;
-    if (incoming.images.isEmpty) return incoming;
-    final merged = <PostImage>[
-      for (var i = 0; i < incoming.images.length; i++)
-        i < preview.images.length &&
-                incoming.images[i].matches(preview.images[i])
-            ? preview.images[i].withFallback(incoming.images[i])
-            : incoming.images[i],
-    ];
-    return DetailEntry(
-      id: incoming.id,
-      uid: incoming.uid ?? preview.uid,
-      author: incoming.author,
-      identity: incoming.identity,
-      avatar: incoming.avatar ?? preview.avatar,
-      text: incoming.text,
-      emojiImages: incoming.emojiImages,
-      mentionLinks: incoming.mentionLinks,
-      webLinks: incoming.webLinks,
-      images: List.unmodifiable(merged),
-      liked: incoming.liked ?? preview.liked,
-      likeCount: incoming.likeCount ?? preview.likeCount,
-      time: incoming.time.isNotEmpty ? incoming.time : preview.time,
-      region: incoming.region.isNotEmpty ? incoming.region : preview.region,
-      replyCount: incoming.replyCount,
-      replies: incoming.replies,
-      post: incoming.post,
+  void _openThread() {
+    if (_displayCount > _inlineSubCommentLimit) {
+      unawaited(_openDrawer());
+    } else {
+      _expand();
+    }
+  }
+
+  Widget _previewRow(DetailEntry reply, {required bool openThread}) {
+    final theme = Theme.of(context);
+    return FilteredContent(
+      key: ValueKey(reply.id),
+      identity: 'reply:${reply.id}',
+      match: (filters) => filters.matchAccount(reply.uid) ?? filters.matchText(reply.text),
+      child: InkWell(onTap: openThread ? _openThread : () => showCommentActionMenu(context,
+          entry: reply, enabled: widget.actionsEnabled, likedOverride: widget.likedOverrides.value[reply.id],
+          onLikeChanged: (value) => widget.onLikeChanged(reply.id, value),
+          onReply: widget.onReply == null ? null : () => _reply(reply),
+          onOpenAuthor: _authorTap(reply), canDelete: widget.canDeleteEntry(reply),
+          onDelete: _deleteCallback(reply)),
+        child: Padding(padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 104),
+                child: Text('${reply.author}：', maxLines: 1, overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600))),
+              if (reply.text.isNotEmpty)
+                Expanded(child: EmojiText(reply.text, mentions: reply.mentionLinks,
+                    observed: reply.emojiImages, maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall))
+              else if (reply.images.isNotEmpty)
+                CommentInlineImageChip(images: reply.images),
+            ]),
+            if (reply.text.isNotEmpty && reply.images.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 3),
+                child: CommentInlineImageChip(images: reply.images),
+              ),
+          ]))),
     );
   }
 
-  Widget? _thread(BuildContext context, {required bool replyButtonOnly}) {
+  Widget? _thread(BuildContext context) {
     if (widget.loadReplies == null) return null;
     final entry = _entry;
-    final preview = sortRepliesChronologically(entry.replies);
-    final count = math.max(
-        math.max(entry.replyCount ?? 0, preview.length), _replies.length);
-    if (count == 0 && !_expanded && !_loaded) return null;
+    final deleted = widget.deletedIds.value;
+    final byTime = _replyOrder == DetailOrder.time;
+    final preview = entry.replies.isEmpty ? widget.entry.replies : entry.replies;
+    final filtered = preview.where((reply) => !deleted.contains(reply.id));
+    final shown = (byTime ? sortRepliesByTime(filtered) : filtered).take(_previewCount).toList();
+    final count = math.max(_displayCount, shown.length);
+    if (count == 0 && shown.isEmpty && !_expanded && !_loaded) return null;
     final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall
-        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final spinner = SizedBox.square(
-      dimension: 14,
-      child: CircularProgressIndicator(
-          strokeWidth: 2, color: theme.colorScheme.primary),
-    );
-    final children = <Widget>[];
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    Widget drawerButton() => _threadButton(strings.viewAllRepliesCount(count), _openDrawer,
+        trailing: const Icon(Icons.chevron_right_rounded, size: 16));
     if (!_expanded) {
-      for (final reply in preview.take(_previewCount)) {
-        children.add(_replyRow(context, reply, replyButtonOnly: replyButtonOnly));
-      }
-      children.add(
-          _threadButton(CopyMessage(Copy.viewRepliesCount, [count]), _expand));
-    } else {
-      for (final reply in sortRepliesChronologically(_replies.values)) {
-        children.add(_replyRow(context, reply, replyButtonOnly: replyButtonOnly));
-      }
-      if (_loaded && _replies.isEmpty && !_hasMore && !_loading) {
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: UiText(Copy.noRepliesAvailable, style: muted),
-        ));
-      }
-      if (_failed) {
-        children.add(_threadButton(
-            Copy.retryLoadingReplies, () => _load(more: _loaded && _hasMore)));
-      } else if (_loading) {
-        children.add(_threadButton(
-            _loaded
-                ? Copy.loadMoreReplies
-                : CopyMessage(Copy.viewRepliesCount, [count]),
-            null,
-            leading: spinner));
-      } else if (_hasMore) {
-        children
-            .add(_threadButton(Copy.loadMoreReplies, () => _load(more: true)));
-      }
-      children.add(_threadButton(Copy.hideReplies, _collapse));
+      if (shown.isEmpty && count == 0) return null;
+      return Container(
+        key: ValueKey('inline-replies-${entry.id}'),
+        margin: const EdgeInsets.only(top: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(10)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          for (final reply in shown) _previewRow(reply, openThread: count > shown.length),
+          if (count > shown.length)
+            count > _inlineSubCommentLimit ? drawerButton()
+                : _threadButton(CopyMessage(Copy.viewRepliesCount, [count]), _expand),
+        ]),
+      );
     }
+    final visible = _replies.values.where((reply) => !deleted.contains(reply.id));
+    final fallback = widget.focusReplyFallback;
+    final showFallback = _fallback && fallback != null && !_replies.containsKey(fallback.id) &&
+        !deleted.contains(fallback.id);
     return Container(
       key: ValueKey('inline-replies-${entry.id}'),
       margin: const EdgeInsets.only(top: 6),
-      decoration: BoxDecoration(
-        border: BorderDirectional(
-          start: BorderSide(color: appCardDividerColor(theme), width: 2),
-        ),
-      ),
       padding: const EdgeInsetsDirectional.only(start: 10),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: children,
-      ),
+      decoration: BoxDecoration(border: BorderDirectional(
+          start: BorderSide(color: appCardDividerColor(theme), width: 2))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (count > 2)
+          Row(children: [
+            Expanded(child: Text(strings.repliesCountHeader(count), style: muted)),
+            ReplyOrderToggle(key: ValueKey('inline-reply-order-${entry.id}'),
+                order: _pendingOrder ?? _replyOrder, onChanged: _changeReplyOrder),
+          ]),
+        if (_orderSwitching)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 4),
+              child: LinearProgressIndicator(minHeight: 2)),
+        if (showFallback) ...[
+          Text(strings.detailFromNotification, style: muted),
+          _replyRow(fallback),
+        ],
+        for (final reply in byTime ? sortRepliesByTime(visible) : visible) _replyRow(reply),
+        if (_loaded && visible.isEmpty && !showFallback && !_hasMore && !_loading)
+          UiText(Copy.noRepliesAvailable, style: muted),
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (_failed)
+            _threadButton(Copy.retryLoadingReplies,
+                () => _load(order: _retryOrder, more: _retryOrder == null && _loaded && _hasMore))
+          else if (_loading && !_orderSwitching)
+            const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+          else if (_hasMore && !_loading)
+            _threadButton(Copy.loadMoreReplies, () => _load(more: true)),
+          if (count > _inlineSubCommentLimit) drawerButton(),
+          _threadButton(Copy.hideReplies, _collapse),
+        ]),
+      ]),
     );
   }
-
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-        valueListenable: FeedActionsSettings.commentReplyButtonOnly,
-        builder: (context, replyButtonOnly, _) {
-          final entry = _entry;
-          final openAuthor = _authorTap(entry);
-          final theme = Theme.of(context);
-          final muted = theme.textTheme.bodySmall
-              ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-          final onTap = widget.onReply == null
-              ? widget.onOpenPost
-              : (replyButtonOnly
-                  ? null
-                  : () => _reply(entry, fromRowTap: true));
-          final thread = _thread(context, replyButtonOnly: replyButtonOnly);
-          if (!_showHeader) {
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-              child: thread ?? const SizedBox.shrink(),
-            );
-          }
-          return FilteredContent(
-              identity: 'interaction:${entry.id}',
-              match: (filters) =>
-                  filters.matchAccount(entry.uid) ??
-                  filters.matchText(entry.text) ??
-                  (entry.post == null
-                      ? null
-                      : filters.match(entry.post!, includeOfficial: false)),
-              child: InkWell(
-                onTap: onTap,
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  child: Row(
+  Widget build(BuildContext context) {
+    final actions = PostActions.maybeOf(context);
+    if (_repostLikeGeneration != actions?.generation?.call()) {
+      _repostLikeGeneration = actions?.generation?.call();
+      _repostLiked = null;
+    }
+    final entry = _entry;
+    final openAuthor = _authorTap(entry);
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(
+            Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
+    final hasRepostMenu =
+        widget.repost && _hasRepostMenuActions(context, openAuthor);
+    final onTap = widget.comment
+        ? (_hasCommentMenuActions(context, entry, openAuthor)
+            ? () => unawaited(_commentMenuKey.currentState?.openMenu())
+            : null)
+        : (hasRepostMenu ? () => unawaited(_openRepostMenu()) : null);
+    final thread = _thread(context);
+    if (!_showHeader) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        child: thread ?? const SizedBox.shrink(),
+      );
+    }
+    return FilteredContent(
+        identity: 'interaction:${entry.id}',
+        match: (filters) =>
+            filters.matchAccount(entry.uid) ??
+            filters.matchText(entry.text) ??
+            (entry.post == null
+                ? null
+                : filters.match(entry.post!, includeOfficial: false)),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: openAuthor,
+                  child: CachedAvatar(
+                    url: entry.avatar,
+                    radius: widget.comment ? 16 : 18,
+                    child: const Icon(Icons.person_outline, size: 20),
+                  ),
+                ),
+                SizedBox(width: widget.comment ? 10 : 12),
+                Expanded(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: openAuthor,
-                        child: CachedAvatar(
-                          url: entry.avatar,
-                          radius: 18,
-                          child: const Icon(Icons.person_outline, size: 20),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
+                      Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Expanded(
-                                      child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                        GestureDetector(
-                                            behavior: HitTestBehavior.opaque,
-                                            onTap: openAuthor,
-                                            child: UserName(
-                                                name: entry.author,
-                                                identity: entry.identity,
-                                                style: theme
-                                                    .textTheme.titleSmall)),
-                                        EntryMetaLine(
-                                            entry: entry, style: muted),
-                                      ])),
-                                  if (widget.comment &&
-                                      widget.onReply != null &&
-                                      replyButtonOnly)
-                                    TextButton(
-                                      style: TextButton.styleFrom(
-                                        minimumSize: const Size(40, 32),
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8),
-                                        tapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      onPressed: () => _reply(entry),
-                                      child: const UiText(Copy.reply),
-                                    ),
-                                  if (widget.comment)
-                                    CommentLikeMenu(
-                                        entry: entry,
-                                        enabled: widget.actionsEnabled,
-                                        compact: true),
-                                ]),
-                            if (entry.text.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: FilterableSelection(
-                                  enableTranslation: true,
-                                  child: GestureDetector(
-                                    onTap: onTap,
-                                    child: Builder(builder: (linkContext) {
-                                      final scope = entry.webLinks.isEmpty
-                                          ? null
-                                          : PostEmbedScope.of(linkContext);
-                                      return EmojiText(entry.text,
-                                          mentions: entry.mentionLinks,
-                                          observed: entry.emojiImages,
-                                          webLinks: entry.webLinks,
-                                          onOpenWeb: scope == null
-                                              ? null
-                                              : (uri) => scope.onOpenWeb(
-                                                  linkContext, uri),
-                                          imageLinkAction: (label, uri) =>
-                                              label == postImageLinkLabel &&
-                                                      isPostImageLink(uri)
-                                                  ? () => unawaited(
-                                                      openInlineImageLink(
-                                                          linkContext, uri))
-                                                  : null,
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(height: 1.45));
-                                    }),
-                                  ),
-                                ),
+                            Expanded(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                  GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: openAuthor,
+                                      child: UserName(
+                                          name: entry.author,
+                                          identity: entry.identity,
+                                          style: theme.textTheme.titleSmall)),
+                                  if (!widget.comment) EntryMetaLine(entry: entry, style: muted),
+                                ])),
+                            if (!widget.comment && hasRepostMenu)
+                              IconButton(
+                                key: ValueKey('repost-menu-${entry.id}'),
+                                tooltip: strings.repostOptions,
+                                icon: const Icon(Icons.more_horiz),
+                                iconSize: 20,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints.tightFor(
+                                    width: 36, height: 32),
+                                style: const ButtonStyle(
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap),
+                                onPressed: _repostLikeBusy
+                                    ? null
+                                    : () => unawaited(_openRepostMenu()),
                               ),
+                          ]),
+                      if (entry.text.isNotEmpty)
+                        Padding(
+                          padding: EdgeInsets.only(top: widget.comment ? 3 : 4),
+                          child: FilterableSelection(
+                            enableTranslation: true,
+                            child: GestureDetector(
+                              onTap: onTap,
+                              child: Builder(builder: (linkContext) {
+                                final scope = entry.webLinks.isEmpty
+                                    ? null
+                                    : PostEmbedScope.of(linkContext);
+                                return EmojiText(entry.text,
+                                    mentions: entry.mentionLinks,
+                                    observed: entry.emojiImages,
+                                    webLinks: entry.webLinks,
+                                    onOpenWeb: scope == null
+                                        ? null
+                                        : (uri) =>
+                                            scope.onOpenWeb(linkContext, uri),
+                                    imageLinkAction: (label, uri) => label ==
+                                                postImageLinkLabel &&
+                                            isPostImageLink(uri)
+                                        ? () => unawaited(openInlineImageLink(
+                                            linkContext, uri))
+                                        : null,
+                                    style: theme.textTheme.bodyMedium
+                                        ?.copyWith(height: 1.45));
+                              }),
+                            ),
+                          ),
+                        ),
                       if (entry.images.isNotEmpty)
                         CommentImages(
                             key: ValueKey(entry.id), images: entry.images),
+                      if (widget.comment)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Expanded(
+                                child: EntryMetaLine(
+                                  entry: entry,
+                                  padding: EdgeInsets.zero,
+                                  style: muted,
+                                ),
+                              ),
+                              CommentLikeMenu(
+                                key: _commentMenuKey,
+                                entry: entry,
+                                enabled: widget.actionsEnabled,
+                                compact: true,
+                                showMenuButton: false,
+                                likedOverride:
+                                    widget.likedOverrides.value[entry.id],
+                                onLikeChanged: (liked) =>
+                                    widget.onLikeChanged(entry.id, liked),
+                                canDelete: widget.canDeleteEntry(entry),
+                                onDelete: _deleteCallback(entry),
+                                onReply: widget.onReply == null
+                                    ? null
+                                    : () => unawaited(_reply(entry)),
+                                onOpenAuthor: openAuthor,
+                              ),
+                            ],
+                          ),
+                        ),
                       if (thread != null) thread,
                     ],
                   ),
@@ -2304,6 +2758,5 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
             ),
           ),
         ));
-        },
-      );
+  }
 }

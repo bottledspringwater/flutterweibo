@@ -92,6 +92,20 @@ class WebImTransport {
     '/webim/groupchat/query_nick.json',
     '/webim/groupchat/is_members.json',
   };
+  static const _unreadWritePaths = {
+    '/webim/2/direct_messages/set_unread_count.json',
+    '/webim/2/direct_messages/public/set_unread_count.json',
+    '/webim/2/direct_messages/public/reset_unread_count.json',
+    '/webim/groupchat/clear_unread.json',
+    '/webim/groupchat/clear_sys_unread.json',
+  };
+  static const _messageActionPaths = {
+    '/webim/2/direct_messages/recall.json',
+    '/webim/2/direct_messages/destroy.json',
+    '/webim/groupchat/recall.json',
+    '/webim/groupchat/delete_message.json',
+    '/webim/groupchat/attitude.json',
+  };
   static const _writePaths = {
     '/webim/groupchat/update.json',
     '/webim/groupchat/create.json',
@@ -102,6 +116,8 @@ class WebImTransport {
     '/webim/groupchat/delete_admin.json',
     '/webim/2/direct_messages/new.json',
     '/webim/groupchat/send_message.json',
+    ..._messageActionPaths,
+    ..._unreadWritePaths,
   };
 
   static Future<List<web.Cookie>> _nativeCookies(Uri uri) =>
@@ -179,17 +195,24 @@ class WebImTransport {
   Future<Map<String, dynamic>> post(
     String path,
     Map<String, String> fields,
-    String uid,
-  ) =>
+    String uid, {
+    bool allowCachedIdentity = false,
+  }) =>
       _operation(
           path.startsWith('/webim/groupchat/')
               ? DiagnosticEvent.chatGroupWrite
               : DiagnosticEvent.chatFileSend, () async {
         _allow(path, _writePaths);
-        final context = await _identify(uid);
+        final useCache =
+            allowCachedIdentity && _unreadWritePaths.contains(path);
+        final context = await _identify(uid, allowCache: useCache);
         final json = await _request(context, Uri.https('api.weibo.com', path),
             fields: {...fields, 'source': _source});
-        if (!_acknowledged(path, json)) _unconfirmed();
+        if (!_acknowledged(path, json) &&
+            !(_messageActionPaths.contains(path) &&
+                _messageActionRejected(json))) {
+          _unconfirmed();
+        }
         return json;
       });
 
@@ -423,6 +446,14 @@ class WebImTransport {
           (decoded.isEmpty && !intermediate)) {
         throw const FormatException();
       }
+      if (write &&
+          _messageActionPaths.contains(uri.path) &&
+          _messageActionRejected(decoded)) {
+        httpSpan.finish(DiagnosticOutcome.failed,
+            http: httpStatus,
+            code: DiagnosticLog.numericCode(decoded['error_code']));
+        return decoded;
+      }
       if (decoded['error'] != null || decoded['error_code'] != null) {
         if (write) _unconfirmed();
         final code = DiagnosticLog.numericCode(decoded['error_code']) ??
@@ -469,8 +500,8 @@ class WebImTransport {
     } on FormatException catch (e) {
       request?.abort();
       if (submitted) _unconfirmed();
-      final errType =
-          DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ?? 'FormatException';
+      final errType = DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ??
+          'FormatException';
       httpSpan.finish(
         DiagnosticOutcome.parseError,
         http: httpStatus,
@@ -531,6 +562,17 @@ class WebImTransport {
     }
   }
 
+  // Let the typed message API translate explicit rejections. Connection
+  // failures and replies without an acknowledgement still stay unconfirmed.
+  static bool _messageActionRejected(Map<String, dynamic> json) =>
+      (json['error'] != null && json['error'] != '') ||
+      json['error_code'] != null ||
+      const {false, 0, '0'}.contains(json['result']) ||
+      const {false, 0, '0'}.contains(json['ok']) ||
+      [json['error_msg'], json['msg']].whereType<String>().any((message) =>
+          message.contains('三分钟') ||
+          message.toLowerCase().contains('over 3 mins'));
+
   bool _acknowledged(String path, Map<String, dynamic> json) {
     if (json['ok'] == 0 ||
         json['ok'] == '0' ||
@@ -559,6 +601,18 @@ class WebImTransport {
         path == '/webim/groupchat/send_message.json') {
       return [json['id'], json['idstr'], json['mid']]
           .any((id) => id != null && RegExp(r'^[1-9]\d*$').hasMatch('$id'));
+    }
+    if (_unreadWritePaths.contains(path)) {
+      return json['result'] == true ||
+          json['result'] == 1 ||
+          json['result'] == '1' ||
+          json['ok'] == 1 ||
+          json['ok'] == true ||
+          json['code'] == 0 ||
+          json['code'] == '0' ||
+          (json['result'] == null &&
+              json['error'] == null &&
+              json['error_code'] == null);
     }
     final result = json['result'];
     return result == true || result == 1 || result == '1';

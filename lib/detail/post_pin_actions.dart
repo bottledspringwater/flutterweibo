@@ -2,6 +2,7 @@ import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_snapshot.dart';
 import '../l10n/copy.dart';
+import '../session/app_mutation_bus.dart';
 import 'post_actions.dart';
 
 class PostPinResult {
@@ -203,6 +204,9 @@ extension PostPinActions on PostActionsApi {
             desktopGeneration: desktop);
         span.finish(DiagnosticOutcome.succeeded,
             count: wasPinned == pinned ? 0 : 1);
+        if (wasPinned != pinned) {
+          AppMutationBus.instance.markDirty(AppMutationDomain.myPosts);
+        }
         return result;
       }, expectedUid: expectedUid);
     } catch (error) {

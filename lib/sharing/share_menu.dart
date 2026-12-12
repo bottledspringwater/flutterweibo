@@ -83,7 +83,7 @@ Future<void> showShareMenu(BuildContext context, ShareContent content,
   try {
     switch (choice) {
       case _ShareChoice.chat:
-        await scope?.onSendToChat?.call(context, content.text);
+        await scope?.onSendToChat?.call(context, content.chatText);
       case _ShareChoice.text || _ShareChoice.link:
         await Clipboard.setData(ClipboardData(
             text: choice == _ShareChoice.text

@@ -8,6 +8,7 @@ import 'package:flutterweibo/profile/subscriptions_page.dart';
 import 'package:flutterweibo/profile/subscription_store.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/detail/sub_comment_sheet.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_pages.dart';
@@ -230,37 +231,55 @@ void main() {
     expect(find.text('reply 10'), findsOneWidget);
     expect(cursors, isEmpty);
 
-    final expand = find.text('查看 25 条回复');
+    final expand = find.text('查看全部 25 条回复');
     await tester.ensureVisible(expand);
     await tester.tap(expand);
     await tester.pumpAndSettle();
+    expect(find.byType(SubCommentSheet), findsOneWidget);
     expect(cursors, [null]);
-    expect(find.text('reply 33', skipOffstage: false), findsOneWidget);
-
-    final more = find.text('继续加载更多回复');
-    await tester.scrollUntilVisible(more, 400);
-    await Scrollable.ensureVisible(tester.element(more), alignment: .5);
-    await tester.pumpAndSettle();
-    await tester.tap(more);
+    final sheetScrollable = find
+        .descendant(
+          of: find.byType(SubCommentSheet),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('reply 99'),
+      300,
+      scrollable: sheetScrollable,
+    );
     await tester.pumpAndSettle();
     expect(cursors, [null, 'next']);
     expect(find.text('reply 99', skipOffstage: false), findsOneWidget);
-    expect(find.text('继续加载更多回复', skipOffstage: false), findsNothing);
+    expect(find.text('加载更多', skipOffstage: false), findsNothing);
 
-    final collapse = find.text('收起回复');
-    await tester.scrollUntilVisible(collapse, 400);
-    await Scrollable.ensureVisible(tester.element(collapse), alignment: .5);
+    await tester.tap(find.byKey(const ValueKey('sub-comment-sheet-close')));
     await tester.pumpAndSettle();
-    await tester.tap(collapse);
-    await tester.pumpAndSettle();
+    expect(find.byType(SubCommentSheet), findsNothing);
     expect(find.text('reply 99', skipOffstage: false), findsNothing);
     expect(find.text('reply 11', skipOffstage: false), findsNothing);
     expect(find.text('reply 10', skipOffstage: false), findsOneWidget);
-    expect(find.text('查看 25 条回复', skipOffstage: false), findsOneWidget);
-    // Re-expanding reuses the pages already loaded inline.
-    await tester.ensureVisible(find.text('查看 25 条回复'));
-    await tester.tap(find.text('查看 25 条回复'));
+    expect(find.text('查看全部 25 条回复', skipOffstage: false), findsOneWidget);
+    // Re-opening within 30s reuses the cached pages immediately.
+    await tester.ensureVisible(find.text('查看全部 25 条回复'));
+    await tester.tap(find.text('查看全部 25 条回复'));
     await tester.pumpAndSettle();
+    expect(find.byType(SubCommentSheet), findsOneWidget);
+    final reopenedScrollable = find
+        .descendant(
+          of: find.byType(SubCommentSheet),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('reply 99'),
+      300,
+      scrollable: reopenedScrollable,
+    );
     expect(cursors, [null, 'next']);
     expect(find.text('reply 99', skipOffstage: false), findsOneWidget);
   });

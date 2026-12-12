@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import '../diagnostics/diagnostic_log.dart';
@@ -226,11 +227,13 @@ PostImage? _postImage(Map<String, dynamic> info,
       variantUrl(info['orj480']) ??
       variantUrl(info['wap360']) ??
       variantUrl(info['pic_small']) ??
-      imageUrl(info['thumb_url']);
+      imageUrl(info['thumb_url']) ??
+      imageUrl(info['thumbnail_pic']);
   final middle = variantUrl(info['bmiddle']) ??
       variantUrl(info['mw690']) ??
       variantUrl(info['wap720']) ??
-      variantUrl(info['pic_middle']);
+      variantUrl(info['pic_middle']) ??
+      imageUrl(info['bmiddle_pic']);
   final large = asMap(info['large']);
   final largeUrl = variantUrl(info['large']) ??
       variantUrl(info['pic_large']) ??
@@ -239,7 +242,8 @@ PostImage? _postImage(Map<String, dynamic> info,
   final high = variantUrl(info['mw2000']);
   final original = variantUrl(info['original']) ??
       variantUrl(info['largest']) ??
-      variantUrl(info['pic_ori']);
+      variantUrl(info['pic_ori']) ??
+      imageUrl(info['original_pic']);
   final variants =
       [middle, largeUrl, high, original].whereType<String>().toSet().toList();
   final preview = previewUrl ??
@@ -292,15 +296,47 @@ List<PostImage> _topLevelImages(Map<String, dynamic> json) {
       final pic = asMap(raw);
       final id = _picId(pic['pid'] ?? pic['pic_id']);
       final image = _postImage({...asMap(infos[id]), ...pic},
-          previewUrl: imageUrl(pic['url']), picId: id);
+              previewUrl: imageUrl(pic['url']), picId: id) ??
+          (id == null ? null : weiboImageFromPicId(id));
       if (image != null) images.add(image);
     }
   }
   if (images.isEmpty && json['pic_ids'] is List) {
     for (final id in (json['pic_ids'] as List).toSet()) {
-      final image = _postImage(asMap(infos['$id']), picId: _picId(id));
+      final pid = _picId(id);
+      final image = _postImage(asMap(infos['$id']), picId: pid) ??
+          (pid == null ? null : weiboImageFromPicId(pid));
       if (image != null) images.add(image);
     }
+  }
+  if (images.isEmpty && json['pic_urls'] is List) {
+    for (final raw in (json['pic_urls'] as List)) {
+      final pic = asMap(raw);
+      final pid = _picId(pic['pic_id'] ?? pic['pid']);
+      final image = _postImage(
+            {if (pid != null) ...asMap(infos[pid]), ...pic},
+            picId: pid,
+          )?.withLargeFallback() ??
+          (pid == null ? null : weiboImageFromPicId(pid));
+      if (image != null) images.add(image);
+    }
+  }
+  if (images.isEmpty && infos.isNotEmpty) {
+    for (final entry in infos.entries) {
+      final image = _postImage(asMap(entry.value), picId: _picId(entry.key));
+      if (image != null) images.add(image);
+    }
+  }
+  if (images.isEmpty &&
+      (json['thumbnail_pic'] != null ||
+          json['bmiddle_pic'] != null ||
+          json['original_pic'] != null)) {
+    final image = _postImage({
+      'thumbnail_pic': json['thumbnail_pic'],
+      'bmiddle_pic': json['bmiddle_pic'],
+      'original_pic': json['original_pic'],
+    })?.withLargeFallback();
+    if (image != null) images.add(image);
   }
   return List.unmodifiable(images);
 }
@@ -419,6 +455,7 @@ typedef PostAudience = ({
 });
 
 typedef PostPin = ({bool pinned, int observedAt});
+typedef PostFavorite = ({bool favorited, int observedAt});
 
 class FavoriteTag {
   const FavoriteTag({required this.id, required this.name, this.count});
@@ -562,6 +599,7 @@ class WeiboPost {
     this.likes = 0,
     this.liked,
     this.favorited,
+    this.favoritedObservedAt,
     this.favoriteTags,
     this.canRepost,
     this.isLongText = false,
@@ -629,6 +667,10 @@ class WeiboPost {
   final int reposts;
   final int likes;
   final bool? liked, favorited, canRepost;
+  final int? favoritedObservedAt;
+  PostFavorite? get favorite => favorited != null && favoritedObservedAt != null
+      ? (favorited: favorited!, observedAt: favoritedObservedAt!)
+      : null;
   // Null is an unknown assignment, while an empty list is explicitly untagged.
   final List<FavoriteTag>? favoriteTags;
   final bool isLongText;
@@ -720,7 +762,7 @@ class WeiboPost {
       editCount: _parseEditCount(json),
       negativeFeedback: _parseNegativeFeedback(json),
       liked: weiboFlag(json['liked']) ?? weiboFlag(json['attitudes_status']),
-      favorited: weiboFlag(json['favorited']),
+      favorited: weiboFlag(json['favorited']) ?? weiboFlag(json['is_favorite']),
       favoriteTags: parseFavoriteTagRows(json['tags']),
       canRepost: (integer(asMap(json['visible'])['type']) ?? 0) > 0
           ? false
@@ -731,17 +773,7 @@ class WeiboPost {
 
 int _parseEditCount(Map<String, dynamic> json) {
   final count = integer(json['edit_count']);
-  if (count != null) return count > 0 ? count : 0;
-  final editAt = json['edit_at'];
-  if (editAt is String) {
-    final trimmed = editAt.trim();
-    if (trimmed.isNotEmpty &&
-        trimmed != '0' &&
-        parseWeiboTime(trimmed) != null) {
-      return 1;
-    }
-  }
-  return 0;
+  return count != null && count > 0 ? count : 0;
 }
 
 class PostVideo {
@@ -1960,14 +1992,29 @@ class PostArticle {
     if (title == null) return null;
     var url = webUrl(page['page_url']);
     final links = status['url_struct'];
-    if (url == null && page['page_id'] != null && links is List) {
+    if (articleIdFromUrl(Uri.tryParse(url ?? '')) == null && links is List) {
+      String? fallback;
+      String? resolved;
       for (final link in links.map(asMap)) {
-        if (link['page_id'] != page['page_id']) continue;
-        url = webUrl(link['long_url']) ?? webUrl(link['h5_target_url']);
-        if (url != null) break;
+        final samePage =
+            page['page_id'] != null && link['page_id'] == page['page_id'];
+        if (!samePage && (url == null || webUrl(link['short_url']) != url)) {
+          continue;
+        }
+        for (final field in ['long_url', 'h5_target_url']) {
+          final candidate = webUrl(link[field]);
+          if (candidate == null) continue;
+          fallback ??= candidate;
+          if (articleIdFromUrl(Uri.tryParse(candidate)) != null) {
+            resolved = candidate;
+            break;
+          }
+        }
+        if (resolved != null) break;
       }
+      url = resolved ?? url ?? fallback;
     }
-    final id = articleIdFromUrl(url == null ? null : Uri.parse(url)) ??
+    final id = articleIdFromUrl(Uri.tryParse(url ?? '')) ??
         _articleId(page['page_id']) ??
         _articleId(page['object_id']);
     return PostArticle(
@@ -1990,31 +2037,56 @@ class PostArticle {
 }
 
 String? _articleId(Object? value) {
-  final raw = '${value ?? ''}';
+  final raw = '${value ?? ''}'.replaceFirst(RegExp(r'^1022:'), '');
   return RegExp(r'^[0-9]{10,32}$').hasMatch(raw) ? raw : null;
 }
 
 String? articleIdFromUrl(Uri? uri) {
-  if (uri == null ||
-      uri.scheme != 'https' ||
-      uri.port != 443 ||
-      uri.userInfo.isNotEmpty) return null;
-  if (const {'weibo.com', 'www.weibo.com', 'm.weibo.cn'}.contains(uri.host) &&
-      uri.path == '/ttarticle/p/show') {
-    try {
-      return _articleId(uri.queryParameters['id']);
-    } on FormatException {
-      return null;
-    } on ArgumentError {
-      return null;
+  try {
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.port != 443 ||
+        uri.userInfo.isNotEmpty) return null;
+    if (uri.host == 'card.weibo.com') {
+      final match =
+          RegExp(r'^/article/m/show/id/([0-9]+)$').firstMatch(uri.path);
+      return _articleId(match?[1]);
     }
-  }
-  if (uri.host == 'card.weibo.com') {
-    final match = RegExp(r'^/article/m/show/id/([0-9]+)$').firstMatch(uri.path);
-    return _articleId(match?[1]);
+    if (uri.host == 'media.weibo.cn' && uri.path == '/article') {
+      return _articleId(uri.queryParameters['id']);
+    }
+    if (const {'weibo.com', 'www.weibo.com', 'm.weibo.cn'}.contains(uri.host) &&
+        const {'/ttarticle/p/show', '/ttarticle/x/m/show'}.contains(uri.path)) {
+      final queryId = uri.queryParameters['id'];
+      if (queryId != null) return _articleId(queryId);
+      if (uri.path == '/ttarticle/x/m/show') {
+        return _articleId(RegExp(r'^id=([0-9]+)$').firstMatch(uri.fragment)?[1]);
+      }
+    }
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
   }
   return null;
 }
+
+Map<String, dynamic>? articleDetailData(String source) {
+  final payload = jsonDecode(source);
+  if (payload is! Map ||
+      (payload['code'] != '100000' && payload['code'] != 100000) ||
+      payload['data'] is! Map) {
+    return null;
+  }
+  return asMap(payload['data']);
+}
+
+bool articleDetailIsLocked(Map<String, dynamic> data) =>
+    ((weiboFlag(data['is_pay']) == true || weiboFlag(data['is_vclub']) == true) &&
+        weiboFlag(data['pay_status']) != true) ||
+    (weiboFlag(data['is_single_pay_new']) == true &&
+        weiboFlag(data['single_pay_new_ispay']) != true) ||
+    (weiboFlag(data['is_svip']) == true && weiboFlag(data['is_svip_pay']) != true);
 
 class PostPoll {
   const PostPoll({
@@ -2182,6 +2254,22 @@ Map<String, String> combineTextLinks(
 }
 
 const _liveIdPattern = r'[0-9A-Za-z:_-]+';
+const _liveRoomHosts = {'live.weibo.com', 'zhibo.weibo.com'};
+
+bool _isWeiboLivePath(String path) =>
+    path.startsWith('/l/wblive') || path == '/l/pc/anchor/live';
+
+bool isWeiboLiveUri(Uri? uri) {
+  if (uri == null || uri.userInfo.isNotEmpty) return false;
+  if (uri.scheme == 'sinaweibo') return uri.host == 'wblive';
+  if (!const {'http', 'https'}.contains(uri.scheme) ||
+      (uri.hasPort && uri.port != (uri.scheme == 'https' ? 443 : 80))) {
+    return false;
+  }
+  return _liveRoomHosts.contains(uri.host) ||
+      (const {'weibo.com', 'www.weibo.com', 'm.weibo.cn'}.contains(uri.host) &&
+          _isWeiboLivePath(uri.path));
+}
 
 /// Extracts the Weibo Live room ID (`live_id`, e.g. `1022:2321325373960371437702`)
 /// from any recognized Weibo Live URL.
@@ -2196,28 +2284,21 @@ String? weiboLiveIdFromUrl(String? raw) {
 }
 
 String? weiboLiveIdFromUri(Uri? uri) {
-  if (uri == null || uri.userInfo.isNotEmpty) return null;
+  if (uri == null || !isWeiboLiveUri(uri)) return null;
   String? candidate;
   try {
-    if (uri.scheme == 'sinaweibo' && uri.host == 'wblive') {
+    if (uri.scheme == 'sinaweibo') {
       candidate = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
-    } else if (const {'http', 'https'}.contains(uri.scheme) &&
-        (!uri.hasPort || uri.port == (uri.scheme == 'https' ? 443 : 80)) &&
-        const {
-          'weibo.com',
-          'www.weibo.com',
-          'm.weibo.cn',
-          'live.weibo.com',
-        }.contains(uri.host.toLowerCase())) {
+    } else {
       final path = uri.path;
-      final showMatch = RegExp(
-        '^/l/wblive/(?:[pm]/)?show/($_liveIdPattern)/?\$',
+      final roomMatch = RegExp(
+        '^/l/wblive/(?:[pm]/)?(?:show|replay)/($_liveIdPattern)/?\$',
       ).firstMatch(path);
-      if (showMatch != null) {
-        candidate = showMatch[1];
-      } else if (path.startsWith('/l/wblive') || path == '/l/pc/anchor/live') {
+      if (roomMatch != null) {
+        candidate = roomMatch[1];
+      } else if (_isWeiboLivePath(path)) {
         candidate = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
-      } else if (uri.host.toLowerCase() == 'live.weibo.com') {
+      } else if (_liveRoomHosts.contains(uri.host)) {
         candidate = uri.queryParameters['live_id'] ??
             uri.queryParameters['id'] ??
             (uri.pathSegments.length == 1 ? uri.pathSegments.first : null);

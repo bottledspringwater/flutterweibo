@@ -131,19 +131,127 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('子回复内容'), findsOneWidget);
     expect(replyRequests, 1);
-    final orderPicker = find.byType(AppSegmentedControl<DetailOrder>);
+    final thread = find.byKey(const ValueKey('inline-replies-1'));
+    final orderPicker = find.descendant(
+      of: find.byKey(const ValueKey('detail-tabs')),
+      matching: find.byType(AppSegmentedControl<DetailOrder>),
+    );
+    expect(
+      find.descendant(of: thread, matching: find.text('按热度')),
+      findsNothing,
+    );
     expect(tester.widget<AppSegmentedControl<DetailOrder>>(orderPicker).value,
         DetailOrder.hot);
     expect(find.text('默认排序'), findsNothing);
-    await tester.tap(find.text('按时间'));
+    await tester.tap(
+      find.descendant(of: orderPicker, matching: find.text('按时间')),
+    );
     await tester.pumpAndSettle();
     expect(find.text('时间序评论'), findsOneWidget);
     expect(tester.widget<AppSegmentedControl<DetailOrder>>(orderPicker).value,
         DetailOrder.time);
-    await tester.tap(find.text('按热度'));
+    await tester.tap(
+      find.descendant(of: orderPicker, matching: find.text('按热度')),
+    );
     await tester.pumpAndSettle();
     expect(commentRequests.last, '/ajax/statuses/buildComments?flow=0');
     expect(find.text('查看 1 条回复'), findsOneWidget);
+  });
+
+  testWidgets('inline reply order resets its cursor and applies to more pages',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(600, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final requests = <(String?, String?)>[];
+    Map<String, dynamic> row(String id, String label, int minute) => {
+          'idstr': id,
+          'text': label,
+          'created_at': 'Mon Nov 23 16:$minute:00 +0800 2026',
+          'user': {'screen_name': '读者'},
+        };
+    final older = row('11', '旧回复', 41);
+    final newer = row('12', '新回复', 57);
+    final newest = row('13', '最新回复', 59);
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      home: PostDetailPage(
+        initial: const WeiboPost(
+          id: '123',
+          author: '作者',
+          authorUid: '42',
+          text: '正文',
+        ),
+        api: PostDetailApi(
+          canReadDesktopMedia: () => true,
+          getJson: (uri) async {
+            if (uri.path == '/statuses/show') {
+              return {
+                'ok': 1,
+                'data': {
+                  'idstr': '123',
+                  'text': '正文',
+                  'user': {'idstr': '42', 'screen_name': '作者'},
+                },
+              };
+            }
+            final params = uri.queryParameters;
+            if (uri.path != '/ajax/statuses/buildComments') return {'ok': 0};
+            if (params['fetch_level'] == '0') {
+              return {
+                'ok': 1,
+                'data': [
+                  {...row('7', '主评论', 20), 'total_number': 3},
+                ],
+              };
+            }
+            expect(params['id'], '7');
+            final cursor = params['max_id'];
+            requests.add((params['flow'], cursor));
+            return {
+              'ok': 1,
+              'data': cursor == null ? [older, newer] : [newest],
+              'max_id': cursor == null ? 'next' : '0',
+            };
+          },
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final expand = find.text('查看 3 条回复');
+    await tester.ensureVisible(expand);
+    await tester.pumpAndSettle();
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+
+    final thread = find.byKey(const ValueKey('inline-replies-7'));
+    Finder inThread(String text) =>
+        find.descendant(of: thread, matching: find.text(text));
+    double top(String text) => tester.getTopLeft(inThread(text)).dy;
+    expect(top('旧回复'), lessThan(top('新回复')));
+    await tester.ensureVisible(inThread('按时间'));
+    await tester.pumpAndSettle();
+    await tester.tap(inThread('按时间'));
+    await tester.pumpAndSettle();
+    expect(top('新回复'), lessThan(top('旧回复')));
+
+    final more = inThread('继续加载更多回复');
+    await tester.ensureVisible(more);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(top('最新回复'), lessThan(top('新回复')));
+    expect(more, findsNothing);
+    expect(requests, [('0', null), ('1', null), ('1', 'next')]);
+
+    await tester.ensureVisible(inThread('按热度'));
+    await tester.pumpAndSettle();
+    await tester.tap(inThread('按热度'));
+    await tester.pumpAndSettle();
+    expect(requests.last, ('0', null));
+    expect(inThread('最新回复'), findsNothing);
+    expect(top('旧回复'), lessThan(top('新回复')));
   });
 
   for (final scenario in [
@@ -283,10 +391,16 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    expect(find.widgetWithText(TextButton, '回复'), findsNothing);
+
     Future<void> reply(String body, String author) async {
       final text = find.text(body);
       await tester.ensureVisible(text);
       await tester.tap(text);
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      await tester.tap(find.descendant(
+          of: find.byType(BottomSheet), matching: find.text('回复')));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(AppBar, '回复 $author'), findsOneWidget);
       await tester.enterText(find.byType(TextField), '这是一条回复');
@@ -298,8 +412,9 @@ void main() {
     await reply('主评论正文', '评论作者');
     expect(writes.map((body) => body['cid']), ['456']);
     expect(find.text('主评论正文'), findsOneWidget);
-    await tester.tap(find.text('查看 1 条回复'));
+    await tester.tap(find.text('查看 2 条回复'));
     await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextButton, '回复'), findsNothing);
     await reply('子回复正文', '子回复作者');
 
     // Replies stay inline: no separate thread page is pushed.
@@ -348,6 +463,11 @@ void main() {
     await tester.tap(find.text('转发 0'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('点击转发正文'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    expect(find.text('转发操作'), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byType(BottomSheet), matching: find.text('查看微博详情')));
     await tester.pumpAndSettle();
     expect(find.byType(GlassCircleButton), findsOneWidget);
   });

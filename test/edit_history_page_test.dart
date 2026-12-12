@@ -141,7 +141,7 @@ void main() {
       expect(restoredPost.editCount, 0);
     });
 
-    test('WeiboPost.fromJson rejects sentinel edit_at values and counts real edits', () {
+    test('WeiboPost.fromJson ignores edit_at alone and counts real edit_count', () {
       final bogusZeroString = WeiboPost.fromJson({
         'idstr': '7001',
         'text_raw': '最近饿得好快',
@@ -170,14 +170,14 @@ void main() {
       });
       expect(explicitZeroWins.editCount, 0);
 
-      final validEditAt = WeiboPost.fromJson({
+      final editAtOnlyNotEdited = WeiboPost.fromJson({
         'idstr': '7003',
-        'text_raw': '已编辑正文',
+        'text_raw': '仅有edit_at的普通微博',
         'created_at': 'Sat Dec 05 15:10:00 +0800 2026',
         'edit_at': 'Sat Dec 05 15:20:00 +0800 2026',
         'user': {'idstr': '10', 'screen_name': '测试用户'},
       });
-      expect(validEditAt.editCount, 1);
+      expect(editAtOnlyNotEdited.editCount, 0);
 
       final explicitCount = WeiboPost.fromJson({
         'idstr': '7004',
@@ -263,6 +263,63 @@ void main() {
       );
       expect(store.hasLocalHistory('7103'), isTrue);
       expect(store.entriesFor('7103'), hasLength(2));
+
+      // Single verified snapshot does not qualify for hasLocalHistory.
+      store.recordSnapshots(
+        '7104',
+        const [
+          EditHistoryEntry(
+            text: '唯一一条记录',
+            rawTime: 'Sat Dec 05 15:10:00 +0800 2026',
+          ),
+        ],
+        editCount: 1,
+        verified: true,
+      );
+      expect(store.hasLocalHistory('7104'), isFalse);
+
+      // Failed or empty remote fetch during observePost must not poison local archive.
+      const editedWithBrokenRemote = WeiboPost(
+        id: '7105',
+        author: '作者',
+        authorUid: '1',
+        text: '单条正文',
+        rawTime: 'Sat Dec 05 15:10:00 +0800 2026',
+        editCount: 1,
+      );
+      store.observePost(
+        editedWithBrokenRemote,
+        fetcher: (_) async => throw StateError('network'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(store.hasLocalHistory('7105'), isFalse);
+      expect(store.entriesFor('7105'), isEmpty);
+    });
+
+    test('fetchWeiboEditHistory queries mid and paginates until total', () async {
+      final calls = <Uri>[];
+      final entries = await fetchWeiboEditHistory((uri) async {
+        calls.add(uri);
+        final page = uri.queryParameters['page'];
+        return {
+          'ok': 1,
+          'total': 2,
+          'statuses': [
+            {
+              'idstr': '8801',
+              'text_raw': page == '1' ? '最新版本' : '原始版本',
+              'created_at': page == '1'
+                  ? 'Mon Dec 07 10:30:00 +0800 2026'
+                  : 'Mon Dec 07 09:30:00 +0800 2026',
+            },
+          ],
+        };
+      }, '8801');
+      expect(calls.map((u) => '${u.path}?${u.query}'), [
+        '/ajax/statuses/editHistory?mid=8801&page=1',
+        '/ajax/statuses/editHistory?mid=8801&page=2',
+      ]);
+      expect(entries.map((e) => e.text), ['最新版本', '原始版本']);
     });
   });
 

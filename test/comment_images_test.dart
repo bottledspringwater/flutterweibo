@@ -150,6 +150,7 @@ void main() {
     final preview = comment('3', '第一条回复', ['a', 'preview']);
     final expanded = comment('3', '第一条回复', ['expanded', 'a']);
     final otherReply = comment('4', '第二条回复', ['other']);
+    final thirdReply = comment('5', '第三条回复', []);
     final api = PostDetailApi(getJson: (uri) async => switch (uri.path) {
           '/statuses/show' => {
               'ok': 1,
@@ -157,7 +158,7 @@ void main() {
             },
           '/comments/hotFlowChild' => {
               'ok': 1,
-              'data': [otherReply, expanded],
+              'data': [otherReply, expanded, thirdReply],
             },
           _ => {
               'ok': 1,
@@ -165,7 +166,7 @@ void main() {
                 'data': [
                   {
                     ...comment('2', '主评论', ['parent']),
-                    'reply_count': 2,
+                    'reply_count': 3,
                     'comments': [preview, otherReply],
                   },
                 ],
@@ -183,24 +184,25 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    Map<String, State<CachedImage>> checkPhotos({required bool isExpanded}) {
-      final expected = {
-        '主评论': ['parent'],
-        '第一条回复': isExpanded ? ['expanded', 'a'] : ['a', 'preview'],
-        '第二条回复': ['other'],
-      };
-      final groups = find.byType(CommentImages);
-      expect(groups, findsNWidgets(expected.length));
+    Map<String, State<CachedImage>> checkExpandedPhotos() {
+      final expected = [
+        ('2', '主评论', ['parent']),
+        ('3', '第一条回复', ['expanded', 'a']),
+        ('4', '第二条回复', ['other']),
+      ];
+      expect(find.byType(CommentImages), findsNWidgets(expected.length));
       final states = <String, State<CachedImage>>{};
-      for (final (index, entry) in expected.entries.indexed) {
-        final group = groups.at(index);
-        final authorLeft = tester.getTopLeft(find.text(entry.key)).dx;
+      for (final (id, author, photos) in expected) {
+        final group = find.byWidgetPredicate(
+          (widget) => widget is CommentImages && widget.key == ValueKey(id),
+        );
+        final authorLeft = tester.getTopLeft(find.text(author)).dx;
         final groupRect = tester.getRect(group);
         expect(groupRect.left, closeTo(authorLeft, 0.01));
         final tiles =
             find.descendant(of: group, matching: find.byType(CachedImage));
-        expect(tiles, findsNWidgets(entry.value.length));
-        for (final (tileIndex, photo) in entry.value.indexed) {
+        expect(tiles, findsNWidgets(photos.length));
+        for (final (tileIndex, photo) in photos.indexed) {
           final tile = tiles.at(tileIndex);
           expect(tester.widget<CachedImage>(tile).url, url(photo));
           final rect = tester.getRect(tile);
@@ -215,26 +217,35 @@ void main() {
       return states;
     }
 
-    final expand = find.text('查看 2 条回复');
+    // Collapsed preview shows compact image chips instead of inline thumbnails.
+    expect(find.byType(CommentImages), findsOneWidget);
+    expect(find.text('查看图片 (2)'), findsOneWidget);
+    expect(find.text('查看图片'), findsOneWidget);
+    final expand = find.text('查看 3 条回复');
     final collapse = find.text('收起回复');
-    var previous = checkPhotos(isExpanded: false);
-    for (final (button, isExpanded) in [
-      (expand, true),
-      (collapse, false),
-      (expand, true),
-    ]) {
-      await tester.ensureVisible(button);
-      await tester.pumpAndSettle();
-      await tester.tap(button);
-      await tester.pumpAndSettle();
-      final current = checkPhotos(isExpanded: isExpanded);
-      for (final photo in ['parent', 'other', 'a']) {
-        expect(current[photo], same(previous[photo]), reason: photo);
-      }
-      final newPhoto = isExpanded ? 'expanded' : 'preview';
-      final oldPhoto = isExpanded ? 'preview' : 'expanded';
-      expect(current[newPhoto], isNot(same(previous[oldPhoto])));
-      previous = current;
+
+    await tester.ensureVisible(expand);
+    await tester.pumpAndSettle();
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    final firstExpanded = checkExpandedPhotos();
+
+    await tester.ensureVisible(collapse);
+    await tester.pumpAndSettle();
+    await tester.tap(collapse);
+    await tester.pumpAndSettle();
+    expect(find.byType(CommentImages), findsOneWidget);
+    expect(find.text('查看图片 (2)'), findsOneWidget);
+
+    await tester.ensureVisible(expand);
+    await tester.pumpAndSettle();
+    await tester.tap(expand);
+    await tester.pumpAndSettle();
+    final secondExpanded = checkExpandedPhotos();
+    expect(secondExpanded['parent'], same(firstExpanded['parent']),
+        reason: 'parent keeps its mounted CachedImage across collapse/expand');
+    for (final photo in ['other', 'a', 'expanded']) {
+      expect(secondExpanded[photo], isNotNull, reason: photo);
     }
   });
 
@@ -418,10 +429,13 @@ void main() {
       );
     });
 
-    test('sub-comments are always sorted chronologically oldest to newest', () async {
+    test('sub-comment Hot keeps server order and Time requests newest first',
+        () async {
+      final requests = <Uri>[];
       final api = PostDetailApi(
         canReadDesktopMedia: () => true,
         getJson: (uri) async {
+          requests.add(uri);
           expect(uri.host, 'weibo.com');
           expect(uri.path, '/ajax/statuses/buildComments');
           expect(uri.queryParameters['fetch_level'], '1');
@@ -431,23 +445,37 @@ void main() {
             'data': [
               {
                 'idstr': '200',
+                'created_at': 'Mon Nov 23 20:43:00 +0800 2026',
+                'text': '先发回复',
+                'user': {'screen_name': '甲'},
+              },
+              {
+                'idstr': '100',
                 'created_at': 'Mon Nov 23 20:49:00 +0800 2026',
                 'text': '后发回复',
                 'user': {'screen_name': '乙'},
               },
               {
-                'idstr': '100',
-                'created_at': 'Mon Nov 23 20:43:00 +0800 2026',
-                'text': '先发回复',
-                'user': {'screen_name': '甲'},
+                'idstr': '300',
+                'created_at': 'Mon Nov 23 20:45:00 +0800 2026',
+                'text': '中间回复',
+                'user': {'screen_name': '丙'},
               },
             ],
+            'max_id': 'next',
           };
         },
       );
-      final result = await api.fetchReplies('999', authorUid: '42');
-      expect(result.entries.map((e) => e.id), ['100', '200']);
-      expect(result.entries.map((e) => e.author), ['甲', '乙']);
+      final hot = await api.fetchReplies('999', authorUid: '42');
+      expect(hot.entries.map((e) => e.id), ['200', '100', '300']);
+      final time = await api.fetchReplies('999',
+          authorUid: '42', order: DetailOrder.time);
+      expect(time.entries.map((e) => e.id), ['100', '300', '200']);
+      final repeated = await api.fetchReplies('999',
+          authorUid: '42', order: DetailOrder.time, cursor: time.cursor);
+      expect(requests.map((uri) => uri.queryParameters['flow']), ['0', '1', '1']);
+      expect(requests.last.queryParameters['max_id'], 'next');
+      expect(repeated.hasMore, isFalse);
     });
   });
 
@@ -1040,10 +1068,12 @@ void main() {
         ))
             .entries
             .single;
-        expect(parent.replies[0].author, 'KAEDE_AetherLurk');
-        expect(parent.replies[0].images.single.picId, dogPid);
-        expect(parent.replies[1].author, '御纺Lem');
-        expect(parent.replies[1].images, isEmpty);
+        final imageReply =
+            parent.replies.firstWhere((r) => r.author == 'KAEDE_AetherLurk');
+        final plainReply =
+            parent.replies.firstWhere((r) => r.author == '御纺Lem');
+        expect(imageReply.images.single.picId, dogPid);
+        expect(plainReply.images, isEmpty);
       }
     });
 

@@ -50,7 +50,7 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
   bool get _current =>
       mounted && _generation == widget.sessionGeneration?.call();
   bool _loading = true;
-  List<_ArticleBlock> _body = const [];
+  _ParsedArticle? _parsed;
   Route<void>? _imageRoute;
 
   @override
@@ -82,22 +82,27 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
     setState(() {});
   }
 
-  Future<void> _load() async {
+  Uri? get _articleUri {
     final article = widget.article;
     final target = Uri.tryParse(article.url ?? '');
-    final uri = articleIdFromUrl(target) != null
-        ? target
-        : article.id == null
-            ? null
-            : Uri.https('weibo.com', '/ttarticle/p/show', {'id': article.id!});
-    var blocks = const <_ArticleBlock>[];
-    if (_current &&
-        !article.webOnly &&
-        uri != null &&
-        widget.loadArticle != null) {
+    final resolvedId = articleIdFromUrl(target) ?? _extractArticleId(article.id);
+    return resolvedId == null
+        ? null
+        : Uri.https('weibo.com', '/ttarticle/p/show', {'id': resolvedId});
+  }
+
+  Future<void> _refresh() => _load(refresh: true);
+
+  Future<void> _load({bool refresh = false}) async {
+    if (refresh && (_loading || !_current)) return;
+    final uri = _articleUri;
+    final load = widget.loadArticle;
+    _ParsedArticle? parsed;
+    if (_current && !widget.article.webOnly && uri != null && load != null) {
+      if (refresh) setState(() => _loading = true);
       try {
-        final source = await widget.loadArticle!(uri);
-        if (_current && source != null) blocks = _parseBody(source);
+        final source = await load(uri);
+        if (_current && source != null) parsed = _parseArticle(source);
       } catch (_) {
         // Keep the article preview and its web entry if the body is unavailable.
       }
@@ -105,7 +110,9 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
     if (_current) {
       setState(() {
         _loading = false;
-        _body = blocks;
+        if (_parsed == null || parsed?.blocks.isNotEmpty == true) {
+          _parsed = parsed;
+        }
       });
     } else if (mounted) {
       _sessionChanged();
@@ -168,17 +175,30 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
         lookupAppLocalizations(const Locale('zh'));
     if (!_current) return const Scaffold();
     final article = widget.article;
+    final displayTitle = article.title.trim().isNotEmpty &&
+            article.title.trim() != strings.articleCardLabel
+        ? article.title
+        : _parsed?.title ?? article.title;
+    final displayAuthor = article.author ?? _parsed?.author;
+    final displayCover = article.coverUrl ?? _parsed?.coverUrl;
+    final metadata = [displayAuthor, _parsed?.publishedAt, _parsed?.region]
+        .whereType<String>()
+        .where((value) => value.isNotEmpty)
+        .join(' · ');
+    final blocks = _parsed?.blocks ?? const <_ArticleBlock>[];
     final theme = Theme.of(context);
     final scaler = ReadingTextScope.of(context)?.value.scaler ??
         MediaQuery.textScalerOf(context);
     final target = Uri.tryParse(webUrl(article.url) ?? '');
+    final canRetry =
+        !article.webOnly && _articleUri != null && widget.loadArticle != null;
     final canOpen = target?.hasAuthority == true && widget.onOpenWeb != null;
     void openWeb() {
       if (_current && canOpen) widget.onOpenWeb!(target!);
     }
 
     final images = [
-      for (final block in _body)
+      for (final block in blocks)
         if (block.kind == _Kind.image && block.imageUrl != null)
           PostImage(thumbnailUrl: block.imageUrl!, fullUrl: block.imageUrl!),
     ];
@@ -209,101 +229,114 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
       ),
       body: SafeArea(
         top: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 640),
-              child: FilterableSelection(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(article.title,
-                        textScaler: scaler,
-                        style: theme.textTheme.headlineSmall
-                            ?.copyWith(fontWeight: FontWeight.w700)),
-                    if (article.author case final author?)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(author,
-                            textScaler: scaler,
-                            style: theme.textTheme.labelLarge?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant)),
-                      ),
-                    if (article.coverUrl case final cover?)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: ClipRRect(
-                          borderRadius:
-                              const BorderRadius.all(Radius.circular(12)),
-                          child: AspectRatio(
-                            aspectRatio: 16 / 9,
-                            child: CachedImage(cover,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) =>
-                                    const SizedBox.shrink()),
+        child: AppRefreshIndicator(
+          onRefresh: _refresh,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 640),
+                child: FilterableSelection(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(displayTitle,
+                          textScaler: scaler,
+                          style: theme.textTheme.headlineSmall
+                              ?.copyWith(fontWeight: FontWeight.w700)),
+                      if (metadata.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(metadata,
+                              textScaler: scaler,
+                              style: theme.textTheme.labelLarge?.copyWith(
+                                  color: theme.colorScheme.onSurfaceVariant)),
+                        ),
+                      if (displayCover case final cover?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: ClipRRect(
+                            borderRadius:
+                                const BorderRadius.all(Radius.circular(12)),
+                            child: AspectRatio(
+                              aspectRatio: 16 / 9,
+                              child: CachedImage(cover,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) =>
+                                      const SizedBox.shrink()),
+                            ),
                           ),
                         ),
-                      ),
-                    if (article.summary case final summary?)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: _buildRichText(
-                          _splitBareUrls(summary),
-                          scaler: scaler,
-                          style: prose?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant),
-                        ),
-                      ),
-                    for (final block in _body)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: switch (block.kind) {
-                          _Kind.image => _illustration(images, imageIndex++),
-                          _Kind.heading => _buildRichText(
-                              block.spans,
-                              scaler: scaler,
-                              style: theme.textTheme.titleLarge
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                          _Kind.quote => DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.surfaceContainerLow,
-                                border: BorderDirectional(
-                                  start: BorderSide(
-                                      color: theme.colorScheme.outlineVariant,
-                                      width: 2),
-                                ),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: _buildRichText(
-                                  block.spans,
-                                  scaler: scaler,
-                                  style: prose,
-                                ),
-                              ),
-                            ),
-                          _Kind.paragraph => _buildRichText(
-                              block.spans,
-                              scaler: scaler,
-                              style: prose,
-                            ),
-                        },
-                      ),
-                    if (!_loading && _body.isEmpty && canOpen)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 20),
-                        child: Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: AppPillButton(
-                            icon: Icons.open_in_new_rounded,
-                            label: Text(strings.articleReadOnWeb),
-                            onPressed: openWeb,
+                      if (article.summary case final summary?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: _buildRichText(
+                            _splitBareUrls(summary),
+                            scaler: scaler,
+                            style: prose?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant),
                           ),
                         ),
-                      ),
-                  ],
+                      for (final block in blocks)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: switch (block.kind) {
+                            _Kind.image => _illustration(images, imageIndex++),
+                            _Kind.heading => _buildRichText(
+                                block.spans,
+                                scaler: scaler,
+                                style: theme.textTheme.titleLarge
+                                    ?.copyWith(fontWeight: FontWeight.w700),
+                              ),
+                            _Kind.quote => DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: theme.colorScheme.surfaceContainerLow,
+                                  border: BorderDirectional(
+                                    start: BorderSide(
+                                        color: theme.colorScheme.outlineVariant,
+                                        width: 2),
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: _buildRichText(
+                                    block.spans,
+                                    scaler: scaler,
+                                    style: prose,
+                                  ),
+                                ),
+                              ),
+                            _Kind.paragraph => _buildRichText(
+                                block.spans,
+                                scaler: scaler,
+                                style: prose,
+                              ),
+                          },
+                        ),
+                      if (!_loading && blocks.isEmpty && (canRetry || canOpen))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 20),
+                          child: Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: [
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: Text(strings.articleRetryLoad),
+                                onPressed: canRetry ? _refresh : null,
+                              ),
+                              if (canOpen)
+                                AppPillButton(
+                                  icon: Icons.open_in_new_rounded,
+                                  label: Text(strings.articleReadOnWeb),
+                                  onPressed: openWeb,
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -531,18 +564,108 @@ List<_InlineSpan> _trimBlockSpans(List<_InlineSpan> raw) {
   return List<_InlineSpan>.unmodifiable(merged);
 }
 
-List<_ArticleBlock> _parseBody(String source) {
+String? _extractArticleId(String? value) =>
+    RegExp(r'^(?:1022:)?([0-9]{10,32})$').firstMatch(value ?? '')?[1];
+
+class _ParsedArticle {
+  const _ParsedArticle({
+    this.blocks = const [],
+    this.title,
+    this.author,
+    this.coverUrl,
+    this.publishedAt,
+    this.region,
+  });
+
+  final List<_ArticleBlock> blocks;
+  final String? title, author, coverUrl, publishedAt, region;
+}
+
+String? _articleText(Object? value) {
+  final text = value is String ? value.trim() : '';
+  return text.isEmpty ? null : text;
+}
+
+_ParsedArticle _parseArticle(String source) {
+  if (source.trimLeft().startsWith('{')) {
+    final data = articleDetailData(source);
+    if (data == null) return const _ParsedArticle();
+    final cover = asMap(data['cover_img']);
+    final content = data['content'];
+    final blocks = content is String && !articleDetailIsLocked(data)
+        ? _articleBlocks(dom.Element.tag('div')..innerHtml = content)
+        : const <_ArticleBlock>[];
+    return _ParsedArticle(
+      blocks: blocks,
+      title: _articleText(data['title']),
+      author: _articleText(asMap(data['userinfo'])['screen_name']),
+      coverUrl: imageUrl(asMap(cover['full_image'])['url']) ??
+          imageUrl(asMap(cover['image'])['url']),
+      publishedAt: _articleText(data['create_at']?.toString()),
+      region: _articleText(normalizeRegion(asMap(data['region_info'])['region_show'])),
+    );
+  }
   final document = html.parse(source);
-  if (document.querySelector(
-          '.paywall, .article-paywall, .artical_pay, .article_pay, .vip_article_pay, [data-paywall="true"]') !=
-      null) return const [];
+  final locked = document.querySelector(
+      '.paywall, .article-paywall, .artical_pay, .article_pay, .vip_article_pay, [data-paywall="true"]');
   final root = document
           .querySelector('.WB_editor_iframe, .WB_editor_iframe_new') ??
       document.querySelector(
           '#article_content, .article-content, .article_content, .articalContent');
-  if (root == null) return const [];
+  final authorInfo = document.querySelector('.authorinfo');
+  final time = authorInfo?.querySelector('.time')?.text;
+  final authorRegion =
+      RegExp(r'发布于\s*([^\s·|]+)').firstMatch(authorInfo?.text ?? '');
+  final cover = document.querySelector('.main_toppic img');
+  return _ParsedArticle(
+    blocks: locked == null && root != null ? _articleBlocks(root) : const [],
+    title: _articleText(document.querySelector('[node-type="articleTitle"]')?.text),
+    author: _articleText(authorInfo?.querySelector('.author1')?.text),
+    coverUrl: cover == null ? null : _articleImageUrl(cover),
+    publishedAt: _articleText(time?.split('发布于').first),
+    region: authorRegion?[1] ??
+        _editorRegion(document.querySelector('.main_editor')),
+  );
+}
+
+String? _editorRegion(dom.Element? editor) {
+  if (editor == null) return null;
+  final metadata = editor.clone(true);
+  for (final body in metadata.querySelectorAll(
+      '.WB_editor_iframe, .WB_editor_iframe_new, #article_content, .article-content, .article_content, .articalContent')) {
+    body.remove();
+  }
+  final label = RegExp(r'^发布于\s*([^\s·|]{1,32})$');
+  for (final node in metadata.nodes) {
+    final match = label.firstMatch(node.text?.trim() ?? '');
+    if (match != null) return match[1];
+  }
+  return null;
+}
+
+String? _articleImageUrl(dom.Element image) {
+  for (final name in ['data-src', 'data-original', 'src']) {
+    final url = imageUrl(image.attributes[name]);
+    if (url != null) return url;
+  }
+  String? largest;
+  var largestWidth = 0;
+  for (final entry in (image.attributes['srcset'] ?? '').split(',')) {
+    final match = RegExp(r'^(\S+)\s+(\d+)w$').firstMatch(entry.trim());
+    if (match == null) continue;
+    final width = int.tryParse(match[2]!);
+    final url = imageUrl(match[1]);
+    if (url != null && width != null && width > largestWidth) {
+      largestWidth = width;
+      largest = url;
+    }
+  }
+  return largest;
+}
+
+List<_ArticleBlock> _articleBlocks(dom.Element root) {
   for (final element in root.querySelectorAll(
-      'script, style, iframe, noscript, button, [hidden], .artical_add_box')) {
+      'script, style, iframe, noscript, button, [hidden], .artical_add_box, .DCI_v2')) {
     element.remove();
   }
 
@@ -557,7 +680,10 @@ List<_ArticleBlock> _parseBody(String source) {
     'section',
     'figure',
     'figcaption',
-    'article'
+    'article',
+    'pre',
+    'table',
+    'tr',
   };
   void visit(dom.Node parent, _Kind kind, {Uri? inheritedLink}) {
     final spans = <_InlineSpan>[];
@@ -569,7 +695,9 @@ List<_ArticleBlock> _parseBody(String source) {
 
     void inline(dom.Node node, {Uri? activeLink}) {
       if (node is dom.Text) {
-        final normalized = node.data.replaceAll(RegExp(r'\s+'), ' ');
+        final normalized = node.data
+            .replaceAll(RegExp(r'[\u200B-\u200D\uFEFF]'), '')
+            .replaceAll(RegExp(r'\s+'), ' ');
         if (normalized.isEmpty) return;
         if (activeLink != null) {
           spans.add(_InlineSpan(normalized, url: activeLink));
@@ -583,9 +711,7 @@ List<_ArticleBlock> _parseBody(String source) {
       if (tag == 'br') {
         spans.add(const _InlineSpan('\n'));
       } else if (tag == 'img') {
-        final url = imageUrl(node.attributes['data-src']) ??
-            imageUrl(node.attributes['data-original']) ??
-            imageUrl(node.attributes['src']);
+        final url = _articleImageUrl(node);
         if (url != null) {
           flush();
           blocks.add(_ArticleBlock.image(url));
@@ -609,6 +735,9 @@ List<_ArticleBlock> _parseBody(String source) {
           inheritedLink: activeLink,
         );
       } else {
+        if ((tag == 'td' || tag == 'th') && spans.isNotEmpty) {
+          spans.add(const _InlineSpan(' '));
+        }
         for (final child in node.nodes) {
           inline(child, activeLink: activeLink);
         }

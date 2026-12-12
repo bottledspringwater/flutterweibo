@@ -18,6 +18,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private var remoteCommandsRegistered = false
   private var backgroundPlaybackAllowed = false
   private var mixWithOthers = false
+  private var audioSessionActive = false
   private var lastIsPlaying = false
   private var lastIsLive = false
   private var lastSpeed: Float = 1.0
@@ -101,7 +102,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
 
   @objc private func handleDidEnterBackground() {
     guard backgroundPlaybackAllowed && !mixWithOthers && !isPipActive && !autoPipEnabled else { return }
-    configureAudioSession(active: true)
+    configureAudioSession(active: true, forceActive: true)
     detachFlutterPlayerLayersForBackground()
   }
 
@@ -171,6 +172,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
           let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
     switch type {
     case .began:
+      audioSessionActive = false
       interruptedWhilePlaying = lastIsPlaying
       if lastIsPlaying {
         sendRemoteCommand("pause")
@@ -181,7 +183,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       let shouldResume = options.contains(.shouldResume) && interruptedWhilePlaying
       interruptedWhilePlaying = false
       if shouldResume && backgroundPlaybackAllowed && !mixWithOthers {
-        configureAudioSession(active: true)
+        configureAudioSession(active: true, forceActive: true)
         sendRemoteCommand("play")
       }
     @unknown default:
@@ -257,8 +259,9 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       let mix = (call.arguments as? Bool) ?? false
       let wasExclusive = !mixWithOthers
       mixWithOthers = mix
-      if mix && wasExclusive {
+      if mix && wasExclusive && !lastIsPlaying {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        audioSessionActive = false
       }
       configureAudioSession(active: (!mix && backgroundPlaybackAllowed) || autoPipEnabled)
       result(nil)
@@ -273,6 +276,8 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
         let speed = (args["speed"] as? NSNumber)?.doubleValue ?? 1.0
         let bgAllowed = (args["backgroundAllowed"] as? Bool) ?? false
         let isLive = (args["isLive"] as? Bool) ?? false
+        let wasPlaying = lastIsPlaying
+        let wasLive = lastIsLive
         backgroundPlaybackAllowed = bgAllowed
         lastIsPlaying = isPlaying
         lastIsLive = isLive
@@ -281,7 +286,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
           configureAudioSession(active: !mixWithOthers)
           registerRemoteCommandsIfNeeded()
         }
-        if autoPipEnabled {
+        if autoPipEnabled && (isPlaying != wasPlaying || isLive != wasLive || autoPipController == nil) {
           DispatchQueue.main.async { [weak self] in
             self?.syncAutoPipController()
           }
@@ -305,6 +310,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       lastIsPlaying = false
       lastIsLive = false
       autoPipEnabled = false
+      audioSessionActive = false
       interruptedWhilePlaying = false
       restoreDetachedPlayerLayers()
       DispatchQueue.main.async { [weak self] in
@@ -382,18 +388,33 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     return true
   }
 
-  private func configureAudioSession(active: Bool) {
+  private func configureAudioSession(active: Bool, forceActive: Bool = false) {
     let session = AVAudioSession.sharedInstance()
+    let desiredCategory: AVAudioSession.Category
+    let desiredMode: AVAudioSession.Mode
+    let desiredOptions: AVAudioSession.CategoryOptions
+    if mixWithOthers && !autoPipEnabled {
+      desiredCategory = .ambient
+      desiredMode = .default
+      desiredOptions = [.mixWithOthers]
+    } else if mixWithOthers {
+      desiredCategory = .playback
+      desiredMode = .moviePlayback
+      desiredOptions = [.mixWithOthers]
+    } else {
+      desiredCategory = .playback
+      desiredMode = .moviePlayback
+      desiredOptions = []
+    }
     do {
-      if mixWithOthers && !autoPipEnabled {
-        try session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
-      } else if mixWithOthers {
-        try session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
-      } else {
-        try session.setCategory(.playback, mode: .moviePlayback, options: [])
+      if session.category != desiredCategory ||
+          session.mode != desiredMode ||
+          session.categoryOptions != desiredOptions {
+        try session.setCategory(desiredCategory, mode: desiredMode, options: desiredOptions)
       }
-      if active {
+      if active && (forceActive || !audioSessionActive) {
         try session.setActive(true)
+        audioSessionActive = true
       }
     } catch {
       // Best-effort audio session configuration.
@@ -462,13 +483,14 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
 
   private func syncAutoPipController() {
     guard autoPipEnabled,
+          lastIsPlaying,
           AVPictureInPictureController.isPictureInPictureSupported() else {
       if autoPipController?.isPictureInPictureActive != true {
         cleanupAutoPip()
       }
       return
     }
-    configureAudioSession(active: lastIsPlaying)
+    configureAudioSession(active: true)
     guard let activePlayer = findActiveFlutterPlayer() else {
       if autoPipController?.isPictureInPictureActive != true {
         cleanupAutoPip()
@@ -488,7 +510,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       layer.frame = host.bounds
       layer.videoGravity = .resizeAspect
       host.layer.addSublayer(layer)
-      window.addSubview(host)
+      window.insertSubview(host, at: 0)
       guard let controller = AVPictureInPictureController(playerLayer: layer) else {
         host.removeFromSuperview()
         return

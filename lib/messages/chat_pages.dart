@@ -1,9 +1,11 @@
 import 'chat_composer.dart';
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import '../detail/original_post_draft.dart';
+import '../feed/floating_video_overlay.dart';
 import '../feed/image_viewer.dart';
 import '../feed/media_viewer_surface.dart';
 import '../feed/video_viewer.dart';
@@ -22,6 +24,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../emoji/emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_embed_cards.dart';
+import '../sharing/share_menu.dart';
+import '../session/app_mutation_bus.dart';
 import 'chat_api.dart';
 import 'chat_links.dart';
 import 'chat_draft_store.dart';
@@ -54,6 +58,8 @@ class ChatInbox extends StatefulWidget {
     this.onGroupUnreadObserved,
     this.sessionListenable,
     this.isSessionVerified,
+    this.markReadRevision = 0,
+    this.syncRevision = 0,
   }) : _requests = false;
   const ChatInbox._requests({
     required this.api,
@@ -66,7 +72,9 @@ class ChatInbox extends StatefulWidget {
         scroll = null,
         onSelected = null,
         onGroupUnreadObserved = null,
-        leadingItems = const [];
+        leadingItems = const [],
+        markReadRevision = 0,
+        syncRevision = 0;
   final ChatApi api;
   final Future<void> Function(ChatConversation, ChatApi)? onSelected;
   final ValueChanged<int>? onGroupUnreadObserved;
@@ -78,6 +86,8 @@ class ChatInbox extends StatefulWidget {
   final bool _requests;
   final Listenable? sessionListenable;
   final bool Function()? isSessionVerified;
+  final int markReadRevision;
+  final int syncRevision;
 
   @override
   State<ChatInbox> createState() => _ChatInboxState();
@@ -123,6 +133,40 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sessionListenable != widget.sessionListenable)
       _watchSession();
+    if (oldWidget.markReadRevision != widget.markReadRevision) {
+      _zeroAllUnread();
+    }
+    if (oldWidget.syncRevision != widget.syncRevision) {
+      if (_loading) {
+        _recoverAfterLoad = true;
+      } else {
+        unawaited(_load(reset: true, silent: _items.isNotEmpty));
+      }
+    }
+  }
+
+  void _zeroAllUnread() {
+    var changed = false;
+    for (final entry in _items.entries.toList()) {
+      final item = entry.value;
+      if (item.unread > 0) {
+        changed = true;
+        _items[entry.key] = (
+          id: item.id,
+          group: item.group,
+          request: item.request,
+          title: item.title,
+          preview: item.preview,
+          unread: 0,
+          avatar: item.avatar,
+          ext: item.ext,
+        );
+      }
+    }
+    if (changed) {
+      setState(() {});
+      unawaited(_snapshot?.write(_items.values));
+    }
   }
 
   void _watchSession() => watchMessageSession(widget.sessionListenable,
@@ -241,6 +285,24 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     if (left == true && _isCurrentApi(api)) {
       setState(() => _items.remove((chat.group, chat.id)));
       await _snapshot?.write(_items.values);
+    } else if (_isCurrentApi(api)) {
+      final key = (chat.group, chat.id);
+      final currentItem = _items[key];
+      if (currentItem != null && currentItem.unread > 0) {
+        setState(() {
+          _items[key] = (
+            id: currentItem.id,
+            group: currentItem.group,
+            request: currentItem.request,
+            title: currentItem.title,
+            preview: currentItem.preview,
+            unread: 0,
+            avatar: currentItem.avatar,
+            ext: currentItem.ext,
+          );
+        });
+        await _snapshot?.write(_items.values);
+      }
     }
   }
 
@@ -455,6 +517,8 @@ class ChatThread extends StatefulWidget {
   State<ChatThread> createState() => _ChatThreadState();
 }
 
+enum _ChatMessageAction { copy, recall, reply, react, delete, forward }
+
 class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   int _threadRevision = 0;
   (ChatApi, String, bool, bool, int) get _threadIdentity => (
@@ -474,6 +538,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   bool _cacheRestored = false;
   late final _snapshot = widget.cache?.thread(widget.api.uid, widget.chat);
   final _input = TextEditingController();
+  final _inputFocus = FocusNode();
   Timer? _draftTimer;
   AppLifecycleListener? _draftLifecycle;
   int _draftRevision = 0;
@@ -766,10 +831,13 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       _threadRevision++;
       unawaited(_voice.stop());
       _connectedThread = null;
-      _previews.clear();
+      _clearPreviews();
       _shortLinkResolutions.clear();
       _groupMessageEnrichments.clear();
+      _groupMessageReactions.clear();
       _groupEnrichAttempts.clear();
+      _messageActions.clear();
+      _locallyDeletedIds.clear();
     }
   }
 
@@ -795,6 +863,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           .catchError((Object _) {}));
     }
     _input.dispose();
+    _inputFocus.dispose();
     if (!_sending) {
       unawaited(_deletePhotoDirectory(_photoDirectory));
       if (_pickedFile case final draft? when store == null) {
@@ -812,7 +881,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         if (!mounted || !_current) return;
         if (_messages.isEmpty) {
           setState(() => _messages = saved.reversed.toList());
-          unawaited(_enrichStrippedGroupCards(_messages));
+          unawaited(_enrichGroupMessages(_messages));
         }
       }
     } finally {
@@ -853,7 +922,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         _loading ||
         _sending ||
         _threadIdentity != requestedThread) return;
-    if (!older) setState(_previews.clear);
+    if (!older) setState(_clearPreviews);
     await _load(older: older, userInitiated: true);
   }
 
@@ -884,6 +953,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       final previous = {for (final item in _messages) item.id: item};
       final incoming = <String, ChatMessage>{};
       for (final item in batch) {
+        if (_locallyDeletedIds.contains(item.id)) continue;
         final old = previous[item.id];
         incoming[item.id] = old != null && (item.deleted || old.deleted)
             ? (
@@ -895,9 +965,12 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                 showMemberAvatar: old.showMemberAvatar,
                 isNotice: old.isNotice,
                 deleted: true,
-                links: old.links.isEmpty ? item.links : old.links,
+                links:
+                    !old.deleted && old.links.isEmpty ? item.links : old.links,
+                reactions: const <ChatMessageReaction>[],
                 image: null,
                 attachment: null,
+                sentAt: old.sentAt ?? item.sentAt,
               )
             : item;
       }
@@ -921,8 +994,9 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         if (older) _older = added;
         _messages = ordered;
       });
-      unawaited(_enrichStrippedGroupCards(ordered));
-      await _snapshot?.write(_messages.reversed);
+      unawaited(
+          _enrichGroupMessages(older ? batch : ordered, maxMid: boundary));
+      await _persistMessages();
     } catch (error) {
       if (mounted &&
           _current &&
@@ -937,6 +1011,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
 
   Future<void> _send() async {
     final sendingThread = _threadIdentity;
+    final owner = widget.api.uid;
     final drafts = widget.drafts;
     final text = _input.text.trim();
     final file = _pickedFile;
@@ -962,7 +1037,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           throw const FeedException(Copy.chatDraftSaveFailed);
         }
       }
-      if (!_current || _threadIdentity != sendingThread) return;
+      if (!mounted || !_current || _threadIdentity != sendingThread) return;
       if (file != null) {
         final send = widget.api.sendFile;
         if (send == null)
@@ -976,11 +1051,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           throw const FeedException(Copy.composerPhotoUploadFailed);
         await send(widget.chat, photo, text);
       }
-      if (!_current || _threadIdentity != sendingThread) return;
-      if (mounted) unawaited(AppHaptics.medium(context));
-      if (mounted &&
-          widget.chat.requiresExplicitHistoryRead &&
-          !_serviceConnected) {
+      AppMutationBus.instance.markDirty(AppMutationDomain.chats, ownerUid: owner);
+      if (!mounted || !_current || _threadIdentity != sendingThread) return;
+      unawaited(AppHaptics.medium(context));
+      if (widget.chat.requiresExplicitHistoryRead && !_serviceConnected) {
         setState(() => _connectedThread = sendingThread);
         _startThreadSync();
       }
@@ -1025,9 +1099,13 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
 
   late final _detail = PostDetailApi(getJson: widget.api.getJson);
   final _previews = <String, Future<WeiboPost?>>{};
+  final _resolvedPosts = <String, WeiboPost>{};
   final _shortLinkResolutions = <String, Future<Uri?>>{};
   final _groupMessageEnrichments = <String, List<ChatLink>>{};
-  final _groupEnrichAttempts = <String>{};
+  final _groupMessageReactions = <String, List<ChatMessageReaction>>{};
+  final _groupEnrichAttempts = <(String?, String)>{};
+  final _messageActions = <String>{};
+  final _locallyDeletedIds = <String>{};
 
   static const _strippedCardPlaceholders = {
     '此消息类型暂不支持显示',
@@ -1043,62 +1121,90 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           ? message.links
           : (_groupMessageEnrichments[message.id] ?? const <ChatLink>[]);
 
-  bool _looksLikeStrippedGroupCard(ChatMessage message) =>
-      widget.chat.group &&
-      !message.deleted &&
-      message.links.isEmpty &&
-      !_groupMessageEnrichments.containsKey(message.id) &&
-      message.image == null &&
-      message.attachment == null &&
-      (message.isNotice ||
-          _strippedCardPlaceholders.contains(message.text.trim()) ||
-          message.text.contains('暂不支持显示'));
+  List<ChatMessageReaction> _effectiveReactions(ChatMessage message) =>
+      _groupMessageReactions[message.id] ?? message.reactions;
 
-  Future<void> _enrichStrippedGroupCards(List<ChatMessage> items) async {
+  ChatMessage _withReactions(
+          ChatMessage message, List<ChatMessageReaction> reactions) =>
+      (
+        id: message.id,
+        sender: message.sender,
+        text: message.text,
+        mine: message.mine,
+        senderAvatar: message.senderAvatar,
+        showMemberAvatar: message.showMemberAvatar,
+        isNotice: message.isNotice,
+        deleted: message.deleted,
+        links: message.links,
+        image: message.image,
+        attachment: message.attachment,
+        sentAt: message.sentAt,
+        reactions: reactions,
+      );
+
+  Future<void> _persistMessages() async {
+    await _snapshot?.write(_messages.reversed.map((message) {
+      final enriched = _groupMessageReactions[message.id];
+      return enriched == null || message.deleted
+          ? message
+          : _withReactions(message, enriched);
+    }));
+  }
+
+  Future<void> _enrichGroupMessages(List<ChatMessage> items,
+      {String? maxMid}) async {
     final remote = widget.remote;
-    if (!widget.chat.group || remote == null || !items.any(_looksLikeStrippedGroupCard)) {
-      return;
-    }
+    if (!widget.chat.group || remote == null || items.isEmpty) return;
     final thread = _threadIdentity;
-    final candidates = items.where(_looksLikeStrippedGroupCard).toList();
-    if (candidates.isEmpty) return;
-    final attemptKey = candidates.map((item) => item.id).take(3).join(',');
-    if (!_groupEnrichAttempts.add(attemptKey)) return;
+    if (!_groupEnrichAttempts.add((maxMid, items.last.id))) return;
     if (_groupEnrichAttempts.length > 64) {
       _groupEnrichAttempts.remove(_groupEnrichAttempts.first);
     }
+    final previousReactions = Map.of(_groupMessageReactions);
     try {
-      final fetched = await remote.queryGroupMessageLinks(
-        widget.chat.id,
-        count: 40,
-      );
-      if (!mounted || !_current || _threadIdentity != thread || fetched.isEmpty) {
-        return;
-      }
-      var updated = false;
-      for (final entry in fetched.entries) {
-        if (entry.value.isEmpty) continue;
-        if (!_groupMessageEnrichments.containsKey(entry.key) &&
-            _groupMessageEnrichments.length >= 256) {
-          _groupMessageEnrichments.remove(_groupMessageEnrichments.keys.first);
+      final fetched = await remote.queryGroupMessageDetails(widget.chat.id,
+          maxMid: maxMid, count: 40);
+      if (!mounted || !_current || _threadIdentity != thread) return;
+      if (fetched.links.isEmpty && fetched.reactions.isEmpty) return;
+      setState(() {
+        for (final message in _messages) {
+          if (message.deleted) continue;
+          final id = message.id;
+          if (fetched.links[id] case final links? when message.links.isEmpty) {
+            _groupMessageEnrichments[id] = links;
+          }
+          if (fetched.reactions[id] case final reactions?
+              when identical(
+                  previousReactions[id], _groupMessageReactions[id])) {
+            _groupMessageReactions[id] = reactions;
+          }
         }
-        _groupMessageEnrichments[entry.key] = entry.value;
-        updated = true;
-      }
-      if (updated && mounted) {
-        setState(() {});
-      }
+      });
+      await _persistMessages();
     } catch (_) {
-      // Group card enrichment is best-effort and never blocks reading.
+      // WebIM enrichment is best-effort and never blocks reading.
     }
   }
 
-  Future<WeiboPost?> _preview(String id) async {
-    try {
-      return (await _detail.fetchPost(id)).post;
-    } catch (_) {
-      return null;
-    }
+  void _clearPreviews() {
+    _previews.clear();
+    _resolvedPosts.clear();
+  }
+
+  void _removePreview(String? id) {
+    _previews.remove(id);
+    _resolvedPosts.remove(id);
+  }
+
+  Future<WeiboPost?> _preview(String id) {
+    late final Future<WeiboPost?> request;
+    request = _detail.fetchPost(id).then<WeiboPost?>((detail) {
+      if (mounted && identical(_previews[id], request)) {
+        _resolvedPosts[id] = detail.post;
+      }
+      return detail.post;
+    }, onError: (Object _) => null);
+    return request;
   }
 
   bool _isExpandableShortLink(Uri? uri) {
@@ -1111,7 +1217,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
 
   Widget _sharedPostCard(String id, ChatLink link) {
     if (!_previews.containsKey(id) && _previews.length >= 128) {
-      _previews.remove(_previews.keys.first);
+      _removePreview(_previews.keys.first);
     }
     return FutureBuilder<WeiboPost?>(
       future: _previews.putIfAbsent(id, () => _preview(id)),
@@ -1132,8 +1238,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
               children: [
                 if (previewUrl != null && previewUrl.isNotEmpty) ...[
                   ClipRRect(
-                    borderRadius:
-                        BorderRadius.circular(image != null ? 6 : 24),
+                    borderRadius: BorderRadius.circular(image != null ? 6 : 24),
                     child: CachedImage(previewUrl,
                         width: image != null ? 56 : 48,
                         height: image != null ? 56 : 48,
@@ -1166,7 +1271,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     );
   }
 
-  Widget _sharedLink(ChatLink link, PostEmbedScope? embed) {
+  Widget _sharedLink(ChatLink link, PostEmbedScope? embed,
+      {String? inlineText}) {
     final normalized = unwrapWeiboRedirectUrl(link.url) ?? link.url;
     final id = sharedWeiboPostId(normalized);
     if (id != null) {
@@ -1180,12 +1286,18 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         _shortLinkResolutions.remove(_shortLinkResolutions.keys.first);
       }
       return FutureBuilder<Uri?>(
-        future: _shortLinkResolutions.putIfAbsent(normalized, () => resolver(uri)),
+        future:
+            _shortLinkResolutions.putIfAbsent(normalized, () => resolver(uri)),
         builder: (context, snapshot) {
           final resolved = snapshot.data;
           if (resolved == null) return _linkButton(link);
-          final resolvedUrl =
-              unwrapWeiboRedirectUrl(resolved.toString()) ?? resolved.toString();
+          final resolvedUrl = unwrapWeiboRedirectUrl(resolved.toString()) ??
+              resolved.toString();
+          if (isInlineChatReferenceLink(resolvedUrl, link.title)) {
+            return inlineText == null
+                ? const SizedBox.shrink()
+                : EmojiText(inlineText);
+          }
           final resolvedLink = (url: resolvedUrl, title: link.title);
           final resolvedPostId = sharedWeiboPostId(resolvedUrl);
           if (resolvedPostId != null) {
@@ -1285,6 +1397,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     if (!_current) return;
     await _voice.stop();
     if (!mounted || !_current) return;
+    FloatingVideoManager.instance.close();
     final store = ReadingScope.of(context), uid = widget.api.uid;
     final thread = _threadIdentity, generation = store?.generation;
     bool active() =>
@@ -1384,9 +1497,406 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     };
   }
 
+  bool _isRedundantCardText(String trimmed, List<ChatLink> links) {
+    if (_strippedCardPlaceholders.contains(trimmed)) return true;
+    final barePostId =
+        trimmed.contains(RegExp(r'\s')) ? null : sharedWeiboPostId(trimmed);
+    return links.any((link) {
+      final target = unwrapWeiboRedirectUrl(link.url) ?? link.url;
+      return trimmed == link.title.trim() ||
+          trimmed == link.url ||
+          trimmed == target ||
+          (barePostId != null && barePostId == sharedWeiboPostId(target));
+    });
+  }
+
+  bool _showMessageText(ChatMessage message, List<ChatLink> links) {
+    final trimmed = message.text.trim();
+    if (trimmed.isEmpty) return false;
+    if (message.attachment case final attachment?) {
+      return trimmed != attachment.name &&
+          !const {
+            '附件信息',
+            '[文件]',
+            '[语音]',
+            '[视频]',
+            '文件',
+            '语音',
+            '视频',
+            '此消息类型暂不支持显示',
+          }.contains(trimmed);
+    }
+    if (message.image != null) {
+      return !const {'[图片]', '图片', '附件信息'}.contains(trimmed);
+    }
+    return !_isRedundantCardText(trimmed, links);
+  }
+
+  void _messageFeedback(Object message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: UiText(message)));
+  }
+
+  Object _messageActionError(Object error, Copy fallback) => switch (error) {
+        ChatRemoteException(:final messageKey) => messageKey,
+        FeedException(:final displayMessage) => displayMessage,
+        _ => fallback,
+      };
+
+  static const _quoteSeparator = '- - - - - - - - - - - - - - -';
+  static final _quotePrefix =
+      RegExp('^「[^\n]*」\n${RegExp.escape(_quoteSeparator)}\n');
+
+  void _replyToMessage(
+      ChatMessage message, List<ChatLink> links, AppLocalizations strings) {
+    if (_sending) return;
+    final link = links.firstOrNull;
+    final snippet = (_showMessageText(message, links)
+            ? message.text
+            : (link == null
+                ? strings.chatQuoteAttachment
+                : (link.title.isEmpty ? link.url : link.title)))
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final prefix =
+        !message.mine && message.sender.isNotEmpty ? '@${message.sender}:' : '';
+    final chars = snippet.characters;
+    final compact = chars.length > 120 ? '${chars.take(120)}…' : snippet;
+    final draft = _input.text.replaceFirst(_quotePrefix, '');
+    final text = '「$prefix$compact」\n$_quoteSeparator\n$draft';
+    // The input controller listener schedules draft persistence.
+    setState(() => _input.value = TextEditingValue(
+        text: text, selection: TextSelection.collapsed(offset: text.length)));
+    if (_searching) _closeSearch();
+    _inputFocus.requestFocus();
+  }
+
+  Future<void> _openMessageMenu(
+      BuildContext context, ChatMessage message) async {
+    if (!_current || _messageActions.contains(message.id)) return;
+    final thread = _threadIdentity;
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final links = _effectiveLinks(message);
+    final trimmed = message.text.trim();
+    final copyable =
+        trimmed.isNotEmpty && !_strippedCardPlaceholders.contains(trimmed)
+            ? trimmed
+            : (links.firstOrNull?.url ?? '');
+    var forwardable = copyable;
+    if (links.isNotEmpty &&
+        (trimmed.isEmpty || _isRedundantCardText(trimmed, links))) {
+      for (final link in links) {
+        final target = unwrapWeiboRedirectUrl(link.url) ?? link.url;
+        final postId = sharedWeiboPostId(target);
+        if (postId != null) {
+          final cached = _resolvedPosts[postId];
+          forwardable = weiboNativeChatPostUrl(
+                  postId: postId, authorUid: cached?.authorUid) ??
+              target;
+          break;
+        }
+      }
+    }
+    final forward = ShareScope.of(context)?.onSendToChat;
+    final remote = widget.remote;
+    final sentAt = message.sentAt;
+    final canRecall = message.mine &&
+        remote != null &&
+        (sentAt == null ||
+            DateTime.now().difference(sentAt) <= const Duration(minutes: 3));
+    unawaited(AppHaptics.medium(context));
+    final action = await showAppActionSheet<_ChatMessageAction>(
+      context,
+      actions: [
+        if (copyable.isNotEmpty)
+          AppSheetAction(
+              value: _ChatMessageAction.copy,
+              label: strings.chatCopy,
+              icon: Icons.copy_outlined),
+        if (canRecall)
+          AppSheetAction(
+              value: _ChatMessageAction.recall,
+              label: strings.chatRecall,
+              icon: Icons.undo_rounded),
+        AppSheetAction(
+            value: _ChatMessageAction.reply,
+            label: strings.reply,
+            icon: Icons.reply_rounded),
+        if (widget.chat.group && remote != null)
+          AppSheetAction(
+              value: _ChatMessageAction.react,
+              label: strings.chatReact,
+              icon: Icons.add_reaction_outlined),
+        if (forward != null && forwardable.isNotEmpty)
+          AppSheetAction(
+              value: _ChatMessageAction.forward,
+              label: strings.chatForward,
+              icon: Icons.forward_outlined),
+        if (remote != null)
+          AppSheetAction(
+              value: _ChatMessageAction.delete,
+              label: strings.chatDeleteMessage,
+              icon: Icons.delete_outline,
+              destructive: true),
+      ],
+    );
+    if (!context.mounted ||
+        !mounted ||
+        !_current ||
+        _threadIdentity != thread ||
+        !_hasActiveMessage(message.id)) return;
+    try {
+      switch (action) {
+        case _ChatMessageAction.copy:
+          await Clipboard.setData(ClipboardData(text: copyable));
+          if (mounted && _current && _threadIdentity == thread) {
+            _messageFeedback(strings.chatCopied);
+          }
+        case _ChatMessageAction.reply:
+          _replyToMessage(message, links, strings);
+        case _ChatMessageAction.react:
+          final name = await _pickReaction(message, strings);
+          if (name != null &&
+              mounted &&
+              _current &&
+              _threadIdentity == thread) {
+            await _toggleReaction(message, name);
+          }
+        case _ChatMessageAction.forward:
+          await forward!(context, forwardable);
+        case _ChatMessageAction.recall:
+        case _ChatMessageAction.delete:
+          final recall = action == _ChatMessageAction.recall;
+          if (!recall &&
+              !await showAppConfirmDialog(
+                context,
+                title: strings.chatDeleteMessage,
+                message: strings.chatDeleteMessageConfirm,
+                cancelLabel: strings.cancel,
+                confirmLabel: strings.chatDeleteMessage,
+                destructive: true,
+              )) return;
+          if (!mounted || !_current || _threadIdentity != thread) return;
+          await _removeMessage(message, recall: recall);
+        case null:
+          break;
+      }
+    } catch (error) {
+      if (mounted && _current && _threadIdentity == thread) {
+        _messageFeedback(_messageActionError(error, Copy.chatActionFailed));
+      }
+    }
+  }
+
+  bool _hasActiveMessage(String id) =>
+      _messages.any((message) => message.id == id && !message.deleted);
+
+  Future<void> _removeMessage(ChatMessage message,
+      {required bool recall}) async {
+    final remote = widget.remote;
+    final id = message.id;
+    if (remote == null || !_hasActiveMessage(id) || !_messageActions.add(id))
+      return;
+    final thread = _threadIdentity;
+    final chat = widget.chat;
+    final owner = widget.api.uid;
+    try {
+      if (recall) {
+        await remote.recallMessage(
+            group: chat.group, chatId: chat.id, messageId: id);
+      } else {
+        await remote.deleteMessage(
+            group: chat.group, chatId: chat.id, messageId: id);
+      }
+      AppMutationBus.instance.markDirty(AppMutationDomain.chats, ownerUid: owner);
+      if (!mounted || !_current || _threadIdentity != thread) return;
+      setState(() {
+        for (final item in _messages.where((item) => item.id == id)) {
+          for (final link in _effectiveLinks(item)) {
+            _shortLinkResolutions
+                .remove(unwrapWeiboRedirectUrl(link.url) ?? link.url);
+            _removePreview(sharedWeiboPostId(link.url));
+          }
+        }
+        _groupMessageEnrichments.remove(id);
+        _groupMessageReactions.remove(id);
+        if (recall) {
+          _messages = [
+            for (final item in _messages)
+              if (item.id != id)
+                item
+              else
+                (
+                  id: item.id,
+                  sender: item.sender,
+                  text: '',
+                  mine: item.mine,
+                  senderAvatar: item.senderAvatar,
+                  showMemberAvatar: item.showMemberAvatar,
+                  isNotice: item.isNotice,
+                  deleted: true,
+                  links: const <ChatLink>[],
+                  reactions: const <ChatMessageReaction>[],
+                  image: null,
+                  attachment: null,
+                  sentAt: item.sentAt,
+                ),
+          ];
+        } else {
+          _locallyDeletedIds.add(id);
+          _messages = _messages.where((item) => item.id != id).toList();
+        }
+      });
+      if (recall) {
+        final strings = AppLocalizations.of(context) ??
+            lookupAppLocalizations(Localizations.localeOf(context));
+        _messageFeedback(strings.chatRecalled);
+      }
+      await _persistMessages();
+    } finally {
+      if (_threadIdentity == thread) _messageActions.remove(id);
+    }
+  }
+
+  static const _reactionOptions = [
+    '赞',
+    '心',
+    '哈哈',
+    '笑cry',
+    '允悲',
+    'doge',
+    '鼓掌',
+    '思考',
+    '威武',
+    '鲜花',
+  ];
+
+  Future<String?> _pickReaction(ChatMessage message, AppLocalizations strings) {
+    final selected = {
+      for (final reaction in _effectiveReactions(message))
+        if (reaction.selected) reaction.name,
+    };
+    return showAppBottomSheet<String>(
+      context,
+      title: strings.chatReact,
+      builder: (context) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final name in _reactionOptions)
+              _reactionPill(
+                context,
+                key: ValueKey('chat-react-option-$name'),
+                name: name,
+                selected: selected.contains(name),
+                onTap: () => Navigator.of(context).pop(name),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _reactionPill(
+    BuildContext context, {
+    required Key key,
+    required String name,
+    required bool selected,
+    int? count,
+    VoidCallback? onTap,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final shape = StadiumBorder(
+        side: BorderSide(
+            color: selected ? colors.primary : colors.outlineVariant));
+    return Semantics(
+      selected: selected,
+      button: onTap != null,
+      child: Material(
+        color: selected ? colors.primaryContainer : colors.surfaceContainerLow,
+        shape: shape,
+        child: InkWell(
+          key: key,
+          customBorder: shape,
+          onTap: onTap,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+                horizontal: 8, vertical: count == null ? 10 : 5),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                EmojiText('[$name]', reading: false),
+                if (count != null) Text(' $count'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _toggleReaction(ChatMessage message, String name) async {
+    final remote = widget.remote;
+    final id = message.id;
+    if (remote == null ||
+        !widget.chat.group ||
+        !_current ||
+        !_hasActiveMessage(id) ||
+        !_messageActions.add(id)) return;
+    final thread = _threadIdentity;
+    try {
+      final current = _messages.firstWhere((item) => item.id == id);
+      final reactions = _effectiveReactions(current);
+      final existing = reactions.where((item) => item.name == name).firstOrNull;
+      final remove = existing?.selected == true;
+      await remote.setGroupMessageAttitude(
+          gid: widget.chat.id, mid: id, attitude: name, remove: remove);
+      if (!mounted ||
+          !_current ||
+          _threadIdentity != thread ||
+          !_hasActiveMessage(id)) return;
+      final latest = _messages.firstWhere((item) => item.id == id);
+      final after = List<ChatMessageReaction>.of(_effectiveReactions(latest));
+      final index = after.indexWhere((item) => item.name == name);
+      final previous = index < 0 ? null : after[index];
+      // An enrichment may already include the server's update.
+      final count = (previous?.count ?? 0) +
+          ((previous?.selected ?? false) == !remove ? 0 : (remove ? -1 : 1));
+      if (index >= 0 && count <= 0) {
+        after.removeAt(index);
+      } else if (count > 0) {
+        final reaction = (name: name, count: count, selected: !remove);
+        if (index < 0) {
+          after.add(reaction);
+        } else {
+          after[index] = reaction;
+        }
+      }
+      final saved = List<ChatMessageReaction>.unmodifiable(after);
+      setState(() {
+        _groupMessageReactions[id] = saved;
+        _messages = [
+          for (final item in _messages)
+            if (item.id == id) _withReactions(item, saved) else item,
+        ];
+      });
+      await _persistMessages();
+    } catch (error) {
+      if (mounted && _current && _threadIdentity == thread) {
+        _messageFeedback(_messageActionError(error, Copy.chatReactFailed));
+      }
+    } finally {
+      if (_threadIdentity == thread) _messageActions.remove(id);
+    }
+  }
+
   Widget _messageRow(BuildContext context, ChatMessage message) {
     final colors = Theme.of(context).colorScheme;
-    final links = message.deleted ? const <ChatLink>[] : _effectiveLinks(message);
+    final links =
+        message.deleted ? const <ChatLink>[] : _effectiveLinks(message);
     final notice = message.isNotice && links.isEmpty;
     if (notice && !message.deleted) {
       return Padding(
@@ -1408,7 +1918,9 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       );
     }
     final embed = links.isEmpty ? null : PostEmbedScope.of(context);
-    final bubble = Card(
+    final showText = _showMessageText(message, links);
+    final trimmed = message.text.trim();
+    final card = Card(
       color: message.mine ? colors.primaryContainer : colors.surfaceContainer,
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -1419,46 +1931,89 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
             if (widget.chat.group && !message.mine && message.sender.isNotEmpty)
               Text(message.sender,
                   style: Theme.of(context).textTheme.labelSmall),
-            if (message.attachment != null
-                ? message.text.trim().isNotEmpty &&
-                    message.text != message.attachment!.name &&
-                    !const {
-                      '附件信息',
-                      '[文件]',
-                      '[语音]',
-                      '[视频]',
-                      '文件',
-                      '语音',
-                      '视频',
-                      '此消息类型暂不支持显示'
-                    }.contains(message.text)
-                : (message.image == null && links.isEmpty ||
-                    message.image != null &&
-                        message.text.isNotEmpty &&
-                        !const {'[图片]', '图片', '附件信息'}.contains(message.text) ||
-                    message.image == null &&
-                        (!_strippedCardPlaceholders.contains(message.text.trim()) &&
-                            !links.any((link) =>
-                                message.text == link.title ||
-                                message.text == link.url))))
-              SelectionArea(child: EmojiText(message.text)),
+            if (showText) EmojiText(message.text),
             if (message.attachment case final attachment? when !message.deleted)
               _attachmentBubble(message, attachment),
             if (!message.deleted && message.image != null)
               _messageImage(message.image!),
             if (!message.deleted)
-              for (final link in links) _sharedLink(link, embed),
+              for (final link in links)
+                _sharedLink(link, embed,
+                    inlineText: !showText && trimmed == link.title.trim()
+                        ? message.text
+                        : null),
             if (message.deleted) const DeletedMessageLabel(),
           ],
         ),
       ),
     );
+    final bubble = message.deleted
+        ? card
+        : GestureDetector(
+            key: ValueKey('chat-bubble-${message.id}'),
+            behavior: HitTestBehavior.opaque,
+            onLongPress: () => _openMessageMenu(context, message),
+            child: card,
+          );
+    final reactions = message.deleted
+        ? const <ChatMessageReaction>[]
+        : _effectiveReactions(message);
+    final timestamp = message.sentAt == null
+        ? null
+        : ui(context, formatChatMessageTime(message.sentAt!));
+    final bubbleWithTimestamp = timestamp == null && reactions.isEmpty
+        ? bubble
+        : Column(
+            crossAxisAlignment: message.mine
+                ? CrossAxisAlignment.end
+                : CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              bubble,
+              if (reactions.isNotEmpty)
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [
+                      for (final r in reactions)
+                        _reactionPill(
+                          context,
+                          key:
+                              ValueKey('chat-reaction-${message.id}-${r.name}'),
+                          name: r.name,
+                          count: r.count,
+                          selected: r.selected,
+                          onTap: widget.chat.group && widget.remote != null
+                              ? () => _toggleReaction(message, r.name)
+                              : null,
+                        ),
+                    ],
+                  ),
+                ),
+              if (timestamp != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, right: 8, bottom: 4),
+                  child: Text(
+                    timestamp,
+                    key: ValueKey('chat-time-${message.id}'),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                      fontSize: 11,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+            ],
+          );
     if (!message.showMemberAvatar) {
       return Align(
         alignment: message.mine
             ? AlignmentDirectional.centerEnd
             : AlignmentDirectional.centerStart,
-        child: bubble,
+        child: bubbleWithTimestamp,
       );
     }
     final url = message.senderAvatar;
@@ -1473,7 +2028,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
             child: const Icon(Icons.person_outline, size: 18),
           ),
         ),
-        Flexible(child: bubble),
+        Flexible(child: bubbleWithTimestamp),
       ],
     );
   }
@@ -1730,6 +2285,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                         child: UiText(message)),
                   ChatComposer(
                     controller: _input,
+                    focusNode: _inputFocus,
                     enabled: !_sending && !_picking,
                     sending: _sending,
                     canSend: _draftReady &&

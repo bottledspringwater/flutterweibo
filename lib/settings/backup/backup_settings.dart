@@ -4,7 +4,7 @@ import '../../feed/timeline_image_settings.dart';
 import '../../l10n/app_language.dart';
 import '../../navigation/app_theme.dart';
 import '../../navigation/home_top_bar_glass_settings.dart';
-import '../../profile/profile_tab_swipe_settings.dart';
+import '../../navigation/tab_swipe_settings.dart';
 import '../../profile/subscription_store.dart';
 import '../../reading/reading_position_settings.dart';
 import '../../reading/reading_text_settings.dart';
@@ -27,9 +27,6 @@ class BackupSettings {
     required this.writeBoards,
     required this.readPageLimit,
     required this.writePageLimit,
-    required this.readHorizontalSwipe,
-    required this.writeHomeHorizontalSwipe,
-    required this.writeMessagesHorizontalSwipe,
     required this.isCurrent,
     AppTheme? theme,
     AppLanguage? language,
@@ -44,9 +41,6 @@ class BackupSettings {
   final Future<void> Function(BackupBoards) writeBoards;
   final int Function() readPageLimit;
   final Future<void> Function(int) writePageLimit;
-  final ({bool home, bool messages}) Function() readHorizontalSwipe;
-  final Future<void> Function(bool) writeHomeHorizontalSwipe;
-  final Future<void> Function(bool) writeMessagesHorizontalSwipe;
   final bool Function() isCurrent;
   final AppTheme theme;
   final AppLanguage language;
@@ -65,7 +59,6 @@ class BackupSettings {
       images.initializePreferences(),
     ]);
     _checkCurrent();
-    final swipe = readHorizontalSwipe();
     return BackupPayload.capture(
       subscriptions: store == null
           ? null
@@ -86,9 +79,7 @@ class BackupSettings {
         language: language.selection,
         readingText: readingText.value,
         homeGlass: HomeTopBarGlassSettings.enabled.value,
-        homeHorizontalSwipe: swipe.home,
-        messagesHorizontalSwipe: swipe.messages,
-        profileHorizontalSwipe: ProfileTabSwipeSettings.enabled.value,
+        tabHorizontalSwipe: TabSwipeSettings.enabled.value,
         haptics: AppHaptics.mode.value,
         groupReposts: RepostGroupingSettings.enabled.value,
         readingHome:
@@ -155,19 +146,9 @@ class BackupSettings {
           () => readingText.select(old.readingText));
       await write(() => HomeTopBarGlassSettings.setEnabled(value.homeGlass),
           () => HomeTopBarGlassSettings.setEnabled(old.homeGlass));
-      if (value.homeHorizontalSwipe case final enabled?) {
-        await write(() => writeHomeHorizontalSwipe(enabled),
-            () => writeHomeHorizontalSwipe(old.homeHorizontalSwipe!));
-      }
-      if (value.messagesHorizontalSwipe case final enabled?) {
-        await write(() => writeMessagesHorizontalSwipe(enabled),
-            () => writeMessagesHorizontalSwipe(old.messagesHorizontalSwipe!));
-      }
-      if (value.profileHorizontalSwipe case final enabled?) {
-        await write(
-            () => ProfileTabSwipeSettings.setEnabled(enabled),
-            () => ProfileTabSwipeSettings.setEnabled(
-                old.profileHorizontalSwipe ?? false));
+      if (value.tabHorizontalSwipe case final enabled?) {
+        await write(() => TabSwipeSettings.setEnabled(enabled),
+            () => TabSwipeSettings.setEnabled(old.tabHorizontalSwipe!));
       }
       await write(() => AppHaptics.setMode(value.haptics),
           () => AppHaptics.setMode(old.haptics));

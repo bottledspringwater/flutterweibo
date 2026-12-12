@@ -8,6 +8,7 @@ import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/supertopics/supertopic_actions.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/navigation/tab_swipe_settings.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
@@ -70,6 +71,68 @@ void main() {
     expect(tester.widget<AppPillButton>(videoFilter).selected, isTrue);
     expect(find.text('video post'), findsOneWidget);
     expect(find.text('first post'), findsNothing);
+  });
+
+  testWidgets('channel swipes load once and keep the topic and pills in sync',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await TabSwipeSettings.load();
+    addTearDown(() => TabSwipeSettings.setEnabled(true));
+    final requests = <String?>[];
+    await tester.pumpWidget(app(SuperTopicDetailPage(
+      containerId: '100808topic',
+      api: SuperTopicApi(getJson: (uri) async {
+        final id = uri.queryParameters['containerid'];
+        requests.add(id);
+        final result = topicResponse('Content from $id');
+        final info = (result['data'] as Map)['pageInfo'] as Map;
+        final header = (info['cardlist_head_cards'] as List).first as Map;
+        header['channel_list'] = <Map<String, String>>[
+          for (final item in header['channel_list'] as List)
+            Map<String, String>.from(item as Map),
+          for (var index = 1; index <= 12; index++)
+            {
+              'name': 'Extra channel $index',
+              'containerid': '100808topic_extra$index',
+            },
+        ];
+        return result;
+      }),
+    )));
+    await tester.pumpAndSettle();
+
+    final pills = find.byWidgetPredicate((widget) =>
+        widget is SingleChildScrollView &&
+        widget.scrollDirection == Axis.horizontal);
+    await tester.drag(pills, const Offset(-160, 0));
+    await tester.pumpAndSettle();
+    expect(requests, ['100808topic']);
+
+    final pager = find.byType(PageView);
+    final rect = tester.getRect(pager);
+    final gesture = await tester
+        .startGesture(Offset(rect.left + rect.width * .8, rect.center.dy));
+    await gesture.moveBy(const Offset(-24, 0));
+    await gesture.moveBy(Offset(-rect.width * .65, 0));
+    await tester.pump();
+    expect(requests, ['100808topic']);
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(requests, ['100808topic', '100808topic_videos']);
+    final videos = find.widgetWithText(AppPillButton, 'Videos');
+    expect(tester.widget<AppPillButton>(videos).selected, isTrue);
+    expect(videos.hitTestable(), findsOneWidget);
+    expect(find.text('Test Topic'), findsWidgets);
+    expect(find.text('Content from 100808topic_videos'), findsOneWidget);
+
+    await TabSwipeSettings.setEnabled(false);
+    await tester.pump();
+    await tester.drag(pager, Offset(rect.width * .65, 0));
+    await tester.pumpAndSettle();
+    expect(requests, ['100808topic', '100808topic_videos']);
+    expect(tester.widget<AppPillButton>(videos).selected, isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

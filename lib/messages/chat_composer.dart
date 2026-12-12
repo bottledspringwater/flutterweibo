@@ -17,6 +17,7 @@ class ChatComposer extends StatefulWidget {
       required this.enabled,
       required this.canSend,
       required this.onChanged,
+      this.focusNode,
       this.sending = false,
       this.onPickPhoto,
       this.onPickFile,
@@ -24,6 +25,7 @@ class ChatComposer extends StatefulWidget {
       this.voiceOwner,
       this.onSend});
   final TextEditingController controller;
+  final FocusNode? focusNode;
   final bool enabled, canSend, sending;
   final ValueChanged<String> onChanged;
   final Future<void> Function()? onPickPhoto, onPickFile, onSend;
@@ -111,6 +113,7 @@ class _ChatComposerState extends State<ChatComposer> {
                             Expanded(
                                 child: TextField(
                                     controller: widget.controller,
+                                    focusNode: widget.focusNode,
                                     enabled: available,
                                     minLines: 1,
                                     maxLines: 4,

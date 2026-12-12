@@ -135,8 +135,7 @@ class MessageEntry {
         : text == previous?.text || (systemText && previous != null)
             ? supplementFrom(previous,
                 includeImages: !(imageDataKnown || images.isNotEmpty),
-                includePostMetadata: hasDesktopCommentContext ||
-                    previous?.hasDesktopCommentContext == true,
+                includePostMetadata: true,
                 preferDesktopContext: replyId == null ||
                     previous?.replyId == null ||
                     replyId == previous?.replyId)
@@ -173,7 +172,9 @@ class MessageEntry {
       hasDesktopCommentContext: content.hasDesktopCommentContext,
       post: removedPost || removed
           ? previous?.post ?? post
-          : content.post ?? previous?.post,
+          : content.post == null
+              ? previous?.post
+              : _supplementNotificationPost(content.post, previous?.post),
       deleted: removed,
       postDeleted: removedPost,
     );
@@ -367,12 +368,25 @@ WeiboPost? _supplementNotificationPost(WeiboPost? post, WeiboPost? other) {
       (post.authorUid != null &&
           other.authorUid != null &&
           post.authorUid != other.authorUid)) return post;
+  final preferOtherMedia = !post.hasStructuredMedia &&
+      !other.hasStructuredMedia &&
+      post.videos.isEmpty &&
+      other.videos.isEmpty &&
+      other.images.length > post.images.length;
+  final media = preferOtherMedia
+      ? reconcilePostMedia(other, post)
+      : reconcilePostMedia(post, other);
   return WeiboPost(
     id: post.id,
     author: post.authorUid == null && post.author == '微博用户'
         ? other.author
         : post.author,
     text: post.text.isEmpty ? other.text : post.text,
+    shortLinks: post.shortLinks.isNotEmpty
+        ? post.shortLinks
+        : (post.text.isEmpty || post.text == other.text
+            ? other.shortLinks
+            : const {}),
     emojiImages: Map.unmodifiable({...other.emojiImages, ...post.emojiImages}),
     mentionLinks: post.text.isEmpty
         ? other.mentionLinks
@@ -388,20 +402,22 @@ WeiboPost? _supplementNotificationPost(WeiboPost? post, WeiboPost? other) {
     rawTime: post.rawTime.isEmpty ? other.rawTime : post.rawTime,
     source: post.source.isEmpty ? other.source : post.source,
     region: post.region.isEmpty ? other.region : post.region,
-    images: List.unmodifiable({
-      for (final image in [...other.images, ...post.images])
-        image.fullUrl: image,
-    }.values),
-    videos: post.videos.isEmpty ? other.videos : post.videos,
+    mediaItems: media.mediaItems,
+    hasStructuredMedia: media.hasStructuredMedia,
     article: post.article ?? other.article,
     poll: post.poll ?? other.poll,
+    live: post.live ?? other.live,
     retweet: _supplementNotificationPost(post.retweet, other.retweet),
     comments: post.comments,
     reposts: post.reposts,
     likes: post.likes,
     liked: post.liked ?? other.liked,
+    favorited: post.favorited ?? other.favorited,
+    favoriteTags: post.favoriteTags ?? other.favoriteTags,
     canRepost: post.canRepost ?? other.canRepost,
     isLongText: post.isLongText || other.isLongText,
+    editCount: post.editCount > other.editCount ? post.editCount : other.editCount,
+    negativeFeedback: post.negativeFeedback ?? other.negativeFeedback,
     pinned: post.pinned,
     pinnedObservedAt: post.pinnedObservedAt,
     visibilityType: post.visibilityType,
@@ -606,26 +622,35 @@ class MessagesApi {
       _ensureCurrent(identity);
       return;
     }
-    for (final reminder in reminders.entries) {
-      final span =
-          diagnostics?.begin(DiagnosticEvent.messages, target: reminder.value);
-      try {
-        final json = await post(uri, {'type': reminder.key, 'value': 0});
-        requireSuccess(json);
-        if (weiboFlag(asMap(json['data'])['result']) != true) {
-          throw const FeedException(
-              Copy.unableToReadNotificationsPleaseTryAgain);
-        }
-        span?.finish(DiagnosticOutcome.succeeded,
-            source: DiagnosticSource.desktop);
-      } on FeedException catch (error) {
-        _finishFailure(span, error);
-        if (error.rateLimited) break;
-      } catch (error) {
-        // Try every category and let the caller reconcile even if a response
-        // was lost or only some of the resets succeeded.
-        _finishFailure(span, error);
-      }
+    final entries = reminders.entries.toList();
+    var rateLimited = false;
+    for (var i = 0; i < entries.length; i += 2) {
+      final batch = entries.skip(i).take(2).toList();
+      await Future.wait([
+        for (final reminder in batch)
+          () async {
+            final span = diagnostics?.begin(DiagnosticEvent.messages,
+                target: reminder.value);
+            try {
+              final json = await post(uri, {'type': reminder.key, 'value': 0});
+              requireSuccess(json);
+              if (weiboFlag(asMap(json['data'])['result']) != true) {
+                throw const FeedException(
+                    Copy.unableToReadNotificationsPleaseTryAgain);
+              }
+              span?.finish(DiagnosticOutcome.succeeded,
+                  source: DiagnosticSource.desktop);
+            } on FeedException catch (error) {
+              _finishFailure(span, error);
+              if (error.rateLimited) rateLimited = true;
+            } catch (error) {
+              // Try every category and let the caller reconcile even if a response
+              // was lost or only some of the resets succeeded.
+              _finishFailure(span, error);
+            }
+          }(),
+      ]);
+      if (rateLimited) break;
     }
     _ensureCurrent(identity);
   }
@@ -646,7 +671,8 @@ class MessagesApi {
     final needComments = (current.comments ?? 1) > 0;
     final needLikes = (current.likes ?? 1) > 0;
 
-    final tasks = <Future<void> Function()>[];
+    final mobileTasks = <Future<void> Function()>[];
+    final desktopTasks = <Future<void> Function()>[];
     void enqueue(
       Future<Map<String, dynamic>> Function(Uri)? read,
       Uri uri,
@@ -654,7 +680,8 @@ class MessagesApi {
       DiagnosticSource source,
     ) {
       if (read == null) return;
-      tasks.add(() async {
+      final list = source == DiagnosticSource.desktop ? desktopTasks : mobileTasks;
+      list.add(() async {
         final span = diagnostics?.begin(DiagnosticEvent.messages,
             target: target, source: source);
         try {
@@ -727,14 +754,18 @@ class MessagesApi {
       );
     }
 
-    for (var i = 0; i < tasks.length; i += 2) {
-      final batch = tasks.skip(i).take(2).map((task) => task());
-      try {
-        await Future.wait(batch);
-      } on FeedException catch (error) {
-        if (error.rateLimited) break;
+    Future<void> runHost(List<Future<void> Function()> hostTasks) async {
+      for (var i = 0; i < hostTasks.length; i += 2) {
+        final batch = hostTasks.skip(i).take(2).map((task) => task());
+        try {
+          await Future.wait(batch);
+        } on FeedException catch (error) {
+          if (error.rateLimited) break;
+        }
       }
     }
+
+    await Future.wait([runHost(mobileTasks), runHost(desktopTasks)]);
     _ensureCurrent(identity);
   }
 
@@ -813,6 +844,9 @@ class MessagesApi {
             (previous.post == null && entry.post != null) ||
             (previous.reply.isEmpty && entry.reply.isNotEmpty)) {
           merged[entry.id] = entry.retainingDeletedContent(previous);
+        } else {
+          merged[entry.id] =
+              previous.supplementFrom(entry, includePostMetadata: true);
         }
       }
     }

@@ -5,6 +5,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/copy.dart';
+import 'package:flutterweibo/messages/chat_remote_api.dart';
 import 'package:flutterweibo/messages/webim_transport.dart';
 import 'package:flutterweibo/session/web_session.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
@@ -150,6 +151,54 @@ void main() {
         transport.post(search, {}, '1'), throwsA(isA<FeedException>()));
     expect(client.requests, isEmpty);
   });
+  test('allowlists only the exact message action write paths', () async {
+    const paths = {
+      '/webim/2/direct_messages/recall.json',
+      '/webim/2/direct_messages/destroy.json',
+      '/webim/groupchat/recall.json',
+      '/webim/groupchat/delete_message.json',
+      '/webim/groupchat/attitude.json',
+    };
+    for (final path in paths) {
+      await expectLater(transport.post('$path?extra=1', {}, '1'),
+          throwsA(isA<FeedException>()));
+      identity();
+      client.responses.add(_Response('{"result":true}'));
+      final response = await transport.post(path, {'mid': '500'}, '1');
+      expect(response['result'], true);
+      final (method, uri, request) = client.requests.last;
+      expect(method, 'POST');
+      expect(uri.path, path);
+      expect(Uri.splitQueryString(request.body.toString())['mid'], '500');
+    }
+    expect(client.requests, hasLength(2 * paths.length));
+  });
+
+  test('message action rejections retain the response for typed failures',
+      () async {
+    final api = ChatRemoteApi(
+      uid: '1',
+      get: (path, args) => transport.get(path, args, '1'),
+      post: (path, args) => transport.post(path, args, '1'),
+    );
+    identity();
+    client.responses
+        .add(_Response('{"error_code":100,"error_msg":"只能撤回三分钟之内的消息"}'));
+    await expectLater(
+      api.recallMessage(group: false, chatId: '2', messageId: '501'),
+      throwsA(isA<ChatRemoteException>().having(
+          (error) => error.messageKey, 'messageKey', Copy.chatRecallExpired)),
+    );
+    identity();
+    client.responses.add(_Response('{"result":false}'));
+    await expectLater(
+      api.setGroupMessageAttitude(
+          gid: '90', mid: '501', attitude: '赞', remove: false),
+      throwsA(isA<ChatRemoteException>().having(
+          (error) => error.messageKey, 'messageKey', Copy.chatReactFailed)),
+    );
+  });
+
   test('requires API profile identity and sends only exact API cookies',
       () async {
     identity();
@@ -428,5 +477,81 @@ void main() {
         transport.get(search, {}, '1'), throwsA(isA<FeedException>()));
     expect(session.hasCookies, isTrue);
     expect(client.requests, isEmpty);
+  });
+
+  test(
+      'unread-clearing paths accept cached identity only when explicitly requested and accept official acknowledgments',
+      () async {
+    identity();
+    client.responses.addAll([
+      _Response('{"result":true}'),
+      _Response('{"ok":1}'),
+      _Response('{"code":0}'),
+      _Response('{"data":{}}'),
+      _Response('{"result":1}'),
+    ]);
+    await transport.post(
+      '/webim/2/direct_messages/set_unread_count.json',
+      {'is_include_group': '0', 'type': '2', 'uid': '2'},
+      '1',
+      allowCachedIdentity: true,
+    );
+    await transport.post(
+      '/webim/2/direct_messages/public/set_unread_count.json',
+      {'is_include_group': '0', 'type': '2', 'uid': '3'},
+      '1',
+      allowCachedIdentity: true,
+    );
+    await transport.post(
+      '/webim/2/direct_messages/public/reset_unread_count.json',
+      const {},
+      '1',
+      allowCachedIdentity: true,
+    );
+    await transport.post(
+      '/webim/groupchat/clear_unread.json',
+      {'id': '90', 'is_clear_significant': '1'},
+      '1',
+      allowCachedIdentity: true,
+    );
+    await transport.post(
+      '/webim/groupchat/clear_sys_unread.json',
+      const {},
+      '1',
+      allowCachedIdentity: true,
+    );
+    // Only 1 /webim/query_primary_info.json call across all 5 unread writes.
+    expect(
+      client.requests
+          .where((r) => r.$2.path == '/webim/query_primary_info.json'),
+      hasLength(1),
+    );
+
+    // Non-unread writes like new.json must still verify identity freshly even if allowCachedIdentity is true.
+    identity();
+    client.responses.add(_Response('{"id":"555"}'));
+    await transport.post(
+      send,
+      {'uid': '2', 'text': 'hi'},
+      '1',
+      allowCachedIdentity: true,
+    );
+    expect(
+      client.requests
+          .where((r) => r.$2.path == '/webim/query_primary_info.json'),
+      hasLength(2),
+    );
+
+    // Explicit error JSON on an unread path is rejected.
+    client.responses.add(_Response('{"error":"denied"}'));
+    await expectLater(
+      transport.post(
+        '/webim/groupchat/clear_sys_unread.json',
+        const {},
+        '1',
+        allowCachedIdentity: true,
+      ),
+      throwsA(isA<FeedException>()),
+    );
   });
 }

@@ -7,6 +7,11 @@ import 'chat_links.dart';
 
 enum ChatGroupRole { none, member, admin, owner }
 
+typedef GroupMessageDetails = ({
+  Map<String, List<ChatLink>> links,
+  Map<String, List<ChatMessageReaction>> reactions,
+});
+
 class ChatGroupMember {
   const ChatGroupMember({
     required this.id,
@@ -482,6 +487,13 @@ class ChatRemoteApi {
     String gid, {
     String? maxMid,
     int count = 20,
+  }) async =>
+      (await queryGroupMessageDetails(gid, maxMid: maxMid, count: count)).links;
+
+  Future<GroupMessageDetails> queryGroupMessageDetails(
+    String gid, {
+    String? maxMid,
+    int count = 20,
   }) async {
     _requireId(gid);
     final result = await _get('/webim/groupchat/query_message.json', {
@@ -493,8 +505,14 @@ class ChatRemoteApi {
     final messages = result['messages'] ??
         _map(result['data'])?['messages'] ??
         _map(result['data'])?['msgs'];
-    if (messages is! List) return const {};
+    if (messages is! List) {
+      return (
+        links: const <String, List<ChatLink>>{},
+        reactions: const <String, List<ChatMessageReaction>>{},
+      );
+    }
     final extracted = <String, List<ChatLink>>{};
+    final reactions = <String, List<ChatMessageReaction>>{};
     for (final value in messages) {
       final row = _map(value);
       if (row == null) continue;
@@ -506,8 +524,175 @@ class ChatRemoteApi {
       if (links.isNotEmpty) {
         extracted[id] = links;
       }
+      if (row.containsKey('attitude_info') || row.containsKey('attitudes')) {
+        reactions[id] = parseChatReactions(row);
+      }
     }
-    return Map.unmodifiable(extracted);
+    return (
+      links: Map<String, List<ChatLink>>.unmodifiable(extracted),
+      reactions: Map<String, List<ChatMessageReaction>>.unmodifiable(reactions),
+    );
+  }
+
+  Future<void> recallMessage({
+    required bool group,
+    required String chatId,
+    required String messageId,
+  }) async {
+    _checkCurrent();
+    _requireId(chatId);
+    _requireId(messageId);
+    final result = group
+        ? await post(
+            '/webim/groupchat/recall.json', {'gid': chatId, 'mid': messageId})
+        : await post('/webim/2/direct_messages/recall.json', {'id': messageId});
+    _checkCurrent();
+    _checkFailure(result, isRecall: true, failure: Copy.chatActionFailed);
+  }
+
+  Future<void> deleteMessage({
+    required bool group,
+    required String chatId,
+    required String messageId,
+  }) async {
+    _checkCurrent();
+    _requireId(chatId);
+    _requireId(messageId);
+    final result = group
+        ? await post('/webim/groupchat/delete_message.json',
+            {'id': chatId, 'mid': messageId})
+        : await post(
+            '/webim/2/direct_messages/destroy.json', {'id': messageId});
+    _checkCurrent();
+    _checkFailure(result, failure: Copy.chatActionFailed);
+  }
+
+  Future<void> setGroupMessageAttitude({
+    required String gid,
+    required String mid,
+    required String attitude,
+    required bool remove,
+  }) async {
+    _checkCurrent();
+    _requireId(gid);
+    _requireId(mid);
+    final bare = normalizeChatReactionName(attitude);
+    if (bare.isEmpty) throw ArgumentError.value(attitude, 'attitude');
+    final result = await post('/webim/groupchat/attitude.json', {
+      'gid': gid,
+      'mid': mid,
+      'attitude': bare,
+      'type': remove ? '2' : '1',
+    });
+    _checkCurrent();
+    _checkFailure(result, failure: Copy.chatReactFailed);
+  }
+
+  Future<void> _postUnread(String path, Map<String, String> args) async {
+    _checkCurrent();
+    final result = await post(path, args);
+    _checkCurrent();
+    _checkFailure(result);
+  }
+
+  /// Protocol verified in official app.15b59f04.js (`clearunreadMsg`).
+  Future<void> clearDirectUnread(String targetUid) async {
+    _requireId(targetUid);
+    await _postUnread('/webim/2/direct_messages/set_unread_count.json', {
+      'is_include_group': '0',
+      'type': '2',
+      'uid': targetUid,
+    });
+  }
+
+  /// Protocol verified in official app.15b59f04.js (`clearUnfollowUnreadMsg`).
+  Future<void> clearUnfollowUnread(String targetUid) async {
+    _requireId(targetUid);
+    await _postUnread('/webim/2/direct_messages/public/set_unread_count.json', {
+      'is_include_group': '0',
+      'type': '2',
+      'uid': targetUid,
+    });
+  }
+
+  /// Protocol verified in official app.15b59f04.js (`resetUnfollowUnreadMsg`).
+  Future<void> resetUnfollowUnread() async {
+    await _postUnread(
+      '/webim/2/direct_messages/public/reset_unread_count.json',
+      const {},
+    );
+  }
+
+  /// Protocol verified in official app.15b59f04.js (`clearunread` for groups).
+  Future<void> clearGroupUnread(String gid) async {
+    _requireId(gid);
+    await _postUnread('/webim/groupchat/clear_unread.json', {
+      'id': gid,
+      'is_clear_significant': '1',
+    });
+  }
+
+  /// Protocol verified in official app.15b59f04.js (`clearNotificationunread`).
+  Future<void> clearGroupSysUnread() async {
+    await _postUnread('/webim/groupchat/clear_sys_unread.json', const {});
+  }
+
+  Future<({int attempted, int cleared, bool rateLimited, bool needsSession})>
+      clearUnreadConversations({
+    required Iterable<ChatConversation> conversations,
+    bool clearRequests = false,
+    bool clearGroupNotices = false,
+    int maxConversations = 12,
+  }) async {
+    final tasks = <Future<void> Function()>[];
+    if (clearRequests) {
+      tasks.add(resetUnfollowUnread);
+    }
+    if (clearGroupNotices) {
+      tasks.add(clearGroupSysUnread);
+    }
+    final seen = <(bool, String)>{};
+    var count = 0;
+    for (final chat in conversations) {
+      if (count >= maxConversations) break;
+      if (chat.unread <= 0 || !seen.add((chat.group, chat.id))) continue;
+      count++;
+      if (chat.group) {
+        tasks.add(() => clearGroupUnread(chat.id));
+      } else if (!chat.request) {
+        tasks.add(() => clearDirectUnread(chat.id));
+      } else if (!clearRequests) {
+        tasks.add(() => clearUnfollowUnread(chat.id));
+      }
+    }
+    var cleared = 0;
+    var rateLimited = false;
+    var needsSession = false;
+    for (var i = 0; i < tasks.length; i += 2) {
+      final batch = tasks.skip(i).take(2).toList();
+      await Future.wait([
+        for (final task in batch)
+          () async {
+            try {
+              await task();
+              cleared++;
+            } on FeedException catch (error) {
+              if (error.rateLimited) rateLimited = true;
+              if (error.needsSession) needsSession = true;
+            } catch (_) {
+              // Individual chat failures leave remaining unread conversations to proceed.
+            }
+          }(),
+      ]);
+      _checkCurrent();
+      if (rateLimited || needsSession) break;
+    }
+    return (
+      attempted: tasks.length,
+      cleared: cleared,
+      rateLimited: rateLimited,
+      needsSession: needsSession,
+    );
   }
 
   void _checkCurrent() {
@@ -598,11 +783,22 @@ class ChatRemoteApi {
     return null;
   }
 
-  static void _checkFailure(Map<String, dynamic> result) {
+  static void _checkFailure(Map<String, dynamic> result,
+      {bool isRecall = false, Copy failure = Copy.chatGroupActionFailed}) {
+    if (isRecall &&
+        [result['error_msg'], result['error'], result['msg']]
+            .whereType<String>()
+            .any((message) =>
+                message.contains('三分钟') ||
+                message.toLowerCase().contains('over 3 mins'))) {
+      throw const ChatRemoteException(Copy.chatRecallExpired);
+    }
     if ((result['error'] != null && result['error'] != '') ||
         result['error_code'] != null ||
+        (failure != Copy.chatGroupActionFailed &&
+            _flag(result['ok']) == false) ||
         _flag(result['result']) == false) {
-      throw const ChatRemoteException(Copy.chatGroupActionFailed);
+      throw ChatRemoteException(failure);
     }
   }
 }

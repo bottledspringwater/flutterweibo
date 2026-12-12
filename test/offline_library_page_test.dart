@@ -1,8 +1,10 @@
 import 'package:flutterweibo/ui/app_ui.dart';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/navigation/tab_swipe_settings.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
@@ -19,6 +21,9 @@ void main() {
   ]) {
     testWidgets('offline and history switch in $locale / $brightness / $amoled',
         (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await TabSwipeSettings.setEnabled(true);
+      addTearDown(() => TabSwipeSettings.setEnabled(true));
       await tester.runAsync(() async {
         final dir = await Directory.systemTemp.createTemp('offline-history-');
         final store = ReadingStore(directory: () async => dir)
@@ -67,15 +72,24 @@ void main() {
         }
         await waitFor(find.text('Saved post'));
         await tester.enterText(find.byType(TextField), 'Saved');
-        await tester.tap(find.text(strings.readingHistory));
-        await tester.pump(const Duration(milliseconds: 200));
+        await tester.pump();
+        expect(find.byType(ReadingHistoryPage), findsNothing);
+        final pager = find.byType(PageView);
+        await tester.drag(pager, Offset(-tester.getSize(pager).width * .65, 0));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
         await waitFor(find.text('Read post'));
         expect(find.text('Saved post'), findsNothing);
+        await waitFor(find.byTooltip(strings.clearReadingHistoryQuestion));
+        expect(tester.takeException(), isNull);
         expect(
             tester.widget<TextField>(find.byType(TextField)).controller!.text,
             isEmpty);
         await tester.tap(find.text(strings.offlineLibrary));
-        await tester.pump(const Duration(milliseconds: 200));
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
         await waitFor(find.text('Saved post'));
         expect(
             tester.widget<TextField>(find.byType(TextField)).controller!.text,

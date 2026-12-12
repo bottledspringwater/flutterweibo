@@ -7,6 +7,30 @@ import '../settings/app_preferences_store.dart';
 /// returning to the previous in-app page.
 enum VideoExitBehavior { off, floatingWindow, audioOnly }
 
+@immutable
+class FloatingOverlayPosition {
+  const FloatingOverlayPosition({
+    this.dockedLeft = true,
+    this.verticalFraction = 1.0,
+  });
+
+  static const FloatingOverlayPosition defaultPosition =
+      FloatingOverlayPosition();
+
+  final bool dockedLeft;
+  final double verticalFraction;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FloatingOverlayPosition &&
+          dockedLeft == other.dockedLeft &&
+          verticalFraction == other.verticalFraction;
+
+  @override
+  int get hashCode => Object.hash(dockedLeft, verticalFraction);
+}
+
 /// Persisted preferences for video and Live Photo playback behavior.
 abstract final class VideoPlaybackSettings {
   static const _storage = FlutterSecureStorage(
@@ -24,6 +48,7 @@ abstract final class VideoPlaybackSettings {
   static const _backgroundExitBehaviorKey =
       'weibo.media.background_exit_behavior';
   static const _pageExitBehaviorKey = 'weibo.media.page_exit_behavior';
+  static const _floatingPositionKey = 'weibo.media.floating_position';
 
   static final _autoPlayVideo = ValueNotifier<bool>(true);
   static final _muteVideo = ValueNotifier<bool>(false);
@@ -34,6 +59,9 @@ abstract final class VideoPlaybackSettings {
       ValueNotifier<VideoExitBehavior>(VideoExitBehavior.off);
   static final _pageExitBehavior =
       ValueNotifier<VideoExitBehavior>(VideoExitBehavior.off);
+  static final _floatingPosition = ValueNotifier<FloatingOverlayPosition>(
+    FloatingOverlayPosition.defaultPosition,
+  );
   static final _backgroundPlayback = ValueNotifier<bool>(false);
   static final _autoPipOnBackground = ValueNotifier<bool>(false);
   static int _quickMuteStreak = 0;
@@ -48,6 +76,8 @@ abstract final class VideoPlaybackSettings {
       _backgroundExitBehavior;
   static ValueListenable<VideoExitBehavior> get pageExitBehavior =>
       _pageExitBehavior;
+  static ValueListenable<FloatingOverlayPosition> get floatingPosition =>
+      _floatingPosition;
   static ValueListenable<bool> get backgroundPlayback => _backgroundPlayback;
   static ValueListenable<bool> get autoPipOnBackground => _autoPipOnBackground;
   static bool get showedMuteVideoHint => _showedMuteVideoHint;
@@ -58,6 +88,26 @@ abstract final class VideoPlaybackSettings {
         'audioOnly' => VideoExitBehavior.audioOnly,
         _ => null,
       };
+
+  static String _serializeFloatingPosition(FloatingOverlayPosition pos) =>
+      '${pos.dockedLeft ? 'left' : 'right'}:${pos.verticalFraction.clamp(0.0, 1.0).toStringAsFixed(4)}';
+
+  static FloatingOverlayPosition _parseFloatingPosition(String? raw) {
+    final parts = raw?.split(':');
+    if (parts == null ||
+        parts.length != 2 ||
+        (parts.first != 'left' && parts.first != 'right')) {
+      return FloatingOverlayPosition.defaultPosition;
+    }
+    final fraction = double.tryParse(parts.last);
+    if (fraction == null || !fraction.isFinite) {
+      return FloatingOverlayPosition.defaultPosition;
+    }
+    return FloatingOverlayPosition(
+      dockedLeft: parts.first == 'left',
+      verticalFraction: fraction.clamp(0.0, 1.0),
+    );
+  }
 
   static void _applyBackgroundExitBehavior(VideoExitBehavior value) {
     _backgroundExitBehavior.value = value;
@@ -105,9 +155,10 @@ abstract final class VideoPlaybackSettings {
       readBool(_autoPipKey, fallback: false),
       readBool(_autoPlayVideoKey, fallback: true),
     ]);
-    final exitRaw = await Future.wait([
+    final layoutRaw = await Future.wait([
       readRaw(_backgroundExitBehaviorKey),
       readRaw(_pageExitBehaviorKey),
+      readRaw(_floatingPositionKey),
     ]);
     _muteVideo.value = boolValues[0];
     _muteLivePhoto.value = boolValues[1];
@@ -117,7 +168,7 @@ abstract final class VideoPlaybackSettings {
 
     final legacyBg = boolValues[4];
     final legacyPip = boolValues[5];
-    final bgBehavior = _parseExitBehavior(exitRaw[0]) ??
+    final bgBehavior = _parseExitBehavior(layoutRaw[0]) ??
         (legacyPip
             ? VideoExitBehavior.floatingWindow
             : legacyBg
@@ -125,7 +176,8 @@ abstract final class VideoPlaybackSettings {
                 : VideoExitBehavior.off);
     _applyBackgroundExitBehavior(bgBehavior);
     _pageExitBehavior.value =
-        _parseExitBehavior(exitRaw[1]) ?? VideoExitBehavior.off;
+        _parseExitBehavior(layoutRaw[1]) ?? VideoExitBehavior.off;
+    _floatingPosition.value = _parseFloatingPosition(layoutRaw[2]);
   }
 
   static Future<void> setAutoPlayVideo(bool value) async {
@@ -178,6 +230,21 @@ abstract final class VideoPlaybackSettings {
     _pageExitBehavior.value = value;
   }
 
+  static Future<void> setFloatingPosition(FloatingOverlayPosition value) async {
+    final position = FloatingOverlayPosition(
+      dockedLeft: value.dockedLeft,
+      verticalFraction: value.verticalFraction.isFinite
+          ? value.verticalFraction.clamp(0.0, 1.0)
+          : 1.0,
+    );
+    _floatingPosition.value = position;
+    await AppPreferencesStore.instance.write(
+      _floatingPositionKey,
+      _serializeFloatingPosition(position),
+      legacy: _storage,
+    );
+  }
+
   static Future<void> setBackgroundPlayback(bool value) async {
     if (value) {
       await setBackgroundExitBehavior(VideoExitBehavior.audioOnly);
@@ -204,6 +271,8 @@ abstract final class VideoPlaybackSettings {
     bool gesturesEnabled = true,
     VideoExitBehavior? backgroundExitBehavior,
     VideoExitBehavior pageExitBehavior = VideoExitBehavior.off,
+    FloatingOverlayPosition floatingPosition =
+        FloatingOverlayPosition.defaultPosition,
     bool backgroundPlayback = false,
     bool autoPipOnBackground = false,
   }) {
@@ -220,6 +289,7 @@ abstract final class VideoPlaybackSettings {
                 : VideoExitBehavior.off);
     _applyBackgroundExitBehavior(resolvedBg);
     _pageExitBehavior.value = pageExitBehavior;
+    _floatingPosition.value = floatingPosition;
     _quickMuteStreak = 0;
     _showedMuteVideoHint = false;
   }

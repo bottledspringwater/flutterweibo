@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
@@ -7,15 +9,17 @@ import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/profile/profile_api.dart';
+import 'package:flutterweibo/profile/profile_chrome.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
 import 'package:flutterweibo/profile/profile_people_page.dart';
-import 'package:flutterweibo/profile/profile_tab_swipe_settings.dart';
+import 'package:flutterweibo/navigation/tab_swipe_settings.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/navigation/home_board_navigation.dart';
 
 void main() {
   _selfProfileTests();
+  _profileRevisitTests();
   testWidgets('scrolling the profile loads the next page only once',
       (tester) async {
     final cursors = <String?>[];
@@ -372,6 +376,208 @@ void main() {
   });
 }
 
+void _profileRevisitTests() {
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+        'profile tab swipes respect both edges and reversal on $platform',
+        (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await TabSwipeSettings.setEnabled(true);
+      addTearDown(() => TabSwipeSettings.setEnabled(true));
+      final scroll = ScrollController();
+      final progress = ValueNotifier<double?>(1);
+      addTearDown(scroll.dispose);
+      addTearDown(progress.dispose);
+      final selected = <String>[];
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(platform: platform),
+        home: Scaffold(
+          body: ProfileTabSwipeDetector(
+            tabIds: const ['first', 'middle', 'last'],
+            selected: 'middle',
+            onSelect: selected.add,
+            pageProgress: progress,
+            child: ListView.builder(
+              controller: scroll,
+              itemExtent: 80,
+              itemCount: 30,
+              itemBuilder: (_, index) => Text('Post $index'),
+            ),
+          ),
+        ),
+      ));
+      scroll.jumpTo(500);
+      await tester.pumpAndSettle();
+      final viewport = tester.getRect(find.byType(ListView));
+      final y = viewport.center.dy;
+
+      await tester.dragFrom(
+          Offset(viewport.left + 26, y), const Offset(180, 0));
+      await tester.dragFrom(
+          Offset(viewport.right - 26, y), const Offset(-180, 0));
+      await tester.pumpAndSettle();
+      expect(selected, isEmpty);
+      expect(progress.value, 1);
+      expect(scroll.offset, 500);
+
+      final gesture = await tester.startGesture(viewport.center);
+      await gesture.moveBy(const Offset(-200, 0),
+          timeStamp: const Duration(milliseconds: 20));
+      expect(progress.value, greaterThan(1));
+      // Leave a long net swipe, but end with samples moving the other way.
+      for (var sample = 1; sample <= 4; sample++) {
+        await gesture.moveBy(const Offset(20, 0),
+            timeStamp: Duration(milliseconds: 100 + 10 * sample));
+      }
+      await gesture.up(timeStamp: const Duration(milliseconds: 145));
+      await tester.pumpAndSettle();
+      expect(selected, isEmpty);
+      expect(progress.value, 1);
+      expect(scroll.offset, 500);
+    });
+  }
+
+  Future<double> scrollThroughPages(
+    WidgetTester tester,
+    ScrollController scroll,
+    _ProfileRevisitFixture fixture,
+  ) async {
+    for (var page = 1; page <= 2; page++) {
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(fixture.cursors,
+          [null, for (var next = 2; next <= page + 1; next++) '$next']);
+    }
+    scroll.jumpTo(scroll.position.maxScrollExtent - 150);
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(120));
+    return scroll.offset;
+  }
+
+  testWidgets(
+      'pushed profile preserves paginated scroll on a cancelled pop and stale revisit',
+      (tester) async {
+    final fixture = _ProfileRevisitFixture();
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final navigatorKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: navigatorKey,
+      theme: ThemeData(platform: TargetPlatform.iOS),
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: const Scaffold(),
+    ));
+    final navigator = navigatorKey.currentState!;
+    navigator.push<void>(CupertinoPageRoute<void>(
+      builder: (_) => fixture.profile(scroll),
+    ));
+    await tester.pumpAndSettle();
+    final offset = await scrollThroughPages(tester, scroll, fixture);
+    final coveringRoute = CupertinoPageRoute<void>(
+      builder: (_) =>
+          const Scaffold(body: Center(child: Text('Covering route'))),
+    );
+    navigator.push(coveringRoute);
+    await tester.pumpAndSettle();
+
+    final screen = tester.getRect(find.ancestor(
+      of: find.text('Covering route'),
+      matching: find.byType(Scaffold),
+    ));
+    final back =
+        await tester.startGesture(Offset(screen.left + 1, screen.center.dy));
+    await back.moveBy(Offset(screen.width * .08, 0));
+    await back.moveBy(Offset(screen.width * .40, 0));
+    await tester.pump();
+    expect(navigator.userGestureInProgress, isTrue);
+    expect(coveringRoute.animation!.value, inInclusiveRange(.5, .7));
+    expect(fixture.profileFetches, 1);
+    expect(fixture.cursors, [null, '2', '3']);
+    expect(scroll.offset, closeTo(offset, .01));
+
+    await back.cancel();
+    await tester.pumpAndSettle();
+    expect(navigator.userGestureInProgress, isFalse);
+    expect(coveringRoute.isCurrent, isTrue);
+    expect(fixture.profileFetches, 1);
+    expect(fixture.cursors, [null, '2', '3']);
+    expect(scroll.offset, closeTo(offset, .01));
+
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfilePage), findsOneWidget);
+    expect(fixture.profileFetches, 1);
+    expect(fixture.cursors, [null, '2', '3']);
+    expect(scroll.offset, closeTo(offset, .01));
+  });
+
+  testWidgets(
+      'embedded Me keeps paginated scroll on a stale revisit deep in the feed',
+      (tester) async {
+    final fixture = _ProfileRevisitFixture();
+    final scroll = ScrollController();
+    final visible = ValueNotifier(true);
+    addTearDown(scroll.dispose);
+    addTearDown(visible.dispose);
+    await tester.pumpWidget(_localized(ValueListenableBuilder<bool>(
+      valueListenable: visible,
+      child: fixture.profile(scroll, embedded: true),
+      builder: (_, active, child) => Offstage(
+        offstage: !active,
+        child: TickerMode(enabled: active, child: child!),
+      ),
+    )));
+    await tester.pumpAndSettle();
+    final offset = await scrollThroughPages(tester, scroll, fixture);
+    visible.value = false;
+    await tester.pumpAndSettle();
+    visible.value = true;
+    await tester.pumpAndSettle();
+    expect(fixture.profileFetches, 1);
+    expect(fixture.cursors, [null, '2', '3']);
+    expect(scroll.offset, closeTo(offset, .01));
+  });
+}
+
+class _ProfileRevisitFixture {
+  int profileFetches = 0;
+  final cursors = <String?>[];
+
+  Widget profile(ScrollController scroll, {bool embedded = false}) =>
+      ProfilePage(
+        uid: '12',
+        getJson: getJson,
+        scrollController: scroll,
+        // A zero interval makes revisits stale without relying on wall time.
+        revisitRefreshInterval: Duration.zero,
+        selfTabs: embedded
+            ? const [ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博')]
+            : const [],
+      );
+
+  Future<Map<String, dynamic>> getJson(Uri uri) async {
+    if (uri.host == 'weibo.com') return {'ok': 0};
+    if (!uri.queryParameters.containsKey('containerid')) {
+      profileFetches++;
+      return _selfJson(uri);
+    }
+    final cursor = uri.queryParameters['since_id'];
+    cursors.add(cursor);
+    final page = int.parse(cursor ?? '1');
+    return {
+      'ok': 1,
+      'data': {
+        'cardlistInfo': {if (page < 3) 'since_id': '${page + 1}'},
+        'statuses': [
+          for (var index = 1; index <= 10; index++)
+            {'idstr': '${page * 100 + index}', 'text': '第$page页微博 $index'},
+        ],
+      },
+    };
+  }
+}
+
 Widget _localized(Widget home) => MaterialApp(
       locale: const Locale('zh'),
       supportedLocales: const [Locale('zh'), Locale('en')],
@@ -381,6 +587,64 @@ Widget _localized(Widget home) => MaterialApp(
       ],
       home: home,
     );
+
+Future<Map<String, dynamic>> _swipeProfileJson(Uri uri) async {
+  if (uri.host == 'weibo.com') {
+    if (uri.path == '/ajax/profile/info') {
+      return {
+        'ok': 1,
+        'data': {
+          'user': {'id': 2},
+          'tabList': [
+            {'name': 'feed', 'tabName': '微博'},
+            {'name': 'album', 'tabName': '相册'},
+            {'name': 'newVideo', 'tabName': '视频'},
+          ],
+        },
+      };
+    }
+    if (uri.path == '/ajax/profile/getImageWall') {
+      return {
+        'ok': 1,
+        'data': {
+          'album_list': [
+            for (var i = 1; i <= 8; i++)
+              {
+                'pic_title': '横向分类相册_$i',
+                'containerid': 'album_$i',
+              },
+          ],
+          'list': [],
+        },
+      };
+    }
+    return {
+      'ok': 1,
+      'data': {'list': []}
+    };
+  }
+  if (!uri.queryParameters.containsKey('containerid')) {
+    return {
+      'ok': 1,
+      'data': {
+        'userInfo': {'id': 2, 'screen_name': '他人'},
+        'tabsInfo': {
+          'tabs': [
+            {'tab_type': 'weibo', 'containerid': 'posts'},
+          ],
+        },
+      },
+    };
+  }
+  return {
+    'ok': 1,
+    'data': {
+      'statuses': [
+        for (var i = 1; i <= 10; i++) {'idstr': '$i', 'text': '他人动态 #$i'},
+      ],
+    },
+  };
+}
 
 Future<Map<String, dynamic>> _selfJson(Uri uri) async {
   if (uri.host == 'weibo.com') return {'ok': 0};
@@ -575,14 +839,17 @@ void _selfProfileTests() {
     final searchBtn = find.byKey(const ValueKey('profile-search'));
     expect(topBtn, findsOneWidget);
     expect(searchBtn, findsOneWidget);
-    expect(tester.getRect(topBtn).right, lessThanOrEqualTo(tester.getRect(searchBtn).left));
+    expect(tester.getRect(topBtn).right,
+        lessThanOrEqualTo(tester.getRect(searchBtn).left));
     expect(tester.widget<GlassTopAction>(topBtn).onPressed, isNull);
 
     final scroll = find.byType(CustomScrollView);
-    final scrollable = find.descendant(of: scroll, matching: find.byType(Scrollable));
+    final scrollable =
+        find.descendant(of: scroll, matching: find.byType(Scrollable));
     await tester.drag(scroll, const Offset(0, -600));
     await tester.pumpAndSettle();
-    expect(tester.state<ScrollableState>(scrollable).position.pixels, greaterThan(200));
+    expect(tester.state<ScrollableState>(scrollable).position.pixels,
+        greaterThan(200));
     expect(tester.widget<GlassTopAction>(topBtn).onPressed, isNotNull);
 
     await tester.tap(topBtn);
@@ -695,24 +962,28 @@ void _selfProfileTests() {
     expect(find.text('我自己').hitTestable(), findsNothing);
 
     // Switch through embedded tabs and empty/short Album -> tabs remain pinned at top 44.0 without re-showing ID header.
-    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('赞')));
+    await tester
+        .tap(find.descendant(of: tabsWidgetFinder, matching: find.text('赞')));
     await tester.pumpAndSettle();
     expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
     expect(find.text('我自己').hitTestable(), findsNothing);
     expect(find.text('赞的微博 #0'), findsOneWidget);
 
-    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('收藏')));
+    await tester
+        .tap(find.descendant(of: tabsWidgetFinder, matching: find.text('收藏')));
     await tester.pumpAndSettle();
     expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
     expect(find.text('我自己').hitTestable(), findsNothing);
     expect(find.text('收藏微博 #0'), findsOneWidget);
 
-    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('相册')));
+    await tester
+        .tap(find.descendant(of: tabsWidgetFinder, matching: find.text('相册')));
     await tester.pumpAndSettle();
     expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
     expect(find.text('我自己').hitTestable(), findsNothing);
 
-    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('微博')));
+    await tester
+        .tap(find.descendant(of: tabsWidgetFinder, matching: find.text('微博')));
     await tester.pumpAndSettle();
     expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
     expect(find.text('我自己').hitTestable(), findsNothing);
@@ -722,13 +993,15 @@ void _selfProfileTests() {
     await tester.pumpAndSettle();
     expect(tester.getRect(tabsFinder).top, closeTo(initialTabsTop, 0.5));
 
-    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('赞')));
+    await tester
+        .tap(find.descendant(of: tabsWidgetFinder, matching: find.text('赞')));
     await tester.pumpAndSettle();
     await tester.drag(find.text('赞的微博 #1'), const Offset(0, -450));
     await tester.pumpAndSettle();
     expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
 
-    await tester.tap(find.descendant(of: tabsWidgetFinder, matching: find.text('相册')));
+    await tester
+        .tap(find.descendant(of: tabsWidgetFinder, matching: find.text('相册')));
     await tester.pumpAndSettle();
     expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
     expect(tester.takeException(), isNull);
@@ -756,8 +1029,7 @@ void _selfProfileTests() {
         'ok': 1,
         'data': {
           'statuses': [
-            for (var i = 1; i <= 25; i++)
-              {'idstr': '$i', 'text': '我的第 $i 条微博'},
+            for (var i = 1; i <= 25; i++) {'idstr': '$i', 'text': '我的第 $i 条微博'},
           ],
         },
       };
@@ -909,84 +1181,28 @@ void _selfProfileTests() {
   });
 
   testWidgets(
-      'profile horizontal swipe setting defaults off and ignores sub-album horizontal drags',
+      'disabled profile swipes and nested album drags keep the selected tab',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
-    await ProfileTabSwipeSettings.load();
-    addTearDown(() async {
-      await ProfileTabSwipeSettings.setEnabled(false);
-    });
-    expect(ProfileTabSwipeSettings.enabled.value, isFalse);
+    await TabSwipeSettings.load();
+    expect(TabSwipeSettings.enabled.value, isTrue);
+    await TabSwipeSettings.setEnabled(false);
+    addTearDown(() => TabSwipeSettings.setEnabled(true));
 
-    Future<Map<String, dynamic>> otherJson(Uri uri) async {
-      if (uri.host == 'weibo.com') {
-        if (uri.path == '/ajax/profile/info') {
-          return {
-            'ok': 1,
-            'data': {
-              'user': {'id': 2},
-              'tabList': [
-                {'name': 'feed', 'tabName': '微博'},
-                {'name': 'album', 'tabName': '相册'},
-                {'name': 'newVideo', 'tabName': '视频'},
-              ],
-            },
-          };
-        }
-        if (uri.path == '/ajax/profile/getImageWall') {
-          return {
-            'ok': 1,
-            'data': {
-              'album_list': [
-                for (var i = 1; i <= 8; i++)
-                  {
-                    'pic_title': '横向分类相册_$i',
-                    'containerid': 'album_$i',
-                  },
-              ],
-              'list': [],
-            },
-          };
-        }
-        return {'ok': 1, 'data': {'list': []}};
-      }
-      if (!uri.queryParameters.containsKey('containerid')) {
-        return {
-          'ok': 1,
-          'data': {
-            'userInfo': {'id': 2, 'screen_name': '他人'},
-            'tabsInfo': {
-              'tabs': [
-                {'tab_type': 'weibo', 'containerid': 'posts'},
-              ],
-            },
-          },
-        };
-      }
-      return {
-        'ok': 1,
-        'data': {
-          'statuses': [
-            for (var i = 1; i <= 10; i++)
-              {'idstr': '$i', 'text': '他人动态 #$i'},
-          ],
-        },
-      };
-    }
-
-    await tester.pumpWidget(_localized(ProfilePage(uid: '2', getJson: otherJson)));
+    await tester.pumpWidget(
+        _localized(ProfilePage(uid: '2', getJson: _swipeProfileJson)));
     await tester.pumpAndSettle();
 
     final tabs = find.byType(HomeStyleTabs<String>);
     expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'feed');
 
-    await tester.drag(find.byType(CustomScrollView), const Offset(-220, 0));
+    await tester.drag(find.byType(CustomScrollView), const Offset(-280, 0));
     await tester.pumpAndSettle();
     expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'feed');
 
-    await ProfileTabSwipeSettings.setEnabled(true);
+    await TabSwipeSettings.setEnabled(true);
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(CustomScrollView), const Offset(-220, 0));
+    await tester.drag(find.byType(CustomScrollView), const Offset(-280, 0));
     await tester.pumpAndSettle();
     expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'album');
 
@@ -1003,6 +1219,62 @@ void _selfProfileTests() {
     await tester.dragFrom(const Offset(400, 500), const Offset(-220, 0));
     await tester.pumpAndSettle();
     expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'newVideo');
+  });
+
+  testWidgets('profile swipe tracks the drag and yields to a nested list',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await TabSwipeSettings.setEnabled(true);
+    addTearDown(() => TabSwipeSettings.setEnabled(true));
+    await tester.pumpWidget(
+      _localized(ProfilePage(uid: '2', getJson: _swipeProfileJson)),
+    );
+    await tester.pumpAndSettle();
+
+    final tabs = find.byType(HomeStyleTabs<String>);
+    final sliding = find.byKey(const ValueKey('profile-active-sliding'));
+    final feedTab = find.byKey(const ValueKey('profile-tab-feed'));
+    final albumTab = find.byKey(const ValueKey('profile-tab-album'));
+    String selectedTab() => tester.widget<HomeStyleTabs<String>>(tabs).selected;
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byType(CustomScrollView)),
+    );
+    await gesture.moveBy(const Offset(-80, 0));
+    await tester.pump();
+    expect(selectedTab(), 'feed');
+    expect(sliding, findsOneWidget);
+    final firstCenter = tester.getCenter(sliding).dx;
+    expect(firstCenter, greaterThan(tester.getCenter(feedTab).dx));
+    expect(firstCenter, lessThan(tester.getCenter(albumTab).dx));
+
+    await gesture.moveBy(const Offset(-80, 0));
+    await tester.pump();
+    expect(tester.getCenter(sliding).dx, greaterThan(firstCenter));
+    await gesture.moveBy(const Offset(-120, 0));
+    await gesture.up();
+    await tester.pump();
+    expect(selectedTab(), 'album');
+    expect(sliding, findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(sliding, findsNothing);
+    expect(find.byKey(const ValueKey('profile-active-album')), findsOneWidget);
+    await tester.pumpAndSettle();
+
+    final subalbums = find.descendant(
+      of: find.byKey(const ValueKey('profile-subalbum-menu')),
+      matching: find.byType(ListView),
+    );
+    final nestedScrollable = find.descendant(
+      of: subalbums,
+      matching: find.byType(Scrollable),
+    );
+    final position = tester.state<ScrollableState>(nestedScrollable).position;
+    await tester.drag(subalbums, const Offset(-220, 0));
+    await tester.pumpAndSettle();
+    expect(position.pixels, greaterThan(0));
+    expect(selectedTab(), 'album');
+    expect(sliding, findsNothing);
   });
 
   testWidgets(
@@ -1072,10 +1344,16 @@ void _selfProfileTests() {
           };
         }
         if (cid == '231051_-_fans_-_2') {
-          return {'ok': 1, 'data': {'cards': <Object>[]}};
+          return {
+            'ok': 1,
+            'data': {'cards': <Object>[]}
+          };
         }
       }
-      return {'ok': 1, 'data': {'cards': <Object>[]}};
+      return {
+        'ok': 1,
+        'data': {'cards': <Object>[]}
+      };
     }
 
     await tester.pumpWidget(_localized(ProfilePage(uid: '2', getJson: json)));
@@ -1122,7 +1400,10 @@ void _selfProfileTests() {
         if (uri.queryParameters['containerid'] == '231051_-_followers_-_2') {
           return pendingMobileMutual.future;
         }
-        return {'ok': 1, 'data': {'cards': <Object>[]}};
+        return {
+          'ok': 1,
+          'data': {'cards': <Object>[]}
+        };
       },
     )));
     await tester.pump();
@@ -1177,7 +1458,10 @@ void _selfProfileTests() {
             },
           };
         }
-        return {'ok': 1, 'data': {'cards': <Object>[]}};
+        return {
+          'ok': 1,
+          'data': {'cards': <Object>[]}
+        };
       },
     )));
     await tester.pump();

@@ -325,10 +325,22 @@ class KeywordFilterScope extends InheritedNotifier<KeywordFilters> {
 enum _PostBlockAction { account, keyword }
 
 Future<void> showPostBlockMenu(
-    BuildContext context, KeywordFilters filters, WeiboPost post) async {
+    BuildContext context, KeywordFilters filters, WeiboPost post) =>
+    showEntryBlockMenu(
+      context,
+      filters,
+      uid: post.authorUid,
+      author: post.author,
+    );
+
+Future<void> showEntryBlockMenu(
+  BuildContext context,
+  KeywordFilters filters, {
+  String? uid,
+  required String author,
+}) async {
   final strings = AppLocalizations.of(context) ??
       lookupAppLocalizations(const Locale('zh'));
-  final uid = post.authorUid;
   final choice = await showAppActionSheet<_PostBlockAction>(
     context,
     title: strings.feedBlock,
@@ -336,7 +348,7 @@ Future<void> showPostBlockMenu(
     actions: [
       if (uid != null &&
           RegExp(r'^[1-9]\d*$').hasMatch(uid) &&
-          post.author.trim().isNotEmpty)
+          author.trim().isNotEmpty)
         AppSheetAction(
           value: _PostBlockAction.account,
           label: strings.filterMuteAccount,
@@ -354,7 +366,7 @@ Future<void> showPostBlockMenu(
   try {
     final String message;
     if (choice == _PostBlockAction.account) {
-      await filters.muteAccount(uid!, post.author);
+      await filters.muteAccount(uid!, author);
       message = strings.filterAccountMuted;
     } else {
       final text = await _showKeywordDialog(context, strings);

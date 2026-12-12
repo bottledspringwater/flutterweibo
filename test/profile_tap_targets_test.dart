@@ -190,6 +190,10 @@ void main() {
       if (tab == DetailTab.reposts) {
         await tester.tap(find.text('互动正文'));
         await tester.pumpAndSettle();
+        expect(find.byType(BottomSheet), findsOneWidget);
+        await tester.tap(find.descendant(
+            of: find.byType(BottomSheet), matching: find.text('查看微博详情')));
+        await tester.pumpAndSettle();
         expect(
             tester
                 .widget<PostDetailPage>(find.byType(PostDetailPage))

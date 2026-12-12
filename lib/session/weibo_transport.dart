@@ -8,6 +8,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html;
+
 import '../detail/original_post_draft.dart';
 
 import '../diagnostics/diagnostic_log.dart';
@@ -63,6 +66,7 @@ bool isWeiboApiUri(Uri uri, {WeiboSite site = WeiboSite.mobile}) =>
             '/ajax/statuses/sport',
             '/ajax/statuses/acg',
             '/ajax/statuses/checkCanEdit',
+            '/ajax/statuses/editHistory',
             '/ajax/statuses/show',
             '/ajax/favorites/all_fav',
             '/ajax/favorites/tags',
@@ -988,20 +992,29 @@ class WeiboTransport {
     }
   }
 
-  /// Read only the official article document, without forwarding credentials
-  /// to a redirected host or updating the saved API session.
+  /// Loads an official article as HTML or raw detail JSON. Only the desktop
+  /// origin receives session cookies, and responses never update the session.
   Future<String?> getArticleHtml(Uri uri) async {
     final id = articleIdFromUrl(uri);
     if (id == null || session.site != WeiboSite.desktop) return null;
     final generation = session.generation;
+    if (!session.canOpenContent || session.restoreFailed) return null;
     if (!session.isReadyForRequests) {
-      if (!await session.restore() ||
-          session.generation != generation ||
-          session.restoreFailed) return null;
-    } else if (session.generation != generation || session.restoreFailed) {
-      return null;
+      await session.restore();
+      if (session.generation != generation ||
+          session.restoreFailed ||
+          !session.canOpenContent) {
+        return null;
+      }
     }
-    final snapshot = session.snapshot;
+    final hasDesktopSession = session.isReadyForRequests;
+    final snapshot = hasDesktopSession ? session.snapshot : null;
+    final cookieHeader = snapshot?.cookieHeader ?? '';
+    final rawUa = snapshot?.userAgent ?? '';
+    final userAgent = rawUa.isNotEmpty &&
+            !RegExp(r'Mobile|iPhone|Android', caseSensitive: false).hasMatch(rawUa)
+        ? rawUa
+        : WeiboSite.desktopUserAgent;
     final coordinator = _coordinator;
     var acquired = false;
     try {
@@ -1010,51 +1023,172 @@ class WeiboTransport {
       await coordinator.acquire();
       acquired = true;
       await coordinator.pace();
-      var target = uri.removeFragment();
+      var target = uri.host == 'weibo.com'
+          ? uri.removeFragment()
+          : Uri.https('weibo.com', '/ttarticle/p/show', {'id': id});
+      var shouldTryDetailJson = false;
+      String? fallbackHtml;
       for (var redirects = 0; redirects <= 2; redirects++) {
         if (session.generation != generation) return null;
         final request = await _openRequest(_client.getUrl(target), generation);
-        request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
+        request.headers.set(HttpHeaders.userAgentHeader, userAgent);
         request.headers.set(HttpHeaders.acceptHeader,
             'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
         request.headers
             .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-        if (target.host == session.site.host &&
-            snapshot.cookieHeader.isNotEmpty) {
-          request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
+        if (target.host == session.site.host && cookieHeader.isNotEmpty) {
+          request.headers.set(HttpHeaders.cookieHeader, cookieHeader);
         }
         final response = await _closeRequest(request);
-        if (const {403, 418, 429, 432}.contains(response.statusCode)) {
+        if (_articleRateLimitStatuses.contains(response.statusCode)) {
           coordinator.noteRateLimit();
         }
         if (session.generation != generation) {
           _discardResponse(response);
           return null;
         }
-        if (const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+        if (_isRedirect(response.statusCode)) {
           final location = response.headers.value(HttpHeaders.locationHeader);
           _discardResponse(response);
-          if (location == null || redirects == 2) return null;
+          if (location == null || location.isEmpty) return null;
           final next = target.resolve(location);
-          if (articleIdFromUrl(next) != id) return null;
-          target = next;
-          continue;
+          if (articleIdFromUrl(next) == id) {
+            if (redirects == 2) return null;
+            target = next;
+            continue;
+          }
+          if (!_isWeiboArticleGateHost(next)) return null;
+          shouldTryDetailJson = true;
+          break;
         }
         if (response.statusCode != 200 ||
             response.headers.contentType?.mimeType != 'text/html') {
           _discardResponse(response);
-          return null;
+          shouldTryDetailJson =
+              !const {418, 429, 432}.contains(response.statusCode);
+          break;
         }
         final body = await _readBody(response, limit: 4 * 1024 * 1024);
-        if (session.generation == generation && body != null) {
+        if (session.generation != generation) return null;
+        if (body != null && _hasUsableArticleHtml(body)) {
           coordinator.noteSuccess();
+          return body;
         }
-        return session.generation == generation ? body : null;
+        fallbackHtml = body;
+        shouldTryDetailJson = true;
+        break;
+      }
+      if (shouldTryDetailJson && session.generation == generation) {
+        final detail = await _getArticleDetailJson(
+            id, generation, userAgent, cookieHeader);
+        if (session.generation != generation) return null;
+        return detail ?? fallbackHtml;
       }
       return null;
+    } on FormatException {
+      return null;
+    } catch (_) {
+      if (session.generation != generation) return null;
+      rethrow;
     } finally {
       if (acquired) coordinator.release();
     }
+  }
+
+  static const _articleRateLimitStatuses = {403, 418, 429, 432};
+
+  static bool _isWeiboArticleGateHost(Uri uri) =>
+      uri.scheme == 'https' &&
+      uri.port == 443 &&
+      uri.userInfo.isEmpty &&
+      const {
+        'passport.weibo.com',
+        'visitor.passport.weibo.cn',
+        'media.weibo.cn',
+        'm.weibo.cn',
+      }.contains(uri.host);
+
+  static bool _hasUsableArticleHtml(String body) {
+    final document = html.parse(body);
+    if (document.querySelector(
+            '.paywall, .article-paywall, .artical_pay, .article_pay, .vip_article_pay, [data-paywall="true"]') !=
+        null) {
+      return false;
+    }
+    final root =
+        document.querySelector('.WB_editor_iframe, .WB_editor_iframe_new') ??
+        document.querySelector(
+            '#article_content, .article-content, .article_content, .articalContent');
+    return root != null && _hasReadableArticleContent(root);
+  }
+
+  static bool _hasReadableArticleContent(dom.Element root) {
+    for (final element in root.querySelectorAll(
+        'script, style, iframe, noscript, button, [hidden], .artical_add_box, .DCI_v2')) {
+      element.remove();
+    }
+    final text = root.text.replaceAll(RegExp(r'[\u200B-\u200D\uFEFF\s]+'), '');
+    return text.isNotEmpty || root.querySelector('img') != null;
+  }
+
+  Future<String?> _getArticleDetailJson(
+      String id, int generation, String userAgent, String cookieHeader) async {
+    final desktop = Uri.https('weibo.com', '/ttarticle/x/m/aj/detail', {'id': id});
+    final card = Uri.https('card.weibo.com', '/article/m/aj/detail', {'id': id});
+    final attempts = [
+      (desktop, cookieHeader),
+      if (cookieHeader.isNotEmpty) (desktop, ''),
+      (card, ''),
+    ];
+    for (final (target, cookie) in attempts) {
+      if (session.generation != generation) return null;
+      final isCard = target == card;
+      try {
+        final request = await _openRequest(_client.getUrl(target), generation);
+        request.headers
+          ..set(HttpHeaders.userAgentHeader, userAgent)
+          ..set(HttpHeaders.acceptHeader,
+              isCard ? 'application/json' : 'application/json, text/plain, */*')
+          ..set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage)
+          ..set(HttpHeaders.refererHeader, isCard
+              ? 'https://card.weibo.com/article/m/show/id/$id'
+              : 'https://weibo.com/ttarticle/x/m/show')
+          ..set('X-Requested-With', 'XMLHttpRequest');
+        if (cookie.isNotEmpty) {
+          request.headers.set(HttpHeaders.cookieHeader, cookie);
+        }
+        final response = await _closeRequest(request);
+        if (_articleRateLimitStatuses.contains(response.statusCode)) {
+          _discardResponse(response);
+          _coordinator.noteRateLimit();
+          return null;
+        }
+        if (session.generation != generation || response.statusCode != 200) {
+          _discardResponse(response);
+        } else {
+          final body = await _readBody(response, limit: 4 * 1024 * 1024);
+          if (session.generation != generation) return null;
+          final data = body == null ? null : articleDetailData(body);
+          final content = data?['content'];
+          if (data != null &&
+              (articleDetailIsLocked(data) ||
+                  (content is String &&
+                      _hasReadableArticleContent(
+                          dom.Element.tag('div')..innerHtml = content)))) {
+            _coordinator.noteSuccess();
+            return body;
+          }
+        }
+      } on FormatException {
+        // A gate can return HTML even for a JSON request.
+      } on IOException {
+        // The next public request may still succeed.
+      } on TimeoutException {
+        // Continue only while the original session is current.
+      }
+      if (_coordinator.isRateLimited) return null;
+    }
+    return null;
   }
 
   Future<Map<String, dynamic>> uploadPostPhoto(File photo, String token) {
@@ -1111,6 +1245,8 @@ class WeiboTransport {
           '/ajax/feed/throwbatch',
           '/ajax/feed/menuback',
           '/ajax/statuses/negativesUpdate',
+          '/ajax/statuses/createFavorites',
+          '/ajax/statuses/destoryFavorites',
           '/ajax/profile/createGroup',
           '/ajax/profile/updateGroup',
           '/ajax/profile/destroyGroup',
@@ -1157,6 +1293,9 @@ class WeiboTransport {
                   '/ajax/feed/throwbatch',
                   '/ajax/feed/menuback',
                   '/ajax/statuses/negativesUpdate',
+                  '/ajax/statuses/createFavorites',
+                  '/ajax/statuses/destoryFavorites',
+                  '/ajax/comments/destroy',
                   '/ajax/setting/updateProfileBasic',
                   '/ajax/setting/updateProfileExtend',
                   '/ajax/setting/updateNickNameVaild',
@@ -1183,9 +1322,10 @@ class WeiboTransport {
                         uri.userInfo.isEmpty &&
                         !uri.hasQuery &&
                         !uri.hasFragment &&
-                        uri.path == '/profile/delMyblog')) &&
+                        const {'/profile/delMyblog', '/comments/destroy'}.contains(uri.path))) &&
                 const {
                   '/profile/delMyblog',
+                  '/comments/destroy',
                   '/api/likes/update',
                   '/api/likes/destroy',
                   '/api/friendships/create',

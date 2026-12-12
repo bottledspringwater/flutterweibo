@@ -33,6 +33,7 @@ class ReadingStore {
     _invalidateImageCache();
     audiences.value = const {};
     pins.value = const {};
+    favorites.value = const {};
   }
 
   final Future<Directory> Function() _directory;
@@ -42,6 +43,7 @@ class ReadingStore {
   final owner = ValueNotifier<String?>(null);
   final audiences = ValueNotifier<Map<String, PostAudience>>(const {});
   final pins = ValueNotifier<Map<String, PostPin>>(const {});
+  final favorites = ValueNotifier<Map<String, PostFavorite>>(const {});
   Future<void> _pending = Future.value();
   final _cacheRevision = ValueNotifier(0);
   final _historyRevision = ValueNotifier(0);
@@ -300,6 +302,7 @@ class ReadingStore {
     owner.dispose();
     audiences.dispose();
     pins.dispose();
+    favorites.dispose();
     _categories.dispose();
   }
 
@@ -698,6 +701,10 @@ class ReadingStore {
     if (post.pin case final pin?) {
       _publishPins(uid, {post.id: pin.pinned}, pin.observedAt);
     }
+    if (post.favorite case final favorite?) {
+      recordFavorite(uid, post.id, favorite.favorited,
+          observedAt: favorite.observedAt);
+    }
     final audience = post.audience;
     if (!_disposed &&
         owner.value == uid &&
@@ -737,6 +744,33 @@ class ReadingStore {
         _notifyHistoryChanged();
       }).catchError((Object _) {});
     }
+  }
+
+  void recordFavorite(String uid, String postId, bool favorited,
+      {int? observedAt}) {
+    recordFavorites(uid, {postId: favorited}, observedAt: observedAt);
+  }
+
+  void recordFavorites(String uid, Map<String, bool> values,
+      {int? observedAt}) {
+    _publishFavorites(
+        uid, values, observedAt ?? DateTime.now().microsecondsSinceEpoch);
+  }
+
+  void _publishFavorites(String uid, Map<String, bool> values, int observedAt) {
+    if (_disposed || owner.value != uid || observedAt <= 0) return;
+    final updated = Map<String, PostFavorite>.of(favorites.value);
+    final validId = RegExp(r'^[1-9]\d*$');
+    for (final entry in values.entries) {
+      if (!validId.hasMatch(entry.key) ||
+          observedAt < (updated[entry.key]?.observedAt ?? 0)) continue;
+      updated.remove(entry.key);
+      updated[entry.key] = (favorited: entry.value, observedAt: observedAt);
+    }
+    while (updated.length > 500) {
+      updated.remove(updated.keys.first);
+    }
+    favorites.value = Map.unmodifiable(updated);
   }
 
   void _publishPins(String uid, Map<String, bool> values, int observedAt) {

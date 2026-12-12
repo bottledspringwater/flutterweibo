@@ -1,4 +1,5 @@
 import 'navigation/home_top_bar_glass_settings.dart';
+import 'navigation/tab_swipe_settings.dart';
 import 'navigation/top_tab_double_tap_settings.dart';
 import 'onboarding/welcome_page.dart';
 import 'settings/app_preferences_store.dart';
@@ -50,6 +51,7 @@ import 'text/topic_links.dart' show TopicLinkScope, weiboTopicQueryFromUri;
 import 'supertopics/device_timezone.dart';
 import 'detail/original_post_draft.dart';
 import 'session/account_switcher.dart';
+import 'session/app_mutation_bus.dart';
 import 'session/saved_accounts_store.dart';
 import 'package:image_picker/image_picker.dart';
 import 'reading/reading_text_settings.dart';
@@ -88,7 +90,6 @@ import 'messages/chat_attachment_loader.dart';
 import 'messages/chat_pages.dart';
 import 'messages/chat_draft_store.dart';
 import 'messages/unread_counts.dart';
-import 'profile/profile_tab_swipe_settings.dart';
 import 'profile/profile_page.dart';
 import 'profile/new_followers_page.dart';
 import 'profile/new_followers_api.dart';
@@ -142,7 +143,7 @@ Future<void> _loadSecondaryPreferences() => Future.wait([
       ReadingPositionSettings.load(),
       BackgroundBlurSettings.load(),
       DetailActionBarSettings.load(),
-      ProfileTabSwipeSettings.load(),
+      TabSwipeSettings.load(),
       TopTabDoubleTapSettings.load(),
       SystemLongPressTimeout.load(),
       VideoPlaybackSettings.load(),
@@ -283,6 +284,57 @@ Future<T?> runWithCancelableLoading<T>(
     }
     await dialogFuture;
     return null;
+  }
+}
+
+Future<void> showUnplayableLinkDialog(
+  BuildContext context, {
+  required Uri uri,
+  WeiboLiveRoom? liveRoom,
+  Future<bool> Function(Uri)? openExternal,
+}) async {
+  final strings = AppLocalizations.of(context) ??
+      lookupAppLocalizations(const Locale('zh'));
+  final (title, message) = switch (liveRoom) {
+    WeiboLiveRoom(
+      state: WeiboLiveState.ended,
+      title: final roomTitle,
+      :final message
+    ) =>
+      (
+        strings.liveEndedTitle,
+        '${roomTitle.isNotEmpty && roomTitle != '微博直播' ? '「$roomTitle」\n' : ''}'
+            '${message ?? strings.liveEndedNoReplayMessage}',
+      ),
+    WeiboLiveRoom(state: WeiboLiveState.restricted, :final message) => (
+        strings.liveUnavailableTitle,
+        message ?? strings.liveRestrictedMessage,
+      ),
+    WeiboLiveRoom(state: WeiboLiveState.unavailable, :final message) => (
+        strings.unrecognizedLinkTitle,
+        message ?? strings.liveUnavailableMessage,
+      ),
+    _ => (strings.unrecognizedLinkTitle, strings.unrecognizedLinkMessage),
+  };
+  final confirmed = await showAppConfirmDialog(
+    context,
+    title: title,
+    message: message,
+    cancelLabel: strings.linkDialogClose,
+    confirmLabel: strings.openInSystemBrowser,
+  );
+  if (!confirmed) return;
+  try {
+    final opened = await (openExternal ??
+        (target) =>
+            launchUrl(target, mode: LaunchMode.externalApplication))(uri);
+    if (opened) return;
+  } catch (_) {
+    // Show the same error whether the launcher declines or throws.
+  }
+  if (context.mounted) {
+    showAppToast(context, ui(context, Copy.unableToOpenTheWeiboWebsite),
+        tone: AppToastTone.error);
   }
 }
 
@@ -453,6 +505,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
       return;
     }
     if (room.canPlayNatively) {
+      FloatingVideoManager.instance.close();
       await Navigator.of(context).push<void>(
         MediaViewerRoute<void>(
           builder: (_) => VideoViewer(
@@ -472,14 +525,14 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
       );
       return;
     }
-    showAppToast(context, strings.liveFallbackWebToast);
-    if (isWeiboContentUri(fallbackUri)) {
-      await _openContentWeb(context, fallbackUri);
-    } else {
-      try {
-        await launchUrl(fallbackUri, mode: LaunchMode.externalApplication);
-      } catch (_) {}
-    }
+    await showUnplayableLinkDialog(context, uri: fallbackUri, liveRoom: room);
+  }
+
+  bool _isShortLink(Uri uri) {
+    final host = uri.host.toLowerCase();
+    return host == 't.cn' ||
+        (const {'weibo.cn', 'm.weibo.cn'}.contains(host) &&
+            uri.path.toLowerCase().startsWith('/sinaurl'));
   }
 
   Future<Uri?> _resolveShortLink(Uri target) async {
@@ -488,11 +541,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
       final parsed = Uri.tryParse(unwrapped);
       if (parsed != null) current = parsed;
     }
-    final host = current.host.toLowerCase();
-    final isShort = host == 't.cn' ||
-        (const {'weibo.cn', 'm.weibo.cn'}.contains(host) &&
-            current.path.toLowerCase().startsWith('/sinaurl'));
-    if (isShort) {
+    if (_isShortLink(current)) {
       final expanded = await _liveApi.resolveShortLinkRedirect(current);
       if (expanded != null) {
         current = expanded;
@@ -508,24 +557,27 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
   }
 
   Future<void> _openPostEmbedWeb(BuildContext context, Uri target) async {
-    if (webUrl(target.toString()) == null) return;
+    if (webUrl(target.toString()) == null && !isWeiboLiveUri(target)) return;
     final generation = _embedGeneration();
     var resolved = target;
     if (unwrapWeiboRedirectUrl(resolved.toString()) case final unwrapped?) {
       final parsed = Uri.tryParse(unwrapped);
       if (parsed != null) resolved = parsed;
     }
-    final resolvedHost = resolved.host.toLowerCase();
-    if (resolvedHost == 't.cn' ||
-        (const {'weibo.cn', 'm.weibo.cn'}.contains(resolvedHost) &&
-            resolved.path.toLowerCase().startsWith('/sinaurl'))) {
-      final expanded = await _runWithCancelableLoading<Uri?>(
+    if (_isShortLink(resolved)) {
+      final expanded = await _runWithCancelableLoading<Uri>(
         context,
-        () => _resolveShortLink(resolved),
+        () async => await _resolveShortLink(resolved) ?? resolved,
       );
-      if (!context.mounted || generation != _embedGeneration()) return;
-      if (expanded != null) {
-        resolved = expanded;
+      if (expanded == null ||
+          !context.mounted ||
+          generation != _embedGeneration()) {
+        return;
+      }
+      resolved = expanded;
+      if (_isShortLink(resolved)) {
+        await showUnplayableLinkDialog(context, uri: resolved);
+        return;
       }
     }
     if (unwrapWeiboInlineRedirectUrl(resolved.toString()) case final unwrapped?) {
@@ -558,6 +610,18 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
     }
     if (weiboLiveIdFromUri(resolved) case final liveId?) {
       await _openWeiboLive(context, liveId, fallbackUri: resolved);
+      return;
+    }
+    if (isWeiboLiveUri(resolved)) {
+      await showUnplayableLinkDialog(
+        context,
+        uri: resolved,
+        liveRoom: WeiboLiveRoom(
+          liveId: '',
+          state: WeiboLiveState.unavailable,
+          pageUrl: resolved.toString(),
+        ),
+      );
       return;
     }
     if (sharedWeiboPostId(resolved.toString()) case final postId?) {
@@ -612,7 +676,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
             sessionGeneration: _embedGeneration,
             openedGeneration: generation,
             sessionChanges: _embedSessions,
-            onOpenWeb: (uri) => _openPostEmbedWeb(readerContext, uri),
+            onOpenWeb: (uri) => _openContentWeb(readerContext, uri),
           ),
         ),
       );
@@ -691,6 +755,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
     return PostEmbedScope(
       loadArticle: _blockTransport.getArticleHtml,
       onOpenWeb: _openPostEmbedWeb,
+      onOpenArticleWeb: _openContentWeb,
       resolveShortLink: _resolveShortLink,
       sessionGeneration: _embedGeneration,
       sessionChanges: _embedSessions,
@@ -998,6 +1063,8 @@ class _FeedProbePageState extends State<FeedProbePage>
   Timer? _unreadTimer;
   int _unreadLifecycleRevision = 0;
   int _unreadRevision = 0;
+  int _chatReadRevision = 0;
+  int _chatSyncRevision = 0;
   int _unreadFailures = 0;
   DateTime? _unreadRetryAfter;
   bool _markingNotificationsRead = false;
@@ -1150,6 +1217,188 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
   }
 
+  Future<bool> _zeroCachedChatSnapshot(
+      MessageSnapshot<ChatConversation> snapshot) async {
+    try {
+      final items = await snapshot.read();
+      var changed = false;
+      final updated = [
+        for (final item in items)
+          if (item.unread > 0)
+            () {
+              changed = true;
+              return (
+                id: item.id,
+                group: item.group,
+                request: item.request,
+                title: item.title,
+                preview: item.preview,
+                unread: 0,
+                avatar: item.avatar,
+                ext: item.ext,
+              );
+            }()
+          else
+            item,
+      ];
+      if (changed) {
+        await snapshot.write(updated);
+      }
+      return changed;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _clearCachedChatUnread(String uid) async {
+    await Future.wait([
+      _zeroCachedChatSnapshot(_messageCache.conversations(uid, false)),
+      _zeroCachedChatSnapshot(_messageCache.conversations(uid, true)),
+    ]);
+  }
+
+  Future<({bool attempted, bool clearedGroups})> _clearChatUnread({
+    required String uid,
+    required UnreadCounts previous,
+    required bool desktopReady,
+    required bool Function() current,
+    required int desktopGeneration,
+  }) async {
+    final cachedBatches = await Future.wait([
+      _messageCache
+          .conversations(uid, false)
+          .read()
+          .catchError((Object _) => const <ChatConversation>[]),
+      _messageCache
+          .conversations(uid, true)
+          .read()
+          .catchError((Object _) => const <ChatConversation>[]),
+    ]);
+    if (!current()) return (attempted: false, clearedGroups: false);
+    final cachedInbox = cachedBatches[0];
+    final cachedRequests = cachedBatches[1];
+    final cachedHasUnread = cachedInbox.any((c) => c.unread > 0) ||
+        cachedRequests.any((c) => c.unread > 0);
+    if (!previous.hasChatsUnread &&
+        previous.direct != null &&
+        previous.groups != null &&
+        !cachedHasUnread) {
+      return (attempted: false, clearedGroups: false);
+    }
+
+    final chatApi = ChatApi(
+      uid: uid,
+      getJson: _getJson,
+      sendText: (_, __) async {},
+      isCurrent: current,
+    );
+    final merged = <(bool, String), ChatConversation>{};
+    try {
+      final page1 = await chatApi.conversations(1);
+      if (!current()) return (attempted: true, clearedGroups: false);
+      for (final chat in page1.items) {
+        if (chat.unread > 0) merged[(chat.group, chat.id)] = chat;
+      }
+      if (page1.items.isNotEmpty &&
+          page1.items.every((chat) => chat.unread > 0) &&
+          page1.more) {
+        try {
+          final page2 = await chatApi.conversations(2);
+          if (!current()) return (attempted: true, clearedGroups: false);
+          for (final chat in page2.items) {
+            if (chat.unread > 0) merged[(chat.group, chat.id)] = chat;
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+
+    for (final chat in [...cachedInbox, ...cachedRequests]) {
+      if (chat.unread > 0) merged.putIfAbsent((chat.group, chat.id), () => chat);
+    }
+    if (!current()) return (attempted: true, clearedGroups: false);
+
+    final unreadList = merged.values.toList();
+    final hasUnreadRequests = cachedRequests.any((c) => c.unread > 0) ||
+        unreadList.any((c) => !c.group && c.request);
+    final hasUnreadGroups = unreadList.any((c) => c.group);
+    final clearRequests = (previous.direct ?? 1) > 0 || hasUnreadRequests;
+    final clearGroupNotices = (previous.groups ?? 1) > 0 || hasUnreadGroups;
+
+    ({int attempted, int cleared, bool rateLimited, bool needsSession})? remoteResult;
+    if (desktopReady && _desktopSession.generation == desktopGeneration) {
+      final remote = ChatRemoteApi(
+        uid: uid,
+        isCurrent: () => current() && _desktopSession.generation == desktopGeneration,
+        get: (_, __) async => throw StateError('unused'),
+        post: (path, fields) => _webIm.post(
+          path,
+          fields,
+          uid,
+          allowCachedIdentity: true,
+        ),
+      );
+      try {
+        remoteResult = await remote.clearUnreadConversations(
+          conversations: unreadList,
+          clearRequests: clearRequests,
+          clearGroupNotices: clearGroupNotices,
+          maxConversations: 12,
+        );
+      } catch (_) {}
+      if (!current()) return (attempted: true, clearedGroups: false);
+    }
+
+    final needMobileFallback = remoteResult == null ||
+        remoteResult.needsSession ||
+        (remoteResult.cleared == 0 &&
+            unreadList.any((c) => !c.requiresExplicitHistoryRead));
+    var mobileCleared = false;
+    var mobileRateLimited = false;
+    if (needMobileFallback && remoteResult?.rateLimited != true) {
+      final fallbackChats = unreadList
+          .where((c) => !c.requiresExplicitHistoryRead)
+          .take(6)
+          .toList();
+      for (var i = 0; i < fallbackChats.length; i += 2) {
+        final batch = fallbackChats.skip(i).take(2).toList();
+        await Future.wait([
+          for (final chat in batch)
+            () async {
+              try {
+                final uri = Uri.https(
+                  'm.weibo.cn',
+                  chat.group ? '/api/groupchat/list' : '/api/chat/list',
+                  {
+                    if (chat.group) 'gid': chat.id else 'uid': chat.id,
+                    if (!chat.group) 'unfollowing': chat.request ? '1' : '0',
+                    'count': '1',
+                  },
+                );
+                await _getJson(uri);
+                mobileCleared = true;
+              } on FeedException catch (error) {
+                if (error.rateLimited) mobileRateLimited = true;
+              } catch (_) {}
+            }(),
+        ]);
+        if (!current() || mobileRateLimited) break;
+      }
+      if (current() && clearRequests && !mobileRateLimited) {
+        try {
+          await chatApi.conversations(1, requests: true);
+        } catch (_) {}
+      }
+    }
+
+    await _clearCachedChatUnread(uid);
+    final clearedGroups = !hasUnreadGroups ||
+        (remoteResult != null &&
+            remoteResult.cleared > 0 &&
+            !remoteResult.needsSession) ||
+        (mobileCleared && !mobileRateLimited);
+    return (attempted: true, clearedGroups: clearedGroups);
+  }
+
   Future<bool?> _markNotificationsRead() async {
     final uid = _account.verifiedUid;
     final mobile = _session.generation;
@@ -1170,7 +1419,11 @@ class _FeedProbePageState extends State<FeedProbePage>
     final previous = _unread;
     _unreadRevision++;
     _markingNotificationsRead = true;
-    setState(() => _unread = previous.withNotificationsRead());
+    setState(() {
+      _unread = previous.withAllMessagesRead();
+      _chatReadRevision++;
+    });
+    unawaited(_clearCachedChatUnread(uid));
     try {
       final desktopReady =
           await _verifyDesktopOwner(uid).catchError((Object _) => false);
@@ -1181,22 +1434,31 @@ class _FeedProbePageState extends State<FeedProbePage>
         }
       }
 
-      if (desktopReady) {
-        checkWriteOwner();
-        await _messagesApi.clearNotificationReminders(
-          (uri, fields) => _desktopTransport.postForm(
-            uri,
-            {for (final entry in fields.entries) entry.key: '${entry.value}'},
-            beforeSend: checkWriteOwner,
-          ),
-          current: previous,
-        );
-        if (!current()) return null;
-        if (previous.hasInteractions || !previous.notificationsRead) {
-          await Future<void>.delayed(const Duration(milliseconds: 250));
-          if (!current()) return null;
-        }
-      }
+      late ({bool attempted, bool clearedGroups}) chatOutcome;
+      await Future.wait([
+        () async {
+          if (!desktopReady) return;
+          checkWriteOwner();
+          await _messagesApi.clearNotificationReminders(
+            (uri, fields) => _desktopTransport.postForm(
+              uri,
+              {for (final entry in fields.entries) entry.key: '${entry.value}'},
+              beforeSend: checkWriteOwner,
+            ),
+            current: previous,
+          );
+        }(),
+        () async {
+          chatOutcome = await _clearChatUnread(
+            uid: uid,
+            previous: previous,
+            desktopReady: desktopReady,
+            current: current,
+            desktopGeneration: desktop,
+          );
+        }(),
+      ]);
+      if (!current()) return null;
       var confirmed = await UnreadCounts.fetch(_getJson, uid);
       if (!current()) return null;
       if (!confirmed.notificationsRead) {
@@ -1206,16 +1468,20 @@ class _FeedProbePageState extends State<FeedProbePage>
           getDesktop: desktopReady ? _desktopTransport.getJson : null,
         );
         if (!current()) return null;
-        await Future<void>.delayed(const Duration(milliseconds: 400));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
         if (!current()) return null;
         confirmed = await UnreadCounts.fetch(_getJson, uid);
         if (!current()) return null;
         if (!confirmed.notificationsRead) {
-          await Future<void>.delayed(const Duration(milliseconds: 600));
+          await Future<void>.delayed(const Duration(milliseconds: 300));
           if (!current()) return null;
           confirmed = await UnreadCounts.fetch(_getJson, uid);
           if (!current()) return null;
         }
+      }
+      if (confirmed.groups == null &&
+          (chatOutcome.clearedGroups || previous.groups == 0)) {
+        confirmed = confirmed.withGroups(0);
       }
       final seen = _followerSeenFor(uid, mobile);
       await seen.ready;
@@ -1223,29 +1489,34 @@ class _FeedProbePageState extends State<FeedProbePage>
       setState(() {
         seen.observeCount(confirmed.followers);
         _unread = confirmed;
+        if (!confirmed.chatsRead) _chatSyncRevision++;
       });
       _newFollowersUnread.value = seen.visibleCount;
-      try {
-        final notifications = widget.notifications;
-        if (notifications != null) {
-          await notifications
+      final notifications = widget.notifications;
+      if (notifications != null) {
+        unawaited(
+          notifications
               .observeForeground(confirmed,
                   uid: uid,
                   fingerprint: fingerprint,
                   afterMarkRead: true,
                   isCurrent: current)
-              .timeout(const Duration(seconds: 3));
-        }
-      } catch (_) {
-        DiagnosticLog.app.record(
-            DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
-            target: DiagnosticTarget.foreground);
+              .timeout(const Duration(seconds: 3))
+              .catchError((Object _) {
+            DiagnosticLog.app.record(
+                DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
+                target: DiagnosticTarget.foreground);
+          }),
+        );
       }
-      return current() ? confirmed.notificationsRead : null;
+      return current() ? (confirmed.notificationsRead && confirmed.chatsRead) : null;
     } catch (_) {
       // Never restore the previous account's badges after a session change.
       if (!current()) return null;
-      setState(() => _unread = previous);
+      setState(() {
+        _unread = previous;
+        _chatSyncRevision++;
+      });
       return false;
     } finally {
       _markingNotificationsRead = false;
@@ -1510,7 +1781,27 @@ class _FeedProbePageState extends State<FeedProbePage>
         (cursor) => _loadPublicFeed(FeedKind.hot, cursor)),
     _feed(DiagnosticTarget.following, DiagnosticSource.desktop, _loadFollowing),
     _feed(DiagnosticTarget.latest, DiagnosticSource.desktop, _loadLatest),
-  ];
+  ]..asMap().forEach(_trackHomeRefresh);
+
+  void _trackHomeRefresh(int index, FeedController feed) {
+    final scope = 'home:$index';
+    final bus = AppMutationBus.instance;
+    var refreshing = false;
+    feed.addListener(() {
+      final finished = refreshing && !feed.loading;
+      refreshing = feed.refreshing;
+      if (!feed.attempted) {
+        // A reset ends the previous session's backoff for this board.
+        bus.recordSuccess(scope);
+      } else if (finished) {
+        if (feed.error?.rateLimited == true) {
+          bus.recordRateLimit(scope);
+        } else if (feed.error == null) {
+          bus.recordSuccess(scope);
+        }
+      }
+    });
+  }
 
   Future<FeedPage> _loadFollowing(FeedCursor? cursor) async {
     if (cursor != null && !cursor.parameters.containsKey('list_id')) {
@@ -1694,6 +1985,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       if (persistent) {
         controller.timelineRefreshPageLimit = _timelinePageLimit.value;
       }
+      _trackHomeRefresh(id, controller);
       return controller;
     });
   }
@@ -2290,6 +2582,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     } else {
       if (_skippedColdStartFeed == index) _skippedColdStartFeed = null;
       if (allowStaleRefresh &&
+          !AppMutationBus.instance.isBackedOff('home:$index') &&
           !feed.loading &&
           feed.isRefreshStale(_boardAutoRefreshInterval) &&
           _isBoardNearTop(index)) {
@@ -2484,6 +2777,7 @@ class _FeedProbePageState extends State<FeedProbePage>
   }
 
   final _myCommentsScroll = ScrollController();
+  int _myProfileRefreshRevision = 0;
 
   /// The unified self-profile shown on the 「我的」 destination.
   Widget _buildMyProfile(BuildContext context, ScrollController scroll,
@@ -2506,6 +2800,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       onEditProfile: _openOfficialProfile,
       onFollowGroups: _openFollowGroups,
       newFollowers: _visibleUnread.followers ?? 0,
+      refreshRevision: _myProfileRefreshRevision,
       selfTabs: [
         ProfileSelfTab(id: ProfileSelfTab.posts, label: strings.meTabPosts),
         ProfileSelfTab(
@@ -2701,6 +2996,9 @@ class _FeedProbePageState extends State<FeedProbePage>
                 photos: draft.photos,
                 visibility: draft.visibility,
                 expectedUid: uid);
+            if (mounted) {
+              setState(() => _myProfileRefreshRevision++);
+            }
           },
         ),
       ));
@@ -3174,6 +3472,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     final fingerprint = _session.loginFingerprint;
     return ChatInbox(
       key: ValueKey((uid, generation)),
+      markReadRevision: _chatReadRevision,
+      syncRevision: _chatSyncRevision,
       sessionListenable: _account,
       isSessionVerified: _isMessageSessionVerified,
       onSelected: onSelected,
@@ -3676,7 +3976,15 @@ class _FeedProbePageState extends State<FeedProbePage>
           onRefreshPage: (index) async {
             if (_restoring || _changingSession) return;
             if (index == null) {
-              await _restore();
+              if (!_account.isLoggedIn ||
+                  _account.status != AccountStatus.authenticated) {
+                await _restore();
+              } else {
+                setState(() {
+                  _chatSyncRevision++;
+                  _myProfileRefreshRevision++;
+                });
+              }
             } else if (index == subscriptionsHomeBoardId) {
               if (_skippedColdStartFeed == index) _skippedColdStartFeed = null;
               await _subscriptionsTab.refresh();

@@ -31,6 +31,8 @@ class ReadingHistoryPage extends StatefulWidget {
       required this.uid,
       required this.api,
       this.appBarBuilder,
+      this.omitAppBar = false,
+      this.actionsTarget,
       this.active = true,
       this.embedded = false});
 
@@ -38,6 +40,8 @@ class ReadingHistoryPage extends StatefulWidget {
   final String uid;
   final PostDetailApi api;
   final PreferredSizeWidget Function(List<Widget>)? appBarBuilder;
+  final bool omitAppBar;
+  final ValueNotifier<List<Widget>>? actionsTarget;
   final bool active;
   final bool embedded;
 
@@ -52,6 +56,7 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
   Set<String>? _selected;
   bool _busy = false;
   int _scope = 0;
+  (bool, bool, bool, bool, bool, Locale)? _publishedActionSignature;
 
   Future<List<WeiboPost>> _readHistory() =>
       widget.store.searchHistory(widget.uid);
@@ -71,6 +76,9 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
       oldWidget.store.historyRevision.removeListener(_historyChanged);
       widget.store.owner.addListener(_accountChanged);
       widget.store.historyRevision.addListener(_historyChanged);
+    }
+    if (oldWidget.actionsTarget != widget.actionsTarget) {
+      _publishedActionSignature = null;
     }
     if (oldWidget.uid != widget.uid || oldWidget.store != widget.store) {
       _accountChanged();
@@ -315,30 +323,43 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
                 onPressed: _busy ? null : () => _remove(),
                 icon: const Icon(Icons.delete_outline)),
         ];
-        return Scaffold(
-          appBar: widget.embedded
-              ? null
-              : widget.appBarBuilder?.call(actions) ??
-                  AppBar(title: Text(s.readingHistory), actions: actions),
-          bottomNavigationBar: !active || !selecting
-              ? null
-              : ReadingSelectionBar(
-                  count: selected.length,
-                  total: posts.length,
-                  onSelectAll: _busy
-                      ? null
-                      : () => setState(() {
-                            if (selected.length == posts.length) {
-                              selected.clear();
-                            } else {
-                              selected.addAll(posts.map((post) => post.id));
-                            }
-                          }),
-                  onRemove: _busy ? null : () => _remove(ids: Set.of(selected)),
-                ),
-          body: !active
-              ? const SizedBox.shrink()
-              : Column(children: [
+        final target = widget.actionsTarget;
+        if (target != null) {
+          final signature = (
+            active,
+            history.isNotEmpty,
+            posts.isNotEmpty,
+            selecting,
+            _busy,
+            Localizations.localeOf(context),
+          );
+          if (signature != _publishedActionSignature) {
+            _publishedActionSignature = signature;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted || !identical(widget.actionsTarget, target)) return;
+              target.value = List<Widget>.unmodifiable(actions);
+            });
+          }
+        }
+        final selectionBar = !active || !selecting
+            ? null
+            : ReadingSelectionBar(
+                count: selected.length,
+                total: posts.length,
+                onSelectAll: _busy
+                    ? null
+                    : () => setState(() {
+                          if (selected.length == posts.length) {
+                            selected.clear();
+                          } else {
+                            selected.addAll(posts.map((post) => post.id));
+                          }
+                        }),
+                onRemove: _busy ? null : () => _remove(ids: Set.of(selected)),
+              );
+        final body = !active
+            ? const SizedBox.shrink()
+            : Column(children: [
                   if (widget.embedded)
                     _compactToolbar(
                       context,
@@ -449,7 +470,20 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
                                         );
                                       },
                                     ))),
-                ]),
+                ]);
+        if (widget.omitAppBar) {
+          return Column(children: [
+            Expanded(child: body),
+            if (selectionBar != null) selectionBar,
+          ]);
+        }
+        return Scaffold(
+          appBar: widget.embedded
+              ? null
+              : widget.appBarBuilder?.call(actions) ??
+                  AppBar(title: Text(s.readingHistory), actions: actions),
+          bottomNavigationBar: selectionBar,
+          body: body,
         );
       },
     );

@@ -3,6 +3,7 @@ import '../feed/media_viewer_surface.dart';
 import '../reading/cached_image.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import '../navigation/tab_page_controller.dart';
+import '../navigation/tab_swipe_pages.dart';
 import 'package:image_picker/image_picker.dart';
 import 'dart:async';
 
@@ -97,6 +98,8 @@ class _TopicListState {
 }
 
 class _SuperTopicsPageState extends State<SuperTopicsPage> {
+  static const _scopeTabs = [false, true];
+  final _tabPageProgress = ValueNotifier<double?>(null);
   final _scrolls = <String, ScrollController>{};
   ScrollController _scroll(String key) =>
       _scrolls.putIfAbsent(key, ScrollController.new);
@@ -120,11 +123,9 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
     });
   }
 
-  String get _key => _query.isNotEmpty
-      ? 'search:$_query'
-      : _followed
-          ? 'followed'
-          : 'discovery';
+  String get _key =>
+      _query.isNotEmpty ? 'search:$_query' : _scopeKey(_followed);
+  String _scopeKey(bool followed) => followed ? 'followed' : 'discovery';
   _TopicListState get _list => _lists.putIfAbsent(_key, _TopicListState.new);
 
   @override
@@ -164,6 +165,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
       scroll.dispose();
     }
     _search.dispose();
+    _tabPageProgress.dispose();
     super.dispose();
   }
 
@@ -296,8 +298,6 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final state = _list;
-    final topics = state.topics.values.toList();
     return StatusBarScrollToTop(
         controller: () => _scroll(_key),
         enabled: !widget.embedded,
@@ -340,6 +340,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
                   alignment: AlignmentDirectional.centerStart,
                   child: AppSegmentedControl<bool>(
                     value: _followed,
+                    page: _tabPageProgress,
                     segments: {
                       false: ui(context, Copy.superTopicDiscover),
                       true: ui(context, Copy.superTopicFollowing),
@@ -348,59 +349,79 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
                   ),
                 ),
               ),
-            if (state.offline) const _OfflineBanner(),
             Expanded(
-              child: AppRefreshIndicator(
-                onRefresh: () => _load(reset: true),
-                child: AutoPagination(
-                  enabled: !state.loading &&
-                      state.error == null &&
-                      state.next != null,
-                  progress: (_key, topics.length, state.next),
-                  onLoadMore: _load,
-                  child: ListView.builder(
-                    controller: _scroll(_key),
-                    key: PageStorageKey('supertopics:${widget.uid}:$_key'),
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    itemCount: topics.length + 1,
-                    itemBuilder: (context, index) {
-                      if (index == topics.length) {
-                        return PaginationFooter(
-                          loading: state.loading,
-                          hasMore: state.next != null,
-                          error: state.error,
-                          diagnosticTag: state.errorDiagnosticTag,
-                          onLoadMore: _load,
-                          onRetry: () => _load(reset: state.retryReset),
-                          endLabel: topics.isEmpty
-                              ? Copy.superTopicEmpty
-                              : Copy.youReAllCaughtUp,
-                        );
-                      }
-                      final topic = topics[index];
-                      return ListTile(
-                        leading: CachedAvatar(
-                          url: topic.avatar,
-                          child: const Icon(Icons.tag),
-                        ),
-                        title: Text(topic.name),
-                        subtitle: Text(
-                          [topic.description, ...topic.stats]
-                              .where((s) => s.isNotEmpty)
-                              .join(' · '),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _open(topic),
-                      );
-                    },
-                  ),
-                ),
-              ),
+              child: _query.isEmpty
+                  ? SwipeableTabPages<bool>(
+                      tabs: _scopeTabs,
+                      selected: _followed,
+                      onSelected: (followed) => _select(followed: followed),
+                      pageProgress: _tabPageProgress,
+                      pageBuilder: (context, followed) =>
+                          _topicList(context, _scopeKey(followed)),
+                    )
+                  : _topicList(context, _key),
             ),
           ]),
         ));
+  }
+
+  Widget _topicList(BuildContext context, String key) {
+    final state = _lists.putIfAbsent(key, _TopicListState.new);
+    final topics = state.topics.values.toList();
+    final active = key == _key;
+    return Column(children: [
+      if (state.offline) const _OfflineBanner(),
+      Expanded(
+          child: AppRefreshIndicator(
+        onRefresh: () => _load(reset: true),
+        child: AutoPagination(
+          enabled: active &&
+              !state.loading &&
+              state.error == null &&
+              state.next != null,
+          progress: (key, topics.length, state.next),
+          onLoadMore: _load,
+          child: ListView.builder(
+            controller: _scroll(key),
+            key: PageStorageKey('supertopics:${widget.uid}:$key'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            itemCount: topics.length + 1,
+            itemBuilder: (context, index) {
+              if (index == topics.length) {
+                return PaginationFooter(
+                  loading: state.loading,
+                  hasMore: state.next != null,
+                  error: state.error,
+                  diagnosticTag: state.errorDiagnosticTag,
+                  onLoadMore: _load,
+                  onRetry: () => _load(reset: state.retryReset),
+                  endLabel: topics.isEmpty
+                      ? Copy.superTopicEmpty
+                      : Copy.youReAllCaughtUp,
+                );
+              }
+              final topic = topics[index];
+              return ListTile(
+                leading: CachedAvatar(
+                  url: topic.avatar,
+                  child: const Icon(Icons.tag),
+                ),
+                title: Text(topic.name),
+                subtitle: Text(
+                  [topic.description, ...topic.stats]
+                      .where((s) => s.isNotEmpty)
+                      .join(' · '),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _open(topic),
+              );
+            },
+          ),
+        ),
+      )),
+    ]);
   }
 }
 
@@ -444,6 +465,8 @@ class _TopicFeedState {
 }
 
 class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
+  final _channelPageProgress = ValueNotifier<double?>(null);
+  final _activeChannelPill = GlobalKey();
   final _feeds = <String, _TopicFeedState>{};
   final _filterParents = <String, String>{};
   late String _selected = widget.containerId;
@@ -507,6 +530,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
     for (final feed in _feeds.values) {
       feed.revision++;
     }
+    _channelPageProgress.dispose();
     super.dispose();
   }
 
@@ -909,8 +933,6 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
         !state.offline &&
         state.error == null &&
         _ownerGeneration == widget.generation?.call();
-    final posts = state.posts.values.toList();
-    final images = state.images.values.toList();
     final channels = <String, SuperTopicChannel>{
       for (final c in [
         ...?page?.channels,
@@ -920,6 +942,14 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
       ])
         c.containerId: c,
     };
+    final channelIds = channels.keys.toList();
+    // A topic's entry container can be the default channel under a shorter ID.
+    final defaultChannel = channelIds.firstOrNull;
+    final selectedChannel =
+        _selected == widget.containerId && !channels.containsKey(_selected)
+            ? defaultChannel ?? _selected
+            : _selected;
+    if (!channelIds.contains(selectedChannel)) channelIds.add(selectedChannel);
     return Scaffold(
       appBar: AppBar(
           automaticallyImplyLeading: false,
@@ -948,9 +978,8 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: Wrap(spacing: 8, runSpacing: 8, children: [
               AppPillButton(
-                onPressed: !canAct || action?.canFollow != true
-                    ? null
-                    : _toggleFollow,
+                onPressed:
+                    !canAct || action?.canFollow != true ? null : _toggleFollow,
                 label: UiText(action?.following == true
                     ? Copy.followingUser
                     : Copy.followUser),
@@ -984,80 +1013,40 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: AppPillButton(
+                    key: selectedChannel == channel.containerId
+                        ? _activeChannelPill
+                        : null,
                     label: Text(channel.name),
-                    selected: _selected == channel.containerId,
+                    selected: selectedChannel == channel.containerId,
                     onPressed: () => _select(channel.containerId),
                   ),
                 ),
             ]),
           ),
-        if (state.offline) const _OfflineBanner(),
         Expanded(
-          child: AppRefreshIndicator(
-            onRefresh: () => _load(reset: true),
-            child: AutoPagination(
-              enabled:
-                  !state.loading && state.error == null && state.next != null,
-              progress: (_selected, posts.length, images.length, state.next),
-              onLoadMore: _load,
-              child: ListView.builder(
-                key: PageStorageKey('supertopic:${widget.uid}:$_selected'),
-                physics: const AlwaysScrollableScrollPhysics(),
-                itemCount: posts.length + 1 + (images.isEmpty ? 0 : 1),
-                itemBuilder: (context, index) {
-                  if (images.isNotEmpty && index == 0) {
-                    return GridView.builder(
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(8),
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
-                              crossAxisSpacing: 4,
-                              mainAxisSpacing: 4),
-                      itemCount: images.length,
-                      itemBuilder: (context, imageIndex) => InkWell(
-                        key: ValueKey(
-                            'supertopic-image-${images[imageIndex].fullUrl}'),
-                        onTap: () => Navigator.of(context).push(
-                            MediaViewerRoute<void>(
-                                builder: (_) => ImageViewer(
-                                    images: images, initialIndex: imageIndex))),
-                        child: CachedImage(images[imageIndex].thumbnailUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) =>
-                                const Icon(Icons.broken_image_outlined)),
-                      ),
-                    );
-                  }
-                  final postIndex = index - (images.isEmpty ? 0 : 1);
-                  return postIndex == posts.length
-                      ? PaginationFooter(
-                          loading: state.loading,
-                          hasMore: state.next != null,
-                          error: state.error,
-                          diagnosticTag: state.errorDiagnosticTag,
-                          onLoadMore: _load,
-                          onRetry: () => _load(reset: state.retryReset),
-                          endLabel: posts.isEmpty && images.isEmpty
-                              ? Copy.noPostsYet
-                              : Copy.youReAllCaughtUp,
-                        )
-                      : PostCard(
-                          key: ValueKey(posts[postIndex].id),
-                          post: posts[postIndex],
-                          timelineImages: true,
-                          getJson: widget.detailApi?.getJson,
-                          onOpen: widget.detailApi == null
-                              ? null
-                              : () => _openPost(posts[postIndex]),
-                          onOpenRetweet:
-                              widget.detailApi == null ? null : _openPost,
-                        );
-                },
-              ),
-            ),
-          ),
+          child: channels.length > 1
+              ? SwipeableTabPages<String>(
+                  tabs: channelIds,
+                  selected: selectedChannel,
+                  pageProgress: _channelPageProgress,
+                  onSelected: (channel) {
+                    _select(channel);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (_activeChannelPill.currentContext case final pill?) {
+                        unawaited(Scrollable.ensureVisible(pill,
+                            alignment: .5,
+                            duration: const Duration(milliseconds: 220)));
+                      }
+                    });
+                  },
+                  pageBuilder: (context, channel) => _channelList(
+                    context,
+                    channel == defaultChannel && !_feeds.containsKey(channel)
+                        ? widget.containerId
+                        : channel,
+                  ),
+                )
+              : _channelList(context, _selected),
         ),
       ]),
       floatingActionButton: topic == null
@@ -1073,6 +1062,83 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
               label: const UiText(Copy.superTopicPublish),
             ),
     );
+  }
+
+  Widget _channelList(BuildContext context, String container) {
+    final state = _feeds[container] ?? _TopicFeedState();
+    final posts = state.posts.values.toList();
+    final images = state.images.values.toList();
+    final active = container == _selected;
+    return Column(children: [
+      if (state.offline) const _OfflineBanner(),
+      Expanded(
+          child: AppRefreshIndicator(
+        onRefresh: () => _load(reset: true),
+        child: AutoPagination(
+          enabled: active &&
+              !state.loading &&
+              state.error == null &&
+              state.next != null,
+          progress: (container, posts.length, images.length, state.next),
+          onLoadMore: _load,
+          child: ListView.builder(
+            key: PageStorageKey('supertopic:${widget.uid}:$container'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            itemCount: posts.length + 1 + (images.isEmpty ? 0 : 1),
+            itemBuilder: (context, index) {
+              if (images.isNotEmpty && index == 0) {
+                return GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(8),
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 3,
+                      crossAxisSpacing: 4,
+                      mainAxisSpacing: 4),
+                  itemCount: images.length,
+                  itemBuilder: (context, imageIndex) => InkWell(
+                    key: ValueKey(
+                        'supertopic-image-${images[imageIndex].fullUrl}'),
+                    onTap: () => Navigator.of(context).push(
+                        MediaViewerRoute<void>(
+                            builder: (_) => ImageViewer(
+                                images: images, initialIndex: imageIndex))),
+                    child: CachedImage(images[imageIndex].thumbnailUrl,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) =>
+                            const Icon(Icons.broken_image_outlined)),
+                  ),
+                );
+              }
+              final postIndex = index - (images.isEmpty ? 0 : 1);
+              return postIndex == posts.length
+                  ? PaginationFooter(
+                      loading: state.loading,
+                      hasMore: state.next != null,
+                      error: state.error,
+                      diagnosticTag: state.errorDiagnosticTag,
+                      onLoadMore: _load,
+                      onRetry: () => _load(reset: state.retryReset),
+                      endLabel: posts.isEmpty && images.isEmpty
+                          ? Copy.noPostsYet
+                          : Copy.youReAllCaughtUp,
+                    )
+                  : PostCard(
+                      key: ValueKey(posts[postIndex].id),
+                      post: posts[postIndex],
+                      timelineImages: true,
+                      getJson: widget.detailApi?.getJson,
+                      onOpen: widget.detailApi == null
+                          ? null
+                          : () => _openPost(posts[postIndex]),
+                      onOpenRetweet:
+                          widget.detailApi == null ? null : _openPost,
+                    );
+            },
+          ),
+        ),
+      )),
+    ]);
   }
 }
 

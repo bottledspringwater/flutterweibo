@@ -74,7 +74,7 @@ MessagesApi _api() => MessagesApi(
 
 void main() {
   testWidgets(
-      'MessagesPage keeps pure in-session 回到刚才 on @我的 & 评论, never persists 继续浏览, and ignores Likes',
+      'MessagesPage keeps pure in-session 回到刚才 on @我的, never persists 继续浏览, and ignores 评论 & Likes',
       (tester) async {
     await tester.runAsync(() async {
       final dir = await Directory.systemTemp.createTemp('weibo-msg-session-');
@@ -178,7 +178,7 @@ void main() {
       expect(resumePill, findsNothing);
       expect(returnPill, findsNothing);
 
-      // 4. 评论 tab supports in-session 回到刚才 and opens at top on reopen.
+      // 4. 评论 tab never shows 回到刚才 or 继续浏览.
       await tester.pumpWidget(buildPage(MessageKind.comments));
       await _until(
         tester,
@@ -186,30 +186,13 @@ void main() {
       );
       await tester.drag(msgListView, const Offset(0, -580));
       await tester.pumpAndSettle();
-      final commentAnchor =
-          tester.state<ScrollableState>(msgScrollable).position.pixels;
-      expect(commentAnchor, greaterThan(300));
       await tester.drag(msgListView, const Offset(0, 260));
       await tester.pumpAndSettle();
-      expect(returnPill, findsOneWidget);
-      await tester.tap(returnPill);
-      await tester.pumpAndSettle();
-      expect(
-        tester.state<ScrollableState>(msgScrollable).position.pixels,
-        closeTo(commentAnchor, 25),
-      );
+      expect(returnPill, findsNothing);
+      expect(resumePill, findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pumpWidget(buildPage(MessageKind.comments));
-      await _until(
-        tester,
-        () => find.textContaining('收到评论 #1000').evaluate().isNotEmpty,
-      );
-      await tester.pumpAndSettle();
-      expect(tester.state<ScrollableState>(msgScrollable).position.pixels, 0);
-      expect(resumePill, findsNothing);
-      expect(returnPill, findsNothing);
 
       // 5. Likes tab never shows reading pills.
       await tester.pumpWidget(buildPage(MessageKind.likes));
@@ -400,9 +383,10 @@ void main() {
               controller: () => outerScroll,
               child: Scaffold(
                 body: MessagesPage(
-                  kind: MessageKind.comments,
+                  kind: MessageKind.reposts,
+                  mentionsOnly: true,
                   embedded: true,
-                  embeddedCategory: CommentCategory.sent.index,
+                  embeddedCategory: MentionCategory.posts.index,
                   enableReturnToReading: false,
                   scroll: outerScroll,
                   cache: cache,
@@ -419,7 +403,7 @@ void main() {
 
       await _until(
         tester,
-        () => find.textContaining('发出评论 #1000').evaluate().isNotEmpty,
+        () => find.textContaining('@我的微博 #2000').evaluate().isNotEmpty,
       );
 
       final listView = find.descendant(

@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/feed/media_system_control.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
 import 'package:flutterweibo/settings/background_blur_settings.dart';
@@ -62,6 +63,45 @@ void main() {
       expect(find.text('Content'), findsOneWidget);
     });
   }
+
+  testWidgets('PiP suppresses background blur and exiting updates the shield',
+      (tester) async {
+    final pip = MediaSystemControl.isInPictureInPicture;
+    addTearDown(() {
+      pip.value = false;
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await BackgroundBlurSettings.setEnabled(true);
+    await tester.pumpWidget(MaterialApp(
+      builder: (_, child) => BackgroundBlurShield(child: child!),
+      home: const Scaffold(body: Text('Content')),
+    ));
+
+    final blur = find.byType(BackdropFilter);
+    pip.value = true;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(blur, findsNothing);
+
+    pip.value = false;
+    await tester.pump();
+    expect(blur, findsOneWidget);
+    pip.value = true;
+    await tester.pump();
+    expect(blur, findsNothing);
+
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    binding.scheduleForcedFrame();
+    await tester.pump();
+    expect(blur, findsNothing);
+
+    pip.value = false;
+    binding.scheduleForcedFrame();
+    await tester.pump();
+    expect(blur, findsOneWidget);
+  });
 
   testWidgets('settings search finds the persistent background blur toggle',
       (tester) async {

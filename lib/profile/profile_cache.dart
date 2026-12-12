@@ -17,6 +17,8 @@ class ProfileCache {
         'id': s.id,
         'label': s.label,
         'container': s.container,
+        if (s.fallbackContainer != null)
+          'fallbackContainer': s.fallbackContainer,
         'desktop': s.desktopName,
         'filters': s.filters.map(_section).toList()
       };
@@ -24,6 +26,7 @@ class ProfileCache {
       id: s['id'] as String,
       label: s['label'] as String,
       container: s['container'] as String?,
+      fallbackContainer: s['fallbackContainer'] as String?,
       desktopName: s['desktop'] as String?,
       filters: (s['filters'] as List? ?? [])
           .map(asMap)

@@ -1,9 +1,108 @@
+import 'dart:ui' show Locale;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
+import 'package:flutterweibo/l10n/ui_text.dart';
 import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_links.dart';
 
 void main() {
+  test('inline references never become cards across chat payload shapes', () {
+    const topicSearch = 'https://m.weibo.cn/search?containerid=100103type%3D1';
+    final links = parseChatLinks(
+      '<a href="/n/Alice">@Alice</a> <a href="/k/topic">#topic#</a> '
+      'https://t.cn/mention https://t.cn/topic $topicSearch '
+      'https://m.weibo.cn/detail/123 https://example.org/n/Alice',
+      {
+        'url_struct': [
+          {
+            'url_short': 'https://t.cn/mention',
+            'url_long': 'https://www.weibo.com/n/Alice',
+          },
+          {
+            'url_short': 'https://t.cn/topic',
+            'url_long': topicSearch,
+            'url_title': '&#35;topic&#35;',
+          },
+          {'url_short': 'https://t.cn/unknown', 'url_title': 'A short link'},
+        ],
+        'url_objects': [
+          {
+            'url_long':
+                'https://m.weibo.cn/sinaurl?u=https%3A%2F%2Fweibo.com%2Fu%2F10001',
+            'title': '%40Alice',
+          },
+          {'url': 'https://weibo.com/u/10002', 'title': 'Profile card'},
+          {
+            'url': 'https://weibo.com/ttarticle/p/show?id=123',
+            'title': 'Article'
+          },
+          {'url': 'https://weibo.com/p/100808123', 'title': 'Supertopic'},
+        ],
+        'page_info': {'page_url': '/k/other', 'title': '#other#'},
+      },
+    );
+    expect(
+        links.map((link) => link.url),
+        unorderedEquals([
+          'https://m.weibo.cn/detail/123',
+          'https://example.org/n/Alice',
+          'https://t.cn/unknown',
+          'https://weibo.com/u/10002',
+          'https://weibo.com/ttarticle/p/show?id=123',
+          'https://weibo.com/p/100808123',
+        ]));
+  });
+
+  test('reaction parsing and chat cache preserve counts and selection',
+      () async {
+    final raw = [
+      {'name': '[赞]', 'count': '3', 'selected': 1},
+      {'name': ' [心] ', 'count': 2, 'selected': 0},
+      {'name': '哈哈', 'count': 1, 'selected': '1'},
+      {'name': '[ ]', 'count': 2},
+      {'name': 'doge', 'count': 0},
+      {'name': '鼓掌', 'count': -2},
+      42,
+    ];
+    final info = {'attitudes': raw};
+    final parsed = parseChatReactions({'attitude_info': info});
+    expect(parsed, [
+      (name: '赞', count: 3, selected: true),
+      (name: '心', count: 2, selected: false),
+      (name: '哈哈', count: 1, selected: true),
+    ]);
+    expect(parseChatReactions(info), parsed);
+    expect(parseChatReactions(raw), parsed);
+    expect(parsed.clear, throwsUnsupportedError);
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {
+          'msgs': [
+            {'id': '501', 'text': '群聊', 'attitude_info': info}
+          ],
+        },
+      },
+    );
+    final messages = await api.history((
+      id: '90',
+      group: true,
+      request: false,
+      title: '',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    ));
+    expect(messages.single.reactions, parsed);
+    final cached = chatMessageToCache(messages.single);
+    expect(chatMessageFromCache(cached).reactions, parsed);
+    cached.remove('reactions');
+    expect(chatMessageFromCache(cached).reactions, isEmpty);
+  });
+
   test('system classification survives caching without guessing from sender',
       () async {
     final api = ChatApi(
@@ -405,5 +504,107 @@ void main() {
         'https://weibo.com/12/5101234567890123');
     expect(messages.last.links.single.url,
         'https://m.weibo.cn/detail/5101234567890124');
+  });
+
+  test(
+      'parseChatMessageTime parses RFC, ISO/slash, Unix sec/ms and rejects invalid',
+      () {
+    expect(
+      parseChatMessageTime('Mon Dec 07 10:30:00 +0800 2026')?.toUtc(),
+      DateTime.utc(2026, 12, 7, 2, 30),
+    );
+    expect(
+      parseChatMessageTime(null, 1733550000),
+      DateTime.fromMillisecondsSinceEpoch(1733550000 * 1000, isUtc: true),
+    );
+    expect(
+      parseChatMessageTime(null, null, 1733550000123),
+      DateTime.fromMillisecondsSinceEpoch(1733550000123, isUtc: true),
+    );
+    expect(
+      parseChatMessageTime('2026/12/7 9:05:30'),
+      DateTime(2026, 12, 7, 9, 5, 30),
+    );
+    expect(
+      parseChatMessageTime('1733550000'),
+      DateTime.fromMillisecondsSinceEpoch(1733550000 * 1000, isUtc: true),
+    );
+    expect(parseChatMessageTime('0', '', null), isNull);
+    expect(parseChatMessageTime('not-a-time'), isNull);
+  });
+
+  test(
+      'formatChatMessageTime shows relative XX前 within 7 days and absolute time beyond 7 days',
+      () {
+    final now = DateTime(2026, 12, 10, 15, 0);
+    String zh(DateTime sentAt) => translateUi(
+        formatChatMessageTime(sentAt, now: now), const Locale('zh'));
+    String en(DateTime sentAt) => translateUi(
+        formatChatMessageTime(sentAt, now: now), const Locale('en'));
+
+    expect(zh(DateTime(2026, 12, 10, 14, 59, 30)), '刚刚');
+    expect(en(DateTime(2026, 12, 10, 14, 59, 30)), 'Just now');
+    expect(zh(DateTime(2026, 12, 10, 14, 45)), '15分钟前');
+    expect(en(DateTime(2026, 12, 10, 14, 45)), '15 min ago');
+    expect(zh(DateTime(2026, 12, 10, 10, 0)), '5小时前');
+    expect(en(DateTime(2026, 12, 10, 10, 0)), '5 hr ago');
+    expect(zh(DateTime(2026, 12, 4, 15, 0)), '6天前');
+    expect(en(DateTime(2026, 12, 4, 15, 0)), '6 days ago');
+    // Boundary: exactly 7 days or older shows absolute time.
+    expect(zh(DateTime(2026, 12, 3, 15, 0)), '12-03 15:00');
+    expect(en(DateTime(2026, 12, 3, 15, 0)), '12-03 15:00');
+    // Different year includes year.
+    expect(zh(DateTime(2025, 11, 20, 8, 5)), '2025-11-20 08:05');
+  });
+
+  test('sentAt survives ChatApi.history and cache serialization cleanly',
+      () async {
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {
+          'msgs': [
+            {
+              'id': '20',
+              'sender_id': '2',
+              'text': '带有 created_at',
+              'created_at': 'Thu Dec 10 14:40:00 +0800 2026',
+            },
+            {
+              'id': '19',
+              'sender_id': '1',
+              'text': '带有 unix time',
+              'time': 1764741600,
+            },
+          ],
+        },
+      },
+    );
+    final messages = await api.history((
+      id: '2',
+      group: false,
+      request: false,
+      title: '私信',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    ));
+    expect(messages[0].sentAt,
+        DateTime.fromMillisecondsSinceEpoch(1764741600 * 1000, isUtc: true));
+    expect(messages[1].sentAt?.toUtc(), DateTime.utc(2026, 12, 10, 6, 40));
+
+    final cached = chatMessageToCache(messages[1]);
+    expect(
+      chatMessageFromCache(cached).sentAt,
+      DateTime.fromMillisecondsSinceEpoch(
+        messages[1].sentAt!.millisecondsSinceEpoch,
+        isUtc: true,
+      ),
+    );
+    final legacy = Map<String, dynamic>.from(cached)..remove('sentAt');
+    expect(chatMessageFromCache(legacy).sentAt, isNull);
   });
 }

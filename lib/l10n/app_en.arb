@@ -1371,6 +1371,7 @@
   },
   "articleCardLabel": "Article",
   "articleOpenWeb": "Open on the web",
+  "articleRetryLoad": "Retry loading",
   "articleReadOnWeb": "Read full article on the web",
   "pollCardLabel": "Poll",
   "pollOpenWeb": "View poll",
@@ -1564,9 +1565,7 @@
   "homeDefaultBoard": "Default home board",
   "homeDefaultBoardSet": "Set as default home board",
   "longPressToCompose": "Long-press to compose",
-  "homeHorizontalSwipe": "Swipe between Home boards",
-  "messagesHorizontalSwipe": "Swipe between Messages tabs",
-  "profileHorizontalSwipe": "Swipe between Profile tabs",
+  "tabHorizontalSwipe": "Swipe horizontally between tabs",
   "composeAccidentalTap": "Accidental tap? Enable long-press to compose",
   "composeGuardEnable": "Enable",
   "homeTopBarGlass": "Liquid glass top bars",
@@ -1800,6 +1799,8 @@
   "videoGesturesDisabledToast": "Video gestures disabled",
   "videoExpandFullscreen": "Expand fullscreen",
   "videoCloseFloating": "Close floating player",
+  "videoCollapseFloating": "Collapse floating player",
+  "videoUnfoldFloating": "Expand floating player",
   "profileViewAvatar": "View avatar",
   "profileBackToTop": "Back to top",
   "settingsLoopVideo": "Loop video playback",
@@ -1812,7 +1813,15 @@
   "liveStatusReplay": "Replay",
   "liveOpenWebRoom": "Open live room",
   "liveLoading": "Loading live stream…",
-  "liveFallbackWebToast": "Opening this live room in web view",
+  "liveEndedTitle": "Live stream ended",
+  "liveEndedNoReplayMessage": "This live stream has ended and has no replay available.",
+  "liveUnavailableTitle": "Unable to play live stream",
+  "liveRestrictedMessage": "This live stream is paid or restricted and cannot be played in-app.",
+  "unrecognizedLinkTitle": "Unable to open link",
+  "liveUnavailableMessage": "Could not recognize or resolve this live link. It may have expired, have no replay, or be unsupported in-app.",
+  "unrecognizedLinkMessage": "This link could not be recognized for in-app viewing.",
+  "openInSystemBrowser": "Open in browser",
+  "linkDialogClose": "Close",
   "videoAudioOnly": "Audio-only mode",
   "copyFullText": "Copy full text",
   "longPressToRepostAndComment": "Long-press to repost, comment & like",
@@ -1822,8 +1831,6 @@
   "bottomTabTopAccidentalTap": "Accidental scroll to top? Switch to double-tap only",
   "bottomTabTopGuardSwitch": "Switch to double-tap only",
   "videoMuteHabitPrompt": "Prefer muted videos? Enable mute by default",
-  "commentReplyButtonOnly": "Reply to comments only via reply button",
-  "commentReplyAccidentalTap": "Just browsing comments? Require reply button to reply",
   "followsYouBadge": "Follows you",
   "followBackUser": "Follow back",
   "commonFollowsTab": "In common",
@@ -1947,10 +1954,83 @@
       }
     }
   },
-  "topTabDoubleTapToTop": "Double-tap top tab to scroll to top",
+  "topTabDoubleTapSetting": "Double-tap top tab",
+  "topTabDoubleTapScrollAndRefresh": "Scroll to top & refresh",
+  "topTabDoubleTapRefreshAtTop": "Refresh only at top",
+  "topTabDoubleTapScrollOnly": "Scroll to top only",
+  "topTabDoubleTapOff": "Off",
   "detailFoldedCommentsDivider": "Folded comments below",
   "detailPossibleFoldedComments": "Some comments may be folded",
   "detailLoadFoldedComments": "Try loading folded comments",
   "detailLoadingFoldedComments": "Loading folded comments…",
-  "detailNoFoldedCommentsFound": "No folded comments found (they may be deleted or restricted by Weibo)"
+  "detailNoFoldedCommentsFound": "No folded comments found (they may be deleted or restricted by Weibo)",
+  "repostOptions": "Repost options",
+  "viewPostDetail": "View post details",
+  "viewAuthorProfile": "View profile",
+  "chatCopy": "Copy",
+  "chatCopied": "Copied",
+  "chatRecall": "Recall",
+  "chatRecalled": "Message recalled",
+  "chatRecallExpired": "Messages can only be recalled within 3 minutes",
+  "chatReact": "React",
+  "chatReactFailed": "Reaction failed, please try again",
+  "chatDeleteMessage": "Delete",
+  "chatDeleteMessageConfirm": "Delete this message?",
+  "chatForward": "Forward",
+  "chatActionFailed": "Action failed, please try again",
+  "chatQuoteAttachment": "[Attachment]",
+  "viewAllRepliesCount": "{count, plural, one{View all 1 reply} other{View all {count} replies}}",
+  "@viewAllRepliesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "repliesCountHeader": "{count, plural, one{1 reply} other{{count} replies}}",
+  "@repliesCountHeader": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "allRepliesSheetTitle": "All replies ({count})",
+  "@allRepliesSheetTitle": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "viewCommentImages": "View image",
+  "viewCommentImagesCount": "View images ({count})",
+  "@viewCommentImagesCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "deleteComment": "Delete comment",
+  "deleteCommentQuestion": "Delete this comment?",
+  "deleteCommentWarning": "This comment cannot be restored after deletion.",
+  "commentDeleted": "Comment deleted",
+  "replyInputHint": "Reply to @{author}...",
+  "@replyInputHint": {
+    "placeholders": {
+      "author": {
+        "type": "String"
+      }
+    }
+  },
+  "replyingToTarget": "Replying to @{author}",
+  "@replyingToTarget": {
+    "placeholders": {
+      "author": {
+        "type": "String"
+      }
+    }
+  },
+  "imageCommentPlaceholder": "Photo comment"
 }

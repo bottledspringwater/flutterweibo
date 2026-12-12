@@ -4,6 +4,7 @@ import '../detail/post_detail_api.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
 import 'feed_data.dart';
+import 'floating_video_overlay.dart';
 import 'media_viewer_surface.dart';
 import 'video_viewer.dart';
 
@@ -88,18 +89,21 @@ class PostVideos extends StatelessWidget {
                   child: Tooltip(
                     message: ui(context, Copy.playVideo),
                     child: InkWell(
-                      onTap: () => Navigator.of(context).push(
-                        MediaViewerRoute<void>(
-                          builder: (_) => VideoViewer(
-                            video: video,
-                            refresh: getJson == null || postId == null
-                                ? null
-                                : () => refreshPostVideo(
-                                    getJson!, postId!, video,
-                                    standalone: videos.length == 1),
+                      onTap: () {
+                        FloatingVideoManager.instance.close();
+                        Navigator.of(context).push(
+                          MediaViewerRoute<void>(
+                            builder: (_) => VideoViewer(
+                              video: video,
+                              refresh: getJson == null || postId == null
+                                  ? null
+                                  : () => refreshPostVideo(
+                                      getJson!, postId!, video,
+                                      standalone: videos.length == 1),
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                       child: AspectRatio(
                         aspectRatio: 16 / 9,
                         child: PostVideoCover(video: video),

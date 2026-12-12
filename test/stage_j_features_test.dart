@@ -25,7 +25,7 @@ import 'package:flutterweibo/messages/chat_media_bubbles.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
 import 'package:flutterweibo/navigation/app_theme.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
-import 'package:flutterweibo/profile/profile_tab_swipe_settings.dart';
+import 'package:flutterweibo/navigation/tab_swipe_settings.dart';
 import 'package:flutterweibo/profile/subscription_store.dart';
 import 'package:flutterweibo/reading/media_cache.dart';
 import 'package:flutterweibo/reading/reading_text_settings.dart';
@@ -224,8 +224,6 @@ void main() {
       defaultBoard: 'latest' as String?
     );
     var pages = 1;
-    var homeSwipe = true;
-    var messagesSwipe = true;
     var failNextLimit = false;
     final service = BackupSettings(
       subscriptions: subscriptions,
@@ -237,9 +235,6 @@ void main() {
         boards = value;
       },
       readPageLimit: () => pages,
-      readHorizontalSwipe: () => (home: homeSwipe, messages: messagesSwipe),
-      writeHomeHorizontalSwipe: (value) async => homeSwipe = value,
-      writeMessagesHorizontalSwipe: (value) async => messagesSwipe = value,
       writePageLimit: (value) async {
         if (failNextLimit) {
           failNextLimit = false;
@@ -251,19 +246,19 @@ void main() {
       theme: theme,
       language: language,
     );
-    await ProfileTabSwipeSettings.setEnabled(false);
-    addTearDown(() async {
-      await ProfileTabSwipeSettings.setEnabled(false);
-    });
+    await TabSwipeSettings.setEnabled(true);
+    addTearDown(() => TabSwipeSettings.setEnabled(true));
     final captured = await service.capture();
     expect(captured.encode(), isNot(contains('SECRET')));
+    expect(captured.preferences.tabHorizontalSwipe, isTrue);
+    expect(captured.encode(), contains('"tabHorizontalSwipe":true'));
     final legacy = backupFixture(word: 'imported');
     final incoming = BackupPayload.fromJson({
       ...legacy,
       'preferences': {
         ...legacy['preferences'] as Map,
         'homeHorizontalSwipe': false,
-        'messagesHorizontalSwipe': false,
+        'messagesHorizontalSwipe': true,
         'profileHorizontalSwipe': true,
       },
     });
@@ -280,12 +275,10 @@ void main() {
     expect(theme.pureBlack, isTrue);
     expect(reading.value, ReadingTextSize.large);
     expect(language.selection, 'zh');
-    expect((homeSwipe, messagesSwipe), (false, false));
-    expect(ProfileTabSwipeSettings.enabled.value, isTrue);
+    expect(TabSwipeSettings.enabled.value, isFalse);
     await service.restore(
         BackupPayload.fromJson(legacy), BackupRestoreMode.merge);
-    expect((homeSwipe, messagesSwipe), (false, false));
-    expect(ProfileTabSwipeSettings.enabled.value, isTrue);
+    expect(TabSwipeSettings.enabled.value, isFalse);
     await service.restore(incoming, BackupRestoreMode.overwrite);
     expect((await service.capture()).toJson(), incoming.toJson());
     expect(await storage.read(key: 'weibo.session.cookies'), 'SUB=SECRET');

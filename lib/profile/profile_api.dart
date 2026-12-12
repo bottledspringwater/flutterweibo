@@ -760,6 +760,7 @@ List<ProfileSection> mergeProfileSections(
                 id: entry.key,
                 label: filter.label,
                 container: filter.container,
+                fallbackContainer: filter.fallbackContainer,
                 desktopName: filter.desktopName,
                 filters: filter.filters,
               );
@@ -772,12 +773,14 @@ List<ProfileSection> mergeProfileSections(
         .map((mobileSection) => mobileSection.container)
         .whereType<String>()
         .firstOrNull;
+    final useMobilePrimary =
+        section.id == 'newVideo' || !section.isSupported;
     result.add(ProfileSection(
         id: section.id,
         label: section.label,
         desktopName: section.desktopName,
-        container:
-            section.id == 'newVideo' || !section.isSupported ? container : null,
+        container: useMobilePrimary ? container : null,
+        fallbackContainer: useMobilePrimary ? null : container,
         filters: filters(section.id, [section, ...matches])));
   }
   for (final MapEntry(key: id, value: matches) in groups.entries) {
@@ -792,6 +795,7 @@ List<ProfileSection> mergeProfileSections(
         id: id,
         label: section.label,
         container: container,
+        fallbackContainer: section.fallbackContainer,
         desktopName: section.desktopName,
         filters: filters(id, matches)));
   }

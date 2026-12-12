@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../ui/app_ui.dart';
+import '../navigation/tab_swipe_pages.dart';
 import '../reading/cached_image.dart';
 import '../widgets/auto_pagination.dart';
 import '../l10n/app_localizations.dart';
@@ -94,7 +95,7 @@ class _CommonSectionState {
 
 class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
   late var _kind = widget.initialKind;
-  bool _openedNewFollowers = false;
+  final _tabPageProgress = ValueNotifier<double?>(null);
   final _lists = {
     for (final kind in [ProfilePeopleKind.following, ProfilePeopleKind.fans])
       kind: _PeopleList(),
@@ -114,27 +115,26 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
   @override
   void initState() {
     super.initState();
-    final cached = ProfileRelationCache.readCommon(widget.cacheOwner, widget.uid);
+    final cached =
+        ProfileRelationCache.readCommon(widget.cacheOwner, widget.uid);
     if (cached != null) {
       _mutualSection.apply(cached.mutualFollowing, reset: true);
       _knownFollowersSection.apply(cached.followedByFollowing, reset: true);
       _commonLoaded = true;
-    } else if (widget.initialRelation?.followedByFollowing case final initialGroup?
-        when initialGroup.isNotEmpty) {
+    } else if (widget.initialRelation?.followedByFollowing
+        case final initialGroup? when initialGroup.isNotEmpty) {
       _knownFollowersSection.apply(initialGroup, reset: true);
     }
     if (_kind == ProfilePeopleKind.newFollowers) {
       if (widget.newFollowersBuilder == null) {
         _kind = ProfilePeopleKind.following;
-      } else {
-        _openedNewFollowers = true;
       }
     } else if (_kind == ProfilePeopleKind.common && !_showCommon) {
       _kind = ProfilePeopleKind.following;
     }
     if (_kind == ProfilePeopleKind.common) {
       if (!_commonLoaded) unawaited(_loadCommon());
-    } else if (!_openedNewFollowers) {
+    } else if (_kind != ProfilePeopleKind.newFollowers) {
       unawaited(_load(_kind));
     }
   }
@@ -257,8 +257,8 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
         runMobileKnownFollowers(),
       ]);
       if (!mounted || request != _commonRequest) return;
-      final hasAny =
-          _mutualSection.users.isNotEmpty || _knownFollowersSection.users.isNotEmpty;
+      final hasAny = _mutualSection.users.isNotEmpty ||
+          _knownFollowersSection.users.isNotEmpty;
       if (succeeded == 0 && !hasAny && firstError != null) {
         setState(() => _commonError = firstError is FeedException
             ? (firstError as FeedException).displayMessage
@@ -362,10 +362,8 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
   }
 
   void _select(ProfilePeopleKind kind) {
-    setState(() {
-      _kind = kind;
-      if (kind == ProfilePeopleKind.newFollowers) _openedNewFollowers = true;
-    });
+    if (kind == _kind) return;
+    setState(() => _kind = kind);
     if (kind == ProfilePeopleKind.common) {
       if (!_commonLoaded && _commonError == null) _loadCommon();
       return;
@@ -376,25 +374,31 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
   }
 
   @override
+  void dispose() {
+    _tabPageProgress.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
     final newFollowers = widget.newFollowersBuilder;
-    final viewingNewFollowers = _kind == ProfilePeopleKind.newFollowers;
-    final viewingCommon = _kind == ProfilePeopleKind.common;
+    final segments = {
+      for (final item in _lists.keys) item: ui(context, item.label!),
+      if (_showCommon) ProfilePeopleKind.common: strings.commonFollowsTab,
+      if (newFollowers != null)
+        ProfilePeopleKind.newFollowers: ui(context, Copy.newFollowers),
+    };
     return Scaffold(
       appBar: AppBar(title: const UiText(Copy.followingAndFollowers)),
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.all(12),
           child: AppSegmentedControl<ProfilePeopleKind>(
-            segments: {
-              for (final item in _lists.keys) item: ui(context, item.label!),
-              if (_showCommon) ProfilePeopleKind.common: strings.commonFollowsTab,
-              if (newFollowers != null)
-                ProfilePeopleKind.newFollowers: ui(context, Copy.newFollowers),
-            },
+            segments: segments,
             value: _kind,
+            page: _tabPageProgress,
             onChanged: _select,
             labelBuilder: (kind, label) {
               final unread = widget.newFollowersUnread;
@@ -411,26 +415,17 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
           ),
         ),
         Expanded(
-          child: IndexedStack(
-            sizing: StackFit.expand,
-            index: viewingNewFollowers ? 1 : (viewingCommon ? 2 : 0),
-            children: [
-              if (viewingNewFollowers || viewingCommon)
-                const SizedBox.shrink()
-              else
-                _peopleList(context, _kind, _lists[_kind]!),
-              if (_openedNewFollowers && newFollowers != null)
-                TickerMode(
-                  enabled: viewingNewFollowers,
-                  child: newFollowers(context, viewingNewFollowers),
-                )
-              else
-                const SizedBox.shrink(),
-              if (_showCommon)
-                _commonFollowsView(context, strings)
-              else
-                const SizedBox.shrink(),
-            ],
+          child: SwipeableTabPages<ProfilePeopleKind>(
+            tabs: segments.keys.toList(),
+            selected: _kind,
+            onSelected: _select,
+            pageProgress: _tabPageProgress,
+            pageBuilder: (context, kind) => switch (kind) {
+              ProfilePeopleKind.newFollowers =>
+                newFollowers!(context, _kind == kind),
+              ProfilePeopleKind.common => _commonFollowsView(context, strings),
+              _ => _peopleList(context, kind, _lists[kind]!),
+            },
           ),
         ),
       ]),
@@ -438,8 +433,8 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
   }
 
   Widget _commonFollowsView(BuildContext context, AppLocalizations strings) {
-    final hasAny =
-        _mutualSection.users.isNotEmpty || _knownFollowersSection.users.isNotEmpty;
+    final hasAny = _mutualSection.users.isNotEmpty ||
+        _knownFollowersSection.users.isNotEmpty;
     return AppRefreshIndicator(
       onRefresh: () => _loadCommon(refresh: true),
       child: ListView(
@@ -567,7 +562,10 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
         onRefresh: () => _load(kind, refresh: true),
         child: AutoPagination(
             key: ValueKey(kind),
-            enabled: !list.loading && list.error == null && list.more,
+            enabled: kind == _kind &&
+                !list.loading &&
+                list.error == null &&
+                list.more,
             progress: list.users.length,
             onLoadMore: () => _load(kind),
             child: ListView(

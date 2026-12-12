@@ -7,6 +7,7 @@ import '../feed/feed_data.dart';
 import '../feed/home_boards.dart';
 import '../identity/user_identity.dart';
 import '../l10n/copy.dart';
+import '../session/app_mutation_bus.dart';
 import '../settings/app_preferences_store.dart';
 
 typedef FollowGroupsOwner = (String uid, int mobile, int desktop);
@@ -650,6 +651,7 @@ class FollowGroups extends ChangeNotifier {
     if (created == null) {
       throw const FeedException(Copy.followGroupsActionFailed);
     }
+    _markGroupsDirty(opened);
     await _syncAfterGroupMutation(opened);
     return created;
   }
@@ -677,6 +679,7 @@ class FollowGroups extends ChangeNotifier {
       () => _guardBeforeSend(opened),
     );
     _requireGroupWriteSuccess(response);
+    _markGroupsDirty(opened);
     await _syncAfterGroupMutation(opened);
   }
 
@@ -694,6 +697,7 @@ class FollowGroups extends ChangeNotifier {
       () => _guardBeforeSend(opened),
     );
     _requireGroupWriteSuccess(response);
+    _markGroupsDirty(opened);
     await _syncAfterGroupMutation(opened);
   }
 
@@ -732,6 +736,7 @@ class FollowGroups extends ChangeNotifier {
       () => _guardBeforeSend(opened),
     );
     _requireGroupWriteSuccess(response);
+    _markGroupsDirty(opened);
     await _syncAfterGroupMutation(opened, preferredCustomOrder: orderedCustom);
   }
 
@@ -768,6 +773,7 @@ class FollowGroups extends ChangeNotifier {
       () => _guardBeforeSend(opened),
     );
     _requireGroupWriteSuccess(response, requireDataResult: true);
+    _markGroupsDirty(opened);
     await _syncAfterGroupMutation(opened);
   }
 
@@ -818,7 +824,6 @@ class FollowGroups extends ChangeNotifier {
       throw const FeedException(Copy.unableToReadUserDetails);
     }
     await _verifyWriteOwner(opened);
-    var mutated = false;
     for (var i = 0; i < cleanUids.length; i += chunkSize) {
       final chunk = cleanUids.sublist(
         i,
@@ -835,11 +840,9 @@ class FollowGroups extends ChangeNotifier {
         () => _guardBeforeSend(opened),
       );
       _requireGroupWriteSuccess(response, requireDataResult: true);
-      mutated = true;
+      _markGroupsDirty(opened);
     }
-    if (mutated) {
-      await _syncAfterGroupMutation(opened);
-    }
+    await _syncAfterGroupMutation(opened);
   }
 
   Future<void> setSpecialFollow(
@@ -869,7 +872,12 @@ class FollowGroups extends ChangeNotifier {
     if (weiboFlag(response['result']) != true) {
       throw const FeedException(Copy.followGroupsActionFailed);
     }
+    _markGroupsDirty(opened);
   }
+
+  void _markGroupsDirty(FollowGroupsOwner opened) =>
+      AppMutationBus.instance.markDirty(AppMutationDomain.followGroups,
+          ownerUid: opened.$1);
 
   Future<void> _syncAfterGroupMutation(
     FollowGroupsOwner opened, {

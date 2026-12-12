@@ -8,7 +8,7 @@ import 'package:flutterweibo/detail/action_composer.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
-import 'package:flutterweibo/feed/feed_actions_settings.dart';
+import 'package:flutterweibo/feed/keyword_filters.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 
@@ -377,13 +377,13 @@ void main() {
       (tester) async {
     final writes = <String>[];
     await mount(tester, writes);
-    await tester.ensureVisible(find.byTooltip('评论操作'));
+    await tester.ensureVisible(find.text('评论正文'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('评论操作'));
+    await tester.tap(find.text('评论正文'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('点赞').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('评论操作'));
+    await tester.tap(find.text('评论正文'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消赞'));
     await tester.pumpAndSettle();
@@ -433,10 +433,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    final replyMenu = find.byKey(const ValueKey('comment-menu-789'));
+    final replyRow = find.text('回复正文');
     final sheet = find.byType(BottomSheet);
     for (final label in ['点赞', '取消赞']) {
-      await tester.tap(replyMenu);
+      await tester.tap(replyRow);
       await tester.pumpAndSettle();
       expect(sheet, findsOneWidget);
       await tester.tap(find.descendant(of: sheet, matching: find.text(label)));
@@ -453,12 +453,12 @@ void main() {
       (tester) async {
     final writes = <String>[];
     await mount(tester, writes);
-    await tester.ensureVisible(find.byTooltip('评论操作'));
-    await tester.tap(find.byTooltip('评论操作'));
+    await tester.ensureVisible(find.text('评论正文'));
+    await tester.tap(find.text('评论正文'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('点赞').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('评论操作'));
+    await tester.tap(find.text('评论正文'));
     await tester.pumpAndSettle();
     expect(find.text('取消赞'), findsOneWidget);
     await tester.binding.handlePopRoute();
@@ -467,8 +467,8 @@ void main() {
         .widget<RefreshIndicator>(find.bySubtype<RefreshIndicator>())
         .onRefresh();
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byTooltip('评论操作'));
-    await tester.tap(find.byTooltip('评论操作'));
+    await tester.ensureVisible(find.text('评论正文'));
+    await tester.tap(find.text('评论正文'));
     await tester.pumpAndSettle();
     expect(find.text('取消赞'), findsNothing);
     expect(find.text('点赞').last, findsOneWidget);
@@ -498,9 +498,9 @@ void main() {
     expect(copied, [fullPostText]);
     expect(find.text('已复制'), findsOneWidget);
 
-    await tester.ensureVisible(find.byTooltip('评论操作'));
+    await tester.ensureVisible(find.text('评论正文'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('评论操作'));
+    await tester.tap(find.text('评论正文'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('复制全文'));
     await tester.pumpAndSettle();
@@ -557,7 +557,7 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const ValueKey('comment-menu-789')));
+    await tester.tap(find.text('子评论完整正文'));
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(
         of: find.byType(BottomSheet), matching: find.text('复制全文')));
@@ -566,14 +566,12 @@ void main() {
   });
 
   testWidgets(
-      'comment row accidental tap prompt enables reply-button-only mode and hides body tap reply',
+      'comment and inline sub-comment rows omit reply buttons and open comment action sheet on tap',
       (tester) async {
     FlutterSecureStorage.setMockInitialValues({});
-    await FeedActionsSettings.load();
-    addTearDown(() async {
-      FlutterSecureStorage.setMockInitialValues({});
-      await FeedActionsSettings.load();
-    });
+    final filters = KeywordFilters();
+    final writes = <(String, Map<String, String>)>[];
+    final sheet = find.byType(BottomSheet);
 
     await tester.pumpWidget(PostActions(
       api: PostActionsApi(
@@ -581,71 +579,241 @@ void main() {
           'ok': 1,
           'data': {'login': true, 'uid': '7', 'st': 'token'},
         },
-        postForm: (_, __) async => {'ok': 1},
+        postForm: (uri, fields) async {
+          writes.add((uri.path, fields));
+          return {'ok': 1};
+        },
       ),
-      child: MaterialApp(
-        locale: const Locale('zh'),
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          ...GlobalMaterialLocalizations.delegates,
-        ],
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: PostDetailPage(
-          initial: const WeiboPost(id: '123', author: '原帖作者', text: '原帖'),
-          focusParentCommentId: '456',
-          focusCommentId: '789',
-          api: PostDetailApi(
-            getJson: (_) async => {
-              'ok': 1,
-              'data': [
-                {
-                  'idstr': '789',
-                  'text': '子评论测试正文',
-                  'liked': false,
-                  'user': {'idstr': '8', 'screen_name': '回复者'},
-                },
-              ],
-            },
+      child: KeywordFilterScope(
+        filters: filters,
+        child: MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: PostDetailPage(
+            initial: const WeiboPost(id: '123', author: '原帖作者', text: '原帖'),
+            focusParentCommentId: '456',
+            focusCommentId: '789',
+            api: PostDetailApi(
+              getJson: (_) async => {
+                'ok': 1,
+                'data': [
+                  {
+                    'idstr': '789',
+                    'text': '子评论测试正文',
+                    'liked': false,
+                    'like_count': 2,
+                    'user': {'idstr': '8', 'screen_name': '子回复作者'},
+                  },
+                ],
+              },
+            ),
+            focusParent: const DetailEntry(
+              id: '456',
+              uid: '6',
+              text: '主评论测试正文',
+              author: '主评论作者',
+              likeCount: 5,
+            ),
           ),
-          focusParent:
-              const DetailEntry(id: '456', text: '主评论测试正文', author: '作者'),
         ),
       ),
     ));
     await tester.pumpAndSettle();
 
-    // Tapping main comment body opens composer and quick empty exit offers prompt.
-    await tester.tap(find.text('主评论测试正文'));
-    await tester.pumpAndSettle();
-    expect(find.byType(ActionComposer), findsOneWidget);
-    await tester.tap(find.descendant(
-        of: find.byType(AppBar), matching: find.byIcon(Icons.close)));
-    await tester.pumpAndSettle();
-    const prompt = '只是浏览评论吗？可开启“仅点回复按钮才回复评论”';
-    expect(find.text(prompt), findsOneWidget);
+    // Neither top-level comments nor sub-comments show a standalone 回复 TextButton.
+    expect(find.widgetWithText(TextButton, '回复'), findsNothing);
 
-    await tester.tap(find.text('开启'));
-    await tester.pumpAndSettle();
-    expect(FeedActionsSettings.commentReplyButtonOnly.value, isTrue);
-
-    // Body taps no longer open composer for either main comment or sub-comment.
+    // Tapping top-level comment body opens quoted comment action sheet with organized actions.
     await tester.tap(find.text('主评论测试正文'));
     await tester.pumpAndSettle();
     expect(find.byType(ActionComposer), findsNothing);
+    expect(sheet, findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('主评论作者')),
+        findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('主评论测试正文')),
+        findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('回复')),
+        findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('点赞')),
+        findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('复制全文')),
+        findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('翻译')),
+        findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('查看主页')),
+        findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('屏蔽')),
+        findsOneWidget);
+
+    // Tapping 回复 from the sheet opens ActionComposer for that comment.
+    await tester.tap(find.descendant(of: sheet, matching: find.text('回复')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionComposer), findsOneWidget);
+    expect(find.widgetWithText(AppBar, '回复 主评论作者'), findsOneWidget);
+    await tester.tap(find.descendant(
+        of: find.byType(AppBar), matching: find.byIcon(Icons.close)));
+    await tester.pumpAndSettle();
+
+    // Tapping inline sub-comment body opens 评论操作 sheet and liking syncs inline ♡ count.
     await tester.tap(find.text('子评论测试正文'));
     await tester.pumpAndSettle();
     expect(find.byType(ActionComposer), findsNothing);
+    expect(sheet, findsOneWidget);
+    await tester.tap(find.descendant(of: sheet, matching: find.text('点赞')));
+    await tester.pumpAndSettle();
+    expect(writes.single.$1, '/api/likes/update');
+    expect(writes.single.$2['id'], '789');
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('comment-like-789')),
+        matching: find.text('3'),
+      ),
+      findsOneWidget,
+    );
+  });
 
-    // Explicit 回复 buttons still open composer.
-    final replyButtons = find.widgetWithText(TextButton, '回复');
-    expect(replyButtons, findsNWidgets(2));
-    await tester.tap(replyButtons.first);
+  testWidgets(
+      'tapping repost row or menu button opens repost action sheet instead of detail page',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final filters = KeywordFilters();
+    final copied = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+    final writes = <(String, Map<String, String>)>[];
+    final sheet = find.byType(BottomSheet);
+
+    await tester.pumpWidget(PostActions(
+      api: PostActionsApi(
+        getJson: (_) async => {
+          'ok': 1,
+          'data': {'login': true, 'uid': '7', 'st': 'token'},
+        },
+        postForm: (uri, fields) async {
+          writes.add((uri.path, fields));
+          return {'ok': 1};
+        },
+      ),
+      child: KeywordFilterScope(
+        filters: filters,
+        child: MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: PostDetailPage(
+            initial: const WeiboPost(id: '123', author: '原帖作者', text: '原帖'),
+            api: PostDetailApi(
+              getJson: (uri) async {
+                if (uri.path == '/statuses/show') {
+                  return {
+                    'ok': 1,
+                    'data': {
+                      'idstr': uri.queryParameters['id'],
+                      'text': '详情正文',
+                    },
+                  };
+                }
+                if (uri.path == '/api/statuses/repostTimeline') {
+                  return {
+                    'ok': 1,
+                    'data': {
+                      'data': [
+                        {
+                          'idstr': '456',
+                          'text': '转发测试正文',
+                          'liked': false,
+                          'user': {'idstr': '9', 'screen_name': '转发作者'},
+                        },
+                      ],
+                      'max': 1,
+                    },
+                  };
+                }
+                return {
+                  'ok': 1,
+                  'data': {'data': [], 'max_id': 0},
+                };
+              },
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('转发 0'));
+    await tester.pumpAndSettle();
+
+    // Tapping repost body opens 转发操作 sheet, not a new PostDetailPage.
+    await tester.tap(find.text('转发测试正文'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PostDetailPage), findsOneWidget);
+    expect(sheet, findsOneWidget);
+    for (final label in [
+      '转发操作',
+      '查看微博详情',
+      '转发',
+      '评论',
+      '点赞',
+      '复制全文',
+      '翻译',
+      '分享',
+      '查看主页',
+      '屏蔽',
+    ]) {
+      expect(
+          find.descendant(of: sheet, matching: find.text(label)), findsOneWidget);
+    }
+
+    await tester.tap(find.descendant(of: sheet, matching: find.text('复制全文')));
+    await tester.pumpAndSettle();
+    expect(copied, ['转发测试正文']);
+
+    // Tapping the more_horiz menu button opens the same sheet and handles 点赞 / 转发 / 详情.
+    await tester.tap(find.byKey(const ValueKey('repost-menu-456')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: sheet, matching: find.text('点赞')));
+    await tester.pumpAndSettle();
+    expect(writes.single.$1, '/api/attitudes/create');
+    expect(writes.single.$2['id'], '456');
+
+    await tester.tap(find.byKey(const ValueKey('repost-menu-456')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: sheet, matching: find.text('取消赞')));
+    await tester.pumpAndSettle();
+    expect(writes.last.$1, '/api/attitudes/destroy');
+
+    await tester.tap(find.byKey(const ValueKey('repost-menu-456')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(of: sheet, matching: find.text('转发')));
     await tester.pumpAndSettle();
     expect(find.byType(ActionComposer), findsOneWidget);
     await tester.tap(find.descendant(
         of: find.byType(AppBar), matching: find.byIcon(Icons.close)));
     await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 5));
+
+    await tester.tap(find.byKey(const ValueKey('repost-menu-456')));
     await tester.pumpAndSettle();
+    await tester
+        .tap(find.descendant(of: sheet, matching: find.text('查看微博详情')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<PostDetailPage>(find.byType(PostDetailPage)).initial.id,
+        '456');
+    expect(find.byType(PostDetailPage, skipOffstage: false), findsNWidgets(2));
   });
 }

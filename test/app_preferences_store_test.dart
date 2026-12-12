@@ -29,7 +29,7 @@ import 'package:flutterweibo/navigation/home_top_bar_glass_settings.dart';
 import 'package:flutterweibo/navigation/top_tab_double_tap_settings.dart';
 import 'package:flutterweibo/onboarding/welcome_page.dart';
 import 'package:flutterweibo/profile/new_followers_seen_store.dart';
-import 'package:flutterweibo/profile/profile_tab_swipe_settings.dart';
+import 'package:flutterweibo/navigation/tab_swipe_settings.dart';
 import 'package:flutterweibo/profile/subscription_store.dart';
 import 'package:flutterweibo/reading/reading_position_settings.dart';
 import 'package:flutterweibo/reading/reading_text_settings.dart';
@@ -111,7 +111,7 @@ Future<void> _resetAllPreferenceSingletons() async {
     ReadingPositionSettings.load(),
     BackgroundBlurSettings.load(),
     DetailActionBarSettings.load(),
-    ProfileTabSwipeSettings.load(),
+    TabSwipeSettings.load(),
     TopTabDoubleTapSettings.load(),
   ]);
   VideoPlaybackSettings.resetForTest();
@@ -149,7 +149,7 @@ void main() {
         ReadingPositionOption.profilePrompt, false);
     await BackgroundBlurSettings.setEnabled(true);
     await DetailActionBarSettings.setSide(DetailActionBarSide.left);
-    await ProfileTabSwipeSettings.setEnabled(true);
+    await TabSwipeSettings.setEnabled(true);
     await TopTabDoubleTapSettings.setEnabled(false);
     await VideoPlaybackSettings.setAutoPlayVideo(false);
     await VideoPlaybackSettings.setMuteVideo(true);
@@ -252,7 +252,7 @@ void main() {
       ReadingPositionSettings.load(),
       BackgroundBlurSettings.load(),
       DetailActionBarSettings.load(),
-      ProfileTabSwipeSettings.load(),
+      TabSwipeSettings.load(),
       TopTabDoubleTapSettings.load(),
       VideoPlaybackSettings.load(),
       freshReadingText.initialize(),
@@ -284,7 +284,7 @@ void main() {
         isFalse);
     expect(BackgroundBlurSettings.enabled.value, isTrue);
     expect(DetailActionBarSettings.side.value, DetailActionBarSide.left);
-    expect(ProfileTabSwipeSettings.enabled.value, isTrue);
+    expect(TabSwipeSettings.enabled.value, isTrue);
     expect(TopTabDoubleTapSettings.enabled.value, isFalse);
     expect(VideoPlaybackSettings.autoPlayVideo.value, isFalse);
     expect(VideoPlaybackSettings.muteVideo.value, isTrue);
@@ -714,6 +714,24 @@ void main() {
     expect(raw, isNot(contains('SECRET')));
   });
 
+  test('tab swipe migrates only disabled Home or Messages preferences', () async {
+    const key = 'weibo.navigation.tab_horizontal_swipe';
+    for (final (legacy, enabled) in [
+      (<String, String>{}, true),
+      ({'weibo.appearance.profile_horizontal_swipe': 'false'}, true),
+      ({'weibo.navigation.home_horizontal_swipe': 'false'}, false),
+      ({'weibo.appearance.messages_horizontal_swipe': 'false'}, false),
+      ({
+        key: 'true',
+        'weibo.navigation.messages_horizontal_swipe': 'false',
+      }, true),
+    ]) {
+      FlutterSecureStorage.setMockInitialValues(legacy);
+      await TabSwipeSettings.load();
+      expect(TabSwipeSettings.enabled.value, enabled);
+    }
+  });
+
   test('FeedRefreshSettings defaults to true and persists false across restart',
       () async {
     final tempDir =
@@ -733,6 +751,30 @@ void main() {
 
     await FeedRefreshSettings.load();
     expect(FeedRefreshSettings.autoRefreshOnColdStart.value, isFalse);
+  });
+
+  test('VideoPlaybackSettings restores the saved floating overlay position',
+      () async {
+    final tempDir =
+        await Directory.systemTemp.createTemp('app-prefs-floating-');
+    addTearDown(() => tempDir.delete(recursive: true));
+    addTearDown(VideoPlaybackSettings.resetForTest);
+    AppPreferencesStore.instance
+        .configureForTest(directory: () async => tempDir);
+
+    const position =
+        FloatingOverlayPosition(dockedLeft: false, verticalFraction: .2345);
+    final write = VideoPlaybackSettings.setFloatingPosition(position);
+    expect(VideoPlaybackSettings.floatingPosition.value, position);
+    await write;
+
+    AppPreferencesStore.instance
+        .configureForTest(directory: () async => tempDir);
+    VideoPlaybackSettings.resetForTest();
+    expect(VideoPlaybackSettings.floatingPosition.value,
+        FloatingOverlayPosition.defaultPosition);
+    await VideoPlaybackSettings.load();
+    expect(VideoPlaybackSettings.floatingPosition.value, position);
   });
 
   test('VideoPlaybackSettings migrates legacy background/auto-pip flags cleanly',

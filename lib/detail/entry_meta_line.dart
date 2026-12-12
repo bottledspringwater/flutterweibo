@@ -19,10 +19,12 @@ String entryMetaText(BuildContext context, DetailEntry entry,
 
 /// Compact muted second line under the user name: `时间 · IP属地`.
 class EntryMetaLine extends StatelessWidget {
-  const EntryMetaLine({super.key, required this.entry, this.style});
+  const EntryMetaLine({super.key, required this.entry, this.style,
+      this.padding = const EdgeInsets.only(top: 2)});
 
   final DetailEntry entry;
   final TextStyle? style;
+  final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
@@ -39,7 +41,7 @@ class EntryMetaLine extends StatelessWidget {
         final text = entryMetaText(context, entry, showRegion: showRegion);
         if (text.isEmpty) return const SizedBox.shrink();
         return Padding(
-          padding: const EdgeInsets.only(top: 2),
+          padding: padding,
           child: Text(text, style: muted),
         );
       },

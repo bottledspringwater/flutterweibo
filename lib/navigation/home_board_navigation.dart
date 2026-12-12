@@ -17,7 +17,23 @@ import '../ui/app_ui.dart';
 import '../ui/app_glass.dart';
 import 'home_top_bar_glass_settings.dart';
 import 'top_tab_double_tap_settings.dart';
-import '../ui/app_theme_data.dart' show appDividerThickness;
+
+class SnappyPageScrollPhysics extends PageScrollPhysics {
+  const SnappyPageScrollPhysics({super.parent});
+
+  static final SpringDescription defaultSpring = SpringDescription.withDampingRatio(
+    mass: 0.5,
+    stiffness: 620.0,
+    ratio: 1.0,
+  );
+
+  @override
+  SnappyPageScrollPhysics applyTo(ScrollPhysics? ancestor) =>
+      SnappyPageScrollPhysics(parent: buildParent(ancestor));
+
+  @override
+  SpringDescription get spring => defaultSpring;
+}
 
 String homeBoardLabel(BuildContext context, HomeBoard board) {
   if (board.source == HomeSource.subscriptions) {
@@ -419,24 +435,16 @@ class HomeBoardPanel extends StatelessWidget {
     }
 
     return Material(
-      color: colors.surface,
-      elevation: 5,
-      shadowColor: colors.shadow.withValues(alpha: .24),
-      shape: RoundedRectangleBorder(
-        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(20)),
-        side: BorderSide(
-            color: colors.outlineVariant, width: appDividerThickness),
-      ),
-      clipBehavior: Clip.antiAlias,
+      type: MaterialType.transparency,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
             child: Row(children: [
               Expanded(
                 child: Text(strings.homeBoardsTitle,
-                    style: theme.textTheme.titleMedium),
+                    style: theme.textTheme.titleLarge),
               ),
               const SizedBox(width: 8),
               TextButton(
@@ -457,7 +465,7 @@ class HomeBoardPanel extends StatelessWidget {
           ),
           Flexible(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [

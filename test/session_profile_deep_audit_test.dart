@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' as io;
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart'
@@ -190,6 +191,137 @@ void main() {
     ]) {
       expect(requests.last.headers.value(name), isNull);
     }
+  });
+
+  test('desktop article requests work with an empty cookie store', () async {
+    final session = WebSession(
+        store: MemoryCookieStore()..cookies.clear(), site: WeiboSite.desktop);
+    addTearDown(session.dispose);
+    const body = '<div class="WB_editor_iframe_new">Public article</div>';
+    final request = _Request(() async => _articleResponse(body, 'text/html'));
+    final client = _RecordingClient((_) => request);
+    final result = await _transport(session, client).getArticleHtml(
+        Uri.parse('https://card.weibo.com/article/m/show/id/1000000001'));
+    expect(result, body);
+    expect(client.locations.single.toString(),
+        'https://weibo.com/ttarticle/p/show?id=1000000001');
+    expect(request.headers.value(io.HttpHeaders.cookieHeader), isNull);
+    expect(request.headers.value(io.HttpHeaders.userAgentHeader),
+        WeiboSite.desktopUserAgent);
+  });
+
+  test('empty desktop editor and unreadable signed-in detail retry anonymously',
+      () async {
+    const id = '2309405375039041568889';
+    final url = Uri.https('weibo.com', '/ttarticle/p/show', {'id': id});
+    final ajax = Uri.https('weibo.com', '/ttarticle/x/m/aj/detail', {'id': id});
+    final session =
+        WebSession(store: MemoryCookieStore(), site: WeiboSite.desktop);
+    addTearDown(session.dispose);
+    const shell = '<style>.WB_editor_iframe_new{}</style>'
+        '<div class="authorinfo"><span class="time">12-11 20:37</span></div>'
+        '<div class="WB_editor_iframe_new"></div>';
+    const empty = '{"code":100000,"data":{"is_pay":0,'
+        '"content":"<p>&nbsp;&#8203;<br></p>"}}';
+    const detail = '{"code":100000,"data":{"content":"<p>Full text</p>"}}';
+    final responses = [
+      _articleResponse(shell, 'text/html'),
+      _articleResponse(empty, 'application/json'),
+      _articleResponse(detail, 'application/json'),
+    ];
+    final requests = <_Request>[];
+    final client = _RecordingClient((_) {
+      final response = responses[requests.length];
+      final request = _Request(() async => response);
+      requests.add(request);
+      return request;
+    });
+    expect(await _transport(session, client).getArticleHtml(url), detail);
+    expect(client.locations, [url, ajax, ajax]);
+    expect(requests[0].headers.value(io.HttpHeaders.cookieHeader), isNotNull);
+    expect(requests[1].headers.value(io.HttpHeaders.cookieHeader), isNotNull);
+    expect(requests[2].headers.value(io.HttpHeaders.cookieHeader), isNull);
+  });
+
+  for (final useCard in [false, true]) {
+    test('article detail retries anonymously (card fallback: $useCard)', () async {
+      final session =
+          WebSession(store: MemoryCookieStore(), site: WeiboSite.desktop);
+      addTearDown(session.dispose);
+      const detail = '{"code":"100000","data":{"content":"<p>Full body</p>"}}';
+      final requests = <_Request>[];
+      final client = _RecordingClient((_) {
+        final index = requests.length;
+        final request = _Request(() async {
+          if (index == 0) {
+            return useCard
+                ? _Response(status: 302, headers: {
+                    io.HttpHeaders.locationHeader: 'https://passport.weibo.com/login',
+                  })
+                : _articleResponse('<html>App shell</html>', 'text/html');
+          }
+          final empty = index == 1 || (useCard && index == 2);
+          return _articleResponse(
+              empty ? '{"code":"100000","data":{"content":""}}' : detail,
+              'application/json');
+        });
+        requests.add(request);
+        return request;
+      });
+      final url = Uri.parse('https://weibo.com/ttarticle/p/show?id=1000000001');
+      expect(await _transport(session, client).getArticleHtml(url), detail);
+      const ajax = 'https://weibo.com/ttarticle/x/m/aj/detail?id=1000000001';
+      expect(client.locations.map((uri) => uri.toString()), [
+        url.toString(), ajax, ajax,
+        if (useCard) 'https://card.weibo.com/article/m/aj/detail?id=1000000001',
+      ]);
+      for (var i = 1; i < requests.length; i++) {
+        final headers = requests[i].headers;
+        expect(headers.value(io.HttpHeaders.cookieHeader),
+            i == 1 ? isNotNull : isNull);
+        expect(headers.value(io.HttpHeaders.acceptHeader),
+            i == 3 ? 'application/json' : 'application/json, text/plain, */*');
+        expect(headers.value('X-XSRF-TOKEN'), isNull);
+        expect(headers.value('X-Requested-With'), 'XMLHttpRequest');
+        expect(headers.value(io.HttpHeaders.refererHeader), i == 3
+            ? 'https://card.weibo.com/article/m/show/id/1000000001'
+            : 'https://weibo.com/ttarticle/x/m/show');
+        expect(requests[i].followRedirects, isFalse);
+      }
+    });
+  }
+
+  test('a locked detail response without content ends the fallback sequence',
+      () async {
+    final session =
+        WebSession(store: MemoryCookieStore(), site: WeiboSite.desktop);
+    addTearDown(session.dispose);
+    const detail = '{"code":100000,"data":{"is_svip":1,"is_svip_pay":0}}';
+    final client = _RecordingClient((uri) => _Request(() async =>
+        uri.path.endsWith('/detail')
+            ? _articleResponse(detail, 'application/json')
+            : _Response(status: 404)));
+    final url = Uri.parse('https://weibo.com/ttarticle/p/show?id=1000000001');
+    expect(await _transport(session, client).getArticleHtml(url), detail);
+    expect(client.opens, 2);
+  });
+
+  test('article detail rate limit stops requests and preserves paywall HTML',
+      () async {
+    final session =
+        WebSession(store: MemoryCookieStore(), site: WeiboSite.desktop);
+    addTearDown(session.dispose);
+    const shell = '<div class="paywall">Subscribers only</div>'
+        '<div class="WB_editor_iframe_new">Preview</div>';
+    final client = _RecordingClient((uri) => _Request(() async =>
+        uri.path.endsWith('/detail')
+            ? _Response(status: 429)
+            : _articleResponse(shell, 'text/html')));
+    final transport = _transport(session, client);
+    expect(await transport.getArticleHtml(
+        Uri.parse('https://weibo.com/ttarticle/p/show?id=1000000001')), shell);
+    expect(client.opens, 2);
+    expect(transport.isRateLimited, isTrue);
   });
 
   test('content navigation accepts only approved HTTPS origins', () {
@@ -767,7 +899,17 @@ class _Headers extends Fake implements io.HttpHeaders {
 
   @override
   String? value(String name) => values[name.toLowerCase()];
+
+  @override
+  io.ContentType? get contentType {
+    final type = value(io.HttpHeaders.contentTypeHeader);
+    return type == null ? null : io.ContentType.parse(type);
+  }
 }
+
+_Response _articleResponse(String body, String mime) => _Response(
+    headers: {io.HttpHeaders.contentTypeHeader: mime},
+    body: Stream.value(utf8.encode(body)));
 
 class _Request extends Fake implements io.HttpClientRequest {
   _Request(this.response);

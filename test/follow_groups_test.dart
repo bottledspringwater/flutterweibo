@@ -536,7 +536,7 @@ void main() {
       if (loggedIn) {
         tester.state<NavigatorState>(find.byType(Navigator)).pop();
       } else {
-        await tester.tapAt(const Offset(400, 500));
+        await tester.tapAt(const Offset(400, 40));
       }
       await tester.pumpAndSettle();
 

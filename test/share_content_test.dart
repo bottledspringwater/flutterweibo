@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/messages/chat_links.dart';
 import 'package:flutterweibo/sharing/share_content.dart';
 
 void main() {
@@ -65,5 +66,43 @@ void main() {
         throwsFormatException);
     expect(ShareContent.profile('123', '作者').text,
         '@作者\n\nhttps://m.weibo.cn/u/123');
+  });
+
+  test('native post slugs encode decimal chunks and round-trip', () {
+    expect(encodeWeiboPostSlug('5371373963970679'), 'RtWLigEXd');
+    expect(sharedWeiboPostId('http://weibo.com/6575819332/RtWLigEXd'),
+        '5371373963970679');
+    expect(encodeWeiboPostSlug('10000000'), '10000');
+    for (final id in ['', '0', '01', 'abc', ' 1', '123456789012345678901']) {
+      expect(encodeWeiboPostSlug(id), isNull);
+    }
+  });
+
+  test('native chat URLs trim and validate both identifiers', () {
+    expect(
+        weiboNativeChatPostUrl(
+            postId: ' 5371373963970679 ', authorUid: ' 6575819332 '),
+        'http://weibo.com/6575819332/RtWLigEXd');
+    expect(weiboNativeChatPostUrl(postId: 'bad', authorUid: '123'), isNull);
+    for (final uid in [null, '', 'abc', '01', '123456789012345678901']) {
+      expect(weiboNativeChatPostUrl(postId: '123', authorUid: uid), isNull);
+    }
+  });
+
+  test('post shares a native URL in chat when the author UID is valid', () {
+    const id = '5371373963970679';
+    const mobile = 'https://m.weibo.cn/detail/$id';
+    const native = 'http://weibo.com/6575819332/RtWLigEXd';
+    final content = ShareContent.post(const WeiboPost(
+        id: id, authorUid: '6575819332', author: 'Author', text: 'Body'));
+    expect(content.link, mobile);
+    expect(content.chatLink, native);
+    expect(content.chatText, native);
+    for (final uid in [null, 'abc']) {
+      final fallback = ShareContent.post(
+          WeiboPost(id: id, authorUid: uid, author: 'Author', text: 'Body'));
+      expect(fallback.chatLink, mobile);
+      expect(fallback.chatText, mobile);
+    }
   });
 }

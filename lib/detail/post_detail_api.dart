@@ -68,6 +68,20 @@ class DetailEntry {
   final bool? liked;
   final bool folded;
 
+  DetailEntry copyWith({
+    int? replyCount,
+    List<DetailEntry>? replies,
+    bool? liked,
+    int? likeCount,
+  }) => DetailEntry(
+    id: id, author: author, identity: identity, text: text, avatar: avatar,
+    uid: uid, time: time, region: region, post: post, folded: folded,
+    emojiImages: emojiImages, mentionLinks: mentionLinks, webLinks: webLinks,
+    images: images, replies: replies ?? this.replies,
+    replyCount: replyCount ?? this.replyCount, liked: liked ?? this.liked,
+    likeCount: likeCount ?? this.likeCount,
+  );
+
   DetailEntry withFolded(bool value) => folded == value
       ? this
       : DetailEntry(
@@ -101,7 +115,9 @@ class DetailEntries {
     this.totalNumber,
     this.source,
     this.maxIdType,
+    this.rootComment,
   });
+  final DetailEntry? rootComment;
   final List<DetailEntry> entries;
   final bool hasMore;
   final FeedCursor? cursor;
@@ -222,21 +238,31 @@ class PostDetailApi {
     final mobile = WeiboPost.fromJson(data);
     var post = reconcilePostMedia(mobile, initial);
     bool? liked = post.liked;
+    bool? favorited = mobile.favorited;
     if (!skipDesktop &&
         canReadDesktopMedia?.call() == true &&
-        (_mayHaveMoreMedia(mobile) || liked == null)) {
+        (_mayHaveMoreMedia(mobile) || liked == null || favorited != true)) {
       final desktop = await _desktopPost(id);
       if (desktop != null) {
         post = reconcilePostMedia(post, desktop);
         liked ??= desktop.liked;
+        favorited = desktop.favorited ?? favorited;
       }
+    }
+    favorited ??= initial?.favorited;
+    if (post.favorited != favorited || post.favoritedObservedAt != null) {
+      post = postFromSnapshot({
+        ...postToSnapshot(post),
+        'favorited': favorited,
+        'favoritedObservedAt': null,
+      }, createdAt: post.createdAt);
     }
     return PostDetail(post,
         visibility:
             label is String && label.isNotEmpty ? plainText(label) : null,
         canRepost: post.canRepost,
         liked: liked,
-        favorited: post.favorited,
+        favorited: favorited,
         warning: warning);
   }
 
@@ -253,6 +279,17 @@ class PostDetailApi {
       return (liked: detail.liked, likes: detail.post.likes);
     } catch (_) {
       return (liked: desktop?.liked, likes: desktop?.likes);
+    }
+  }
+
+  Future<bool?> fetchFavoriteStatus(String id) async {
+    final desktop = await _desktopPost(id);
+    if (desktop?.favorited case final favorite?) return favorite;
+    try {
+      final detail = await fetchPost(id, skipDesktop: true);
+      return detail.favorited;
+    } catch (_) {
+      return desktop?.favorited;
     }
   }
 
@@ -287,12 +324,8 @@ class PostDetailApi {
     return asMap(json['data'])['longTextContent'];
   }
 
-  Future<List<EditHistoryEntry>> loadEditHistory(String id) async {
-    final json = await getJson(
-      Uri.https('weibo.com', '/ajax/statuses/editHistory', {'id': id}),
-    );
-    return parseEditHistoryResponse(json);
-  }
+  Future<List<EditHistoryEntry>> loadEditHistory(String id) =>
+      fetchWeiboEditHistory(getJson, id);
 
   Future<DetailEntries> fetchEntries(String id, DetailTab tab,
       {int page = 1,
@@ -542,24 +575,28 @@ class PostDetailApi {
   }
 
   Future<DetailEntries> fetchReplies(String commentId,
-      {String? authorUid, FeedCursor? cursor}) async {
+      {String? authorUid,
+      FeedCursor? cursor,
+      DetailOrder order = DetailOrder.hot}) async {
+    final byTime = order == DetailOrder.time;
+    final source = cursor?.parameters['_source'];
     final useDesktop = authorUid != null &&
         authorUid.isNotEmpty &&
         canReadDesktopMedia?.call() == true &&
-        cursor?.parameters['_source'] != 'mobile';
+        source != 'mobile';
     if (useDesktop) {
       try {
         final desktopParams = <String, String>{
           'is_mix': '1',
           'fetch_level': '1',
-          'flow': '0',
           ...?cursor?.parameters,
+          'flow': byTime ? '1' : '0',
         }..remove('_source');
         final json = await _readDesktopComments(
             commentId, authorUid, desktopParams);
         return _cursorEntries(json, json['data'], cursor,
             extra: const {'_source': 'desktop'},
-            chronological: true,
+            sortByTimeDesc: byTime,
             subComment: true);
       } on FeedException catch (error) {
         if (error.needsSession || error.rateLimited) rethrow;
@@ -568,27 +605,30 @@ class PostDetailApi {
         // Fall back to mobile replies.
       }
     }
+    // The mobile reply endpoint uses its own cursor and exposes no order flag.
+    final mobileCursor = source == 'desktop' ? null : cursor;
     final mobileParams = <String, String>{
       'cid': commentId,
       'max_id': '0',
       'max_id_type': '0',
-      ...?cursor?.parameters,
+      ...?mobileCursor?.parameters,
     }..remove('_source');
     final json = await getJson(
         Uri.https('m.weibo.cn', '/comments/hotFlowChild', mobileParams));
     _success(json, endpoint: '/comments/hotFlowChild', source: 'mobile');
-    return _cursorEntries(json, json['data'], cursor,
+    return _cursorEntries(json, json['data'], mobileCursor,
         extra: const {'_source': 'mobile'},
-        chronological: true,
+        sortByTimeDesc: byTime,
         subComment: true);
   }
 
   DetailEntries _cursorEntries(
       Map<String, dynamic> data, Object? rows, FeedCursor? previous,
       {Map<String, String> extra = const {},
-      bool chronological = false,
+      bool sortByTimeDesc = false,
       bool subComment = false,
       String? source}) {
+    DetailEntry? rootComment;
     String? parentId;
     String? parentAuthor;
     var parentImages = const <PostImage>[];
@@ -602,6 +642,11 @@ class PostDetailApi {
         parentAuthor =
             plainText('${asMap(rootMap['user'])['screen_name'] ?? ''}').trim();
         parentImages = parseCommentImages(rootMap);
+        try {
+          rootComment = _parseEntries([rootMap], DetailTab.comments).firstOrNull;
+        } catch (_) {
+          // A malformed optional root must not discard valid replies.
+        }
       }
     }
     final parsed = _parseEntries(
@@ -612,8 +657,7 @@ class PostDetailApi {
       parentAuthor: parentAuthor,
       parentImages: parentImages,
     );
-    final entries =
-        chronological ? sortRepliesChronologically(parsed) : parsed;
+    final entries = sortByTimeDesc ? sortRepliesByTime(parsed) : parsed;
     final max = '${data['max_id_str'] ?? data['max_id'] ?? '0'}';
     final next = FeedCursor({
       ...extra,
@@ -625,6 +669,7 @@ class PostDetailApi {
     return DetailEntries(
       entries,
       hasMore: more,
+      rootComment: rootComment,
       cursor: more ? next : null,
       trendsText: rawTrends.isEmpty ? null : rawTrends,
       totalNumber: integer(data['total_number']),
@@ -642,14 +687,14 @@ class PostDetailApi {
     final rows = row['comments'];
     if (rows is! List || rows.isEmpty) return const [];
     try {
-      return List.unmodifiable(sortRepliesChronologically(_parseEntries(
+      return List.unmodifiable(_parseEntries(
         rows,
         DetailTab.comments,
         subComment: true,
         parentId: parentId,
         parentAuthor: parentAuthor,
         parentImages: parentImages,
-      )));
+      ));
     } catch (_) {
       // A malformed preview never hides the parent comment.
       return const [];
@@ -1380,9 +1425,8 @@ Iterable<String> _commentAnchorImageUrls(String markup) sync* {
 
 PostImage? _commentImageFromId(String id) => weiboImageFromPicId(id);
 
-/// Orders sub-comment replies strictly chronologically (oldest -> newest) so
-/// conversations read naturally regardless of parent comment sort mode.
-List<DetailEntry> sortRepliesChronologically(Iterable<DetailEntry> replies) {
+/// Orders replies newest first, with undated replies after dated ones.
+List<DetailEntry> sortRepliesByTime(Iterable<DetailEntry> replies) {
   final list = replies.toList(growable: false);
   if (list.length < 2) return list;
   final keyed = [
@@ -1395,15 +1439,17 @@ List<DetailEntry> sortRepliesChronologically(Iterable<DetailEntry> replies) {
       ),
   ];
   keyed.sort((a, b) {
-    if (a.time != null && b.time != null) {
-      final cmp = a.time!.compareTo(b.time!);
-      if (cmp != 0) return cmp;
-    }
-    if (a.id != null && b.id != null) {
-      final cmp = a.id!.compareTo(b.id!);
-      if (cmp != 0) return cmp;
-    }
+    final time = _compareNewestFirst(a.time, b.time);
+    if (time != 0) return time;
+    final id = _compareNewestFirst(a.id, b.id);
+    if (id != 0) return id;
     return a.index.compareTo(b.index);
   });
   return [for (final item in keyed) item.entry];
+}
+
+int _compareNewestFirst<T extends Comparable<T>>(T? a, T? b) {
+  if (a == null) return b == null ? 0 : 1;
+  if (b == null) return -1;
+  return b.compareTo(a);
 }

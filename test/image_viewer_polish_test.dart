@@ -370,4 +370,110 @@ void main() {
     expect(spinner, findsNothing);
     expect(find.text('LIVE'), findsOneWidget);
   });
+
+  group('ultra-tall long image viewing', () {
+    test('helpers compute full-width scale, dynamic maxScale, and top alignment',
+        () {
+      const viewport = Size(400, 800);
+      // Normal 1:1 and 9:16 images do not auto-zoom.
+      expect(isUltraTallImage(const Size(1000, 1000), viewport), isFalse);
+      expect(isUltraTallImage(const Size(1080, 1920), viewport), isFalse);
+      expect(imageMaxScale(const Size(1000, 1000), viewport), 4.0);
+
+      // 1:12 long image needs 6.0x scale to fill viewport width.
+      const longSize = Size(100, 1200);
+      expect(isUltraTallImage(longSize, viewport), isTrue);
+      expect(imageFitWidthScale(longSize, viewport), closeTo(6.0, .001));
+      expect(imageMaxScale(longSize, viewport), closeTo(15.0, .001));
+
+      final matrix = buildFitWidthTopTransform(longSize, viewport);
+      expect(matrix.getMaxScaleOnAxis(), closeTo(6.0, .001));
+      // Fitted rect inside 400x800 is 66.667x800 centered at x=166.667, y=0.
+      // Scaled top-left maps (bounds.left, 0) -> (0, 0).
+      final topLeft = MatrixUtils.transformPoint(
+          matrix, Offset((400 - 800 / 12) / 2, 0));
+      expect(topLeft.dx, closeTo(0, .01));
+      expect(topLeft.dy, closeTo(0, .01));
+
+      // Extreme 1:30 long image needs 15.0x scale (far beyond old maxScale: 4).
+      const extremeSize = Size(100, 3000);
+      expect(isUltraTallImage(extremeSize, viewport), isTrue);
+      expect(imageFitWidthScale(extremeSize, viewport), closeTo(15.0, .001));
+      expect(imageMaxScale(extremeSize, viewport), closeTo(37.5, .001));
+    });
+
+    testWidgets(
+        'extreme long image opens zoomed to screen width aligned at top and toggles overview on double tap',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const longUrl = 'https://example.invalid/ultra-long.png';
+      const longPostImage = PostImage(
+        thumbnailUrl: longUrl,
+        fullUrl: longUrl,
+        width: 100,
+        height: 3000,
+      );
+      final recorder = PictureRecorder();
+      Canvas(recorder).drawRect(
+        const Rect.fromLTWH(0, 0, 100, 3000),
+        Paint()..color = Colors.white,
+      );
+      final picture = recorder.endRecording();
+      final decoded = picture.toImageSync(100, 3000);
+      picture.dispose();
+      addTearDown(decoded.dispose);
+
+      debugNetworkImageHttpClientProvider = () => CoverImageClient();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugNetworkImageHttpClientProvider = null;
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      });
+
+      final provider = NetworkImage(longUrl);
+      PaintingBinding.instance.imageCache.putIfAbsent(
+        provider,
+        () => OneFrameImageStreamCompleter(
+          SynchronousFuture(ImageInfo(image: decoded.clone())),
+        ),
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: const ImageViewer(images: [longPostImage], initialIndex: 0),
+      ));
+      await tester.pump();
+      await tester.pumpAndSettle();
+
+      final viewer = tester.widget<InteractiveViewer>(_canvas);
+      final controller = viewer.transformationController!;
+      expect(viewer.maxScale, closeTo(37.5, .01));
+      expect(viewer.panEnabled, isTrue);
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(15.0, .01));
+      expect(controller.value.getTranslation().y, closeTo(0, .01));
+
+      // Double tap from initial full-width fit zooms out to overview (1.0).
+      await _doubleTap(tester, tester.getCenter(_canvas));
+      await tester.pumpAndSettle();
+      expect(controller.value.isIdentity(), isTrue);
+      expect(tester.widget<InteractiveViewer>(_canvas).panEnabled, isFalse);
+
+      // Second double tap returns to full-width scale (15.0).
+      await _doubleTap(tester, tester.getCenter(_canvas));
+      await tester.pumpAndSettle();
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(15.0, .01));
+      expect(tester.widget<InteractiveViewer>(_canvas).panEnabled, isTrue);
+    });
+  });
 }

@@ -53,16 +53,17 @@ void _expectTwoLines(WidgetTester tester, String name, String body) {
   expect(metas, findsWidgets);
   final nameBox = tester.getRect(find.text(name).first);
   final bodyBox = tester.getRect(find.text(body).first);
-  // The meta line belonging to this row: directly below the name, same left.
+  expect(bodyBox.top, greaterThanOrEqualTo(nameBox.bottom - 1),
+      reason: 'body text sits below $name');
+  // The meta line belonging to this row sits directly below the body, same left.
   final below = [
     for (final e in metas.evaluate()) tester.getRect(find.byWidget(e.widget))
-  ].where((r) => r.top >= nameBox.bottom - 1 && r.top - nameBox.bottom < 12);
+  ].where((r) => r.top >= bodyBox.bottom - 1 && r.top - bodyBox.bottom < 12);
   expect(below, hasLength(1),
-      reason: 'time · region sits on its own line directly below $name');
+      reason: 'time · region sits on its own line directly below $body');
   final metaBox = below.single;
   expect((metaBox.left - nameBox.left).abs(), lessThan(1));
-  expect(bodyBox.top, greaterThanOrEqualTo(metaBox.bottom - 1),
-      reason: 'body text follows the time line');
+  expect((metaBox.left - bodyBox.left).abs(), lessThan(1));
 }
 
 void main() {

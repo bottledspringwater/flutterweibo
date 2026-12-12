@@ -8,9 +8,11 @@ import 'package:flutter/scheduler.dart';
 import '../feed/feed_list.dart' show ReadingFeedButton;
 import '../navigation/glass_bottom_navigation.dart';
 import '../reading/reading_position.dart';
+import '../session/app_mutation_bus.dart';
 import '../ui/app_ui.dart';
 import '../l10n/app_localizations.dart';
 import '../navigation/home_board_navigation.dart';
+import '../navigation/tab_swipe_pages.dart';
 import '../identity/user_name.dart';
 import '../reading/cached_image.dart';
 import '../feed/filtered_content.dart';
@@ -113,7 +115,7 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-class MessagesTabPages extends StatefulWidget {
+class MessagesTabPages extends StatelessWidget {
   const MessagesTabPages({
     super.key,
     required this.selected,
@@ -131,135 +133,15 @@ class MessagesTabPages extends StatefulWidget {
   final ValueNotifier<double?>? pageProgress;
 
   @override
-  State<MessagesTabPages> createState() => _MessagesTabPagesState();
-}
-
-class _MessagesTabPagesState extends State<MessagesTabPages> {
-  List<MessageKind?> get _tabs => [
-        if (widget.hasChats) null,
-        ...MessageKind.values,
-      ];
-
-  late final _pages = PageController(
-    initialPage: _tabs.indexOf(widget.selected),
-    keepPage: false,
-  );
-  final _visited = <MessageKind?>{};
-  bool _syncing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _pages.addListener(_onPageScroll);
-  }
-
-  void _onPageScroll() {
-    if (_syncing || !_pages.hasClients) return;
-    widget.pageProgress?.value = _pages.page;
-  }
-
-  @override
-  void didUpdateWidget(covariant MessagesTabPages oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_syncing ||
-        (oldWidget.selected == widget.selected &&
-            oldWidget.hasChats == widget.hasChats &&
-            oldWidget.pageProgress == widget.pageProgress)) {
-      return;
-    }
-    _syncing = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final index = _tabs.indexOf(widget.selected);
-      if (index >= 0) {
-        if (_pages.hasClients &&
-            (_pages.page != index ||
-                _pages.position.isScrollingNotifier.value)) {
-          _pages.jumpToPage(index);
-        }
-        widget.pageProgress?.value = index.toDouble();
-      }
-      _syncing = false;
-    });
-  }
-
-  @override
-  void dispose() {
-    _pages.removeListener(_onPageScroll);
-    _pages.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tabs = _tabs;
-    _visited.add(widget.selected);
-    return NotificationListener<ScrollEndNotification>(
-      onNotification: (event) {
-        // Commit only the settled page so a swipe past a tab never opens it.
-        if (event.metrics case PageMetrics(:final page?)
-            when !_syncing && event.depth == 0 && widget.swipeEnabled) {
-          final index = page.round();
-          if ((page - index).abs() < .01 &&
-              index >= 0 &&
-              index < tabs.length) {
-            widget.pageProgress?.value = index.toDouble();
-            if (tabs[index] != widget.selected) {
-              widget.onSelected(tabs[index]);
-            }
-          }
-        }
-        return false;
-      },
-      child: PageView.builder(
+  Widget build(BuildContext context) => SwipeableTabPages<MessageKind?>(
         key: const ValueKey('messages-tab-pages'),
-        controller: _pages,
-        physics: widget.swipeEnabled
-            ? const PageScrollPhysics()
-            : const NeverScrollableScrollPhysics(),
-        itemCount: tabs.length,
-        findChildIndexCallback: (key) {
-          final index = tabs.indexOf((key as ValueKey<MessageKind?>).value);
-          return index < 0 ? null : index;
-        },
-        itemBuilder: (context, index) {
-          final kind = tabs[index];
-          if (!_visited.contains(kind)) {
-            return SizedBox.expand(key: ValueKey<MessageKind?>(kind));
-          }
-          return _KeptMessageTab(
-            key: ValueKey<MessageKind?>(kind),
-            child: TickerMode(
-              enabled: kind == widget.selected,
-              child: Builder(
-                  builder: (context) => widget.pageBuilder(context, kind)),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _KeptMessageTab extends StatefulWidget {
-  const _KeptMessageTab({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  State<_KeptMessageTab> createState() => _KeptMessageTabState();
-}
-
-class _KeptMessageTabState extends State<_KeptMessageTab>
-    with AutomaticKeepAliveClientMixin {
-  @override
-  bool get wantKeepAlive => true;
-
-  @override
-  Widget build(BuildContext context) {
-    super.build(context);
-    return widget.child;
-  }
+        tabs: [if (hasChats) null, ...MessageKind.values],
+        selected: selected,
+        swipeEnabled: swipeEnabled,
+        onSelected: onSelected,
+        pageBuilder: pageBuilder,
+        pageProgress: pageProgress,
+      );
 }
 
 /// Removes a leading `回复@<replyAuthor>:` prefix already shown in the context card.
@@ -341,6 +223,8 @@ class _MessagesPageState extends State<MessagesPage>
   static const _returnClearTolerance = 40.0;
   static const _autoSyncInterval = Duration(seconds: 90);
 
+  String get _scope => 'messages:${widget.kind.name}';
+
   late int _generation = widget.sessionGeneration();
   late int _selected = widget.embeddedCategory ?? widget.initialCategory ?? 0;
   Enum get _category => switch (widget.kind) {
@@ -375,12 +259,10 @@ class _MessagesPageState extends State<MessagesPage>
           Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
 
   bool get _supportsReadingMemory =>
-      widget.enableReturnToReading &&
-      (widget.kind == MessageKind.reposts || widget.kind == MessageKind.comments);
+      widget.enableReturnToReading && widget.kind == MessageKind.reposts;
 
-  _MessageCategoryReadingState _catState([Enum? category]) =>
-      _categoryReading.putIfAbsent(
-          category ?? _category, _MessageCategoryReadingState.new);
+  _MessageCategoryReadingState _catState([Enum? category]) => _categoryReading
+      .putIfAbsent(category ?? _category, _MessageCategoryReadingState.new);
 
   String _entryViewportId(Enum category, String id) => '${category.name}:$id';
 
@@ -581,8 +463,8 @@ class _MessagesPageState extends State<MessagesPage>
           onDismiss: _returning ? null : _dismissReturnToReading,
           dismissKey: const ValueKey('messages-return-dismiss'),
           dismissTooltip: Localizations.of<MaterialLocalizations>(
-                    context, MaterialLocalizations)
-                ?.closeButtonTooltip ??
+                      context, MaterialLocalizations)
+                  ?.closeButtonTooltip ??
               strings.profileLastSeenDismiss,
         ),
       ),
@@ -611,17 +493,25 @@ class _MessagesPageState extends State<MessagesPage>
       retainOnRefresh: kind == MessageKind.likes,
       load: (page, cursor) async {
         ensureCurrent();
-        await widget.verifyIdentity?.call();
-        ensureCurrent();
-        final result = await api.fetch(kind, page,
-            cursor: cursor,
-            commentCategory: category is CommentCategory
-                ? category
-                : CommentCategory.received,
-            mentionCategory:
-                category is MentionCategory ? category : MentionCategory.posts);
-        ensureCurrent();
-        return result;
+        final bus = AppMutationBus.instance;
+        try {
+          await widget.verifyIdentity?.call();
+          ensureCurrent();
+          final result = await api.fetch(kind, page,
+              cursor: cursor,
+              commentCategory: category is CommentCategory
+                  ? category
+                  : CommentCategory.received,
+              mentionCategory: category is MentionCategory
+                  ? category
+                  : MentionCategory.posts);
+          ensureCurrent();
+          bus.recordSuccess(_scope);
+          return result;
+        } on FeedException catch (error) {
+          if (current() && error.rateLimited) bus.recordRateLimit(_scope);
+          rethrow;
+        }
       },
     );
   }
@@ -631,7 +521,13 @@ class _MessagesPageState extends State<MessagesPage>
     super.initState();
     _scroll.addListener(_updateScrollState);
     if (widget.cache != null) {
-      startMessageSync(_sync, hasFailed: () {
+      startMessageSync(() {
+        if (AppMutationBus.instance.isBackedOff(_scope)) {
+          _syncCategoryIfNeeded();
+        } else {
+          _sync();
+        }
+      }, hasFailed: () {
         final controller = _controller;
         return controller.error != null ||
             (controller.attempted && !controller.loadedOnline);
@@ -666,9 +562,9 @@ class _MessagesPageState extends State<MessagesPage>
     final syncedUnread = _syncedUnread[category] ?? 0;
     final shouldSync = unreadIncreased ||
         widget.unreadCount > syncedUnread ||
-        !controller.loadedOnline ||
         controller.hasRefreshError ||
-        controller.isSyncStale(_autoSyncInterval);
+        (controller.isSyncStale(_autoSyncInterval) &&
+            !AppMutationBus.instance.isBackedOff(_scope));
     if (!shouldSync) return;
     _syncedUnread[category] = widget.unreadCount;
     unawaited(controller.sync());
@@ -700,8 +596,7 @@ class _MessagesPageState extends State<MessagesPage>
         _ownedScroll = null;
       }
       _scroll.addListener(_updateScrollState);
-      _lastScrollPixels =
-          _hasAttachedScroll ? _scroll.position.pixels : null;
+      _lastScrollPixels = _hasAttachedScroll ? _scroll.position.pixels : null;
     }
     if (oldWidget.sessionListenable != widget.sessionListenable)
       _watchSession();
@@ -714,8 +609,8 @@ class _MessagesPageState extends State<MessagesPage>
       if (widget.unreadCount <= 0) {
         _syncedUnread.clear();
       } else {
-        _syncedUnread.updateAll(
-            (_, value) => math.min(value, widget.unreadCount));
+        _syncedUnread
+            .updateAll((_, value) => math.min(value, widget.unreadCount));
       }
     }
     final generation = widget.sessionGeneration();
@@ -809,8 +704,7 @@ class _MessagesPageState extends State<MessagesPage>
     final targetCategory = _category;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _category == targetCategory) {
-        _lastScrollPixels =
-            _hasAttachedScroll ? _scroll.position.pixels : null;
+        _lastScrollPixels = _hasAttachedScroll ? _scroll.position.pixels : null;
       }
       _jumpingProgrammatically = false;
     });
@@ -941,6 +835,18 @@ class _MessagesPageState extends State<MessagesPage>
         api: api,
         focusParentCommentId: rootId,
         focusCommentId: id,
+        focusComment: DetailEntry(
+          id: id,
+          author: entry.author,
+          identity: entry.identity,
+          uid: entry.uid,
+          text: entry.systemText ? '' : entry.text,
+          avatar: entry.avatar,
+          time: entry.time,
+          emojiImages: entry.emojiImages,
+          mentionLinks: entry.mentionLinks,
+          images: entry.images,
+        ),
         focusParent: entry.replyId == rootId &&
                 (entry.reply.isNotEmpty ||
                     entry.replyAuthor != null ||
@@ -1050,183 +956,151 @@ class _MessagesPageState extends State<MessagesPage>
                                           _controller.needsSession)
                                         TextButton(
                                             onPressed: _login,
-                                            child: const UiText(
-                                                Copy.logInToWeibo))
+                                            child:
+                                                const UiText(Copy.logInToWeibo))
                                     ],
                                   );
                                 }
                                 final entry = items[index];
-                                    final row = FilteredContent(
-                                        key: ValueKey((_category, entry.id)),
-                                        identity: 'notification:${entry.id}',
-                                        match: (filters) =>
-                                            filters.matchAccount(entry.uid) ??
-                                            filters.matchText(
-                                                '${entry.text}\n${entry.reply}') ??
-                                            (entry.post == null
-                                                ? null
-                                                : filters.match(entry.post!,
-                                                    includeOfficial: false)),
-                                        child: MessageListRow(
-                                          avatar: GestureDetector(
-                                              behavior: HitTestBehavior.opaque,
-                                              onTap: senderTap(entry),
-                                              child: CachedAvatar(
-                                                  url: entry.avatar,
-                                                  child: entry.avatar == null
-                                                      ? const Icon(
-                                                          Icons.person_outline)
-                                                      : null)),
-                                          title: GestureDetector(
-                                              behavior: HitTestBehavior.opaque,
-                                              onTap: senderTap(entry),
-                                              child: UserName(
-                                                  name: entry.author,
-                                                  identity: entry.identity)),
-                                          body: (() {
-                                            final body =
-                                                visibleNotificationBody(entry);
-                                            final theme = Theme.of(context);
-                                            final colors = theme.colorScheme;
-                                            final timeStyle = theme
-                                                .textTheme.bodySmall
-                                                ?.copyWith(
-                                              color: colors.onSurfaceVariant
-                                                  .withValues(alpha: 0.72),
-                                            );
-                                            final contextCard = _contextCard(
-                                              context,
-                                              entry,
-                                              _referencePost(entry),
-                                            );
-                                            return Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  if (!widget.embedded &&
-                                                      entry.time.isNotEmpty)
-                                                    UiText(
-                                                        formatWeiboTime(
-                                                            entry.time),
-                                                        style: timeStyle),
-                                                  SizedBox(
-                                                      height: widget.embedded
-                                                          ? 4
-                                                          : 6),
-                                                  if (entry.systemText ||
-                                                      body.text.isNotEmpty)
-                                                    Builder(
-                                                        builder: (linkContext) {
-                                                      final scope = !entry
-                                                                  .systemText &&
+                                final row = FilteredContent(
+                                    key: ValueKey((_category, entry.id)),
+                                    identity: 'notification:${entry.id}',
+                                    match: (filters) =>
+                                        filters.matchAccount(entry.uid) ??
+                                        filters.matchText(
+                                            '${entry.text}\n${entry.reply}') ??
+                                        (entry.post == null
+                                            ? null
+                                            : filters.match(entry.post!,
+                                                includeOfficial: false)),
+                                    child: MessageListRow(
+                                      avatar: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: senderTap(entry),
+                                          child: CachedAvatar(
+                                              url: entry.avatar,
+                                              child: entry.avatar == null
+                                                  ? const Icon(
+                                                      Icons.person_outline)
+                                                  : null)),
+                                      title: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: senderTap(entry),
+                                          child: UserName(
+                                              name: entry.author,
+                                              identity: entry.identity)),
+                                      body: (() {
+                                        final body =
+                                            visibleNotificationBody(entry);
+                                        final theme = Theme.of(context);
+                                        final colors = theme.colorScheme;
+                                        final timeStyle =
+                                            theme.textTheme.bodySmall?.copyWith(
+                                          color: colors.onSurfaceVariant
+                                              .withValues(alpha: 0.72),
+                                        );
+                                        final contextCard = _contextCard(
+                                          context,
+                                          entry,
+                                          _referencePost(entry),
+                                        );
+                                        return Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              if (!widget.embedded &&
+                                                  entry.time.isNotEmpty)
+                                                UiText(
+                                                    formatWeiboTime(entry.time),
+                                                    style: timeStyle),
+                                              SizedBox(
+                                                  height:
+                                                      widget.embedded ? 4 : 6),
+                                              if (entry.systemText ||
+                                                  body.text.isNotEmpty)
+                                                Builder(builder: (linkContext) {
+                                                  final scope =
+                                                      !entry.systemText &&
                                                               entry.webLinks
                                                                   .isNotEmpty
                                                           ? PostEmbedScope.of(
                                                               linkContext)
                                                           : null;
-                                                      return EmojiText(
-                                                          entry.systemText
-                                                              ? ui(context,
-                                                                  entry.text)
-                                                              : body.text,
-                                                          style: entry.systemText
-                                                              ? theme.textTheme
-                                                                  .bodySmall
-                                                                  ?.copyWith(
-                                                                      color: colors
-                                                                          .onSurfaceVariant)
-                                                              : theme.textTheme
-                                                                  .bodyMedium
-                                                                  ?.copyWith(
-                                                                      color: colors
-                                                                          .onSurface,
-                                                                      height:
-                                                                          1.4),
-                                                          observed:
-                                                              entry.emojiImages,
-                                                          mentions: entry
-                                                              .mentionLinks,
-                                                          webLinks:
-                                                              entry.systemText
-                                                                  ? const {}
-                                                                  : entry
-                                                                      .webLinks,
-                                                          mentionOffset:
-                                                              entry.systemText
-                                                                  ? 0
-                                                                  : -body
-                                                                      .trimOffset,
-                                                          linkOffset:
-                                                              entry.systemText
-                                                                  ? 0
-                                                                  : -body
-                                                                      .trimOffset,
-                                                          onOpenWeb: scope ==
-                                                                  null
-                                                              ? null
-                                                              : (uri) => scope
-                                                                  .onOpenWeb(
-                                                                      linkContext,
-                                                                      uri),
-                                                          imageLinkAction:
-                                                              (label, uri) =>
-                                                                  label == postImageLinkLabel &&
-                                                                          isPostImageLink(
-                                                                              uri)
-                                                                      ? () => unawaited(
-                                                                          openInlineImageLink(
-                                                                              linkContext,
-                                                                              uri))
-                                                                      : null);
-                                                    }),
-                                                  if (entry.images.isNotEmpty)
-                                                    Padding(
-                                                      padding: EdgeInsets.only(
-                                                          top: body.text
-                                                                  .isNotEmpty
-                                                              ? 6
-                                                              : 0),
-                                                      child: CommentImages(
-                                                          images: entry.images),
-                                                    ),
-                                                  if (contextCard != null)
-                                                    contextCard,
-                                                  if (entry.deleted ||
-                                                      entry.postDeleted)
-                                                    const DeletedMessageLabel()
-                                                  else if (entry.post == null &&
-                                                      widget.kind !=
-                                                          MessageKind.likes)
-                                                    const UiText(Copy
-                                                        .originalPostUnavailable),
-                                                  if (widget.embedded &&
-                                                      entry.time.isNotEmpty)
-                                                    Padding(
-                                                      padding: EdgeInsets.only(
-                                                        top: contextCard == null
-                                                            ? 2
-                                                            : 0,
-                                                      ),
-                                                      child: UiText(
-                                                          formatWeiboTime(
-                                                              entry.time),
-                                                          style: timeStyle),
-                                                    ),
-                                                ]);
-                                          })(),
-                                          onTap: entry.post == null ||
-                                                  entry.deleted ||
-                                                  entry.postDeleted
-                                              ? null
-                                              : () => _openNotification(entry),
-                                        ));
-                                    return _supportsReadingMemory
-                                        ? _readingViewport.item(
-                                            _entryViewportId(
-                                                _category, entry.id),
-                                            row,
-                                          )
-                                        : row;
+                                                  return EmojiText(entry.systemText ? ui(context, entry.text) : body.text,
+                                                      style: entry.systemText
+                                                          ? theme.textTheme.bodySmall?.copyWith(
+                                                              color: colors
+                                                                  .onSurfaceVariant)
+                                                          : theme.textTheme.bodyMedium?.copyWith(
+                                                              color: colors
+                                                                  .onSurface,
+                                                              height: 1.4),
+                                                      observed:
+                                                          entry.emojiImages,
+                                                      mentions:
+                                                          entry.mentionLinks,
+                                                      webLinks: entry.systemText
+                                                          ? const {}
+                                                          : entry.webLinks,
+                                                      mentionOffset: entry.systemText
+                                                          ? 0
+                                                          : -body.trimOffset,
+                                                      linkOffset: entry.systemText
+                                                          ? 0
+                                                          : -body.trimOffset,
+                                                      onOpenWeb: scope == null
+                                                          ? null
+                                                          : (uri) => scope.onOpenWeb(
+                                                              linkContext, uri),
+                                                      imageLinkAction: (label, uri) =>
+                                                          label == postImageLinkLabel && isPostImageLink(uri) ? () => unawaited(openInlineImageLink(linkContext, uri)) : null);
+                                                }),
+                                              if (entry.images.isNotEmpty)
+                                                Padding(
+                                                  padding: EdgeInsets.only(
+                                                      top: body.text.isNotEmpty
+                                                          ? 6
+                                                          : 0),
+                                                  child: CommentImages(
+                                                      images: entry.images),
+                                                ),
+                                              if (contextCard != null)
+                                                contextCard,
+                                              if (entry.deleted ||
+                                                  entry.postDeleted)
+                                                const DeletedMessageLabel()
+                                              else if (entry.post == null &&
+                                                  widget.kind !=
+                                                      MessageKind.likes)
+                                                const UiText(Copy
+                                                    .originalPostUnavailable),
+                                              if (widget.embedded &&
+                                                  entry.time.isNotEmpty)
+                                                Padding(
+                                                  padding: EdgeInsets.only(
+                                                    top: contextCard == null
+                                                        ? 2
+                                                        : 0,
+                                                  ),
+                                                  child: UiText(
+                                                      formatWeiboTime(
+                                                          entry.time),
+                                                      style: timeStyle),
+                                                ),
+                                            ]);
+                                      })(),
+                                      onTap: entry.post == null ||
+                                              entry.deleted ||
+                                              entry.postDeleted
+                                          ? null
+                                          : () => _openNotification(entry),
+                                    ));
+                                return _supportsReadingMemory
+                                    ? _readingViewport.item(
+                                        _entryViewportId(_category, entry.id),
+                                        row,
+                                      )
+                                    : row;
                               },
                             );
                           })))),

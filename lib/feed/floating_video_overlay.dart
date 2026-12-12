@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' show Platform;
 
+import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
@@ -102,7 +103,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   void minimize(FloatingVideoSession next) {
     final prev = _session;
     if (prev != null && !identical(prev, next)) {
-      _detachSession(prev, disposeController: true);
+      _detachSession(prev);
     }
     _session = next;
     _pausedForNativePip = false;
@@ -136,15 +137,20 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     _session = null;
     _recoveringError = false;
     _recoveryGeneration++;
-    _detachSession(current, disposeController: true);
+    _detachSession(current);
     unawaited(MediaSystemControl.setAutoPip(enabled: false));
     unawaited(MediaSystemControl.clearNowPlaying());
     notifyListeners();
   }
 
-  void _detachSession(FloatingVideoSession s, {required bool disposeController}) {
+  void _detachSession(FloatingVideoSession s) {
     s.controller.removeListener(_onControllerTick);
-    if (disposeController) {
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_disposeSession(s));
+      });
+    } else {
       unawaited(_disposeSession(s));
     }
   }
@@ -548,11 +554,19 @@ class FloatingVideoHost extends StatefulWidget {
 }
 
 class _FloatingVideoHostState extends State<FloatingVideoHost> {
-  static const double _cardWidth = 204;
-  static const double _edgeMargin = 12;
+  static const _cardWidth = 204.0;
+  static const _audioWidth = 228.0;
+  static const _audioHeight = 58.0;
+  static const _collapsedWidth = 42.0;
+  static const _collapsedHeight = 48.0;
+  static const _edgeMargin = 12.0;
 
-  Offset? _position;
+  final _videoSurfaceKey = GlobalKey();
+  Offset? _dragOffset;
+  bool _collapsed = false;
+  FloatingVideoSession? _lastSession;
   bool _showControls = true;
+  bool _changeScheduled = false;
   Timer? _hideTimer;
 
   @override
@@ -560,7 +574,9 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
     super.initState();
     FloatingVideoManager.instance.registerHost();
     FloatingVideoManager.instance.addListener(_changed);
+    _lastSession = FloatingVideoManager.instance.session;
     MediaSystemControl.isInPictureInPicture.addListener(_changed);
+    VideoPlaybackSettings.floatingPosition.addListener(_changed);
   }
 
   @override
@@ -569,11 +585,32 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
     FloatingVideoManager.instance.unregisterHost();
     FloatingVideoManager.instance.removeListener(_changed);
     MediaSystemControl.isInPictureInPicture.removeListener(_changed);
+    VideoPlaybackSettings.floatingPosition.removeListener(_changed);
     super.dispose();
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      if (_changeScheduled) return;
+      _changeScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _changeScheduled = false;
+        _changed();
+      });
+      return;
+    }
+    setState(() {
+      final session = FloatingVideoManager.instance.session;
+      if (!identical(session, _lastSession)) {
+        _lastSession = session;
+        _collapsed = false;
+        _dragOffset = null;
+        _showControls = true;
+        _hideTimer?.cancel();
+      }
+    });
   }
 
   void _scheduleHide() {
@@ -583,15 +620,32 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
     });
   }
 
-  void _toggleControls() {
-    setState(() => _showControls = !_showControls);
-    if (_showControls) _scheduleHide();
+  void _collapse() {
+    _hideTimer?.cancel();
+    setState(() => _collapsed = true);
+  }
+
+  void _unfold() {
+    setState(() {
+      _collapsed = false;
+      _showControls = true;
+    });
+  }
+
+  void _onVideoTap() {
+    if (_showControls) {
+      _expandFullscreen();
+    } else {
+      setState(() => _showControls = true);
+      _scheduleHide();
+    }
   }
 
   void _expandFullscreen() {
     final nav = widget.navigatorKey.currentState;
+    if (nav == null) return;
     final session = FloatingVideoManager.instance.takeSession();
-    if (session == null || nav == null) return;
+    if (session == null) return;
     nav.push<void>(
       MediaViewerRoute<void>(
         builder: (_) => VideoViewer(
@@ -604,362 +658,439 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final session = FloatingVideoManager.instance.session;
-    Widget? overlay;
-    if (session != null) {
-      if (MediaSystemControl.isInPictureInPicture.value && Platform.isAndroid) {
-        // When Android is in system PiP while the mini-player owns playback,
-        // cover the viewport edge-to-edge while keeping widget.child mounted
-        // underneath so InheritedWidget dependents never tear down mid-transition.
-        overlay = Positioned.fill(
-          key: const ValueKey('floating-video-pip-overlay'),
-          child: Material(
-            color: Colors.black,
-            child: Center(
-              child: ValueListenableBuilder<VideoPlayerValue>(
-                valueListenable: session.controller,
-                builder: (_, value, __) => AspectRatio(
-                  aspectRatio:
-                      value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
-                  child: VideoPlayer(session.controller),
-                ),
-              ),
-            ),
+  BoxDecoration _decoration(
+    BorderRadius borderRadius, {
+    bool translucent = true,
+  }) =>
+      BoxDecoration(
+        color: translucent ? Colors.black.withValues(alpha: .88) : Colors.black,
+        borderRadius: borderRadius,
+        border: Border.all(
+          color: Colors.white.withValues(alpha: .22),
+          width: .8,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: .42),
+            blurRadius: translucent ? 16 : 18,
+            offset: const Offset(0, 6),
           ),
-        );
-      } else {
-        final media = MediaQuery.of(context);
-        final size = media.size;
-        final pad = media.padding;
-        final aspect = session.controller.value.aspectRatio > 0
-            ? session.controller.value.aspectRatio
-            : 16 / 9;
-        final cardWidth = session.audioOnly ? 228.0 : _cardWidth;
-        final cardHeight = session.audioOnly
-            ? 58.0
-            : (_cardWidth / aspect).clamp(116.0, 220.0);
+        ],
+      );
 
-        final minX = _edgeMargin;
-        final maxX =
-            (size.width - cardWidth - _edgeMargin).clamp(minX, double.infinity);
-        final minY = pad.top + 56;
-        final maxY = (size.height - pad.bottom - cardHeight - 76)
-            .clamp(minY, double.infinity);
+  Widget _dragTarget({
+    required Rect bounds,
+    required Size screenSize,
+    required Size activeSize,
+    required Offset pos,
+    required String label,
+    required VoidCallback onTap,
+    required Widget child,
+  }) {
+    void finishDrag() {
+      final endPos = _dragOffset ?? pos;
+      final snapLeft = endPos.dx + activeSize.width / 2 < screenSize.width / 2;
+      final verticalFraction = bounds.height > 0
+          ? ((endPos.dy - bounds.top) / bounds.height).clamp(0.0, 1.0)
+          : 1.0;
+      setState(() => _dragOffset = null);
+      unawaited(VideoPlaybackSettings.setFloatingPosition(
+        FloatingOverlayPosition(
+          dockedLeft: snapLeft,
+          verticalFraction: verticalFraction,
+        ),
+      ));
+    }
 
-        final pos = Offset(
-          (_position?.dx ?? maxX).clamp(minX, maxX),
-          (_position?.dy ?? maxY).clamp(minY, maxY),
-        );
+    return Positioned(
+      left: pos.dx,
+      top: pos.dy,
+      width: activeSize.width,
+      height: activeSize.height,
+      child: Semantics(
+        label: label,
+        button: true,
+        explicitChildNodes: true,
+        child: GestureDetector(
+          key: _collapsed
+              ? const ValueKey('floating-collapsed-handle')
+              : const ValueKey('floating-video-window'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          onPanStart: (_) => _dragOffset = pos,
+          onPanUpdate: (details) {
+            final next = (_dragOffset ?? pos) + details.delta;
+            setState(() {
+              _dragOffset = Offset(
+                next.dx.clamp(bounds.left, bounds.right),
+                next.dy.clamp(bounds.top, bounds.bottom),
+              );
+            });
+          },
+          onPanEnd: (_) => finishDrag(),
+          onPanCancel: finishDrag,
+          child: child,
+        ),
+      ),
+    );
+  }
 
-        final strings = AppLocalizations.of(context) ??
-            lookupAppLocalizations(Localizations.localeOf(context));
+  Widget _collapseButton(AppLocalizations strings, bool dockedLeft) =>
+      _MiniIconButton(
+        key: const ValueKey('floating-collapse-button'),
+        tooltip: strings.videoCollapseFloating,
+        icon: dockedLeft
+            ? Icons.chevron_left_rounded
+            : Icons.chevron_right_rounded,
+        onPressed: _collapse,
+      );
 
-        if (session.audioOnly) {
-          overlay = Positioned(
-            left: pos.dx,
-            top: pos.dy,
-            width: cardWidth,
-            height: cardHeight,
-            child: GestureDetector(
-              key: const ValueKey('floating-video-window'),
-              onTap: _expandFullscreen,
-              onPanUpdate: (details) {
-                setState(() {
-                  _position = Offset(
-                    (pos.dx + details.delta.dx).clamp(minX, maxX),
-                    (pos.dy + details.delta.dy).clamp(minY, maxY),
-                  );
-                });
-              },
-              onPanEnd: (_) {
-                final snapLeft = pos.dx + cardWidth / 2 < size.width / 2;
-                setState(() {
-                  _position = Offset(snapLeft ? minX : maxX, pos.dy);
-                });
-              },
-              child: Material(
-                color: Colors.transparent,
+  Widget _playPauseButton(
+    BuildContext context,
+    VideoPlayerValue value, {
+    VoidCallback? onPress,
+  }) =>
+      _MiniIconButton(
+        tooltip: ui(context, value.isPlaying ? Copy.pause : Copy.play),
+        icon: value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        onPressed: () {
+          onPress?.call();
+          unawaited(FloatingVideoManager.instance.togglePlayPause());
+        },
+      );
+
+  Widget _collapsedHandle(FloatingVideoSession session, bool dockedLeft) {
+    const radius = Radius.circular(24);
+    return DecoratedBox(
+      decoration: _decoration(
+        dockedLeft
+            ? const BorderRadius.horizontal(right: radius)
+            : const BorderRadius.horizontal(left: radius),
+      ),
+      child: ValueListenableBuilder<VideoPlayerValue>(
+        valueListenable: session.controller,
+        builder: (context, value, _) => Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (session.audioOnly)
+              Icon(
+                Icons.headphones_rounded,
+                size: 14,
+                color: session.video.isLive ? Colors.redAccent : Colors.white,
+              )
+            else if (session.video.isLive)
+              const SizedBox.square(
+                dimension: 7,
                 child: DecoratedBox(
-                  key: const ValueKey('floating-audio-pill'),
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: .88),
-                    borderRadius: BorderRadius.circular(29),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: .22),
-                      width: .8,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: .42),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: ValueListenableBuilder<VideoPlayerValue>(
-                    valueListenable: session.controller,
-                    builder: (context, value, _) => Stack(
-                      children: [
-                        Positioned.fill(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.headphones_rounded,
-                                  color: session.video.isLive
-                                      ? Colors.redAccent
-                                      : Colors.white,
-                                  size: 18,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    session.video.title.isNotEmpty
-                                        ? session.video.title
-                                        : strings.videoAudioOnly,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                                _MiniIconButton(
-                                  tooltip: ui(
-                                    context,
-                                    value.isPlaying ? Copy.pause : Copy.play,
-                                  ),
-                                  icon: value.isPlaying
-                                      ? Icons.pause_rounded
-                                      : Icons.play_arrow_rounded,
-                                  onPressed: () => unawaited(
-                                    FloatingVideoManager.instance
-                                        .togglePlayPause(),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                _MiniIconButton(
-                                  tooltip: strings.videoExpandFullscreen,
-                                  icon: Icons.open_in_full_rounded,
-                                  onPressed: _expandFullscreen,
-                                ),
-                                const SizedBox(width: 4),
-                                _MiniIconButton(
-                                  tooltip: strings.videoCloseFloating,
-                                  icon: Icons.close_rounded,
-                                  onPressed:
-                                      FloatingVideoManager.instance.close,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        // Keep the native player attached silently inside the tree.
-                        const SizedBox.square(dimension: 0),
-                      ],
-                    ),
+                    color: Colors.redAccent,
+                    shape: BoxShape.circle,
                   ),
                 ),
+              )
+            else
+              Icon(
+                value.isPlaying
+                    ? Icons.play_arrow_rounded
+                    : Icons.pause_rounded,
+                size: 14,
+                color: Colors.white,
               ),
+            Icon(
+              dockedLeft
+                  ? Icons.chevron_right_rounded
+                  : Icons.chevron_left_rounded,
+              size: 16,
+              color: Colors.white,
             ),
-          );
-        } else {
-          overlay = Positioned(
-            left: pos.dx,
-            top: pos.dy,
-            width: cardWidth,
-            height: cardHeight,
-            child: GestureDetector(
-            key: const ValueKey('floating-video-window'),
-            onTap: _toggleControls,
-            onPanUpdate: (details) {
-              setState(() {
-                _position = Offset(
-                  (pos.dx + details.delta.dx).clamp(minX, maxX),
-                  (pos.dy + details.delta.dy).clamp(minY, maxY),
-                );
-              });
-            },
-            onPanEnd: (_) {
-              final snapLeft = pos.dx + cardWidth / 2 < size.width / 2;
-              setState(() {
-                _position = Offset(snapLeft ? minX : maxX, pos.dy);
-              });
-            },
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.black,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: .22),
-                  width: .8,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: .42),
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _audioPill(
+    FloatingVideoSession session,
+    AppLocalizations strings,
+    bool dockedLeft,
+  ) =>
+      Material(
+        color: Colors.transparent,
+        child: DecoratedBox(
+          key: const ValueKey('floating-audio-pill'),
+          decoration: _decoration(BorderRadius.circular(29)),
+          child: ValueListenableBuilder<VideoPlayerValue>(
+            valueListenable: session.controller,
+            builder: (context, value, _) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Row(
+                children: [
+                  _collapseButton(strings, dockedLeft),
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.headphones_rounded,
+                    color:
+                        session.video.isLive ? Colors.redAccent : Colors.white,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      session.video.title.isNotEmpty
+                          ? session.video.title
+                          : strings.videoAudioOnly,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  _playPauseButton(context, value),
+                  const SizedBox(width: 4),
+                  _MiniIconButton(
+                    tooltip: strings.videoCloseFloating,
+                    icon: Icons.close_rounded,
+                    onPressed: FloatingVideoManager.instance.close,
                   ),
                 ],
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(13.2),
-                child: ValueListenableBuilder<VideoPlayerValue>(
-                  valueListenable: session.controller,
-                  builder: (context, value, _) => Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Center(
-                        child: AspectRatio(
-                          aspectRatio:
-                              value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
-                          child: VideoPlayer(session.controller),
+            ),
+          ),
+        ),
+      );
+
+  Widget _videoWindow(
+    FloatingVideoSession session,
+    AppLocalizations strings,
+    bool dockedLeft,
+  ) =>
+      DecoratedBox(
+        decoration: _decoration(
+          BorderRadius.circular(14),
+          translucent: false,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(13.2),
+          child: ValueListenableBuilder<VideoPlayerValue>(
+            valueListenable: session.controller,
+            builder: (context, value, _) => Stack(
+              fit: StackFit.expand,
+              children: [
+                Center(
+                  child: AspectRatio(
+                    aspectRatio:
+                        value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
+                    child:
+                        VideoPlayer(session.controller, key: _videoSurfaceKey),
+                  ),
+                ),
+                if (session.video.isLive && !_showControls)
+                  Positioned(
+                    top: 6,
+                    left: 6,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.redAccent.withValues(alpha: .88),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          child: Text(
+                            strings.liveStatusLive,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
                       ),
-                      if (session.video.isLive)
+                    ),
+                  ),
+                if (_showControls)
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.black.withValues(alpha: .65),
+                          Colors.transparent,
+                          Colors.black.withValues(alpha: .72),
+                        ],
+                        stops: const [0, .48, 1],
+                      ),
+                    ),
+                    child: Stack(
+                      children: [
                         Positioned(
                           top: 6,
                           left: 6,
-                          child: IgnorePointer(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: Colors.redAccent.withValues(alpha: .88),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 2),
-                                child: Text(
-                                  strings.liveStatusLive,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      if (_showControls)
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.black.withValues(alpha: .65),
-                                Colors.transparent,
-                                Colors.black.withValues(alpha: .72),
-                              ],
-                              stops: const [0, .48, 1],
-                            ),
-                          ),
-                          child: Stack(
+                          right: 6,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Positioned(
-                                top: 6,
-                                left: 6,
-                                right: 6,
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    _MiniIconButton(
-                                      tooltip: strings.videoCloseFloating,
-                                      icon: Icons.close_rounded,
-                                      onPressed: FloatingVideoManager
-                                          .instance.close,
-                                    ),
-                                    _MiniIconButton(
-                                      tooltip: strings.videoExpandFullscreen,
-                                      icon: Icons.open_in_full_rounded,
-                                      onPressed: _expandFullscreen,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Positioned(
-                                bottom: 8,
-                                left: 6,
-                                right: 6,
-                                child: Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    _MiniIconButton(
-                                      tooltip: ui(
-                                        context,
-                                        value.isPlaying
-                                            ? Copy.pause
-                                            : Copy.play,
-                                      ),
-                                      icon: value.isPlaying
-                                          ? Icons.pause_rounded
-                                          : Icons.play_arrow_rounded,
-                                      onPressed: () {
-                                        _scheduleHide();
-                                        unawaited(FloatingVideoManager.instance
-                                            .togglePlayPause());
-                                      },
-                                    ),
-                                    _MiniIconButton(
-                                      tooltip: session.muted
-                                          ? strings.videoUnmute
-                                          : strings.videoMute,
-                                      icon: session.muted
-                                          ? Icons.volume_off_rounded
-                                          : Icons.volume_up_rounded,
-                                      onPressed: () {
-                                        _scheduleHide();
-                                        unawaited(FloatingVideoManager.instance
-                                            .toggleMute());
-                                      },
-                                    ),
-                                  ],
-                                ),
+                              _collapseButton(strings, dockedLeft),
+                              _MiniIconButton(
+                                tooltip: strings.videoCloseFloating,
+                                icon: Icons.close_rounded,
+                                onPressed: FloatingVideoManager.instance.close,
                               ),
                             ],
                           ),
                         ),
-                      if (!session.video.isLive)
                         Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: LinearProgressIndicator(
-                            minHeight: 2.5,
-                            value: value.duration.inMilliseconds > 0
-                                ? (value.position.inMilliseconds /
-                                        value.duration.inMilliseconds)
-                                    .clamp(0.0, 1.0)
-                                : null,
-                            backgroundColor: Colors.white24,
-                            valueColor: const AlwaysStoppedAnimation<Color>(
-                                Colors.white),
+                          bottom: 8,
+                          left: 6,
+                          right: 6,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              _playPauseButton(context, value,
+                                  onPress: _scheduleHide),
+                              _MiniIconButton(
+                                tooltip: session.muted
+                                    ? strings.videoUnmute
+                                    : strings.videoMute,
+                                icon: session.muted
+                                    ? Icons.volume_off_rounded
+                                    : Icons.volume_up_rounded,
+                                onPressed: () {
+                                  _scheduleHide();
+                                  unawaited(FloatingVideoManager.instance
+                                      .toggleMute());
+                                },
+                              ),
+                            ],
                           ),
                         ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
+                if (!session.video.isLive)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: LinearProgressIndicator(
+                      minHeight: 2.5,
+                      value: value.duration.inMilliseconds > 0
+                          ? (value.position.inMilliseconds /
+                                  value.duration.inMilliseconds)
+                              .clamp(0.0, 1.0)
+                          : null,
+                      backgroundColor: Colors.white24,
+                      valueColor:
+                          const AlwaysStoppedAnimation<Color>(Colors.white),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _floatingOverlay(BuildContext context, FloatingVideoSession session) {
+    final media = MediaQuery.of(context);
+    final size = media.size;
+    final pad = media.padding;
+    final saved = VideoPlaybackSettings.floatingPosition.value;
+    final playerAspect = session.controller.value.aspectRatio;
+    final aspect = playerAspect > 0 ? playerAspect : 16 / 9;
+    final activeWidth = _collapsed
+        ? _collapsedWidth
+        : (session.audioOnly ? _audioWidth : _cardWidth);
+    final activeHeight = _collapsed
+        ? _collapsedHeight
+        : (session.audioOnly
+            ? _audioHeight
+            : (_cardWidth / aspect).clamp(116.0, 220.0));
+    final minX = _collapsed ? 0.0 : _edgeMargin;
+    final maxX = (size.width - activeWidth - minX).clamp(minX, double.infinity);
+    final minY = pad.top + 56;
+    final maxY = (size.height - pad.bottom - activeHeight - 76)
+        .clamp(minY, double.infinity);
+    final dockedX = saved.dockedLeft ? minX : maxX;
+    final dockedY =
+        (minY + (maxY - minY) * saved.verticalFraction).clamp(minY, maxY);
+    final dragOffset = _dragOffset;
+    final pos = dragOffset == null
+        ? Offset(dockedX, dockedY)
+        : Offset(
+            dragOffset.dx.clamp(minX, maxX), dragOffset.dy.clamp(minY, maxY));
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+
+    return _dragTarget(
+      bounds: Rect.fromLTRB(minX, minY, maxX, maxY),
+      screenSize: size,
+      activeSize: Size(activeWidth, activeHeight),
+      pos: pos,
+      label: _collapsed
+          ? strings.videoUnfoldFloating
+          : strings.videoExpandFullscreen,
+      onTap: _collapsed
+          ? _unfold
+          : (session.audioOnly ? _expandFullscreen : _onVideoTap),
+      child: _collapsed
+          ? _collapsedHandle(session, saved.dockedLeft)
+          : session.audioOnly
+              ? _audioPill(session, strings, saved.dockedLeft)
+              : _videoWindow(session, strings, saved.dockedLeft),
+    );
+  }
+
+  Widget _systemPipOverlay(FloatingVideoSession session) => Positioned.fill(
+        key: const ValueKey('floating-video-pip-overlay'),
+        child: Material(
+          color: Colors.black,
+          child: Center(
+            child: ValueListenableBuilder<VideoPlayerValue>(
+              valueListenable: session.controller,
+              builder: (_, value, __) => AspectRatio(
+                aspectRatio: value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
+                child: VideoPlayer(session.controller),
               ),
             ),
           ),
-        );
-        }
-      }
-    }
+        ),
+      );
 
+  @override
+  Widget build(BuildContext context) {
+    final session = FloatingVideoManager.instance.session;
+    final systemPip =
+        MediaSystemControl.isInPictureInPicture.value && Platform.isAndroid;
     return Stack(
       fit: StackFit.expand,
       children: [
         widget.child,
-        if (overlay != null) overlay,
+        if (session != null)
+          if (systemPip)
+            _systemPipOverlay(session)
+          else ...[
+            _floatingOverlay(context, session),
+            if (_collapsed && !session.audioOnly)
+              Positioned(
+                left: 0,
+                top: 0,
+                child: Offstage(
+                  offstage: true,
+                  child: SizedBox(
+                    width: 1,
+                    height: 1,
+                    child:
+                        VideoPlayer(session.controller, key: _videoSurfaceKey),
+                  ),
+                ),
+              ),
+          ],
       ],
     );
   }
@@ -967,6 +1098,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
 
 class _MiniIconButton extends StatelessWidget {
   const _MiniIconButton({
+    super.key,
     required this.tooltip,
     required this.icon,
     required this.onPressed,

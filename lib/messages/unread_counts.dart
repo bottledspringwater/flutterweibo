@@ -67,8 +67,23 @@ class UnreadCounts {
         groups: groups,
       );
 
+  UnreadCounts withAllMessagesRead() => UnreadCounts(
+        comments: 0,
+        likes: 0,
+        mentions: 0,
+        mentionPosts: 0,
+        mentionComments: 0,
+        followers: followers,
+        direct: 0,
+        groups: 0,
+      );
+
   bool get notificationsRead =>
       completeMentions && comments == 0 && likes == 0 && mentions == 0;
+
+  bool get hasChatsUnread => (direct ?? 0) > 0 || (groups ?? 0) > 0;
+
+  bool get chatsRead => (direct ?? 0) == 0 && (groups ?? 0) == 0;
 
   bool get hasInteractions =>
       [comments, likes, mentions].any((count) => (count ?? 0) > 0);
