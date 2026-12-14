@@ -985,6 +985,8 @@
   "searchRecent": "最近搜索",
   "searchClearRecentQuestion": "清空最近搜索？",
   "searchRemoveRecent": "移除{query}",
+  "searchExpandRecent": "展开",
+  "searchCollapseRecent": "收起",
   "searchHistoryUpdateFailed": "更新失败，请重试",
   "articleCardLabel": "头条文章",
   "articleOpenWeb": "网页打开",
@@ -1475,5 +1477,14 @@
   "commentDeleted": "已删除评论",
   "replyInputHint": "回复 @{author}…",
   "replyingToTarget": "回复 @{author}",
-  "imageCommentPlaceholder": "图片评论"
+  "imageCommentPlaceholder": "图片评论",
+  "viewReplyChain": "查看对话链",
+  "replyChainTitle": "对话链",
+  "backToAllReplies": "返回全部回复",
+  "replyChainDeletedComment": "原评论已删除",
+  "replyChainMissingComment": "被回复的评论未加载或已删除",
+  "replyChainUnloadedSummary": "原评论未加载 · 回复摘要",
+  "replyChainLoadMoreContext": "加载更多回复以补全上下文",
+  "replyChainFootnote": "仅展示已加载回复中的精确回复链",
+  "settingsStripPhotoExif": "发布图片时清除 EXIF 信息"
 }

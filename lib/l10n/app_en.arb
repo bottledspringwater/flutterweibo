@@ -1362,6 +1362,8 @@
   "searchClearRecentQuestion": "Clear recent searches?",
   "searchRemoveRecent": "Remove {query}",
   "searchHistoryUpdateFailed": "Couldn’t update recent searches. Try again.",
+  "searchExpandRecent": "Expand",
+  "searchCollapseRecent": "Collapse",
   "@searchRemoveRecent": {
     "placeholders": {
       "query": {
@@ -2034,5 +2036,14 @@
       }
     }
   },
-  "imageCommentPlaceholder": "Photo comment"
+  "imageCommentPlaceholder": "Photo comment",
+  "viewReplyChain": "View conversation",
+  "replyChainTitle": "Conversation",
+  "backToAllReplies": "Back to all replies",
+  "replyChainDeletedComment": "Original comment deleted",
+  "replyChainMissingComment": "Replied comment not loaded or deleted",
+  "replyChainUnloadedSummary": "Not loaded · reply summary",
+  "replyChainLoadMoreContext": "Load more replies for context",
+  "replyChainFootnote": "Exact reply links from loaded replies",
+  "settingsStripPhotoExif": "Strip photo EXIF metadata on upload"
 }

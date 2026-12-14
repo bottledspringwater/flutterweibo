@@ -2919,6 +2919,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get searchHistoryUpdateFailed => '更新失败，请重试';
 
   @override
+  String get searchExpandRecent => '展开';
+
+  @override
+  String get searchCollapseRecent => '收起';
+
+  @override
   String get articleCardLabel => '头条文章';
 
   @override
@@ -4284,4 +4290,31 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get imageCommentPlaceholder => '图片评论';
+
+  @override
+  String get viewReplyChain => '查看对话链';
+
+  @override
+  String get replyChainTitle => '对话链';
+
+  @override
+  String get backToAllReplies => '返回全部回复';
+
+  @override
+  String get replyChainDeletedComment => '原评论已删除';
+
+  @override
+  String get replyChainMissingComment => '被回复的评论未加载或已删除';
+
+  @override
+  String get replyChainUnloadedSummary => '原评论未加载 · 回复摘要';
+
+  @override
+  String get replyChainLoadMoreContext => '加载更多回复以补全上下文';
+
+  @override
+  String get replyChainFootnote => '仅展示已加载回复中的精确回复链';
+
+  @override
+  String get settingsStripPhotoExif => '发布图片时清除 EXIF 信息';
 }

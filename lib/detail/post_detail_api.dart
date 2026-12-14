@@ -35,6 +35,30 @@ class PostDetail {
   final Object? warning;
 }
 
+class ReplyTargetSummary {
+  const ReplyTargetSummary({
+    required this.id,
+    this.author = '',
+    this.uid,
+    this.avatar,
+    this.text = '',
+    this.time = '',
+    this.images = const [],
+    this.emojiImages = const {},
+    this.mentionLinks = const {},
+    this.webLinks = const {},
+    this.parentReplyId,
+  });
+
+  final String id;
+  final String author;
+  final String? uid, avatar;
+  final String text, time;
+  final List<PostImage> images;
+  final Map<String, String> emojiImages, mentionLinks, webLinks;
+  final String? parentReplyId;
+}
+
 class DetailEntry {
   const DetailEntry(
       {required this.id,
@@ -53,6 +77,8 @@ class DetailEntry {
       this.webLinks = const {},
       this.images = const [],
       this.replies = const [],
+      this.replyToId,
+      this.replyTarget,
       this.folded = false,
       this.post});
   final Map<String, String> emojiImages, mentionLinks, webLinks;
@@ -60,6 +86,8 @@ class DetailEntry {
 
   /// Preview sub-comments (楼中楼) embedded in the comment row, if any.
   final List<DetailEntry> replies;
+  final String? replyToId;
+  final ReplyTargetSummary? replyTarget;
   final String id, author, text, time, region;
   final UserIdentity identity;
   final String? avatar, uid;
@@ -73,11 +101,15 @@ class DetailEntry {
     List<DetailEntry>? replies,
     bool? liked,
     int? likeCount,
+    String? replyToId,
+    ReplyTargetSummary? replyTarget,
   }) => DetailEntry(
     id: id, author: author, identity: identity, text: text, avatar: avatar,
     uid: uid, time: time, region: region, post: post, folded: folded,
     emojiImages: emojiImages, mentionLinks: mentionLinks, webLinks: webLinks,
     images: images, replies: replies ?? this.replies,
+    replyToId: replyToId ?? this.replyToId,
+    replyTarget: replyTarget ?? this.replyTarget,
     replyCount: replyCount ?? this.replyCount, liked: liked ?? this.liked,
     likeCount: likeCount ?? this.likeCount,
   );
@@ -101,6 +133,8 @@ class DetailEntry {
           webLinks: webLinks,
           images: images,
           replies: replies,
+          replyToId: replyToId,
+          replyTarget: replyTarget,
           folded: value,
           post: post,
         );
@@ -349,7 +383,8 @@ class PostDetailApi {
           });
           return _cursorEntries(json, json['data'], cursor,
               extra: const {'flow': '0'}, source: 'desktop');
-        } catch (_) {
+        } catch (error) {
+          if (_isFatalProbeError(error)) rethrow;
           // Start the mobile list from its first page if desktop is unavailable.
         }
       }
@@ -599,9 +634,10 @@ class PostDetailApi {
             sortByTimeDesc: byTime,
             subComment: true);
       } on FeedException catch (error) {
-        if (error.needsSession || error.rateLimited) rethrow;
+        if (_isFatalProbeError(error)) rethrow;
         // Fall back to mobile replies if desktop buildComments rejects.
-      } catch (_) {
+      } catch (error) {
+        if (_isFatalProbeError(error)) rethrow;
         // Fall back to mobile replies.
       }
     }
@@ -836,6 +872,9 @@ class PostDetailApi {
       bool hasOwnPhotoText,
       String replyTargetId,
       String replyTargetAuthor,
+      Map<String, dynamic> replyComment,
+      Map<String, dynamic> replyCommentUser,
+      String replyTargetUserName,
       List<PostImage> replyCommentImages,
     })>[];
 
@@ -869,6 +908,9 @@ class PostDetailApi {
         hasOwnPhotoText: _hasOwnCommentPhotoTextSignal(row),
         replyTargetId: replyTargetId,
         replyTargetAuthor: replyTargetAuthor,
+        replyComment: replyComment,
+        replyCommentUser: replyCommentUser,
+        replyTargetUserName: replyTargetUserName,
         replyCommentImages: replyCommentImages,
       ));
     }
@@ -937,6 +979,65 @@ class PostDetailApi {
         imageAnchors: imageAnchors,
         webAnchors: webAnchors,
       );
+      final strongReplyToId = (item.replyTargetId.isNotEmpty &&
+              item.replyTargetId != '0' &&
+              item.replyTargetId != item.id)
+          ? item.replyTargetId
+          : null;
+      ReplyTargetSummary? replyTarget;
+      if (strongReplyToId != null) {
+        final rawSummaryUid =
+            '${item.replyCommentUser['idstr'] ?? item.replyCommentUser['id'] ?? ''}'
+                .trim();
+        final rawReplyMarkup =
+            '${item.replyComment['text'] ?? row['reply_original_text'] ?? ''}';
+        final summaryImages = List<PostImage>.unmodifiable(item.replyCommentImages);
+        final summaryMarkup = summaryImages.isEmpty
+            ? rawReplyMarkup
+            : stripCommentImageLabel(rawReplyMarkup);
+        final summaryEmojiImages = <String, String>{};
+        final summaryImageAnchors = <(int, int), String>{};
+        final summaryWebAnchors = <(int, int), String>{};
+        var summaryText = plainText(
+          summaryMarkup,
+          emojiImages: summaryEmojiImages,
+          imageAnchors: summaryImageAnchors,
+          webAnchors: summaryWebAnchors,
+        );
+        if (summaryImages.isNotEmpty) {
+          summaryText = _stripBareCommentLabel(summaryText);
+        }
+        final summaryWebLinks = combineTextLinks(
+          summaryText,
+          imageAnchors: summaryImageAnchors,
+          webAnchors: summaryWebAnchors,
+        );
+        final nestedReply = asMap(item.replyComment['reply_comment']);
+        final nestedId =
+            '${nestedReply['idstr'] ?? nestedReply['id'] ?? ''}'.trim();
+        final parentReplyId = (nestedId.isNotEmpty &&
+                nestedId != '0' &&
+                nestedId != strongReplyToId &&
+                nestedId != item.id)
+            ? nestedId
+            : null;
+        replyTarget = ReplyTargetSummary(
+          id: strongReplyToId,
+          author: item.replyTargetUserName,
+          uid: RegExp(r'^[1-9]\d*$').hasMatch(rawSummaryUid)
+              ? rawSummaryUid
+              : null,
+          avatar: imageUrl(item.replyCommentUser['profile_image_url']) ??
+              imageUrl(item.replyCommentUser['avatar_hd']),
+          text: summaryText,
+          time: '${item.replyComment['created_at'] ?? ''}',
+          images: summaryImages,
+          emojiImages: Map.unmodifiable(summaryEmojiImages),
+          mentionLinks: parseMentionLinks(summaryMarkup),
+          webLinks: summaryWebLinks,
+          parentReplyId: parentReplyId,
+        );
+      }
       entries.add(DetailEntry(
           id: item.id,
           uid: RegExp(r'^[1-9]\d*$')
@@ -952,6 +1053,8 @@ class PostDetailApi {
           mentionLinks: parseMentionLinks(markup),
           webLinks: webLinks,
           images: images,
+          replyToId: strongReplyToId,
+          replyTarget: replyTarget,
           liked: weiboFlag(row['liked']),
           likeCount: integer(row['like_count']) ?? integer(row['like_counts']),
           time: '${row['created_at'] ?? ''}',

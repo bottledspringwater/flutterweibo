@@ -1,5 +1,6 @@
 import '../settings/app_preferences_store.dart';
 import '../settings/background_blur_settings.dart';
+import '../settings/photo_exif_settings.dart';
 import 'package:clock/clock.dart';
 import 'home_top_bar_glass_settings.dart';
 import 'top_tab_double_tap_settings.dart';
@@ -61,6 +62,20 @@ import '../profile/profile_api.dart';
 import '../reading/cached_image.dart';
 import '../ui/app_ui.dart';
 
+enum ShellNavigationDestination { messages, account }
+
+class ShellNavigationRequest {
+  const ShellNavigationRequest.messages(this.id, {this.messageKind})
+      : destination = ShellNavigationDestination.messages;
+  const ShellNavigationRequest.account(this.id)
+      : destination = ShellNavigationDestination.account,
+        messageKind = null;
+
+  final int id;
+  final ShellNavigationDestination destination;
+  final MessageKind? messageKind;
+}
+
 class ClientShell extends StatefulWidget {
   static double homeFeedTopInsetOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_HomeFeedTopInset>()?.value ??
@@ -89,6 +104,7 @@ class ClientShell extends StatefulWidget {
       this.homeFeedOwner,
       this.homeBoardCatalogPending = false,
       this.homeNavigationRequest = 0,
+      this.navigationRequest,
       this.homeFeedSessionRevision = 0,
       this.themeMode = ThemeMode.system,
       this.onThemeChanged,
@@ -185,6 +201,7 @@ class ClientShell extends StatefulWidget {
   final String? homeFeedOwner;
   final bool homeBoardCatalogPending;
   final int homeNavigationRequest, homeFeedSessionRevision;
+  final ShellNavigationRequest? navigationRequest;
   final bool authenticated;
   final VoidCallback onLogin, onProfile;
   final void Function(String query, bool showHotSearch) onSearch;
@@ -429,6 +446,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   final _selectedMessageTabKey = GlobalKey();
   final _messagePageProgress = ValueNotifier<double?>(null);
   bool _syncingHomePage = false;
+  int? _handledNavigationRequestId;
   int? _temporaryFeed;
   final _visitedPages = <_ShellPage>{};
   final _searchTab = TabPageController();
@@ -635,9 +653,12 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         (_navigationRestored && !_available(_destination))) {
       _restoredDestination.value = _ShellPage.home.index;
     }
+    final appliedRequest = _applyNavigationRequest(fromDidUpdateWidget: false);
     if (_destination == _ShellPage.messages) _openedMessages = true;
     _visitedPages.add(_destination);
-    if (!initialRestore) {
+    if (appliedRequest) {
+      _postNavigationRequest(widget.navigationRequest!.destination);
+    } else if (!initialRestore) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _reportFeed();
       });
@@ -686,6 +707,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       _restoredDestination.value = _ShellPage.home.index;
       _visitedPages.add(_ShellPage.home);
     }
+    final appliedRequest = _applyNavigationRequest(fromDidUpdateWidget: true);
     if (ownerChanged) {
       _visitedFeeds.clear();
       _homeRefreshControllers.clear();
@@ -707,7 +729,8 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         catalogResolved ||
         !_homeFeedIds.contains(_currentFeed)) {
       _cancelBottomTap();
-      _closeBoardPanel();
+      // didUpdateWidget runs during build: never pop the sheet route here.
+      _closeBoardPanel(deferSheet: true);
       _resetHomeLanding();
     }
     if (catalogChanged || oldFeed != _currentFeed || ownerChanged || goHome) {
@@ -716,9 +739,14 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     if (catalogChanged ||
         ownerChanged ||
         widget.authenticated != oldWidget.authenticated) {
-      _notifyBoardSheet();
+      // Sibling-route ValueListenableBuilders must not rebuild mid-build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _boardSheetContext != null) _notifyBoardSheet();
+      });
     }
-    if (oldFeed != _currentFeed ||
+    if (appliedRequest) {
+      _postNavigationRequest(widget.navigationRequest!.destination);
+    } else if (oldFeed != _currentFeed ||
         needsHome ||
         goHome ||
         ownerChanged ||
@@ -1092,10 +1120,23 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     }
   }
 
-  void _closeBoardPanel() {
+  void _closeBoardPanel({bool deferSheet = false}) {
     _showBoardPanel = false;
     _editingBoards = false;
-    _popBoardSheet();
+    if (!deferSheet) {
+      _popBoardSheet();
+      return;
+    }
+    final sheetContext = _boardSheetContext;
+    if (sheetContext == null) return;
+    _boardSheetContext = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !sheetContext.mounted) return;
+      final route = ModalRoute.of(sheetContext);
+      if (route != null && route.isCurrent) {
+        Navigator.of(sheetContext).pop();
+      }
+    });
   }
 
   void _toggleBoardPanel() {
@@ -1955,6 +1996,15 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                                   BackgroundBlurSettings.setEnabled)
                             ]
                           ),
+                          (
+                            '${strings.settingsStripPhotoExif} exif 隐私 图片 元数据 定位 拍摄 抹去 清除 privacy photo metadata gps',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsStripPhotoExif,
+                                  PhotoExifSettings.enabled,
+                                  PhotoExifSettings.setEnabled)
+                            ]
+                          ),
                           if (readingText != null)
                             (
                               '${strings.settingsBodyTextSize} font text size 字号 字体 正文',
@@ -2571,14 +2621,44 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   MessageKind? get _selectedMessageTab =>
       _showChats && widget.chatsBuilder != null ? null : _notificationKind;
 
-  void _selectMessageTab(MessageKind? kind) {
-    if (_selectedMessageTab == kind) return;
-    FocusManager.instance.primaryFocus?.unfocus();
+  bool _applyNavigationRequest({required bool fromDidUpdateWidget}) {
+    final request = widget.navigationRequest;
+    if (request == null || request.id == _handledNavigationRequestId) {
+      return false;
+    }
+    _handledNavigationRequestId = request.id;
     _cancelBottomTap();
-    setState(() {
-      _showChats = kind == null;
-      if (kind != null) _notificationKind = kind;
+    _resetExitBack();
+    _closeBoardPanel(deferSheet: fromDidUpdateWidget);
+    _barsHidden = false;
+    _scrollTravel = 0;
+    switch (request.destination) {
+      case ShellNavigationDestination.messages:
+        _restoredDestination.value = _ShellPage.messages.index;
+        _visitedPages.add(_ShellPage.messages);
+        _openedMessages = true;
+        _showChats = request.messageKind == null && widget.chatsBuilder != null;
+        if (request.messageKind case final kind?) _notificationKind = kind;
+      case ShellNavigationDestination.account:
+        _restoredDestination.value = _ShellPage.account.index;
+        _visitedPages.add(_ShellPage.account);
+    }
+    return true;
+  }
+
+  void _postNavigationRequest(ShellNavigationDestination destination) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _reportFeed();
+      if (destination == ShellNavigationDestination.messages &&
+          _destination == _ShellPage.messages) {
+        _ensureSelectedMessageTabVisible();
+        scrollControllerToTop(_activeDestinationScroll);
+      }
     });
+  }
+
+  void _ensureSelectedMessageTabVisible() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final tab = _selectedMessageTabKey.currentContext;
       if (tab == null) return;
@@ -2592,6 +2672,17 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         curve: Curves.easeOutCubic,
       ));
     });
+  }
+
+  void _selectMessageTab(MessageKind? kind) {
+    if (_selectedMessageTab == kind) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    _cancelBottomTap();
+    setState(() {
+      _showChats = kind == null;
+      if (kind != null) _notificationKind = kind;
+    });
+    _ensureSelectedMessageTabVisible();
   }
 
   Widget _notificationBody() {

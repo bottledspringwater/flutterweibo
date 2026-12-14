@@ -16,7 +16,17 @@ import 'post_actions.dart';
 import 'post_detail_api.dart';
 import '../ui/app_ui.dart';
 
-enum _CommentChoice { reply, like, copyFullText, translate, viewProfile, viewImages, delete, block }
+enum _CommentChoice {
+  reply,
+  like,
+  viewChain,
+  copyFullText,
+  translate,
+  viewProfile,
+  viewImages,
+  delete,
+  block,
+}
 
 /// Each menu targets its own comment, including replies.
 
@@ -28,6 +38,7 @@ class CommentLikeMenu extends StatefulWidget {
     this.compact = false,
     this.onReply,
     this.onOpenAuthor,
+    this.onViewChain,
     this.showMenuButton = true,
     this.likedOverride,
     this.onLikeChanged,
@@ -42,6 +53,7 @@ class CommentLikeMenu extends StatefulWidget {
   final Future<bool> Function()? onDelete;
   final VoidCallback? onReply;
   final VoidCallback? onOpenAuthor;
+  final VoidCallback? onViewChain;
   @override
   State<CommentLikeMenu> createState() => CommentLikeMenuState();
 }
@@ -121,6 +133,11 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
       await showCommentActionMenu(context,
         entry: widget.entry,
         enabled: widget.enabled,
+        isEnabled: () => mounted && widget.enabled,
+        setLike: (actions, value) async {
+          if (!mounted || widget.entry.id != id) return;
+          await _setLike(actions, value);
+        },
         likedOverride: _value,
         onLikeChanged: (value) {
           if (!mounted || widget.entry.id != id) return;
@@ -129,6 +146,7 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
         },
         onReply: widget.onReply,
         onOpenAuthor: widget.onOpenAuthor,
+        onViewChain: widget.onViewChain,
         canDelete: widget.canDelete,
         onDelete: widget.onDelete,
       );
@@ -145,6 +163,7 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
     final canBlock = filters != null && (_canMuteAuthor || hasText);
     if (actions == null &&
         widget.onReply == null &&
+        widget.onViewChain == null &&
         widget.entry.images.isEmpty &&
         !widget.canDelete &&
         !hasText &&
@@ -161,8 +180,12 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
     final liked = _value;
     final count = _likeCount;
     final likeColor = liked ? colors.error : colors.onSurfaceVariant;
-    final canOpen =
-        widget.enabled || widget.entry.images.isNotEmpty || hasText || widget.onOpenAuthor != null || canBlock;
+    final canOpen = widget.enabled ||
+        widget.onViewChain != null ||
+        widget.entry.images.isNotEmpty ||
+        hasText ||
+        widget.onOpenAuthor != null ||
+        canBlock;
     final menuButton = IconButton(
       key: ValueKey('comment-menu-${widget.entry.id}'),
       tooltip: ui(context, Copy.commentOptions),
@@ -234,10 +257,13 @@ Future<void> showCommentActionMenu(
   BuildContext context, {
   required DetailEntry entry,
   required bool enabled,
+  bool Function()? isEnabled,
+  Future<void> Function(PostActionsApi actions, bool value)? setLike,
   bool? likedOverride,
   ValueChanged<bool>? onLikeChanged,
   VoidCallback? onReply,
   VoidCallback? onOpenAuthor,
+  VoidCallback? onViewChain,
   bool canDelete = false,
   Future<bool> Function()? onDelete,
 }) async {
@@ -259,6 +285,9 @@ Future<void> showCommentActionMenu(
           hapticOnSelect: false,
           icon: liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
           label: ui(context, liked ? Copy.unlike : Copy.like)),
+    if (onViewChain != null)
+      AppSheetAction(value: _CommentChoice.viewChain,
+          icon: Icons.forum_outlined, label: strings.viewReplyChain),
     if (entry.images.isNotEmpty)
       AppSheetAction(value: _CommentChoice.viewImages,
           icon: Icons.photo_library_outlined,
@@ -295,17 +324,27 @@ Future<void> showCommentActionMenu(
     footerAction: items.isEmpty ? null : block,
   );
   if (!context.mounted || choice == null || actions?.generation?.call() != generation) return;
+  // The row can be disabled (or replaced) while the sheet is open.
+  bool live() => isEnabled?.call() ?? enabled;
   try {
     switch (choice) {
       case _CommentChoice.reply:
+        if (!live()) return;
         onReply?.call();
       case _CommentChoice.like:
-        if (actions == null || !enabled) return;
+        if (actions == null || !live()) return;
         unawaited(AppHaptics.light(context));
+        if (setLike != null) {
+          // The owning row holds its busy flag and applies the result itself.
+          await setLike(actions, !liked);
+          return;
+        }
         await actions.setCommentLiked(entry.id, !liked);
         if (context.mounted && actions.generation?.call() == generation) {
           onLikeChanged?.call(!liked);
         }
+      case _CommentChoice.viewChain:
+        onViewChain?.call();
       case _CommentChoice.copyFullText:
         await Clipboard.setData(ClipboardData(text: entry.text));
         if (context.mounted) {
@@ -318,12 +357,12 @@ Future<void> showCommentActionMenu(
       case _CommentChoice.viewProfile:
         onOpenAuthor?.call();
       case _CommentChoice.delete:
-        if (onDelete == null || !canDelete || !enabled) return;
+        if (onDelete == null || !canDelete || !live()) return;
         final confirmed = await showAppConfirmDialog(context,
             title: strings.deleteCommentQuestion, message: strings.deleteCommentWarning,
             cancelLabel: ui(context, Copy.cancel), confirmLabel: strings.deleteComment,
             destructive: true);
-        if (confirmed && context.mounted && actions?.generation?.call() == generation) {
+        if (confirmed && context.mounted && live() && actions?.generation?.call() == generation) {
           await onDelete();
         }
       case _CommentChoice.block:

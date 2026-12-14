@@ -10,7 +10,6 @@ import '../sharing/share_menu.dart';
 import '../identity/user_name.dart';
 import 'media_viewer_surface.dart';
 import '../reading/cached_image.dart';
-import '../supertopics/supertopic_link.dart';
 import 'keyword_filters.dart';
 import 'filtered_content.dart';
 import '../reading/reading_history.dart';
@@ -518,21 +517,6 @@ class _PostCardState extends State<PostCard> {
     }
   }
 
-  Widget _superTopicLinks(WeiboPost value) {
-    final open = SuperTopicLinkScope.maybeOf(context);
-    if (open == null || value.superTopicLinks.isEmpty)
-      return const SizedBox.shrink();
-    return Wrap(spacing: 4, children: [
-      for (final link in value.superTopicLinks.entries)
-        TextButton.icon(
-          key: ValueKey('supertopic-link-${link.value}'),
-          onPressed: () => open(link.value),
-          icon: const Icon(Icons.forum_outlined, size: 16),
-          label: Text(link.key),
-        ),
-    ]);
-  }
-
   Future<void> _act(PostActionsApi api, PostAction action) async {
     if (_busy) return;
     final id = post.id;
@@ -612,6 +596,8 @@ class _PostCardState extends State<PostCard> {
         target: DraftTarget(postId: id, quote: ComposerQuote.post(post)),
         quoteBelow: repost,
         allowEmpty: repost,
+        initialText: repost ? repostChainPrefix(post) : '',
+        cursorAtStart: repost && post.retweet != null,
         offerLongPressGuard: true,
         send: (text, photo) {
           if (!current()) {
@@ -782,10 +768,11 @@ class _PostCardState extends State<PostCard> {
       if (choice == null || !current()) return;
       switch (choice) {
         case _FeedCardAction.notInterested:
-          if (onNotInterested != widget.onNotInterested) return;
+          final submit = widget.onNotInterested;
+          if (submit == null) return;
           final toastContext = Navigator.of(context).context;
           try {
-            await onNotInterested!();
+            await submit();
             if (toastContext.mounted && api?.generation?.call() == generation) {
               showAppToast(toastContext, strings.feedNotInterestedSaved,
                   tone: AppToastTone.success);
@@ -1066,7 +1053,6 @@ class _PostCardState extends State<PostCard> {
                                           fontSize: 16, height: 1.5),
                                       onOpen,
                                     )),
-                              _superTopicLinks(post),
                               if (post.article case final article?)
                                 PostArticleCard(article: article),
                               if (post.poll case final poll?)
@@ -1119,7 +1105,6 @@ class _PostCardState extends State<PostCard> {
                                                   : () =>
                                                       onOpenRetweet!(retweet),
                                             ),
-                                            _superTopicLinks(retweet),
                                             if (retweet.article
                                                 case final article?)
                                               PostArticleCard(article: article),

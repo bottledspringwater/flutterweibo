@@ -24,11 +24,20 @@ class ChatAttachmentLoader {
   final Future<List<Cookie>> Function(Uri) _cookiesFor;
   (String, int, String?)? _identity;
   Future<void>? _verification;
-  static HttpClient? _sharedClient;
+  HttpClient? _client;
 
-  static HttpClient _defaultSharedClient() => _sharedClient ??= HttpClient()
-    ..connectionTimeout = const Duration(seconds: 15)
-    ..maxConnectionsPerHost = 4;
+  HttpClient _ensureClient() {
+    final existing = _client;
+    if (existing != null) return existing;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      client.maxConnectionsPerHost = 4;
+    } on NoSuchMethodError {
+      // Test HttpClient mocks may omit maxConnectionsPerHost.
+    }
+    return _client = client;
+  }
 
   Future<MediaResponse> fetch(Uri uri, String uid) async {
     if (!MediaCache.isPrivateAttachment(uri))
@@ -46,6 +55,11 @@ class ChatAttachmentLoader {
     ensureCurrent();
     final span = DiagnosticLog.app.begin(DiagnosticEvent.chatPhotoRead);
     int? http;
+    // Tracked so every exit path can release the pooled socket (aborting the
+    // request also tears down its response): the shared client allows only a
+    // few connections per host.
+    HttpClientRequest? request;
+    var handedOff = false;
     try {
       final key = (uid, snapshot.generation, fingerprint);
       if (_identity != key || _verification == null) {
@@ -73,27 +87,27 @@ class ChatAttachmentLoader {
       }
       // Ask the native jar for this exact URL: host-only desktop cookies must
       // not be forwarded to its attachment subdomain.
-      final cookies = await _cookiesFor(uri);
+      final cookies = _usableCookies(await _cookiesFor(uri));
       ensureCurrent();
       if (cookies.isEmpty)
         throw const HttpException('Private attachment login unavailable');
-      final client = _defaultSharedClient();
-      final request =
+      final client = _ensureClient();
+      final opened = request =
           await client.getUrl(uri).timeout(const Duration(seconds: 20));
       ensureCurrent();
-      request.followRedirects = false;
-      request.headers.set(HttpHeaders.cookieHeader,
+      opened.followRedirects = false;
+      opened.headers.set(HttpHeaders.cookieHeader,
           cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; '));
-      request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
-      request.headers
+      opened.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
+      opened.headers
           .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-      request.headers.set(HttpHeaders.refererHeader, 'https://api.weibo.com/');
-      final response =
-          await request.close().timeout(const Duration(seconds: 20));
-      http = response.statusCode;
+      opened.headers.set(HttpHeaders.refererHeader, 'https://api.weibo.com/');
+      final received =
+          await opened.close().timeout(const Duration(seconds: 20));
+      http = received.statusCode;
       ensureCurrent();
-      final contentType = response.headers.contentType;
-      if (response.statusCode != HttpStatus.ok ||
+      final contentType = received.headers.contentType;
+      if (received.statusCode != HttpStatus.ok ||
           contentType == null ||
           const {
             'text/html',
@@ -101,16 +115,18 @@ class ChatAttachmentLoader {
             'application/javascript',
             'text/javascript'
           }.contains(contentType.mimeType)) {
-        await response
+        await received
             .listen((_) {})
             .cancel()
             .then<void>((_) {}, onError: (_) {});
         throw const HttpException('Private attachment unavailable');
       }
+      var consumed = false;
       Stream<List<int>> bytes() async* {
+        consumed = true;
         try {
           await for (final chunk
-              in response.timeout(const Duration(seconds: 30))) {
+              in received.timeout(const Duration(seconds: 30))) {
             ensureCurrent();
             yield chunk;
           }
@@ -126,18 +142,54 @@ class ChatAttachmentLoader {
         }
       }
 
+      handedOff = true;
       return MediaResponse(
           bytes: bytes(),
           contentType: contentType.mimeType,
-          length: response.contentLength,
+          length: received.contentLength,
           close: () {
+            // An unconsumed body keeps its socket checked out; abort it.
+            if (!consumed) _abort(opened);
             span.finish(DiagnosticOutcome.cancelled, http: http);
           });
     } catch (_) {
+      if (!handedOff) {
+        // Covers MediaCacheCancelled after getUrl/close(), timeouts and
+        // rejected responses: nothing else will ever read this connection.
+        _abort(request);
+      }
       span.finish(
           current() ? DiagnosticOutcome.failed : DiagnosticOutcome.cancelled,
           http: http);
       rethrow;
     }
+  }
+
+  static void _abort(HttpClientRequest? request) {
+    try {
+      request?.abort();
+    } catch (_) {
+      // Aborting an already-finished request is a no-op.
+    }
+  }
+
+  /// Drops expired and malformed cookies, which must never be sent.
+  static List<Cookie> _usableCookies(List<Cookie> cookies) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final token = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
+    // RFC 6265 cookie-octets: no controls, whitespace, quotes, commas,
+    // semicolons or backslashes.
+    final octets = RegExp(r'^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$');
+    return [
+      for (final cookie in cookies)
+        if (token.hasMatch(cookie.name) &&
+            cookie.value is String &&
+            octets.hasMatch(cookie.value as String) &&
+            !(cookie.isSessionOnly != true &&
+                cookie.expiresDate != null &&
+                cookie.expiresDate! > 0 &&
+                cookie.expiresDate! <= now))
+          cookie
+    ];
   }
 }

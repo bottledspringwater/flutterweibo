@@ -61,6 +61,14 @@ const posterLogicalWidth = 390.0;
 const posterBasePixelRatio = 3.0;
 const posterMaxPixelHeight = 10000;
 
+/// Longest decoded bitmap edge for a poster image. Very tall strips (for
+/// example 1080x20000) would otherwise decode into unbounded RGBA bitmaps.
+const posterMaxDecodeHeight = 8192;
+const posterMaxCroppedDecodeHeight = 4096;
+
+/// How many poster images [PostSharePoster.preload] resolves at once.
+const posterPreloadConcurrency = 4;
+
 /// Formats a post timestamp as an exact wall-clock date/time (`YYYY-MM-DD HH:mm`)
 /// for exported share posters, avoiding ephemeral relative labels like "5m ago".
 String formatExactPosterTime(String raw, {DateTime? parsed, DateTime? now}) {
@@ -160,17 +168,29 @@ class PostSharePoster extends StatelessWidget {
   // Await the actual image widgets in the canvas, including inline emoji.
   // This also works for the portion of the canvas outside the scroll viewport.
   static Future<void> preload(BuildContext canvas) async {
-    final pending = <Future<void>>[];
+    final pending = <Future<void> Function()>[];
     void collect(Element element) {
       if (element is StatefulElement && element.state is _PosterImageState) {
-        pending.add((element.state as _PosterImageState).preload());
+        final state = element.state as _PosterImageState;
+        pending.add(state.preload);
         return;
       }
       element.visitChildren(collect);
     }
 
     canvas.visitChildElements(collect);
-    await Future.wait(pending);
+    // Start at most [posterPreloadConcurrency] decodes at a time.
+    var next = 0;
+    Future<void> worker() async {
+      while (next < pending.length) {
+        await pending[next++]();
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < posterPreloadConcurrency && i < pending.length; i++)
+        worker(),
+    ]);
   }
 
   static const _inset = 16.0;
@@ -539,6 +559,9 @@ class PostSharePoster extends StatelessWidget {
       cacheWidth: square && ratio != null && ratio > 1.0
           ? (width * exportPixelRatio * ratio.clamp(1.0, 3.0)).ceil()
           : null,
+      cacheHeight: square || (!natural && (ratio == null || ratio <= .5))
+          ? posterMaxCroppedDecodeHeight
+          : posterMaxDecodeHeight,
       alignment: Alignment.topCenter,
       cropLong: !natural && !square && ratio == null,
       fallback: _imagePlaceholder(width, height),
@@ -606,6 +629,7 @@ class PostSharePoster extends StatelessWidget {
     double width, {
     double? height,
     int? cacheWidth,
+    int cacheHeight = posterMaxDecodeHeight,
     Alignment alignment = Alignment.center,
     bool cropLong = false,
     required Widget fallback,
@@ -615,6 +639,7 @@ class PostSharePoster extends StatelessWidget {
         width: width,
         height: height,
         cacheWidth: cacheWidth ?? (width * exportPixelRatio).ceil(),
+        cacheHeight: cacheHeight,
         alignment: alignment,
         cropLong: cropLong,
         store: store,
@@ -646,6 +671,7 @@ class _PosterImage extends StatefulWidget {
     required this.urls,
     required this.width,
     required this.cacheWidth,
+    this.cacheHeight = posterMaxDecodeHeight,
     required this.fallback,
     this.asset,
     this.height,
@@ -662,6 +688,7 @@ class _PosterImage extends StatefulWidget {
   final double width;
   final double? height;
   final int cacheWidth;
+  final int cacheHeight;
   final Widget fallback;
   final ReadingStore? store;
   final bool Function()? isActive;
@@ -679,6 +706,7 @@ class _PosterImageState extends State<_PosterImage> {
   double? _naturalHeight;
   Future<void> ready = Future.value();
   int _revision = 0;
+  MediaFileLease? _lease;
 
   @override
   void didChangeDependencies() {
@@ -696,8 +724,26 @@ class _PosterImageState extends State<_PosterImage> {
       _image = null;
       _loadedUrl = null;
       _naturalHeight = null;
+      _releaseLease();
     }
-    if (sourceChanged || oldWidget.cacheWidth != widget.cacheWidth) _load();
+    if (sourceChanged ||
+        oldWidget.cacheWidth != widget.cacheWidth ||
+        oldWidget.cacheHeight != widget.cacheHeight) {
+      _load();
+    }
+  }
+
+  void _releaseLease() {
+    final lease = _lease;
+    _lease = null;
+    lease?.release();
+  }
+
+  @override
+  void dispose() {
+    _revision++;
+    _releaseLease();
+    super.dispose();
   }
 
   Future<void> preload() async {
@@ -715,10 +761,14 @@ class _PosterImageState extends State<_PosterImage> {
     bool active() =>
         mounted && _revision == revision && spec.isActive?.call() != false;
 
-    Future<bool> use(ImageProvider source, {String? url}) async {
+    // A returned `true` means [lease] was adopted by this state.
+    Future<bool> use(ImageProvider source,
+        {String? url, MediaFileLease? lease}) async {
       if (!active()) return false;
-      final provider =
-          ResizeImage.resizeIfNeeded(spec.cacheWidth, null, source);
+      final provider = ResizeImage(source,
+          width: spec.cacheWidth,
+          height: spec.cacheHeight,
+          policy: ResizeImagePolicy.fit);
       final stream = provider.resolve(config);
       final loaded = Completer<double?>();
       final listener = ImageStreamListener((image, _) {
@@ -734,6 +784,9 @@ class _PosterImageState extends State<_PosterImage> {
         final height = await loaded.future
             .timeout(const Duration(seconds: 20), onTimeout: () => null);
         if (height == null || !active()) return false;
+        final previous = _lease;
+        _lease = lease;
+        previous?.release();
         setState(() {
           _image = provider;
           if (url != _loadedUrl || _naturalHeight == null) {
@@ -766,12 +819,15 @@ class _PosterImageState extends State<_PosterImage> {
         if (store != null && owner != null && MediaCache.allowed(uri)) {
           try {
             final lease = await store.media.cachedLease(owner, url);
+            var adopted = false;
             try {
-              if (lease != null && await use(FileImage(lease.file), url: url)) {
+              if (lease != null &&
+                  await use(FileImage(lease.file), url: url, lease: lease)) {
+                adopted = true;
                 return true;
               }
             } finally {
-              lease?.release();
+              if (!adopted) lease?.release();
             }
           } catch (_) {
             // A stale or missing cache entry can still have a network source.

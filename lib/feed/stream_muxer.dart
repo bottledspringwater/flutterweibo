@@ -114,6 +114,14 @@ class StreamMuxer {
       : _runner = runner ?? FFmpegKitStreamRunner();
   final StreamNativeRunner _runner;
 
+  static bool _active(bool Function()? isActive) {
+    try {
+      return isActive?.call() != false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> mux(List<String> inputs, File output, Duration expectedDuration,
       {bool Function()? isActive,
       void Function(double)? onProgress,
@@ -121,7 +129,7 @@ class StreamMuxer {
       required bool expectVideo,
       int? maxOutputBytes}) async {
     void ensureActive() {
-      if (isActive?.call() == false) throw const StreamMuxCancelled();
+      if (!_active(isActive)) throw const StreamMuxCancelled();
     }
 
     ensureActive();
@@ -233,21 +241,21 @@ class StreamMuxer {
     var cancelled = false;
     Future<void>? cancellation;
     void check() {
-      if (!cancelled && isActive?.call() == false) {
+      if (!cancelled && !_active(isActive)) {
         cancelled = true;
-        cancellation = _runner.cancel(session.id).catchError((Object _) {
+        cancellation = Future<void>.sync(() => _runner.cancel(session.id))
+            .catchError((Object _) {
           // Still await completion before releasing the caller's local files.
         });
       }
     }
 
-    check();
-    final timer =
-        Timer.periodic(const Duration(milliseconds: 100), (_) => check());
+    Timer? timer;
     try {
+      check();
+      timer = Timer.periodic(const Duration(milliseconds: 100), (_) => check());
       final result = await session.completed;
       check();
-      await cancellation;
       if (cancelled || result.returnCode == 255)
         throw const StreamMuxCancelled();
       if (result.returnCode != 0) {
@@ -256,7 +264,8 @@ class StreamMuxer {
       }
       return result;
     } finally {
-      timer.cancel();
+      timer?.cancel();
+      await cancellation;
     }
   }
 

@@ -218,10 +218,9 @@ void main() {
     final images = find.byType(Image);
     expect(images, findsOneWidget);
     expect(tester.widget<Image>(images).gaplessPlayback, isTrue);
-    final hotProvider = tester.widget<Image>(images).image;
     await tester
         .pumpWidget(host(const CachedImage('$url?new', width: 32, height: 32)));
-    expect(tester.widget<Image>(images).image, hotProvider);
+    expect(images, findsNothing);
 
     await tester.pumpWidget(host(ReadingThumbnail(
       store: store,

@@ -73,6 +73,52 @@ Matrix4 buildFitWidthTopTransform(Size imageSize, Size viewport) {
     ..scaleByDouble(scale, scale, 1, 1);
 }
 
+@visibleForTesting
+bool imageCanPanHorizontally(double scale, Size? imageSize, Size? viewport) {
+  if (imageSize == null ||
+      viewport == null ||
+      imageSize.width <= 0 ||
+      imageSize.height <= 0 ||
+      viewport.width <= 0 ||
+      viewport.height <= 0 ||
+      !scale.isFinite ||
+      scale <= 0) {
+    return true;
+  }
+  final fitted = applyBoxFit(BoxFit.contain, imageSize, viewport).destination;
+  return fitted.width * scale > viewport.width + 0.5;
+}
+
+@visibleForTesting
+Matrix4 clampImageTransform(Matrix4 matrix, Size imageSize, Size viewport) {
+  if (imageSize.width <= 0 ||
+      imageSize.height <= 0 ||
+      viewport.width <= 0 ||
+      viewport.height <= 0) {
+    return matrix;
+  }
+  final scale = matrix.getMaxScaleOnAxis();
+  if (!scale.isFinite || scale <= 0) return matrix;
+  final fitted = applyBoxFit(BoxFit.contain, imageSize, viewport).destination;
+  final bounds = Alignment.center.inscribe(fitted, Offset.zero & viewport);
+
+  double clampAxis(double desired, double start, double end, double extent) {
+    final min = extent - end * scale;
+    final max = -start * scale;
+    if (min >= max) return (min + max) / 2;
+    final clamped = desired.clamp(min, max);
+    return clamped == 0 ? 0.0 : clamped;
+  }
+
+  final translation = matrix.getTranslation();
+  final tx = clampAxis(translation.x, bounds.left, bounds.right, viewport.width);
+  final ty = clampAxis(translation.y, bounds.top, bounds.bottom, viewport.height);
+  if ((tx - translation.x).abs() < 1e-4 && (ty - translation.y).abs() < 1e-4) {
+    return matrix;
+  }
+  return matrix.clone()..setTranslationRaw(tx, ty, translation.z);
+}
+
 AppLocalizations _strings(BuildContext context) =>
     AppLocalizations.of(context) ??
     lookupAppLocalizations(Localizations.localeOf(context));
@@ -385,6 +431,9 @@ class _GalleryImageState extends State<_GalleryImage>
   bool _appliedInitialFit = false;
   bool _userInteracted = false;
   bool _isZoomed = false;
+  bool _canPanHorizontally = true;
+  bool _clampingTransform = false;
+  bool _zoomRebuildScheduled = false;
   bool _initialFitScheduled = false;
 
   Size? get _imageSize {
@@ -414,16 +463,44 @@ class _GalleryImageState extends State<_GalleryImage>
     });
   }
 
+  void _scheduleZoomRebuild() {
+    if (!mounted) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      setState(() {});
+    } else if (!_zoomRebuildScheduled) {
+      _zoomRebuildScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _zoomRebuildScheduled = false;
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
   void _zoomChanged() {
-    final zoomed = _transform.value.getMaxScaleOnAxis() > 1.01;
-    if (zoomed != _isZoomed) {
-      _isZoomed = zoomed;
-      final phase = SchedulerBinding.instance.schedulerPhase;
-      if (mounted &&
-          (phase == SchedulerPhase.idle ||
-              phase == SchedulerPhase.postFrameCallbacks)) {
-        setState(() {});
+    if (_clampingTransform) return;
+    final imageSize = _imageSize;
+    final viewport = _viewport;
+    if (!_zoomAnimation.isAnimating && imageSize != null && viewport != null) {
+      final clamped = clampImageTransform(_transform.value, imageSize, viewport);
+      if (!identical(clamped, _transform.value)) {
+        _clampingTransform = true;
+        try {
+          _transform.value = clamped;
+        } finally {
+          _clampingTransform = false;
+        }
       }
+    }
+    final scale = _transform.value.getMaxScaleOnAxis();
+    final zoomed = scale > 1.01;
+    final canPanHorizontally =
+        imageCanPanHorizontally(scale, imageSize, viewport);
+    if (zoomed != _isZoomed || canPanHorizontally != _canPanHorizontally) {
+      _isZoomed = zoomed;
+      _canPanHorizontally = canPanHorizontally;
+      _scheduleZoomRebuild();
     }
     if (widget.active) widget.onZoomChanged(zoomed);
   }
@@ -752,13 +829,25 @@ class _GalleryImageState extends State<_GalleryImage>
     if (controller != null) {
       final pending = _motionOps;
       _motionOps = Future<void>.value();
-      unawaited(pending.whenComplete(() async {
-        try {
-          await controller.dispose();
-        } finally {
-          lease?.release();
-        }
-      }));
+      void release() {
+        unawaited(pending.whenComplete(() async {
+          try {
+            await controller.dispose();
+          } catch (_) {
+            // The native player may already be gone during teardown.
+          } finally {
+            lease?.release();
+          }
+        }));
+      }
+
+      if (mounted) {
+        final binding = WidgetsBinding.instance;
+        binding.addPostFrameCallback((_) => release());
+        binding.ensureVisualUpdate();
+      } else {
+        release();
+      }
     } else {
       lease?.release();
     }
@@ -808,7 +897,15 @@ class _GalleryImageState extends State<_GalleryImage>
               controller: widget.chrome,
               child: LayoutBuilder(
                 builder: (context, constraints) {
+                  final previousViewport = _viewport;
                   _viewport = constraints.biggest;
+                  if (previousViewport != null &&
+                      previousViewport != _viewport &&
+                      _isZoomed) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) _zoomChanged();
+                    });
+                  }
                   if (widget.active &&
                       _decoded != null &&
                       !_appliedInitialFit &&
@@ -859,6 +956,8 @@ class _GalleryImageState extends State<_GalleryImage>
                         _zoomAnimation.stop();
                       },
                       panEnabled: _isZoomed,
+                      panAxis:
+                          _canPanHorizontally ? PanAxis.free : PanAxis.vertical,
                       minScale: 1,
                       maxScale: imageMaxScale(_imageSize, constraints.biggest),
                       child: Stack(fit: StackFit.expand, children: [

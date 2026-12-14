@@ -202,7 +202,9 @@ void main() {
       final mobile = await _startShell(tester);
       await _openPeople(tester);
       await tester.tap(find.text('New followers'));
-      await tester.pump(const Duration(milliseconds: 350));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
       expect(backend.firstPageRequests, 1);
 
       await mobile.clear();

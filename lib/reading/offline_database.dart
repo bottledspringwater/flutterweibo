@@ -5,6 +5,10 @@ import 'package:sqflite/sqflite.dart';
 import '../feed/post_snapshot.dart';
 import '../performance/background_work.dart';
 
+class _CannotFitDocuments implements Exception {
+  const _CannotFitDocuments();
+}
+
 /// Account-scoped documents reference canonical posts; placement stays local.
 class OfflineDatabase {
   OfflineDatabase(this.path);
@@ -752,6 +756,9 @@ class OfflineDatabase {
       await tx.delete('media_pins',
           where: 'substr(path, 1, ?)=?',
           whereArgs: [mediaPrefix.length, mediaPrefix]);
+      await tx.delete('media_access',
+          where: 'substr(path, 1, ?)=?',
+          whereArgs: [mediaPrefix.length, mediaPrefix]);
       await tx.delete('media_aliases', where: 'owner=?', whereArgs: [owner]);
       await tx.delete('documents', where: 'owner=?', whereArgs: [owner]);
       await _gc(tx);
@@ -779,7 +786,13 @@ class OfflineDatabase {
     return result;
   }
 
-  Future<void> compact() async => (await database).execute('VACUUM');
+  Future<void> compact() async {
+    final db = await database;
+    await db.execute('VACUUM');
+    // usage() measures the main file. Apply the compacted WAL pages to it.
+    await db.rawQuery('PRAGMA wal_checkpoint(PASSIVE)');
+  }
+
   Future<bool> get isEmpty async {
     final db = await database;
     return (Sqflite.firstIntValue(await db.rawQuery(
@@ -816,16 +829,47 @@ class OfflineDatabase {
     });
   }
 
-  Future<bool> evictOldest() async {
-    final db = await database;
+  Future<bool> _evictOldest(DatabaseExecutor db) async {
     final rows = await db.query('documents',
         columns: ['owner', 'key'],
         where: 'protected=0',
         orderBy: 'accessed',
         limit: 1);
     if (rows.isEmpty) return false;
-    await remove(rows.single['owner'] as String, rows.single['key'] as String);
+    await db.delete('documents',
+        where: 'owner=? AND key=?',
+        whereArgs: [rows.single['owner'], rows.single['key']]);
+    await _gc(db);
     return true;
+  }
+
+  Future<bool> evictOldest() async =>
+      (await database).transaction(_evictOldest);
+
+  /// Called when the database exceeds [budget]. A reservation must leave
+  /// every document intact if protected data makes the request impossible.
+  Future<bool> trimDocuments(int budget, {bool requireFit = false}) async {
+    final db = await database;
+    try {
+      final evicted = await db.transaction((tx) async {
+        var changed = false;
+        while (await _evictOldest(tx)) {
+          changed = true;
+          // Freed pages remain in the file until VACUUM. Measure pages still
+          // in use so we can stop without repeatedly rewriting the database.
+          final rows = await tx.rawQuery(
+              'SELECT page_size * (page_count - freelist_count) '
+              'FROM pragma_page_size, pragma_page_count, pragma_freelist_count');
+          if (Sqflite.firstIntValue(rows)! <= budget) return true;
+        }
+        if (requireFit) throw const _CannotFitDocuments();
+        return changed;
+      });
+      if (evicted) await compact();
+      return true;
+    } on _CannotFitDocuments {
+      return false;
+    }
   }
 
   Future<void> alias(String owner, String key, String path) async {
@@ -838,6 +882,11 @@ class OfflineDatabase {
     final rows = await (await database).query('media_aliases',
         columns: ['path'], where: 'owner=? AND key=?', whereArgs: [owner, key]);
     return rows.isEmpty ? null : rows.single['path'] as String;
+  }
+
+  Future<void> removeAlias(String owner, String key) async {
+    await (await database).delete('media_aliases',
+        where: 'owner=? AND key=?', whereArgs: [owner, key]);
   }
 
   Future<void> close() {

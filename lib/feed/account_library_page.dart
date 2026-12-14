@@ -81,6 +81,8 @@ class _LibraryRange {
     }
   }
 
+  void detach() => feed.removeListener(_trackRefresh);
+
   void dispose() {
     feed.dispose();
     scroll.dispose();
@@ -104,6 +106,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
   bool _wasVisible = false;
   ReadingStore? _readingStore;
   final _seenFavoriteStates = <String, PostFavorite>{};
+  ({String tag, int observedAt})? _recordingFavorites;
 
   _LibraryRange _range(AccountLibraryTab tab) {
     final tag = tab == AccountLibraryTab.favorites ? _selected : '0';
@@ -124,9 +127,15 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
                   !identical(_readingStore, store) ||
                   store?.owner.value != uid ||
                   store?.generation != generation) return page;
-              store!.recordFavorites(
-                  uid, {for (final post in page.posts) post.id: true},
-                  observedAt: startedAt);
+              final previousRecording = _recordingFavorites;
+              _recordingFavorites = (tag: tag, observedAt: startedAt);
+              try {
+                store!.recordFavorites(
+                    uid, {for (final post in page.posts) post.id: true},
+                    observedAt: startedAt);
+              } finally {
+                _recordingFavorites = previousRecording;
+              }
               // A removal during this request may have had no row to remove.
               final states = store.favorites.value;
               return FeedPage(
@@ -207,6 +216,9 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
         }
       } else if (previous?.favorited != true) {
         for (final tag in ['0', '-1']) {
+          if (_recordingFavorites == (tag: tag, observedAt: state.observedAt)) {
+            continue;
+          }
           if (_ranges[(AccountLibraryTab.favorites, tag)] case final range?) {
             range.reloadOnOpen = true;
           }
@@ -277,12 +289,20 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
 
   void _clear() {
     _dismissPicker();
-    _tags.removeListener(_catalogChanged);
-    _tags.dispose();
-    for (final range in _ranges.values) {
-      range.dispose();
+    final oldTags = _tags;
+    final oldRanges = _ranges.values.toList();
+    oldTags.removeListener(_catalogChanged);
+    for (final range in oldRanges) {
+      range.detach();
     }
     _ranges.clear();
+    // The old list and picker can still use their controllers this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      oldTags.dispose();
+      for (final range in oldRanges) {
+        range.dispose();
+      }
+    });
   }
 
   @override

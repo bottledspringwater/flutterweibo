@@ -409,7 +409,6 @@ class WebImTransport {
           _noteRateLimit();
           _cachedIdentity = null;
         }
-        if (write) _unconfirmed();
         if (const {418, 429, 432}.contains(status)) {
           throw FeedException(
             Copy.weiboRateLimitedTryAgainLater,
@@ -455,7 +454,6 @@ class WebImTransport {
         return decoded;
       }
       if (decoded['error'] != null || decoded['error_code'] != null) {
-        if (write) _unconfirmed();
         final code = DiagnosticLog.numericCode(decoded['error_code']) ??
             DiagnosticLog.numericCode(decoded['errno']);
         throw FeedException(
@@ -472,7 +470,6 @@ class WebImTransport {
       return decoded;
     } on FeedException catch (error) {
       request?.abort();
-      if (submitted) _unconfirmed();
       final enriched = error.withContext(endpoint: safePath, source: 'webim');
       httpSpan.finish(
         enriched.rateLimited
@@ -495,11 +492,11 @@ class WebImTransport {
         stage: DiagnosticStage.response,
         errorType: enriched.errorType,
       );
+      if (submitted) throw _unconfirmedFrom(enriched);
       if (identical(enriched, error)) rethrow;
       throw enriched;
     } on FormatException catch (e) {
       request?.abort();
-      if (submitted) _unconfirmed();
       final errType = DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ??
           'FormatException';
       httpSpan.finish(
@@ -509,7 +506,7 @@ class WebImTransport {
         stage: DiagnosticStage.decode,
         errorType: errType,
       );
-      throw FeedException(
+      final failure = FeedException(
         Copy.unableToParseResponseTryAgain,
         kind: FeedErrorKind.parseError,
         httpStatus: httpStatus,
@@ -517,9 +514,9 @@ class WebImTransport {
         source: 'webim',
         errorType: errType,
       );
+      throw submitted ? _unconfirmedFrom(failure) : failure;
     } on TimeoutException catch (e) {
       request?.abort();
-      if (submitted) _unconfirmed();
       final errType = DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ??
           'TimeoutException';
       httpSpan.finish(
@@ -529,7 +526,7 @@ class WebImTransport {
         stage: DiagnosticStage.request,
         errorType: errType,
       );
-      throw FeedException(
+      final failure = FeedException(
         Copy.requestTimedOutCheckYourConnectionAnd,
         kind: FeedErrorKind.timeout,
         httpStatus: httpStatus,
@@ -537,9 +534,9 @@ class WebImTransport {
         source: 'webim',
         errorType: errType,
       );
+      throw submitted ? _unconfirmedFrom(failure) : failure;
     } catch (e) {
       request?.abort();
-      if (submitted) _unconfirmed();
       final errType =
           DiagnosticLog.sanitizeErrorType('${e.runtimeType}') ?? 'Error';
       httpSpan.finish(
@@ -549,7 +546,7 @@ class WebImTransport {
         stage: DiagnosticStage.request,
         errorType: errType,
       );
-      throw FeedException(
+      final failure = FeedException(
         Copy.unableToConnectToWeiboCheckYour,
         kind: FeedErrorKind.network,
         httpStatus: httpStatus,
@@ -557,6 +554,7 @@ class WebImTransport {
         source: 'webim',
         errorType: errType,
       );
+      throw submitted ? _unconfirmedFrom(failure) : failure;
     } finally {
       if (acquired) _release();
     }
@@ -733,6 +731,21 @@ class WebImTransport {
 
   Never _unconfirmed() =>
       throw const FeedException(Copy.deliveryCouldNotBeConfirmedRefreshThe);
+
+  /// Converts a failure after bytes may have been sent into an unconfirmed
+  /// delivery while keeping the response classification that callers (such as
+  /// batch unread clearing) use to stop on rate limits or expired sessions.
+  FeedException _unconfirmedFrom(FeedException error) => FeedException(
+        Copy.deliveryCouldNotBeConfirmedRefreshThe,
+        needsSession: error.needsSession,
+        rateLimited: error.rateLimited,
+        kind: error.kind,
+        httpStatus: error.httpStatus,
+        weiboCode: error.weiboCode,
+        endpoint: error.endpoint,
+        source: error.source,
+        errorType: error.errorType,
+      );
 
   void dispose() {
     _disposed = true;

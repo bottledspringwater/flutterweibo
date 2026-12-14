@@ -337,4 +337,83 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(requests, isEmpty);
   });
+
+  test('SearchHistoryStore caps history at 20 items in MRU order', () async {
+    final store = SearchHistoryStore();
+    addTearDown(store.dispose);
+
+    expect(SearchHistoryStore.maxItems, 20);
+    for (var i = 1; i <= 25; i++) {
+      await store.record('1', 'term $i');
+    }
+    var recent = await store.read('1');
+    expect(recent, hasLength(20));
+    expect(recent.first, 'term 25');
+    expect(recent.last, 'term 6');
+    expect(recent, isNot(contains('term 5')));
+
+    await store.record('1', 'term 6');
+    recent = await store.read('1');
+    expect(recent, hasLength(20));
+    expect(recent.first, 'term 6');
+    expect(recent.last, 'term 7');
+  });
+
+  testWidgets(
+      'recent searches collapse to two rows by default and toggle cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final store = SearchHistoryStore();
+    addTearDown(store.dispose);
+    for (var i = 1; i <= 12; i++) {
+      await store.record('1', 'multi word recent term $i');
+    }
+
+    await tester.pumpWidget(page(
+      (_) async => {
+        'ok': 1,
+        'data': {'realtime': []}
+      },
+      history: store,
+      uid: '1',
+      hot: true,
+    ));
+    await tester.pumpAndSettle();
+
+    final toggle = find.byKey(const ValueKey('search-recent-toggle'));
+    final wrap = find.byKey(const ValueKey('search-recent-wrap'));
+    expect(toggle, findsOneWidget);
+    expect(find.descendant(of: toggle, matching: find.text('Expand')),
+        findsOneWidget);
+    expect(find.text('multi word recent term 12').hitTestable(), findsOneWidget);
+    expect(find.text('multi word recent term 1').hitTestable(), findsNothing);
+
+    final collapsedHeight = tester.getSize(wrap).height;
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: toggle, matching: find.text('Collapse')),
+        findsOneWidget);
+    expect(find.text('multi word recent term 1').hitTestable(), findsOneWidget);
+    final expandedHeight = tester.getSize(wrap).height;
+    expect(expandedHeight, greaterThan(collapsedHeight));
+
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: toggle, matching: find.text('Expand')),
+        findsOneWidget);
+    expect(find.text('multi word recent term 1').hitTestable(), findsNothing);
+    expect(tester.getSize(wrap).height, collapsedHeight);
+
+    await store.clear('1');
+    await store.record('1', 'alpha');
+    await store.record('1', 'beta');
+    await tester.pumpAndSettle();
+    expect(toggle, findsNothing);
+    expect(find.text('alpha').hitTestable(), findsOneWidget);
+    expect(find.text('beta').hitTestable(), findsOneWidget);
+  });
 }

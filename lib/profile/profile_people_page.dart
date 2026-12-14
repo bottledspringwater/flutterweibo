@@ -180,6 +180,7 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
   Future<void> _loadCommon({bool refresh = false}) async {
     if (_commonLoading || (!refresh && _commonLoaded)) return;
     final request = ++_commonRequest;
+    final wasLoaded = _commonLoaded;
     setState(() {
       _commonLoading = true;
       _commonError = null;
@@ -188,6 +189,10 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
     final api = ProfileApi(getJson: widget.getJson);
     Object? firstError;
     var succeeded = 0;
+    // A refresh accumulates into fresh temporary groups and commits them only
+    // once, so stale cached users are never merged into new results and a
+    // failed refresh never half-replaces visible sections.
+    ProfileRelationGroup? freshMutual, freshDetailKnown, freshMobileKnown;
 
     Future<void> runDesktopDetail() async {
       if (!refresh && widget.initialRelation != null) {
@@ -198,6 +203,10 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
         final detail = await api.fetchDesktopDetail(widget.uid);
         succeeded++;
         if (!mounted || request != _commonRequest) return;
+        if (refresh) {
+          freshDetailKnown = detail.followedByFollowing;
+          return;
+        }
         if (detail.followedByFollowing.isNotEmpty) {
           setState(() {
             final merged = ProfileApi.mergeRelationGroups(
@@ -217,6 +226,10 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
         final group = await api.fetchMobileMutualFollowing(widget.uid);
         succeeded++;
         if (!mounted || request != _commonRequest) return;
+        if (refresh) {
+          freshMutual = group;
+          return;
+        }
         setState(() {
           _mutualSection.apply(group, reset: true);
         });
@@ -233,6 +246,10 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
         final group = await api.fetchMobileKnownFollowers(widget.uid);
         succeeded++;
         if (!mounted || request != _commonRequest) return;
+        if (refresh) {
+          freshMobileKnown = group;
+          return;
+        }
         if (group.isNotEmpty || group.moreContainerId != null) {
           setState(() {
             final base = _knownFollowersSection.toGroup();
@@ -257,12 +274,41 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
         runMobileKnownFollowers(),
       ]);
       if (!mounted || request != _commonRequest) return;
+      if (refresh && succeeded > 0) {
+        final mutual = freshMutual;
+        final detailKnown = freshDetailKnown;
+        final mobileKnown = freshMobileKnown;
+        ProfileRelationGroup? known;
+        if (detailKnown != null && mobileKnown != null) {
+          known = detailKnown.isEmpty
+              ? mobileKnown
+              : (mobileKnown.isEmpty && mobileKnown.moreContainerId == null)
+                  ? detailKnown
+                  : ProfileApi.mergeRelationGroups(detailKnown, mobileKnown);
+        } else {
+          known = detailKnown ?? mobileKnown;
+        }
+        setState(() {
+          if (mutual != null) _mutualSection.apply(mutual, reset: true);
+          if (known != null) _knownFollowersSection.apply(known, reset: true);
+        });
+        if (mutual?.moreContainerId != null) {
+          unawaited(_expandMore(_mutualSection, request));
+        }
+        if (known?.moreContainerId != null) {
+          unawaited(_expandMore(_knownFollowersSection, request));
+        }
+      }
       final hasAny = _mutualSection.users.isNotEmpty ||
           _knownFollowersSection.users.isNotEmpty;
-      if (succeeded == 0 && !hasAny && firstError != null) {
-        setState(() => _commonError = firstError is FeedException
-            ? (firstError as FeedException).displayMessage
-            : Copy.unableToLoadTryAgain);
+      if (succeeded == 0 && (refresh || !hasAny) && firstError != null) {
+        setState(() {
+          _commonError = firstError is FeedException
+              ? (firstError as FeedException).displayMessage
+              : Copy.unableToLoadTryAgain;
+          // Keep previously visible results usable after a failed refresh.
+          if (refresh && hasAny) _commonLoaded = wasLoaded;
+        });
       } else {
         setState(() => _commonLoaded = true);
         _saveCommonCache();
@@ -277,11 +323,17 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
   Future<void> _loadMoreCommon(_CommonSectionState section) async {
     final containerId = section.moreContainerId;
     if (containerId == null || section.loadingMore || !section.hasMore) return;
+    final request = _commonRequest;
     setState(() => section.loadingMore = true);
     try {
       final page = await ProfileApi(getJson: widget.getJson)
           .fetchRelationContainerPage(containerId, section.nextPage);
-      if (!mounted) return;
+      // A refresh started meanwhile owns the section; drop this stale page.
+      if (!mounted ||
+          request != _commonRequest ||
+          section.moreContainerId != containerId) {
+        return;
+      }
       setState(() {
         final before = section.users.length;
         for (final user in page.users) {

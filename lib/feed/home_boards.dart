@@ -178,7 +178,7 @@ class HomeBoardsApi {
       final group = await _fetchGroup(board, null, uid: uid);
       if (group.posts.isNotEmpty) return group;
     } on FeedException catch (error) {
-      if (error.needsSession) rethrow;
+      if (error.needsSession || error.rateLimited) rethrow;
     }
     return FollowedTopicFeed(getJson).fetch(uid, null);
   }

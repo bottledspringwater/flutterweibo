@@ -860,7 +860,13 @@ class PostActionsApi {
       return;
     } on FeedException catch (mobileError) {
       final writeJson = desktopPostJson;
+      final readDesktop = desktopGetJson;
       if (writeJson == null ||
+          readDesktop == null ||
+          mobileError.needsSession ||
+          mobileError.rateLimited ||
+          mobileError.displayMessage ==
+              Copy.unableToConfirmTheResultRefreshBefore ||
           const {
             Copy.invalidPostId,
             Copy.pleaseWaitForThePreviousActionTo,
@@ -885,6 +891,28 @@ class PostActionsApi {
       _sending = true;
       try {
         checkCurrent();
+        // The desktop write must run as the same account as the mobile session.
+        var owner = expectedUid;
+        if (owner == null) {
+          final mobile =
+              await getJson(Uri.https('m.weibo.cn', '/api/config'));
+          checkCurrent();
+          requireSuccess(mobile);
+          final account = asMap(mobile['data']);
+          owner = '${account['uid'] ?? ''}';
+          if (weiboFlag(account['login']) != true ||
+              !RegExp(r'^[1-9]\d*$').hasMatch(owner)) {
+            throw const FeedException(Copy.logInToContinue, needsSession: true);
+          }
+        }
+        final desktopConfig = await readDesktop(
+            Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+        checkCurrent();
+        if (weiboFlag(desktopConfig['ok']) != true ||
+            '${desktopConfig['data']}' != owner) {
+          throw const FeedException(Copy.weiboBlockNeedsMatchingDesktopLogin,
+              needsSession: true);
+        }
         final uri = Uri.https(
             'weibo.com',
             favorited

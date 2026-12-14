@@ -130,11 +130,13 @@ import UniformTypeIdentifiers
       }
       do {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        var cache = support.appendingPathComponent("reading-v1", isDirectory: true)
-        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
-        try cache.setResourceValues(values)
+        for name in ["reading-v1", "offline-v2"] {
+          var cache = support.appendingPathComponent(name, isDirectory: true)
+          try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+          try cache.setResourceValues(values)
+        }
         result(nil)
       } catch {
         result(FlutterError(code: "offline_storage", message: nil, details: nil))

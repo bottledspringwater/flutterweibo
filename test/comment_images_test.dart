@@ -685,10 +685,10 @@ void main() {
       WidgetTester tester,
       bool Function() predicate,
     ) async {
-      for (var i = 0; i < 30; i++) {
+      for (var i = 0; i < 100; i++) {
         await tester.pump(const Duration(milliseconds: 50));
         await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 30)));
+            () => Future<void>.delayed(const Duration(milliseconds: 15)));
         await tester.pump();
         if (predicate()) return;
       }

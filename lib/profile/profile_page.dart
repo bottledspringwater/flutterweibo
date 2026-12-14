@@ -431,7 +431,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     if (!_scroll.hasClients) return;
     if (haptic) unawaited(AppHaptics.light(context));
     if (_selfTab != null) {
-      final inner = _selfTabPositions[_selfTab];
+      final inner = _liveSelfTabPosition(_selfTab!);
       if (inner != null &&
           inner.hasPixels &&
           inner.hasContentDimensions &&
@@ -459,6 +459,35 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     } else {
       _selfScrollChanged();
     }
+  }
+
+  Future<void> _scrollTabContentToTop({bool haptic = true}) async {
+    if (!_scroll.hasClients) return;
+    final collapse = _selfTabsCollapseOffset(context);
+    final isPinned = collapse > 0 && _scroll.offset >= collapse - 1.0;
+    if (!isPinned) {
+      await _scrollToTop(haptic: haptic);
+      return;
+    }
+    if (haptic) unawaited(AppHaptics.light(context));
+    if (_selfTab != null) {
+      final inner = _liveSelfTabPosition(_selfTab!);
+      if (inner != null &&
+          inner.hasPixels &&
+          inner.hasContentDimensions &&
+          (inner.pixels - inner.minScrollExtent).abs() >= 1) {
+        inner.jumpTo(inner.minScrollExtent);
+      }
+    }
+    final position = _scroll.position;
+    if (position.hasContentDimensions) {
+      final target =
+          collapse.clamp(position.minScrollExtent, position.maxScrollExtent);
+      if ((position.pixels - target).abs() >= 1) {
+        _scroll.jumpTo(target);
+      }
+    }
+    _selfScrollChanged();
   }
 
   Widget _lastSeenBanner(BuildContext context, LatestSeenPost saved) {
@@ -725,7 +754,34 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   /// Embedded self tabs stay alive while hidden so switching keeps state.
   String? _selfTab;
   final _visitedSelfTabs = <String>[];
-  final _selfTabPositions = <String, ScrollPosition>{};
+  final _selfTabPositions =
+      <String, ({ScrollableState scrollable, ScrollPosition position})>{};
+
+  /// Returns the tracked inner scroll position for [tabId] only while its
+  /// Scrollable is still mounted and still owns that exact position. Stale
+  /// entries (disposed/detached positions) are evicted so callers never
+  /// `jumpTo` on a disposed ScrollPosition.
+  ScrollPosition? _liveSelfTabPosition(String tabId) {
+    final entry = _selfTabPositions[tabId];
+    if (entry == null) return null;
+    final scrollable = entry.scrollable;
+    if (!scrollable.mounted) {
+      _selfTabPositions.remove(tabId);
+      return null;
+    }
+    final ScrollPosition current;
+    try {
+      current = scrollable.position;
+    } catch (_) {
+      _selfTabPositions.remove(tabId);
+      return null;
+    }
+    if (!identical(current, entry.position)) {
+      _selfTabPositions.remove(tabId);
+      return null;
+    }
+    return current;
+  }
   final _outerRefreshController = AppRefreshController();
   final _selfTabRefreshControllers = <String, AppRefreshController>{};
   AppRefreshController? _shellRefresh;
@@ -746,7 +802,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
 
   void _handleTopTabDoubleTap() => unawaited(performTopTabDoubleTap(
         scroll: _scroll,
-        scrollToTop: _scrollToTop,
+        scrollToTop: _scrollTabContentToTop,
         onRefresh: _manualRefresh,
       ));
 
@@ -818,9 +874,12 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
     if (_selfTab case final tabId?) {
       if (notification.context case final ctx?) {
-        final pos = Scrollable.maybeOf(ctx, axis: Axis.vertical)?.position;
-        if (pos != null && !identical(pos, _scroll.position)) {
-          _selfTabPositions[tabId] = pos;
+        final scrollable = Scrollable.maybeOf(ctx, axis: Axis.vertical);
+        final pos = scrollable?.position;
+        if (scrollable != null &&
+            pos != null &&
+            !identical(pos, _scroll.position)) {
+          _selfTabPositions[tabId] = (scrollable: scrollable, position: pos);
         }
       }
     }
@@ -869,7 +928,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   bool get _isInnerSelfTabScrolled {
     final tabId = _selfTab;
     if (tabId == null) return false;
-    final pos = _selfTabPositions[tabId];
+    final pos = _liveSelfTabPosition(tabId);
     return pos != null &&
         pos.hasPixels &&
         pos.hasContentDimensions &&
@@ -935,15 +994,39 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   ProfileSectionController? get _sectionState {
     final section = _selectedSection;
     if (section == null || section.isPosts || !section.isSupported) return null;
-    return _sectionStates.putIfAbsent(_sectionKey(section), () {
+    final key = _sectionKey(section);
+    return _sectionStates.putIfAbsent(key, () {
       final state = ProfileSectionController(
-          restore: () async => _cache?.loadSection(_sectionKey(section)),
-          save: (page) async => _cache?.saveSection(_sectionKey(section), page),
-          load: (cursor) => ProfileSectionsApi(getJson: _getJson)
-              .fetch(widget.uid, section, cursor: cursor));
+          restore: () async => _cache?.loadSection(key),
+          save: (page) async => _cache?.saveSection(key, page),
+          // Resolve the latest merged section at request time so late mobile
+          // or desktop metadata (e.g. `fallbackContainer`) is never lost.
+          load: (cursor) => ProfileSectionsApi(getJson: _getJson).fetch(
+              widget.uid, _latestSectionForKey(key) ?? section,
+              cursor: cursor));
       state.addListener(_sectionChanged);
       return state;
     });
+  }
+
+  ProfileSection? _latestSectionForKey(String key) {
+    for (final primary in _sections) {
+      if (_sectionKey(primary) == key) return primary;
+      for (final filter in primary.filters) {
+        if (_sectionKey(filter) == key) return filter;
+      }
+    }
+    return null;
+  }
+
+  /// Starts the currently selected section when metadata changed its key
+  /// while a profile load was in flight.
+  void _kickSelectedSectionIfUnattempted() {
+    if (!mounted || !_isSessionCurrent || _restricted || _loading) return;
+    final state = _sectionState;
+    if (state != null && !state.attempted && !state.loading) {
+      unawaited(state.refresh());
+    }
   }
 
   void _sectionChanged() {
@@ -1891,8 +1974,12 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         });
       }
     } finally {
-      if (_isSessionCurrent && generation == _generation)
+      if (_isSessionCurrent && generation == _generation) {
         setState(() => _loading = false);
+        // Desktop sections may have arrived (and changed the selected section
+        // key) while this load was running; start that controller now.
+        _kickSelectedSectionIfUnattempted();
+      }
     }
   }
 
@@ -2119,6 +2206,14 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           appBar: AppBar(
             automaticallyImplyLeading: false,
             leading: GlassCircleButton.maybeLeadingOf(context),
+            actions: [
+              if (widget.embedded && widget.onOpenSettings != null)
+                IconButton(
+                  tooltip: ui(context, Copy.settings),
+                  onPressed: widget.onOpenSettings,
+                  icon: const Icon(Icons.settings_outlined),
+                ),
+            ],
           ),
           body: const SizedBox.shrink(),
         );

@@ -261,7 +261,8 @@ class SearchApi {
         throw const FeedException(Copy.searchFailedCheckYourConnectionAndTry);
       }
       final uri = Uri.https('s.weibo.com', '/weibo',
-          advancedFilter.toQueryParameters(query, page: page, now: now));
+          advancedFilter.toQueryParameters(query,
+              page: page, now: now, kind: kind));
       return parseDesktopSearchHtml(await read(uri));
     }
     if (kind == SearchKind.following) {

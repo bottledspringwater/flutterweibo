@@ -54,7 +54,36 @@ class SuperTopicCache {
     }
   }
 
+  /// Whether a write captured at [expectedGeneration] may still land. A
+  /// cleared/switched store bumps its generation, so stale reads never
+  /// resurrect a wiped reading copy.
+  bool isWritable(String uid, int? expectedGeneration) =>
+      expectedGeneration == null || store.isCurrent(uid, expectedGeneration);
+
+  /// Saves [page] only while the store is still at [expectedGeneration]
+  /// (captured before the network read started).
+  /// The generation is also forwarded into [ReadingStore.saveFeatureSnapshot]
+  /// so the queued write re-checks it right before touching disk.
+  Future<void> saveAt(String uid, String containerId, SuperTopicPage page,
+      {required int? expectedGeneration}) async {
+    if (expectedGeneration == null) return save(uid, containerId, page);
+    if (!isWritable(uid, expectedGeneration)) return;
+    await _savePage(uid, containerId, page, expectedGeneration);
+  }
+
+  /// List counterpart of [saveAt].
+  Future<void> saveListAt(String uid, String key, SuperTopicListPage page,
+      {required int? expectedGeneration}) async {
+    if (expectedGeneration == null) return saveList(uid, key, page);
+    if (!isWritable(uid, expectedGeneration)) return;
+    await _saveList(uid, key, page, expectedGeneration);
+  }
+
   Future<void> save(String uid, String containerId, SuperTopicPage page) =>
+      _savePage(uid, containerId, page, null);
+
+  Future<void> _savePage(String uid, String containerId, SuperTopicPage page,
+          int? expectedGeneration) =>
       store.saveFeatureSnapshot(uid, 'supertopic:page:$containerId', {
         'topic': _topic(page.topic),
         'posts': [for (final p in page.feed.posts) postToSnapshot(p)],
@@ -66,7 +95,8 @@ class SuperTopicCache {
           for (final i in page.mediaImages)
             {'thumbnail': i.thumbnailUrl, 'full': i.fullUrl}
         ],
-      });
+      }, expectedGeneration: expectedGeneration);
+
   Future<SuperTopicListPage?> loadList(String uid, String key) async {
     try {
       final data = await store.loadFeatureSnapshot(uid, 'supertopic:list:$key');
@@ -79,6 +109,11 @@ class SuperTopicCache {
   }
 
   Future<void> saveList(String uid, String key, SuperTopicListPage page) =>
+      _saveList(uid, key, page, null);
+
+  Future<void> _saveList(String uid, String key, SuperTopicListPage page,
+          int? expectedGeneration) =>
       store.saveFeatureSnapshot(uid, 'supertopic:list:$key',
-          {'topics': page.topics.map(_topic).toList()});
+          {'topics': page.topics.map(_topic).toList()},
+          expectedGeneration: expectedGeneration);
 }

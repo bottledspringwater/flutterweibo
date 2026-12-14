@@ -190,6 +190,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
     final query = _query;
     final followed = _followed;
     final cursor = reset ? null : state.next;
+    final storeGeneration = widget.cache?.store.generation;
     setState(() {
       state.loading = true;
       state.error = null;
@@ -238,11 +239,12 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
       });
       if (uid != null && widget.cache != null && current()) {
         try {
-          await widget.cache!.saveList(
+          await widget.cache!.saveListAt(
               uid,
               key,
               SuperTopicListPage(
-                  topics: state.topics.values.toList(), next: state.next));
+                  topics: state.topics.values.toList(), next: state.next),
+              expectedGeneration: storeGeneration);
         } catch (_) {
           // The server result remains usable if local storage is unavailable.
         }
@@ -555,12 +557,15 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
     bool current() =>
         _sameScope(api, uid, generation) && revision == state.revision;
     final cursor = reset ? null : state.next;
+    final storeGeneration = widget.cache?.store.generation;
     setState(() {
       state.loading = true;
       state.error = null;
       state.errorDiagnosticTag = null;
       state.retryReset = reset;
-      if (reset && !_acting) {
+      // Secondary channel/filter switches keep the topic's action state until
+      // `_loadActions` resolves; only a reload of the topic itself clears it.
+      if (reset && !_acting && container == widget.containerId) {
         _actionState = null;
         _actionRevision++;
       }
@@ -638,7 +643,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
       });
       if (uid != null && widget.cache != null && current()) {
         try {
-          await widget.cache!.save(
+          await widget.cache!.saveAt(
               uid,
               container,
               SuperTopicPage(
@@ -651,7 +656,8 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
                 rules: state.page!.rules,
                 rawPageInfo: result.rawPageInfo,
                 mediaImages: state.images.values.toList(),
-              ));
+              ),
+              expectedGeneration: storeGeneration);
         } catch (_) {
           // Cache failure does not turn a successful server read into an error.
         }
@@ -756,18 +762,25 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
         uid == widget.uid &&
         generation == widget.generation?.call();
     setState(() => _acting = true);
+    var failed = false;
     try {
       final result = await action(state);
       if (current()) setState(() => _actionState = result.state);
     } catch (error) {
       if (current()) {
+        failed = true;
         setState(() => _actionState = null);
         showAppToast(context, ui(context, _actionMessage(error)),
             tone: AppToastTone.error);
       }
     } finally {
       _discardChangedAccount();
-      if (current()) setState(() => _acting = false);
+      if (current()) {
+        setState(() => _acting = false);
+        // Re-read the real permission/follow state so actions do not stay
+        // disabled after a failed write.
+        if (failed) unawaited(_loadActions());
+      }
     }
   }
 

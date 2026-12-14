@@ -95,14 +95,25 @@ class _AppPressableState extends State<AppPressable>
     widget.onPressed?.call();
   }
 
+  void _activateWithFeedback() {
+    if (widget.enableFeedback) Feedback.forTap(context);
+    _activate();
+  }
+
+  void _longPressWithFeedback(VoidCallback onLongPress) {
+    if (widget.enableFeedback) Feedback.forLongPress(context);
+    onLongPress();
+  }
+
   Widget _buildInteractive(Widget content, Duration? effectiveLongPress) {
     final onLongPress = widget.onLongPress;
     if (onLongPress != null &&
         effectiveLongPress != null &&
         effectiveLongPress != kLongPressTimeout) {
-      return RawGestureDetector(
+      final detector = RawGestureDetector(
         key: ValueKey(effectiveLongPress),
         behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
         gestures: <Type, GestureRecognizerFactory>{
           if (widget.onPressed != null)
             TapGestureRecognizer:
@@ -112,7 +123,7 @@ class _AppPressableState extends State<AppPressable>
                 instance.onTapDown = (_) => _highlight(true);
                 instance.onTapUp = (_) => _highlight(false);
                 instance.onTapCancel = () => _highlight(false);
-                instance.onTap = _activate;
+                instance.onTap = _activateWithFeedback;
               },
             ),
           LongPressGestureRecognizer:
@@ -123,12 +134,33 @@ class _AppPressableState extends State<AppPressable>
               instance.onLongPressCancel = () => _highlight(false);
               instance.onLongPress = () {
                 _highlight(false);
-                onLongPress();
+                _longPressWithFeedback(onLongPress);
               };
             },
           ),
         },
         child: content,
+      );
+      return MergeSemantics(
+        child: Semantics(
+          button: true,
+          enabled: _enabled,
+          onTap: widget.onPressed == null ? null : _activateWithFeedback,
+          onLongPress: () => _longPressWithFeedback(onLongPress),
+          child: FocusableActionDetector(
+            enabled: _enabled,
+            descendantsAreFocusable: false,
+            actions: <Type, Action<Intent>>{
+              ActivateIntent: CallbackAction<ActivateIntent>(
+                onInvoke: (_) {
+                  if (widget.onPressed != null) _activateWithFeedback();
+                  return null;
+                },
+              ),
+            },
+            child: detector,
+          ),
+        ),
       );
     }
     return Material(
@@ -148,15 +180,15 @@ class _AppPressableState extends State<AppPressable>
 
   @override
   Widget build(BuildContext context) {
-    final content = _scale != null && _opacity != null
-        ? ScaleTransition(
-            scale: _scale!,
-            child: FadeTransition(
-              opacity: _opacity!,
-              child: RepaintBoundary(child: widget.child),
-            ),
-          )
-        : widget.child;
+    // Keep the tree shape constant so the first press (which lazily creates the
+    // controller) never remounts widget.child's State subtree.
+    final content = ScaleTransition(
+      scale: _scale ?? kAlwaysCompleteAnimation,
+      child: FadeTransition(
+        opacity: _opacity ?? kAlwaysCompleteAnimation,
+        child: RepaintBoundary(child: widget.child),
+      ),
+    );
     if (widget.onLongPress != null && widget.longPressDuration == null) {
       return ValueListenableBuilder<Duration>(
         valueListenable: SystemLongPressTimeout.duration,

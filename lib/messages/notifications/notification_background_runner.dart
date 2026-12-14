@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import '../../diagnostics/diagnostic_log.dart';
 import '../../feed/feed_data.dart';
+import '../../l10n/copy.dart';
 import '../unread_counts.dart';
 import 'background_backoff.dart';
 import 'background_check_record.dart';
@@ -70,12 +71,33 @@ class NotificationBackgroundRunner {
   BackgroundCheckState? _terminal;
   BackgroundCheckReason _reason = BackgroundCheckReason.none;
   BackgroundBackoffState _backoffState = BackgroundBackoffState.none;
+  bool _backoffClamped = false;
+  String? _epoch;
+  final _leases = NotificationLeaseTracker();
   late final int _startedAtMs;
+
+  /// The notification epoch this run checked, once preferences were read.
+  String? get checkedEpoch => _epoch;
 
   static bool stopsSchedule(BackgroundCheckReason reason) =>
       reason == BackgroundCheckReason.sessionExpired ||
       reason == BackgroundCheckReason.signedOut ||
       reason == BackgroundCheckReason.disabled;
+
+  /// Re-checked against freshly read preferences right before the periodic
+  /// job is cancelled: if the user signed in again, switched accounts or
+  /// re-enabled notifications meanwhile (a new epoch), the job now belongs to
+  /// that session and must survive.
+  static bool shouldStopSchedule(
+          NotificationPreferences current, String? expectedEpoch) =>
+      !current.enabled ||
+      current.identity == null ||
+      (expectedEpoch != null && current.epoch == expectedEpoch);
+
+  /// The unread reader reports a different signed-in account (fingerprint
+  /// mismatch) with this copy; the session itself has not expired.
+  static bool isAccountChange(FeedException error) =>
+      error.displayMessage == Copy.yourAccountHasChanged;
 
   bool get _active => !_cancelled && _terminal == null;
   void _cancelReader() {
@@ -141,6 +163,7 @@ class NotificationBackgroundRunner {
     if (!_active) return;
     await cancelRetiredNotifications(store, delivery);
     final prefs = await store.read();
+    _epoch = prefs.epoch;
     if (!_active) return;
     final backoffStore = backoff;
     if (backoffStore != null) {
@@ -149,6 +172,14 @@ class NotificationBackgroundRunner {
             await backoffStore.read().timeout(const Duration(seconds: 1));
       } catch (_) {
         _backoffState = BackgroundBackoffState.none;
+      }
+      // Backoff from another session is cleared; a wait stretched by a
+      // backward clock jump is clamped (and persisted) to the maximum delay.
+      _backoffState = _backoffState.forEpoch(prefs.epoch);
+      final clamped = _backoffState.clamped(_now().millisecondsSinceEpoch);
+      if (!identical(clamped, _backoffState)) {
+        _backoffState = clamped;
+        _backoffClamped = true;
       }
       if (!_active) return;
     }
@@ -178,6 +209,7 @@ class NotificationBackgroundRunner {
         load: load,
         expected: prefs,
         isActive: () => _active,
+        leases: _leases,
         onProgress: _update);
     if (!_active) return;
     _progress = _progress.merge(result.progress);
@@ -191,10 +223,13 @@ class NotificationBackgroundRunner {
     if (backoffStore == null) return;
     final BackgroundBackoffState next;
     if (_networkFailed) {
-      next = _backoffState.failed(_now().millisecondsSinceEpoch);
+      next = _backoffState.failed(_now().millisecondsSinceEpoch,
+          epoch: _epoch ?? _handle?.epoch);
     } else if (_terminal == BackgroundCheckState.checked &&
         !_backoffState.isIdle) {
       next = BackgroundBackoffState.none;
+    } else if (_backoffClamped) {
+      next = _backoffState;
     } else {
       return;
     }
@@ -206,6 +241,13 @@ class NotificationBackgroundRunner {
   Future<void> _stopScheduleIfIdle() async {
     final stop = stopSchedule;
     if (stop == null || !stopsSchedule(_reason)) return;
+    try {
+      final current = await store.read().timeout(const Duration(seconds: 1));
+      if (!shouldStopSchedule(current, _epoch)) return;
+    } catch (_) {
+      // Unknown state: keep the job; the worst case is one more quiet wake.
+      return;
+    }
     try {
       await stop().timeout(const Duration(seconds: 1));
     } catch (_) {}
@@ -242,15 +284,22 @@ class NotificationBackgroundRunner {
       span.finish(DiagnosticOutcome.timedOut);
       completed = false;
     } on FeedException catch (error) {
-      final expired = error.needsSession && !error.rateLimited;
-      _terminal = BackgroundCheckState.failed;
-      _reason = expired
-          ? BackgroundCheckReason.sessionExpired
-          : BackgroundCheckReason.network;
-      _networkFailed = !expired;
-      span.finish(expired
-          ? DiagnosticOutcome.needsSession
-          : DiagnosticOutcome.failed);
+      if (isAccountChange(error)) {
+        // Another account is signed in now: its schedule is not ours to stop.
+        _terminal = BackgroundCheckState.skipped;
+        _reason = BackgroundCheckReason.sessionChanged;
+        span.finish(DiagnosticOutcome.empty);
+      } else {
+        final expired = error.needsSession && !error.rateLimited;
+        _terminal = BackgroundCheckState.failed;
+        _reason = expired
+            ? BackgroundCheckReason.sessionExpired
+            : BackgroundCheckReason.network;
+        _networkFailed = !expired;
+        span.finish(expired
+            ? DiagnosticOutcome.needsSession
+            : DiagnosticOutcome.failed);
+      }
     } on SocketException {
       _networkFailed = true;
       _terminal = BackgroundCheckState.failed;
@@ -261,6 +310,9 @@ class NotificationBackgroundRunner {
       _reason = BackgroundCheckReason.unavailable;
       span.finish(DiagnosticOutcome.unavailable);
     } finally {
+      // An abandoned sync (timeout / OS stop) must not keep the lease past
+      // this run: the store is closed right after we return.
+      await _leases.close();
       await _finishRecord();
       await _recordQueue.timeout(const Duration(seconds: 2), onTimeout: () {});
       await _updateBackoff();

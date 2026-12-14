@@ -101,6 +101,8 @@ class VideoViewer extends StatelessWidget {
         refresh: refresh,
         onOpenWebFallback: onOpenWebFallback,
         initialSession: initialSession,
+        localSource: initialSession?.localSource,
+        onSaveLocal: initialSession?.onSaveLocal,
       );
 }
 
@@ -414,6 +416,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   bool _foreground = true;
   int _attempt = 0;
   bool _started = false;
+  bool _mediaInvalidated = false;
   bool _handedOffToFloating = false;
   bool _pausedForNativePip = false;
   PostVideo? _resolved;
@@ -658,6 +661,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         video: _video,
         controller: player,
         localLease: lease,
+        localSource: widget.localSource,
+        onSaveLocal: widget.onSaveLocal,
         refresh: widget.refresh,
         onOpenWebFallback: widget.onOpenWebFallback,
         speed: _baseSpeed,
@@ -765,14 +770,20 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   bool get wantKeepAlive => widget.galleryChrome != null;
 
   bool get _ownsMedia =>
-      _mediaStore == null ||
-      (_mediaStore!.owner.value == _mediaOwner &&
-          _mediaStore!.generation == _mediaGeneration);
+      !_mediaInvalidated &&
+      (_mediaStore == null ||
+          (_mediaStore!.owner.value == _mediaOwner &&
+              _mediaStore!.generation == _mediaGeneration));
 
   bool get _canPlay => _ownsMedia && widget.active && !_chrome.closing;
 
   void _mediaOwnerChanged() {
-    if (_ownsMedia) return;
+    if (!_ownsMedia) _invalidateMedia();
+  }
+
+  void _invalidateMedia() {
+    if (_mediaInvalidated || !mounted) return;
+    _mediaInvalidated = true;
     _stop();
     setState(() {});
   }
@@ -786,8 +797,12 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       return;
     }
     _attempt++;
-    if (!_handedOffToFloating && !_tryHandoffOnPageExit()) {
-      _controller?.pause();
+    if (!_handedOffToFloating) {
+      if (_tryHandoffOnPageExit()) {
+        setState(() {});
+      } else {
+        _controller?.pause();
+      }
     }
   }
 
@@ -900,13 +915,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           _controller = null;
           _error = Copy.unableToPlayThisVideoTryAgain;
         });
-        WidgetsBinding.instance.addPostFrameCallback(
-          (_) => unawaited(_disposeVideo(player, lease)),
-        );
       } else {
         _controller = null;
-        unawaited(_disposeVideo(player, lease));
       }
+      _disposeVideo(player, lease);
       return;
     }
     if (!value.isInitialized) return;
@@ -1061,7 +1073,11 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_started) return;
+    final mediaStore = ReadingScope.of(context);
+    if (_started) {
+      if (mediaStore != _mediaStore) _invalidateMedia();
+      return;
+    }
     _started = true;
     if (widget.galleryChrome == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1070,10 +1086,11 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         }
       });
     }
-    _mediaStore = ReadingScope.of(context);
+    _mediaStore = mediaStore;
     _mediaOwner = _mediaStore?.owner.value;
     _mediaGeneration = _mediaStore?.generation;
     _mediaStore?.owner.addListener(_mediaOwnerChanged);
+    _mediaStore?.cacheRevision.addListener(_mediaOwnerChanged);
 
     if (widget.initialSession case final adopted?) {
       _adoptSession(adopted);
@@ -1083,6 +1100,14 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   }
 
   void _adoptSession(FloatingVideoSession session) {
+    if (!_ownsMedia ||
+        session.mediaOwner != _mediaOwner ||
+        session.mediaGeneration != _mediaGeneration) {
+      _pauseForDisposal(session.controller);
+      _disposeVideo(session.controller, session.localLease);
+      _invalidateMedia();
+      return;
+    }
     _controller = session.controller;
     _localVideo = session.localLease;
     _baseSpeed = session.speed;
@@ -1172,7 +1197,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       _error = null;
     });
     if (previous != null || previousLease != null) {
-      unawaited(_disposeVideo(previous, previousLease));
+      _disposeVideo(previous, previousLease);
     }
     if (!_isCurrent(attempt)) return;
     var candidates = _video.effectiveStreamCandidates
@@ -1225,6 +1250,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     final url = source != null ? null : candidates[activeIndex];
     VideoPlayerController? controller;
     MediaFileLease? local;
+    var attached = false;
     try {
       final store = _mediaStore, owner = _mediaOwner;
       local = source != null
@@ -1241,12 +1267,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         setState(() => _error = Copy.unableToPlayThisVideoTryAgain);
         return;
       }
-      _localVideo = local;
       final autoPlay = VideoPlaybackSettings.autoPlayVideo.value;
       if (autoPlay) {
         await MediaSystemControl.setAudioMixWithOthers(_muted);
         if (!_isCurrent(attempt)) {
-          if (identical(_localVideo, local)) _localVideo = null;
           local?.release();
           return;
         }
@@ -1266,11 +1290,14 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       controller = created;
       await created.initialize().timeout(const Duration(seconds: 25));
       if (!_isCurrent(attempt)) {
-        if (identical(_localVideo, local)) _localVideo = null;
-        unawaited(_disposeVideo(created, local));
+        _disposeVideo(created, local);
         return;
       }
-      setState(() => _controller = created);
+      setState(() {
+        _controller = created;
+        _localVideo = local;
+      });
+      attached = true;
       created.addListener(_onControllerTick);
       if (!_isLive) {
         await created.setLooping(VideoPlaybackSettings.loopVideo.value);
@@ -1296,18 +1323,18 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         _syncNowPlaying(force: true);
       }
     } catch (error) {
-      final failedLease = local ?? _localVideo;
-      if (identical(_controller, controller)) {
-        _controller = null;
+      final failedLease = local;
+      final stillAttached =
+          controller != null && identical(_controller, controller);
+      if (stillAttached && mounted) {
+        setState(() {
+          _controller = null;
+          _localVideo = null;
+        });
       }
-      if (identical(_localVideo, failedLease)) {
-        _localVideo = null;
-      }
-      if (controller != null) {
-        controller.removeListener(_onControllerTick);
-        unawaited(_disposeVideo(controller, failedLease));
-      } else {
-        failedLease?.release();
+      if (!attached || stillAttached) {
+        controller?.removeListener(_onControllerTick);
+        _disposeVideo(controller, failedLease);
       }
       if (!_isCurrent(attempt)) return;
       final classified = classifyPlaybackFailure(error, url: url);
@@ -1383,20 +1410,42 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     controller?.removeListener(_onControllerTick);
     _controller = null;
     _localVideo = null;
-    if (controller?.value.isPlaying == true) unawaited(controller!.pause());
-    unawaited(_disposeVideo(controller, lease));
+    if (controller != null) _pauseForDisposal(controller);
+    _disposeVideo(controller, lease);
     if (!FloatingVideoManager.instance.isActive) {
       unawaited(MediaSystemControl.setAutoPip(enabled: false));
       unawaited(MediaSystemControl.clearNowPlaying());
     }
   }
 
-  Future<void> _disposeVideo(
-      VideoPlayerController? controller, MediaFileLease? lease) async {
-    try {
-      await controller?.dispose();
-    } finally {
+  void _pauseForDisposal(VideoPlayerController controller) {
+    if (controller.value.isPlaying) {
+      unawaited(
+          Future<void>.microtask(controller.pause).catchError((Object _) {}));
+    }
+  }
+
+  void _disposeVideo(VideoPlayerController? controller, MediaFileLease? lease) {
+    if (controller == null) {
       lease?.release();
+      return;
+    }
+    Future<void> release() async {
+      try {
+        await controller.dispose();
+      } catch (_) {
+        // The platform player may already be gone during teardown.
+      } finally {
+        lease?.release();
+      }
+    }
+
+    if (mounted) {
+      final binding = WidgetsBinding.instance;
+      binding.addPostFrameCallback((_) => unawaited(release()));
+      binding.ensureVisualUpdate();
+    } else {
+      unawaited(release());
     }
   }
 
@@ -1459,6 +1508,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         .removeListener(_onSettingsChanged);
     VideoPlaybackSettings.pageExitBehavior.removeListener(_onSettingsChanged);
     _mediaStore?.owner.removeListener(_mediaOwnerChanged);
+    _mediaStore?.cacheRevision.removeListener(_mediaOwnerChanged);
     WidgetsBinding.instance.removeObserver(this);
     _chrome.removeListener(_chromeChanged);
     if (_brightnessAdjusted) {
@@ -1490,10 +1540,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     return ValueListenableBuilder<VideoPlayerValue>(
         valueListenable: _controller ?? _idle,
         builder: (context, value, child) {
-          if (_handedOffToFloating) {
-            return widget.galleryChrome != null
-                ? _cover()
-                : ColoredBox(color: Colors.black, child: _cover());
+          if (_handedOffToFloating && widget.galleryChrome != null) {
+            return _cover();
           }
           final player = _controller;
           final failed = _error != null || value.hasError;
@@ -1559,7 +1607,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   ),
                 ],
               ],
-              bodyBuilder: (_, __) => canvas,
+              bodyBuilder: (_, __) => _handedOffToFloating ? _cover() : canvas,
               bottomControls: controls);
         });
   }

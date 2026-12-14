@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
 import '../session/weibo_site.dart';
+import 'stream_downloader.dart' show cancelUnusedStreamBody;
 import 'stream_transfer.dart';
 
 /// Downloads complete resources before asking the platform to publish an asset.
@@ -36,13 +37,20 @@ class MediaSaver {
   final String? _owner;
   final int? _generation;
   final bool Function()? _isActive;
+  bool _active() {
+    try {
+      return _isActive?.call() != false &&
+          (_store == null ||
+              (_store.generation == _generation &&
+                  _store.owner.value == _owner &&
+                  (_owner == null || _store.isCurrent(_owner, _generation!))));
+    } catch (_) {
+      return false;
+    }
+  }
+
   void _ensureCurrent() {
-    if (_isActive?.call() == false ||
-        (_store != null &&
-            (_store.generation != _generation ||
-                _store.owner.value != _owner ||
-                (_owner != null && !_store.isCurrent(_owner, _generation!)))))
-      throw const MediaCacheCancelled();
+    if (!_active()) throw const MediaCacheCancelled();
   }
 
   static const _gallery = MethodChannel('weibo/media_save');
@@ -259,10 +267,7 @@ class MediaSaver {
       if (store == null || owner == null)
         throw const HttpException('Private attachment login unavailable');
       final lease = await store.media.obtainLease(owner, url,
-          video: video, attachment: true, isActive: () {
-        _ensureCurrent();
-        return true;
-      });
+          video: video, attachment: true, isActive: _active);
       if (lease == null) throw const HttpException('Media unavailable');
       try {
         _ensureCurrent();
@@ -320,6 +325,7 @@ class MediaSaver {
         final response =
             await request.close().timeout(const Duration(seconds: 30));
         if (response.statusCode != HttpStatus.ok) {
+          await cancelUnusedStreamBody(response);
           throw const HttpException('Media download failed');
         }
         mime = response.headers.contentType?.mimeType;
@@ -335,21 +341,40 @@ class MediaSaver {
           .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
       final response =
           await request.close().timeout(const Duration(seconds: 30));
-      if (response.statusCode != HttpStatus.ok)
+      if (response.statusCode != HttpStatus.ok) {
+        await cancelUnusedStreamBody(response);
         throw const HttpException('Media download failed');
+      }
       mime = response.headers.contentType?.mimeType;
       body = response;
     }
+    var responseClosed = false;
+    var readingBody = false;
+    Future<void> closeResponse() async {
+      if (responseClosed) return;
+      responseClosed = true;
+      if (controlled?.close case final close?) {
+        close();
+      } else if (!readingBody) {
+        await cancelUnusedStreamBody(body);
+      }
+    }
+
     try {
+      _ensureCurrent();
+      if (controlled != null && controlled.statusCode != HttpStatus.ok) {
+        throw const HttpException('Media download failed');
+      }
       if (video && StreamTransfer.isManifest(uri, mime ?? '')) {
         StreamTransfer.validate(uri);
         // Reuse the owner cache so offline playback, gallery and sharing use the
         // same verified complete file. Guest exports own their temporary file.
         if (_owner != null) {
-          controlled?.close?.call();
+          await closeResponse();
           return await _streamDownload(directory, url, uri);
         }
         final bytes = <int>[];
+        readingBody = true;
         await for (final chunk in body.timeout(const Duration(seconds: 30))) {
           _ensureCurrent();
           if (bytes.length + chunk.length > 2 * 1024 * 1024)
@@ -360,6 +385,7 @@ class MediaSaver {
             controlled.length >= 0 &&
             controlled.length != bytes.length)
           throw const HttpException('Incomplete manifest');
+        await closeResponse();
         return await _streamDownload(directory, url, controlled?.uri ?? uri,
             manifest: utf8.decode(bytes));
       }
@@ -394,6 +420,7 @@ class MediaSaver {
       final header = <int>[];
       var bytes = 0;
       try {
+        readingBody = true;
         await for (final chunk in body.timeout(const Duration(seconds: 30))) {
           _ensureCurrent();
           bytes += chunk.length;
@@ -433,7 +460,7 @@ class MediaSaver {
       _ensureCurrent();
       return (file: file, mime: resolvedMime);
     } finally {
-      controlled?.close?.call();
+      await closeResponse();
     }
   }
 
@@ -444,19 +471,13 @@ class MediaSaver {
     StreamTransfer.validate(uri);
     final store = _store, owner = _owner;
     if (store != null && owner != null) {
-      final lease =
-          await store.media.obtainLease(owner, url, video: true, isActive: () {
-        _ensureCurrent();
-        return true;
-      }, transferProgress: _onProgress);
+      final lease = await store.media.obtainLease(owner, url,
+          video: true, isActive: _active, transferProgress: _onProgress);
       if (lease == null) throw const HttpException('Media unavailable');
       return _copyVideo(lease, directory);
     }
-    final file =
-        await _streams.run(uri, directory, manifest: manifest, isActive: () {
-      _ensureCurrent();
-      return true;
-    }, onProgress: _onProgress);
+    final file = await _streams.run(uri, directory,
+        manifest: manifest, isActive: _active, onProgress: _onProgress);
     _ensureCurrent();
     return (file: file, mime: 'video/mp4');
   }

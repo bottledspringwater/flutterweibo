@@ -431,6 +431,12 @@ class _PostSharePageState extends State<PostSharePage> {
       // Let the same detail request finish when the user taps immediately.
       await _refresh?.timeout(const Duration(seconds: 6), onTimeout: () {});
       _ensureActive();
+      // Hot comments requested from the options sheet may still be loading.
+      if (_options.value.includeHotComments) {
+        await _hotCommentsRequest
+            ?.timeout(const Duration(seconds: 6), onTimeout: () {});
+        _ensureActive();
+      }
       _capturedComments = _hotComments;
       _capturing = true;
       var boundary = await _paintedCanvas();
@@ -441,9 +447,16 @@ class _PostSharePageState extends State<PostSharePage> {
       }
       final ratio = posterPixelRatioFor(boundary.size.height);
       if (boundary.size.height * ratio > posterMaxPixelHeight) {
-        throw StateError('Poster exceeds the maximum export height');
+        throw const FeedException('Poster exceeds the maximum export height');
       }
-      final image = await boundary.toImage(pixelRatio: ratio);
+      final ui.Image image;
+      try {
+        image = await boundary.toImage(pixelRatio: ratio);
+      } on FeedException {
+        rethrow;
+      } catch (_) {
+        throw const FeedException('Poster could not be rendered at this size');
+      }
       final ByteData? png;
       try {
         _ensureActive();
@@ -493,9 +506,12 @@ class _PostSharePageState extends State<PostSharePage> {
         // The temporary folder can be reclaimed by the system.
       }
       _capturing = false;
-      if (_active) {
+      // Always clear the busy state, even when the session or route changed
+      // mid-export, so a surviving page never stays stuck on "exporting".
+      if (mounted) {
         setState(() => _exporting = null);
-        if (_deferredPost case final post?) {
+        if (_active && _deferredPost != null) {
+          final post = _deferredPost!;
           _deferredPost = null;
           _showPost(post);
         }

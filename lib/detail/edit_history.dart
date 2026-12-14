@@ -326,9 +326,37 @@ class EditHistoryStore extends ChangeNotifier {
   final Set<String> _verified = {};
   final Set<String> _inFlight = {};
 
+  static const _ownerKey = '__owner__';
+
   bool _loaded = false;
   Future<void>? _loading;
   bool _savePending = false;
+  Future<void> _writeChain = Future<void>.value();
+  String? _owner;
+  bool _clearedBeforeLoad = false;
+
+  /// Scopes the archive to [owner]. Switching accounts drops everything the
+  /// previous account archived so edit histories never leak across sessions.
+  /// A null [owner] leaves the archive untouched.
+  void resetForOwner(String? owner) {
+    if (owner == null || owner == _owner) return;
+    final previous = _owner;
+    _owner = owner;
+    // Legacy archives written before owners were tracked are adopted by the
+    // first account that identifies itself.
+    if (previous == null) {
+      if (_loaded) _scheduleSave();
+      return;
+    }
+    if (!_loaded) _clearedBeforeLoad = true;
+    _archive.clear();
+    _recordedEditCount.clear();
+    _lastSeenSnapshot.clear();
+    _verified.clear();
+    _inFlight.clear();
+    notifyListeners();
+    if (_loaded) _scheduleSave();
+  }
 
   Future<void> ensureLoaded() {
     if (_loaded) return Future.value();
@@ -368,29 +396,43 @@ class EditHistoryStore extends ChangeNotifier {
       if (file != null && await file.exists()) {
         final decoded = jsonDecode(await file.readAsString());
         if (decoded is Map) {
-          for (final entry in decoded.entries) {
-            final id = '${entry.key}';
-            final value = entry.value;
-            if (value is Map) {
-              final rawEntries = value['entries'];
-              final count = value['edit_count'];
-              final verified = value['verified'] == true;
-              if (rawEntries is List) {
-                final parsed = rawEntries
-                    .whereType<Map>()
-                    .map((m) =>
-                        EditHistoryEntry.fromJson(Map<String, dynamic>.from(m)))
-                    .toList();
-                final deduped = _mergeEntries(parsed);
-                if (deduped.length < 2) {
-                  dirty = true;
-                  continue;
-                }
-                if (deduped.isNotEmpty) {
-                  if (deduped.length != parsed.length) dirty = true;
-                  _archive[id] = deduped;
-                  if (verified) _verified.add(id);
-                  if (count is int) _recordedEditCount[id] = count;
+          final rawOwner = decoded[_ownerKey];
+          final diskOwner =
+              rawOwner is String && rawOwner.isNotEmpty ? rawOwner : null;
+          final ignoreDisk = _clearedBeforeLoad ||
+              (_owner != null &&
+                  (_owner == 'signed-out' ||
+                      (diskOwner != null && diskOwner != _owner)));
+          if (ignoreDisk) {
+            dirty = true;
+          } else {
+            if (diskOwner != null) _owner ??= diskOwner;
+            if (_owner != null && diskOwner == null) dirty = true;
+            for (final entry in decoded.entries) {
+              final id = '${entry.key}';
+              final value = entry.value;
+              if (id == _ownerKey) continue;
+              if (value is Map) {
+                final rawEntries = value['entries'];
+                final count = value['edit_count'];
+                final verified = value['verified'] == true;
+                if (rawEntries is List) {
+                  final parsed = rawEntries
+                      .whereType<Map>()
+                      .map((m) => EditHistoryEntry.fromJson(
+                          Map<String, dynamic>.from(m)))
+                      .toList();
+                  final deduped = _mergeEntries(parsed);
+                  if (deduped.length < 2) {
+                    dirty = true;
+                    continue;
+                  }
+                  if (deduped.isNotEmpty) {
+                    if (deduped.length != parsed.length) dirty = true;
+                    _archive[id] = deduped;
+                    if (verified) _verified.add(id);
+                    if (count is int) _recordedEditCount[id] = count;
+                  }
                 }
               }
             }
@@ -418,11 +460,20 @@ class EditHistoryStore extends ChangeNotifier {
     });
   }
 
-  Future<void> _persistToDisk() async {
+  /// Writes run one at a time; each snapshots the latest state and replaces
+  /// the archive atomically (`.tmp` + rename) so a crash never truncates it.
+  Future<void> _persistToDisk() {
+    final write = _writeChain.then((_) => _writeSnapshot());
+    _writeChain = write;
+    return write;
+  }
+
+  Future<void> _writeSnapshot() async {
     try {
       final file = await _storageFile();
       if (file == null) return;
       final payload = <String, dynamic>{};
+      if (_owner != null) payload[_ownerKey] = _owner;
       for (final entry in _archive.entries) {
         payload[entry.key] = {
           'edit_count': _recordedEditCount[entry.key] ?? 0,
@@ -430,7 +481,9 @@ class EditHistoryStore extends ChangeNotifier {
           'entries': [for (final item in entry.value) item.toJson()],
         };
       }
-      await file.writeAsString(jsonEncode(payload));
+      final temporary = File('${file.path}.tmp');
+      await temporary.writeAsString(jsonEncode(payload), flush: true);
+      await temporary.rename(file.path);
     } catch (_) {
       // Best-effort local persistence.
     }
@@ -452,6 +505,8 @@ class EditHistoryStore extends ChangeNotifier {
     _loaded = true;
     _loading = null;
     _savePending = false;
+    _owner = null;
+    _clearedBeforeLoad = false;
   }
 
   void recordSnapshots(
@@ -459,8 +514,16 @@ class EditHistoryStore extends ChangeNotifier {
     List<EditHistoryEntry> incoming, {
     int? editCount,
     bool verified = false,
+    String? owner,
   }) {
     if (postId.isEmpty || incoming.isEmpty) return;
+    if (!_loaded) {
+      // Never mutate (or persist) before the on-disk archive has been read.
+      unawaited(ensureLoaded().then((_) => recordSnapshots(postId, incoming,
+          editCount: editCount, verified: verified, owner: owner)));
+      return;
+    }
+    resetForOwner(owner);
     final merged = _mergeEntries([...incoming, ...?_archive[postId]]);
     _archive.remove(postId);
     _archive[postId] = merged;
@@ -486,8 +549,28 @@ class EditHistoryStore extends ChangeNotifier {
   void observePost(
     WeiboPost post, {
     required Future<List<EditHistoryEntry>> Function(String postId) fetcher,
+    String? owner,
   }) {
     if (post.id.isEmpty) return;
+    if (!_loaded) {
+      unawaited(ensureLoaded()
+          .then((_) => observePost(post, fetcher: fetcher, owner: owner)));
+      return;
+    }
+    resetForOwner(owner);
+    // Only publicly visible posts are archived; restricted ones must not be
+    // kept in a long-lived local archive.
+    final visibility = post.visibilityType;
+    if (visibility != null && visibility != 0) {
+      _lastSeenSnapshot.remove(post.id);
+      if (_archive.remove(post.id) != null) {
+        _recordedEditCount.remove(post.id);
+        _verified.remove(post.id);
+        _scheduleSave();
+        scheduleMicrotask(notifyListeners);
+      }
+      return;
+    }
     final previous = _lastSeenSnapshot[post.id];
     if (post.editCount <= 0) {
       if (_archive.containsKey(post.id) &&
@@ -527,17 +610,19 @@ class EditHistoryStore extends ChangeNotifier {
           [current, previous],
           editCount: post.editCount,
           verified: true,
+          owner: owner,
         );
       });
     }
 
-    unawaited(_syncEditedPost(post, current, fetcher));
+    unawaited(_syncEditedPost(post, current, fetcher, owner));
   }
 
   Future<void> _syncEditedPost(
     WeiboPost post,
     EditHistoryEntry current,
     Future<List<EditHistoryEntry>> Function(String postId) fetcher,
+    String? owner,
   ) async {
     await ensureLoaded();
     final recorded = _recordedEditCount[post.id] ?? 0;
@@ -553,6 +638,7 @@ class EditHistoryStore extends ChangeNotifier {
           remote,
           editCount: post.editCount,
           verified: true,
+          owner: owner,
         );
       }
     } catch (_) {

@@ -170,11 +170,22 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
     }
   }
 
+  bool _finishing = false;
+
   Future<void> _finish() async {
-    await WelcomeOnboarding.markSeen();
-    if (mounted) {
-      Navigator.of(context).pop();
+    if (_finishing) return;
+    _finishing = true;
+    try {
+      await WelcomeOnboarding.markSeen();
+    } catch (_) {
+      // Failing to persist the flag must not trap the user on this page.
     }
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+      _finishing = false;
+      return;
+    }
+    // Stay latched: the route is being popped, further taps must not pop again.
+    Navigator.of(context).pop();
   }
 
   @override

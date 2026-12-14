@@ -14,6 +14,7 @@ import '../feed/keyword_filters.dart';
 import '../feed/filtered_content.dart';
 import 'dart:async';
 import '../reading/reading_history.dart';
+import '../reading/reading_text_settings.dart';
 import '../l10n/ui_text.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/reading_store.dart';
@@ -34,6 +35,7 @@ import '../feed/post_card.dart';
 import '../feed/post_embed_cards.dart';
 import 'post_detail_api.dart';
 import 'comment_images.dart';
+import 'reply_chain.dart';
 import 'sub_comment_sheet.dart';
 import 'entry_meta_line.dart';
 import 'post_actions.dart';
@@ -633,6 +635,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
           postId: widget.initial.id, quote: ComposerQuote.post(_post)),
       quoteBelow: repost,
       allowEmpty: repost,
+      initialText: repost ? repostChainPrefix(_post) : '',
+      cursorAtStart: repost && _post.retweet != null,
       offerLongPressGuard: true,
       send: (text, photo) => repost
           ? api.repost(widget.initial.id, text, photo: photo)
@@ -664,6 +668,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
             DraftTarget(postId: target.id, quote: ComposerQuote.post(target)),
         quoteBelow: repost,
         allowEmpty: repost,
+        initialText: repost ? repostChainPrefix(target) : '',
+        cursorAtStart: repost && target.retweet != null,
         send: (text, photo) => repost
             ? api.repost(target.id, text, photo: photo)
             : api.comment(target.id, text, photo: photo),
@@ -808,7 +814,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final target = !_favorited;
     setState(() => _mutating = true);
     try {
-      await api.setFavorited(id, target);
+      await api.setFavorited(id, target, expectedUid: owner);
       if (!current()) return;
       _recordFavorite(target);
       showAppToast(
@@ -2166,7 +2172,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     widget.onCacheUpdated(cache);
   }
 
-  Future<void> _openDrawer({String? focusId}) async {
+  Future<void> _openDrawer({String? focusId, String? chainFocusId}) async {
     final loader = widget.loadReplies;
     if (loader == null || _drawerOpen) return;
     _drawerOpen = true;
@@ -2189,6 +2195,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
           }
         },
         focusReplyId: focusId, focusReplyFallback: widget.focusReplyFallback,
+        initialChainFocusId: chainFocusId,
         onOpenFullComposerReply: widget.onOpenReplyComposer,
         actionsEnabled: widget.actionsEnabled,
         maxLocatePages: _maxLocatePages,
@@ -2203,7 +2210,12 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     if (onReply == null || !await onReply(entry) || !mounted) {
       return;
     }
-    _acceptCache(_cache.withCount(_displayCount + 1));
+    // Use the raw total: _displayCount already excludes deleted replies, which
+    // would otherwise be forgotten (and then subtracted again) here.
+    final rawTotal = math.max(
+        math.max(_entry.replyCount ?? 0, _entry.replies.length),
+        math.max(_cache.totalCount, widget.countOverride ?? 0));
+    _acceptCache(_cache.withCount(rawTotal + 1));
     // Show the new reply inline without dropping the pages already loaded.
     if (_expanded || _loaded) await _load(merge: _loaded);
   }
@@ -2470,6 +2482,24 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     return delete == null ? null : () => delete(entry);
   }
 
+  VoidCallback? _viewChainCallback(DetailEntry reply) {
+    if (widget.loadReplies == null) return null;
+    final pool = <DetailEntry>[
+      ..._entry.replies,
+      ..._replies.values,
+      if (widget.focusReplyFallback case final fallback?) fallback,
+    ];
+    if (!hasStrongReplyChain(
+      root: _entry,
+      entry: reply,
+      loadedReplies: pool,
+      deletedIds: widget.deletedIds.value,
+    )) {
+      return null;
+    }
+    return () => unawaited(_openDrawer(chainFocusId: reply.id));
+  }
+
   Widget _replyRow(DetailEntry reply) {
     Widget row = ThreadCommentRow(
       entry: reply, inline: true, getJson: widget.getJson, enabled: widget.actionsEnabled,
@@ -2478,6 +2508,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
       onLikeChanged: (liked) => widget.onLikeChanged(reply.id, liked),
       canDelete: widget.canDeleteEntry(reply), onDelete: _deleteCallback(reply),
       onReply: widget.onReply == null ? null : () => _reply(reply),
+      onViewChain: _viewChainCallback(reply),
     );
     if (reply.id == widget.focusReplyId) {
       row = AnimatedContainer(key: _focusKey,
@@ -2514,32 +2545,86 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     }
   }
 
+  bool _previewMenuOpen = false;
+
+  Future<void> _openPreviewMenu(DetailEntry reply) async {
+    if (_previewMenuOpen) return;
+    _previewMenuOpen = true;
+    try {
+      await showCommentActionMenu(context,
+          entry: reply, enabled: widget.actionsEnabled,
+          isEnabled: () => mounted && widget.actionsEnabled,
+          likedOverride: widget.likedOverrides.value[reply.id],
+          onLikeChanged: (value) => widget.onLikeChanged(reply.id, value),
+          onReply: widget.onReply == null ? null : () => _reply(reply),
+          onOpenAuthor: _authorTap(reply), canDelete: widget.canDeleteEntry(reply),
+          onViewChain: _viewChainCallback(reply),
+          onDelete: _deleteCallback(reply));
+    } finally {
+      _previewMenuOpen = false;
+    }
+  }
+
   Widget _previewRow(DetailEntry reply, {required bool openThread}) {
     final theme = Theme.of(context);
+    final readingSettings = ReadingTextScope.of(context);
+    final textScaler = readingSettings?.value.scaler;
+    final baseStyle =
+        (theme.textTheme.bodySmall ?? const TextStyle(fontSize: 12))
+            .copyWith(height: 1.5);
+    final fontSize = baseStyle.fontSize ?? 12;
+    final previewStrut = StrutStyle(
+      fontFamily: baseStyle.fontFamily,
+      fontFamilyFallback: baseStyle.fontFamilyFallback,
+      fontSize: fontSize,
+      height: 1.5,
+      forceStrutHeight: true,
+      leadingDistribution: TextLeadingDistribution.even,
+    );
+    final hasText = reply.text.isNotEmpty;
+    final authorMaxWidth =
+        math.min(144.0, 104.0 * (readingSettings?.value.factor ?? 1.0));
     return FilteredContent(
       key: ValueKey(reply.id),
       identity: 'reply:${reply.id}',
       match: (filters) => filters.matchAccount(reply.uid) ?? filters.matchText(reply.text),
-      child: InkWell(onTap: openThread ? _openThread : () => showCommentActionMenu(context,
-          entry: reply, enabled: widget.actionsEnabled, likedOverride: widget.likedOverrides.value[reply.id],
-          onLikeChanged: (value) => widget.onLikeChanged(reply.id, value),
-          onReply: widget.onReply == null ? null : () => _reply(reply),
-          onOpenAuthor: _authorTap(reply), canDelete: widget.canDeleteEntry(reply),
-          onDelete: _deleteCallback(reply)),
+      child: InkWell(onTap: openThread ? _openThread : () => _openPreviewMenu(reply),
         child: Padding(padding: const EdgeInsets.symmetric(vertical: 2),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              ConstrainedBox(constraints: const BoxConstraints(maxWidth: 104),
-                child: Text('${reply.author}：', maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600))),
-              if (reply.text.isNotEmpty)
-                Expanded(child: EmojiText(reply.text, mentions: reply.mentionLinks,
-                    observed: reply.emojiImages, maxLines: 2, overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall))
-              else if (reply.images.isNotEmpty)
-                CommentInlineImageChip(images: reply.images),
-            ]),
-            if (reply.text.isNotEmpty && reply.images.isNotEmpty)
+            Row(
+              crossAxisAlignment: hasText
+                  ? CrossAxisAlignment.baseline
+                  : CrossAxisAlignment.center,
+              textBaseline: hasText ? TextBaseline.alphabetic : null,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: authorMaxWidth),
+                  child: Text(
+                    '${reply.author}：',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: baseStyle.copyWith(fontWeight: FontWeight.w600),
+                    strutStyle: previewStrut,
+                    textScaler: textScaler,
+                  ),
+                ),
+                if (hasText)
+                  Expanded(
+                    child: EmojiText(
+                      reply.text,
+                      mentions: reply.mentionLinks,
+                      observed: reply.emojiImages,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: baseStyle,
+                      strutStyle: previewStrut,
+                    ),
+                  )
+                else if (reply.images.isNotEmpty)
+                  CommentInlineImageChip(images: reply.images),
+              ],
+            ),
+            if (hasText && reply.images.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 3),
                 child: CommentInlineImageChip(images: reply.images),

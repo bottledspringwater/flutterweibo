@@ -184,6 +184,11 @@ class _EmojiTextState extends State<EmojiText> {
       if (inner.endsWith('[超话]')) {
         final name = inner.substring(0, inner.length - 4).trim();
         if (widget.superTopicLinks[name] case final id?) return id;
+        if (widget.superTopicLinks['$name超话'] case final id?) return id;
+      } else if (inner.endsWith('超话') && inner.length > 2) {
+        final name = inner.substring(0, inner.length - 2).trim();
+        if (widget.superTopicLinks[name] case final id?) return id;
+        if (widget.superTopicLinks['$name[超话]'] case final id?) return id;
       }
       return null;
     }

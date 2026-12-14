@@ -4,8 +4,10 @@ import 'navigation/top_tab_double_tap_settings.dart';
 import 'onboarding/welcome_page.dart';
 import 'settings/app_preferences_store.dart';
 import 'settings/background_blur_settings.dart';
+import 'settings/photo_exif_settings.dart';
 import 'ui/background_blur_shield.dart';
 import 'detail/detail_action_bar_settings.dart';
+import 'detail/edit_history.dart' show EditHistoryStore;
 import 'performance/background_work.dart';
 import 'reading/reading_position_settings.dart';
 import 'settings/official_profile_page.dart';
@@ -142,6 +144,7 @@ Future<void> _loadSecondaryPreferences() => Future.wait([
       IpLocationSettings.load(),
       ReadingPositionSettings.load(),
       BackgroundBlurSettings.load(),
+      PhotoExifSettings.load(),
       DetailActionBarSettings.load(),
       TabSwipeSettings.load(),
       TopTabDoubleTapSettings.load(),
@@ -866,6 +869,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     if (runtime == null ||
         _openingNotification ||
         !mounted ||
+        !_landingReady ||
         _restoring ||
         _changingSession ||
         !_account.isLoggedIn ||
@@ -882,20 +886,7 @@ class _FeedProbePageState extends State<FeedProbePage>
               _account.uid == uid &&
               _session.loginFingerprint == fingerprint,
           open: (kind) {
-            final route = switch (kind) {
-              NotificationKind.comments => _openMessages(MessageKind.comments),
-              NotificationKind.likes => _openMessages(MessageKind.likes),
-              NotificationKind.mentions =>
-                _openMessages(MessageKind.reposts, mentions: true),
-              NotificationKind.followers =>
-                _openMyPeople(ProfilePeopleKind.newFollowers),
-              NotificationKind.direct ||
-              NotificationKind.groups =>
-                Navigator.of(context).push<void>(MaterialPageRoute(
-                    builder: (context) => Scaffold(
-                        appBar: AppBar(title: UiText(Copy.messagesAndGroups)),
-                        body: _buildChats(context, null, const [])))),
-            };
+            final route = _openNotificationTarget(kind);
             unawaited(route.catchError((Object _) {
               DiagnosticLog.app.record(
                   DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
@@ -1182,6 +1173,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           .then<String?>((prefs) => prefs.epoch, onError: (Object _) => null);
       final result = await UnreadCounts.fetch(
           (uri) => _transport.getJson(uri, background: true), uid);
+      if (!seen.isCurrent()) return;
       _unreadFailures = 0;
       _unreadRetryAfter = null;
       await seen.ready;
@@ -1208,10 +1200,12 @@ class _FeedProbePageState extends State<FeedProbePage>
               .catchError((Object _) {}));
       }
     } catch (_) {
-      _unreadFailures++;
-      final backoffMinutes = 1 << (_unreadFailures - 1).clamp(0, 3);
-      _unreadRetryAfter = DateTime.now().add(Duration(minutes: backoffMinutes));
-      // Keep the last confirmed count for this account on transient failures.
+      if (seen.isCurrent()) {
+        _unreadFailures++;
+        final backoffMinutes = 1 << (_unreadFailures - 1).clamp(0, 3);
+        _unreadRetryAfter =
+            DateTime.now().add(Duration(minutes: backoffMinutes));
+      }
     } finally {
       if (_readingUnread == request) _readingUnread = null;
     }
@@ -1681,9 +1675,11 @@ class _FeedProbePageState extends State<FeedProbePage>
       if (_desktopAccountCheck?.generation == desktop) {
         _desktopAccountCheck = null;
       }
-      final existing = (await _savedAccounts.load())
-          .where((account) => account.uid == uid)
-          .firstOrNull;
+      final saved = await _savedAccounts.load().catchError((Object error) {
+        if (!duringHandoff) throw error;
+        return <SavedAccount>[];
+      });
+      final existing = saved.where((account) => account.uid == uid).firstOrNull;
       final desktopFingerprint = _desktopSession.loginFingerprint;
       desktopVerified = desktopFingerprint != null &&
           existing != null &&
@@ -1699,8 +1695,22 @@ class _FeedProbePageState extends State<FeedProbePage>
       loginFingerprint: fingerprint,
       updatedAt: DateTime.now(),
     );
-    await _savedAccounts.upsert(account, isCurrent: current);
+    try {
+      await _savedAccounts.upsert(account, isCurrent: current);
+    } catch (_) {
+      if (!duringHandoff) rethrow;
+      // A verified in-memory snapshot can still restore a cancelled handoff.
+    }
     return current() ? account : null;
+  }
+
+  Future<SavedAccount?> _saveHandoffAccount() async {
+    try {
+      return await _saveCurrentAccount(duringHandoff: true);
+    } catch (_) {
+      // A missing or unserializable backup must not interrupt authentication.
+      return null;
+    }
   }
 
   void _refreshSavedAccount() {
@@ -2133,6 +2143,9 @@ class _FeedProbePageState extends State<FeedProbePage>
   int _defaultHomeFeed = 1;
   bool _landingReady = false;
   int _homeNavigationRequest = 0;
+  int _shellNavigationId = 0;
+  ShellNavigationRequest? _shellNavigationRequest;
+  final _notificationSyncRevisions = <MessageKind, int>{};
   int _homeFeedSessionRevision = 0;
   int? _activeFeed;
   bool _coldStartFeedPending = true;
@@ -2500,7 +2513,14 @@ class _FeedProbePageState extends State<FeedProbePage>
     if (_displayedUid != _account.uid) {
       _resumeWork.cancel();
       _unreadTimer?.cancel();
+      final previousUid = _displayedUid;
       _displayedUid = _account.uid;
+      if (!_changingSession && previousUid != null) {
+        FloatingVideoManager.instance.close();
+      }
+      if (!_changingSession || _displayedUid != null) {
+        _resetEditHistoryOwner(_displayedUid, previousUid);
+      }
       _boardDiscovery++;
       _lastBoardDiscovery = null;
       _boards = homeBoards;
@@ -2653,7 +2673,20 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
   }
 
+  void _resetEditHistoryOwner(String? uid, String? previousUid) {
+    final store = EditHistoryStore.instance;
+    if (uid == null) {
+      // The store adopts legacy archives on first assignment. Associate them
+      // with the outgoing owner before clearing them for a signed-out viewer.
+      store.resetForOwner(previousUid ?? 'unverified');
+    }
+    store.resetForOwner(uid ?? 'signed-out');
+  }
+
   Future<void> _prepareAccountHandoff() {
+    final previousUid = _displayedUid;
+    FloatingVideoManager.instance.close();
+    _resetEditHistoryOwner(null, previousUid);
     _resumeWork.cancel();
     _coldStartFeedPending = false;
     _skippedColdStartFeed = null;
@@ -2708,7 +2741,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     var handoffStarted = false;
     var switched = false;
     try {
-      outgoing = await _saveCurrentAccount(duringHandoff: true);
+      outgoing = await _saveHandoffAccount();
       if (!mounted) return;
       handoffStarted = true;
       final preparation = _prepareAccountHandoff();
@@ -2748,7 +2781,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     final span = DiagnosticLog.app
         .begin(DiagnosticEvent.login, source: DiagnosticSource.mobile);
     try {
-      outgoing = await _saveCurrentAccount(duringHandoff: true);
+      outgoing = await _saveHandoffAccount();
       if (!mounted) return;
       handoffStarted = true;
       final preparation = _prepareAccountHandoff();
@@ -2772,7 +2805,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           throw const FeedException(Copy.loginIdentityNotVerified);
         }
         await _pairSelectedDesktop(uid);
-        await _saveCurrentAccount(duringHandoff: true);
+        await _saveHandoffAccount();
       } else {
         await _recoverAccountHandoff(outgoing);
       }
@@ -2816,12 +2849,19 @@ class _FeedProbePageState extends State<FeedProbePage>
   Widget _buildMyProfile(BuildContext context, ScrollController scroll,
       VoidCallback openSettings) {
     final uid = _account.uid;
-    if (uid == null || !_account.isLoggedIn) return const SizedBox.shrink();
+    if (_changingSession || uid == null || !_account.isLoggedIn) {
+      return const SizedBox.shrink();
+    }
     final strings = AppLocalizations.of(context)!;
     final store = widget.reading;
     return ProfilePage(
-      key: ValueKey(
-          ('me', uid, _session.generation, _desktopSession.generation)),
+      key: ValueKey((
+        'me',
+        uid,
+        _session.generation,
+        _desktopSession.generation,
+        widget.reading?.owner.value,
+      )),
       uid: uid,
       getJson: _getJson,
       initialName: _account.profile?.name,
@@ -3748,6 +3788,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       initialCategory: initialCategory,
       onCategoryChanged: onCategoryChanged,
       enableReturnToReading: enableReturnToReading,
+      syncRevision: _notificationSyncRevisions[kind] ?? 0,
       unreadCount: switch (kind) {
         MessageKind.reposts => _unread.mentions ?? 0,
         MessageKind.comments => _unread.comments ?? 0,
@@ -3782,32 +3823,43 @@ class _FeedProbePageState extends State<FeedProbePage>
     );
   }
 
-  Future<void> _openMessages(MessageKind kind, {bool mentions = false}) async {
-    final savedCategory =
-        await ClientShellPreferences.readNotificationCategory(kind);
+  void _openShellMessages(MessageKind? kind) {
     if (!mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute<void>(
-        builder: (_) => ListenableBuilder(
-            listenable: _account,
-            builder: (_, __) {
-              if (_messageUid == null &&
-                  _account.status == AccountStatus.restoring) {
-                return Scaffold(
-                  appBar: AppBar(
-                      title: UiText(mentions ? Copy.mentions : kind.label)),
-                  body: const Center(child: CircularProgressIndicator()),
-                );
-              }
-              return _notificationPage(
-                kind,
-                mentions: mentions,
-                initialCategory: savedCategory,
-                onCategoryChanged: (value) => unawaited(
-                    ClientShellPreferences.writeNotificationCategory(
-                        kind, value)),
-              );
-            })));
-    await _refreshUnread();
+    setState(() {
+      _shellNavigationRequest = ShellNavigationRequest.messages(
+        ++_shellNavigationId,
+        messageKind: kind,
+      );
+      if (kind == null) {
+        _chatSyncRevision++;
+      } else {
+        _notificationSyncRevisions[kind] =
+            (_notificationSyncRevisions[kind] ?? 0) + 1;
+      }
+    });
+  }
+
+  Future<void> _openNotificationTarget(NotificationKind kind) async {
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    switch (kind) {
+      case NotificationKind.comments:
+        _openShellMessages(MessageKind.comments);
+      case NotificationKind.likes:
+        _openShellMessages(MessageKind.likes);
+      case NotificationKind.mentions:
+        _openShellMessages(MessageKind.reposts);
+      case NotificationKind.direct:
+      case NotificationKind.groups:
+        _openShellMessages(null);
+      case NotificationKind.followers:
+        setState(() {
+          _shellNavigationRequest =
+              ShellNavigationRequest.account(++_shellNavigationId);
+        });
+        await _openMyPeople(ProfilePeopleKind.newFollowers);
+    }
+    unawaited(_refreshUnread());
   }
 
   final _pendingLogoutCacheOwners = <String>{};
@@ -3930,11 +3982,12 @@ class _FeedProbePageState extends State<FeedProbePage>
             AccountStatus.guest => Copy.logInToSeePostsFromPeople,
             AccountStatus.unavailable => Copy.unableToVerifyLoginYourSavedLogin,
           },
-          authenticated: _account.status == AccountStatus.authenticated,
+          authenticated: !_changingSession && _account.isLoggedIn,
           accountName: _account.name,
           accountProfile: _account.isLoggedIn ? _account.profile : null,
           defaultHomeFeed: _defaultHomeFeed,
           homeNavigationRequest: _homeNavigationRequest,
+          navigationRequest: _shellNavigationRequest,
           homeFeedSessionRevision: _homeFeedSessionRevision,
           boards: _boards,
           homeFeedOwner: _messageUid,
@@ -3957,7 +4010,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           onLogin: _openSession,
           onSearch: _openSearch,
           searchBuilder: _buildSearchTab,
-          onMessages: _openMessages,
+          onMessages: _openShellMessages,
           pureBlackDark: widget.pureBlackDark,
           onPureBlackChanged: widget.onPureBlackChanged,
           onOfficialSettings:
@@ -3971,7 +4024,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           onOpenSetupWizard: _openWelcomeWizard,
           notificationFeedBuilder: _buildNotificationFeed,
           chatsBuilder: _buildChats,
-          onMentions: () => _openMessages(MessageKind.reposts, mentions: true),
+          onMentions: () => _openShellMessages(MessageKind.reposts),
           unread: _visibleUnread,
           onMarkNotificationsRead: _markNotificationsRead,
           notificationPreferences: _officialNotificationSettings.preferences,

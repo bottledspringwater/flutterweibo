@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,11 +7,14 @@ import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/comment_images.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
+import 'package:flutterweibo/emoji/emoji_text.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/feed/feed_controller.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
+import 'package:flutterweibo/reading/reading_text_settings.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 
 void main() {
@@ -828,5 +832,187 @@ void main() {
     expect(likedCalls, [('999001', true)]);
     expect(find.descendant(of: likeBtn, matching: find.text('3')),
         findsOneWidget);
+  });
+
+  testWidgets(
+      'inline sub-comment preview aligns author ID with first line across reading sizes, emojis, and image-only replies',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final emojiStore = EmojiCatalogStore(
+      supportDirectory: () async => throw const FileSystemException(),
+    );
+    final textSettings = ReadingTextSettings()..value = ReadingTextSize.large;
+    addTearDown(() {
+      emojiStore.dispose();
+      textSettings.dispose();
+    });
+    await tester.runAsync(emojiStore.initialize);
+
+    final api = PostDetailApi(getJson: (uri) async {
+      if (uri.path == '/statuses/show') {
+        return {
+          'ok': 1,
+          'data': {
+            'idstr': '123',
+            'text': '正文内容',
+            'user': {'idstr': '42', 'screen_name': '作者'},
+          },
+        };
+      }
+      if (uri.path == '/comments/hotflow' || uri.path == '/api/comments/show') {
+        return {
+          'ok': 1,
+          'data': {
+            'data': [
+              {
+                'idstr': '101',
+                'text': '单行预览评论',
+                'user': {'idstr': '11', 'screen_name': '主评甲'},
+                'reply_count': 1,
+                'comments': [
+                  {
+                    'idstr': '201',
+                    'text': '这是单行回复对得齐',
+                    'user': {'idstr': '21', 'screen_name': '甲子'},
+                  },
+                ],
+              },
+              {
+                'idstr': '102',
+                'text': '双行与表情预览评论',
+                'user': {'idstr': '12', 'screen_name': '主评乙'},
+                'reply_count': 2,
+                'comments': [
+                  {
+                    'idstr': '202',
+                    'text': '这是一条非常非常长一定会在狭窄手机屏幕上换行显示成两行的子评论内容测试对齐效果',
+                    'user': {'idstr': '22', 'screen_name': '乙子'},
+                  },
+                  {
+                    'idstr': '203',
+                    'text': '[2021]',
+                    'user': {'idstr': '23', 'screen_name': '丙子'},
+                  },
+                ],
+              },
+              {
+                'idstr': '103',
+                'text': '纯图预览评论',
+                'user': {'idstr': '13', 'screen_name': '主评丙'},
+                'reply_count': 1,
+                'comments': [
+                  {
+                    'idstr': '204',
+                    'text': '',
+                    'pic': {'url': 'https://wx1.sinaimg.cn/large/subimg.jpg'},
+                    'user': {'idstr': '24', 'screen_name': '丁子'},
+                  },
+                ],
+              },
+            ],
+            'max': 1,
+          },
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {'data': [], 'max': 1},
+      };
+    });
+
+    Future<void> pumpDetail(ReadingTextSize size) async {
+      textSettings.value = size;
+      await tester.pumpWidget(
+        ReadingTextScope(
+          settings: textSettings,
+          child: EmojiScope(
+            store: emojiStore,
+            child: MaterialApp(
+              locale: const Locale('zh'),
+              supportedLocales: const [Locale('zh'), Locale('en')],
+              localizationsDelegates: GlobalMaterialLocalizations.delegates,
+              home: PostDetailPage(
+                initial: const WeiboPost(id: '123', author: '作者', text: '正文内容'),
+                api: api,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> assertAlignments() async {
+      // 1. Single-line text reply.
+      final singleThread = find.byKey(const ValueKey('inline-replies-101'));
+      await tester.ensureVisible(singleThread);
+      await tester.pumpAndSettle();
+      final singleAuthor = find.descendant(
+          of: singleThread, matching: find.text('甲子：'));
+      final singleBody = find.descendant(
+          of: singleThread,
+          matching: find.byWidgetPredicate(
+              (w) => w is EmojiText && w.text == '这是单行回复对得齐'));
+      expect(
+        (tester.getCenter(singleAuthor).dy - tester.getCenter(singleBody).dy)
+            .abs(),
+        lessThanOrEqualTo(0.5),
+      );
+      expect(
+        (tester.getSize(singleAuthor).height -
+                tester.getSize(singleBody).height)
+            .abs(),
+        lessThanOrEqualTo(0.5),
+      );
+
+      // 2. Multi-line wrapped text reply & emoji-only reply.
+      final wrapThread = find.byKey(const ValueKey('inline-replies-102'));
+      await tester.ensureVisible(wrapThread);
+      await tester.pumpAndSettle();
+      final wrapAuthor = find.descendant(
+          of: wrapThread, matching: find.text('乙子：'));
+      final wrapBody = find.descendant(
+          of: wrapThread,
+          matching: find.byWidgetPredicate((w) =>
+              w is EmojiText &&
+              w.text.startsWith('这是一条非常非常长')));
+      final wrapAuthorBox = tester.getRect(wrapAuthor);
+      final wrapBodyBox = tester.getRect(wrapBody);
+      expect(wrapBodyBox.height, greaterThan(wrapAuthorBox.height * 1.5));
+      expect((wrapAuthorBox.top - wrapBodyBox.top).abs(),
+          lessThanOrEqualTo(0.5));
+
+      final emojiAuthor = find.descendant(
+          of: wrapThread, matching: find.text('丙子：'));
+      final emojiBody = find.descendant(
+          of: wrapThread,
+          matching: find.byWidgetPredicate(
+              (w) => w is EmojiText && w.text == '[2021]'));
+      expect(
+        (tester.getCenter(emojiAuthor).dy - tester.getCenter(emojiBody).dy)
+            .abs(),
+        lessThanOrEqualTo(1.0),
+      );
+
+      // 3. Image-only reply.
+      final imgThread = find.byKey(const ValueKey('inline-replies-103'));
+      await tester.ensureVisible(imgThread);
+      await tester.pumpAndSettle();
+      final imgAuthor = find.descendant(
+          of: imgThread, matching: find.text('丁子：'));
+      final imgChip = find.descendant(
+          of: imgThread, matching: find.byType(CommentInlineImageChip));
+      expect(
+        (tester.getCenter(imgAuthor).dy - tester.getCenter(imgChip).dy).abs(),
+        lessThanOrEqualTo(0.5),
+      );
+    }
+
+    await pumpDetail(ReadingTextSize.large);
+    await assertAlignments();
+    await pumpDetail(ReadingTextSize.standard);
+    await assertAlignments();
   });
 }

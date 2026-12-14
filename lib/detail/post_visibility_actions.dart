@@ -131,18 +131,27 @@ extension PostVisibilityActions on PostActionsApi {
           source: DiagnosticSource.desktop);
       try {
         Map<String, dynamic> response;
+        // Errors raised before the request leaves are definite failures; only
+        // a possibly-dispatched write is reported as unconfirmed.
+        var dispatched = false;
+        void beforeSend() {
+          check();
+          dispatched = true;
+        }
+
         try {
           response = await guardedDesktopPost!(
               Uri.https('weibo.com', '/ajax/statuses/modifyVisible'),
               {'ids': state.id, 'visible': visibilityChangeCode(target)},
-              check);
+              beforeSend);
           ensureMobile(submitted: true);
           _visibilityCurrent(state.mobileGeneration, state.desktopGeneration,
               submitted: true);
         } catch (_) {
+          if (!dispatched) rethrow;
           throw const FeedException(Copy.postVisibilityUnconfirmed);
         }
-        if (weiboFlag(response['ok']) == false) requireSuccess(response);
+        if (_rejected(response)) requireSuccess(response);
         if (weiboFlag(response['ok']) != true ||
             response['error'] != null && response['error'] != false ||
             asMap(response['data'])['verify'] == true)
@@ -197,6 +206,12 @@ extension PostVisibilityActions on PostActionsApi {
       if (ids.isNotEmpty) await _visibilityIdentity(uid, check);
       check();
       Map<String, dynamic> response;
+      var dispatched = false;
+      void beforeSend() {
+        check();
+        dispatched = true;
+      }
+
       try {
         response = await guardedDesktopPost!(
             Uri.https('weibo.com', '/ajax/statuses/update'),
@@ -212,13 +227,14 @@ extension PostVisibilityActions on PostActionsApi {
               'media': '',
               'vote': '',
             },
-            check);
+            beforeSend);
         ensureMobile(submitted: true);
         _visibilityCurrent(mobile, desktop, submitted: true);
       } catch (_) {
+        if (!dispatched) rethrow;
         throw const FeedException(Copy.postVisibilityUnconfirmed);
       }
-      if (weiboFlag(response['ok']) == false) requireSuccess(response);
+      if (_rejected(response)) requireSuccess(response);
       final created = asMap(response['data']);
       final id = '${created['idstr'] ?? created['id'] ?? ''}';
       if (weiboFlag(response['ok']) != true ||
@@ -238,4 +254,9 @@ extension PostVisibilityActions on PostActionsApi {
     AppMutationBus.instance
         .markDirty(AppMutationDomain.myPosts, ownerUid: verifiedOwner);
   }
+
+  static bool _rejected(Map<String, dynamic> response) =>
+      weiboFlag(response['ok']) == false ||
+      (integer(response['ok']) ?? 0) < 0 ||
+      response['url'] != null;
 }

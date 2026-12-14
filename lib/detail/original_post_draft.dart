@@ -119,12 +119,29 @@ class OriginalPostDraftStore {
     }
   }
 
+  // Photo staging, metadata saves and pruning share one directory, so they run
+  // strictly one at a time per scope/account to keep prune from deleting a
+  // photo that was staged but not yet recorded by a save.
+  static final _queues = <String, Future<void>>{};
+
+  Future<T> _serialized<T>(Future<T> Function() action) {
+    final key = '$scope/$uid';
+    final previous = _queues[key] ?? Future<void>.value();
+    final result = previous.then((_) => action());
+    late final Future<void> tail;
+    tail = result.then<void>((_) {}, onError: (_) {}).whenComplete(() {
+      if (identical(_queues[key], tail)) _queues.remove(key);
+    });
+    _queues[key] = tail;
+    return result;
+  }
+
   Future<File> savePhoto(XFile picked,
           {bool preserveOriginal = false,
-          void Function()? onMotionPhotoStripped}) async =>
-      stagePhoto(picked, await _directory(),
+          void Function()? onMotionPhotoStripped}) =>
+      _serialized(() async => stagePhoto(picked, await _directory(),
           preserveOriginal: preserveOriginal,
-          onMotionPhotoStripped: onMotionPhotoStripped);
+          onMotionPhotoStripped: onMotionPhotoStripped));
 
   static Future<File> stagePhoto(XFile picked, Directory directory,
       {bool preserveOriginal = false,
@@ -196,30 +213,33 @@ class OriginalPostDraftStore {
     return null;
   }
 
-  Future<void> save(OriginalPostDraft draft) async {
-    await storage.write(
-        key: _key,
-        value: jsonEncode({
-          'text': draft.text,
-          'visibility': draft.visibility.name,
-          'photos':
-              draft.photos.map((photo) => photo.uri.pathSegments.last).toList(),
-        }));
-  }
+  Future<void> save(OriginalPostDraft draft) => _serialized(() async {
+        await storage.write(
+            key: _key,
+            value: jsonEncode({
+              'text': draft.text,
+              'visibility': draft.visibility.name,
+              'photos': draft.photos
+                  .map((photo) => photo.uri.pathSegments.last)
+                  .toList(),
+            }));
+      });
 
   /// Clean up only after the metadata has been saved successfully.
-  Future<void> prune(OriginalPostDraft draft) async {
-    final directory = await _directory();
-    if (!await directory.exists()) return;
-    final keep =
-        draft.photos.map((photo) => photo.uri.pathSegments.last).toSet();
-    await for (final entry in directory.list()) {
-      final name = entry.uri.pathSegments.last;
-      if (entry is File && _fileName.hasMatch(name) && !keep.contains(name)) {
-        await entry.delete();
-      }
-    }
-  }
+  Future<void> prune(OriginalPostDraft draft) => _serialized(() async {
+        final directory = await _directory();
+        if (!await directory.exists()) return;
+        final keep =
+            draft.photos.map((photo) => photo.uri.pathSegments.last).toSet();
+        await for (final entry in directory.list()) {
+          final name = entry.uri.pathSegments.last;
+          if (entry is File &&
+              _fileName.hasMatch(name) &&
+              !keep.contains(name)) {
+            await entry.delete();
+          }
+        }
+      });
 }
 
 enum DraftKind { post, comment, repost }

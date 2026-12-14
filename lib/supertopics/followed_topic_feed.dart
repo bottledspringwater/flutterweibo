@@ -7,8 +7,14 @@ import 'supertopic_api.dart';
 typedef _TopicRead = ({
   String id,
   FeedCursor? cursor,
-  List<FeedCursor> consumed
+  List<FeedCursor> consumed,
+  int failures,
 });
+
+/// A topic that fails (non-session, non-rate-limit) is retried once later in
+/// the same pagination session, then skipped so one broken topic never stalls
+/// the merged feed.
+const _maxTopicFailures = 1;
 
 class FollowedTopicCursor extends FeedCursor {
   FollowedTopicCursor._(this._uid, this._directory, List<_TopicRead> pending,
@@ -51,18 +57,47 @@ class FollowedTopicFeed {
       pending.addAll([
         for (final topic in page.topics)
           if (topic.followed != false && knownTopics.add(topic.id))
-            (id: topic.id, cursor: null, consumed: const []),
+            (id: topic.id, cursor: null, consumed: const [], failures: 0),
       ]);
     }
     final batch = pending.take(3).toList();
-    final pages = await Future.wait([
+    // Isolate per-topic failures: session and rate-limit errors affect every
+    // topic and abort the page, other errors only drop that topic's rows.
+    final outcomes = await Future.wait([
       for (final read in batch)
-        api.fetch(read.id, cursor: read.cursor, fallbackOnEmptyFeed: true),
+        api
+            .fetch(read.id, cursor: read.cursor, fallbackOnEmptyFeed: true)
+            .then<({SuperTopicPage? page, Object? error, StackTrace? stack})>(
+                (page) => (page: page, error: null, stack: null),
+                onError: (Object error, StackTrace stack) =>
+                    (page: null, error: error, stack: stack)),
     ]);
+    for (final outcome in outcomes) {
+      final error = outcome.error;
+      if (error is FeedException && (error.needsSession || error.rateLimited)) {
+        Error.throwWithStackTrace(error, outcome.stack!);
+      }
+    }
+    if (batch.isNotEmpty && outcomes.every((o) => o.error != null)) {
+      final first = outcomes.first;
+      Error.throwWithStackTrace(first.error!, first.stack!);
+    }
     pending.removeRange(0, batch.length);
     for (var index = 0; index < batch.length; index++) {
       final read = batch[index];
-      final feed = pages[index].feed;
+      final page = outcomes[index].page;
+      if (page == null) {
+        if (read.failures < _maxTopicFailures) {
+          pending.add((
+            id: read.id,
+            cursor: read.cursor,
+            consumed: read.consumed,
+            failures: read.failures + 1,
+          ));
+        }
+        continue;
+      }
+      final feed = page.feed;
       for (final post in feed.posts) {
         posts.putIfAbsent(post.id, () => post);
       }
@@ -75,6 +110,7 @@ class FollowedTopicFeed {
               ...read.consumed,
               if (read.cursor case final current?) current,
             ],
+            failures: 0,
           ));
         }
       }

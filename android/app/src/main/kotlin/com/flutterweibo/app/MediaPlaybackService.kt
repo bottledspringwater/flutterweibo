@@ -32,35 +32,118 @@ class MediaPlaybackService : Service() {
 
         @Volatile
         var sessionToken: MediaSession.Token? = null
+
+        // In-process coordination with MediaPlaybackController. Service lifecycle
+        // callbacks and Flutter method calls both run on the main thread.
+
+        /** Service instance that has successfully called startForeground(). */
+        @Volatile
+        var activeInstance: MediaPlaybackService? = null
+            private set
+
+        /** A startForegroundService() launch whose onStartCommand has not run yet. */
+        @Volatile
+        var startPending = false
+
+        /** Stop requested while [startPending]; honoured right after startForeground(). */
+        @Volatile
+        var stopRequested = false
+
+        /** Latest now-playing state; preferred over (possibly stale) intent extras. */
+        @Volatile
+        var latestState: NowPlaying? = null
     }
+
+    data class NowPlaying(
+        val title: String,
+        val subtitle: String,
+        val isPlaying: Boolean,
+        val isLive: Boolean,
+    )
+
+    private var isForeground = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP_SERVICE) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+        val launchedViaStartForeground = startPending
+        startPending = false
+
+        if (intent?.action == ACTION_STOP_SERVICE || stopRequested) {
+            stopRequested = false
+            // A startForegroundService() launch must still reach startForeground(),
+            // otherwise the system throws ForegroundServiceDidNotStartInTimeException.
+            if (launchedViaStartForeground && !isForeground) {
+                promoteToForeground(currentState(intent))
+            }
+            stopNow()
             return START_NOT_STICKY
         }
 
-        val title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "FlutterWeibo"
-        val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE) ?: ""
-        val isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
-        val isLive = intent?.getBooleanExtra(EXTRA_IS_LIVE, false) ?: false
-
-        ensureChannel()
-        val notification = buildNotification(title, subtitle, isPlaying, isLive)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        val state = currentState(intent)
+        if (isForeground) {
+            refreshNotification(state)
+        } else if (!promoteToForeground(state)) {
+            stopNow()
+            return START_NOT_STICKY
         }
+        activeInstance = this
         return START_NOT_STICKY
+    }
+
+    private fun currentState(intent: Intent?): NowPlaying {
+        latestState?.let { return it }
+        return NowPlaying(
+            title = intent?.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "FlutterWeibo",
+            subtitle = intent?.getStringExtra(EXTRA_SUBTITLE) ?: "",
+            isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true,
+            isLive = intent?.getBooleanExtra(EXTRA_IS_LIVE, false) ?: false,
+        )
+    }
+
+    /** Returns false when the platform refuses foreground promotion. */
+    private fun promoteToForeground(state: NowPlaying): Boolean {
+        return try {
+            ensureChannel()
+            val notification = buildNotification(state.title, state.subtitle, state.isPlaying, state.isLive)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            isForeground = true
+            true
+        } catch (e: IllegalStateException) {
+            // API 31+: ForegroundServiceStartNotAllowedException (an IllegalStateException).
+            false
+        } catch (e: SecurityException) {
+            // Missing FOREGROUND_SERVICE(_MEDIA_PLAYBACK) permission / type mismatch.
+            false
+        }
+    }
+
+    /** Updates the notification of an already-foregrounded service in place. */
+    fun refreshNotification(state: NowPlaying? = latestState) {
+        if (!isForeground || state == null) return
+        runCatching {
+            ensureChannel()
+            getSystemService(NotificationManager::class.java)?.notify(
+                NOTIFICATION_ID,
+                buildNotification(state.title, state.subtitle, state.isPlaying, state.isLive),
+            )
+        }
+    }
+
+    /** Leaves the foreground state and stops the service. Main thread only. */
+    fun stopNow() {
+        if (activeInstance === this) activeInstance = null
+        isForeground = false
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf()
     }
 
     private fun ensureChannel() {
@@ -158,7 +241,9 @@ class MediaPlaybackService : Service() {
     }
 
     override fun onDestroy() {
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (activeInstance === this) activeInstance = null
+        isForeground = false
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
     }
 }

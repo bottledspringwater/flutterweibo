@@ -9,6 +9,78 @@ class NotificationSyncResult {
   final BackgroundCheckProgress progress;
 }
 
+/// Shares the lease held by a [NotificationSync.run] with its owner so the
+/// owner can release it when the run is abandoned (timeout or OS stop) before
+/// the run's own `finally` gets a chance, e.g. before the store is closed.
+/// Every release is idempotent per lease and never throws.
+class NotificationLeaseTracker {
+  NotificationStore? _store;
+  NotificationLease? _lease;
+  Future<NotificationLease?>? _acquiring;
+  Future<void>? _closing;
+  final _releases = <String, Future<void>>{};
+
+  /// The lease currently held by the tracked run, if any.
+  NotificationLease? get lease => _lease;
+  bool get closed => _closing != null;
+
+  Future<NotificationLease?> _acquire(NotificationStore store,
+      Future<NotificationLease?> Function() acquire) async {
+    if (closed) return null;
+    final pending = _acquiring = acquire();
+    final NotificationLease? lease;
+    try {
+      lease = await pending;
+    } finally {
+      if (identical(_acquiring, pending)) _acquiring = null;
+    }
+    if (lease == null) return null;
+    if (closed) {
+      // The owner gave up while the acquire transaction was in flight.
+      await _releaseOnce(store, lease);
+      return null;
+    }
+    _store = store;
+    _lease = lease;
+    return lease;
+  }
+
+  Future<void> _releaseOnce(NotificationStore store, NotificationLease lease) {
+    if (identical(_lease, lease)) {
+      _lease = null;
+      _store = null;
+    }
+    return _releases[lease.token] ??= () async {
+      try {
+        await store.release(lease);
+      } catch (_) {/* Already released or the store is closed. */}
+    }();
+  }
+
+  /// Releases the held lease now (idempotent).
+  Future<void> release() {
+    final store = _store, lease = _lease;
+    if (store == null || lease == null) return Future.value();
+    return _releaseOnce(store, lease);
+  }
+
+  /// Stops tracking: releases the held lease, and a lease whose acquire is
+  /// still in flight once it lands (waiting at most [wait] for it).
+  Future<void> close({Duration wait = const Duration(seconds: 1)}) =>
+      _closing ??= () async {
+        final pending = _acquiring;
+        if (pending != null) {
+          try {
+            await pending.timeout(wait);
+          } catch (_) {}
+          // The acquiring run releases what it got once it sees `closed`;
+          // wait for that release too.
+          await Future.wait(_releases.values.toList());
+        }
+        await release();
+      }();
+}
+
 class NotificationSync {
   const NotificationSync({required this.store, required this.delivery});
   final NotificationStore store;
@@ -20,6 +92,7 @@ class NotificationSync {
       NotificationPreferences? expected,
       bool supersedeLease = false,
       bool Function()? isActive,
+      NotificationLeaseTracker? leases,
       void Function(BackgroundCheckProgress)? onProgress}) async {
     var progress = const BackgroundCheckProgress();
     NotificationSyncResult result(BackgroundCheckReason reason) =>
@@ -33,8 +106,11 @@ class NotificationSync {
 
     bool current() => isActive?.call() != false;
     if (!current()) return result(BackgroundCheckReason.sessionChanged);
-    final lease = await store.acquire(
+    Future<NotificationLease?> acquire() => store.acquire(
         supersede: supersedeLease ? expected : null, isActive: current);
+    final lease = leases == null
+        ? await acquire()
+        : await leases._acquire(store, acquire);
     if (lease == null) {
       return result(current()
           ? BackgroundCheckReason.busy
@@ -98,7 +174,11 @@ class NotificationSync {
           ? BackgroundCheckReason.deliveryFailed
           : BackgroundCheckReason.none);
     } finally {
-      await store.release(lease);
+      if (leases == null) {
+        await store.release(lease);
+      } else {
+        await leases._releaseOnce(store, lease);
+      }
     }
   }
 }

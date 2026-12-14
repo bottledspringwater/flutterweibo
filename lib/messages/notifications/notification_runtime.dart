@@ -10,6 +10,7 @@ import 'notification_scheduler.dart';
 import 'notification_background.dart';
 import 'notification_sync.dart';
 import 'notification_cleanup.dart';
+import 'background_backoff.dart';
 
 typedef ForegroundBaselineReader
     = Future<({UnreadCounts counts, bool Function() isCurrent})?> Function(
@@ -19,7 +20,12 @@ class NotificationRuntime {
   NotificationRuntime(
       {NotificationStore? store,
       NotificationDelivery? delivery,
-      NotificationScheduler? scheduler}) {
+      NotificationScheduler? scheduler,
+      BackgroundBackoffStore? backoff}) {
+    // Production (default store) shares the background worker's backoff file;
+    // injected stores (tests) opt in by passing [backoff].
+    this.backoff =
+        backoff ?? (store == null ? FileBackgroundBackoffStore.standard() : null);
     this.store = store ?? NotificationStore();
     this.delivery = delivery ??
         NotificationPlatform(
@@ -40,12 +46,14 @@ class NotificationRuntime {
   late final NotificationScheduler scheduler;
   late final NotificationSettings settings;
   late final NotificationSync sync;
+  late final BackgroundBackoffStore? backoff;
   ForegroundBaselineReader? loadForegroundBaseline;
   final pendingTap = ValueNotifier<NotificationTap?>(null);
   Future<void>? _starting;
   Future<void> _bindings = Future.value();
   bool _disposed = false, _foreground = true;
-  int _reconcileRevision = 0, _observationRevision = 0;
+  int _reconcileRevision = 0, _observationRevision = 0, _foregroundRevision = 0;
+  Future<void> _foregroundWrites = Future.value();
   String? _deferredBaselineEpoch;
   Timer? _heartbeat;
   Future<void> initialize() =>
@@ -61,8 +69,40 @@ class NotificationRuntime {
       if (tap != null) queueTap(tap);
     }
     await settings.refresh();
-    await store.foreground(_foreground);
+    await _writeForeground(_foreground);
     await reconcile();
+  }
+
+  /// All `foregroundUntil` writes go through one queue. A lifecycle
+  /// transition ([transition]) takes a new revision; a write superseded by a
+  /// newer transition before it reaches SQLite is skipped, so concurrent
+  /// foreground/background changes can never commit out of order.
+  Future<void> _writeForeground(bool active,
+      {Duration grace = Duration.zero, bool transition = false}) {
+    final revision = transition ? ++_foregroundRevision : _foregroundRevision;
+    final write = _foregroundWrites.then((_) async {
+      if (_disposed || revision != _foregroundRevision) return;
+      if (grace == Duration.zero) {
+        await store.foreground(active);
+      } else {
+        await store.foregroundWithGrace(active, grace: grace);
+      }
+    });
+    _foregroundWrites = write.catchError((Object _) {});
+    return write;
+  }
+
+  /// A successful foreground sync proves the network and session work, so a
+  /// background backoff left from earlier failures no longer applies.
+  void _clearBackoff(NotificationSyncResult result) {
+    final backoffStore = backoff;
+    if (backoffStore == null || !result.progress.persisted) return;
+    unawaited(() async {
+      try {
+        if ((await backoffStore.read()).isIdle) return;
+        await backoffStore.write(BackgroundBackoffState.none);
+      } catch (_) {}
+    }());
   }
 
   void queueTap(NotificationTap tap) {
@@ -120,12 +160,12 @@ class NotificationRuntime {
     if (!active()) return;
     _heartbeat?.cancel();
     if (_foreground && current.enabled && current.identity != null) {
-      await store.foreground(true);
+      await _writeForeground(true);
       if (!active()) return;
       _heartbeat =
           Timer.periodic(NotificationStore.foregroundRefreshInterval, (_) {
         if (!_disposed && _foreground)
-          unawaited(store.foreground(true).catchError((Object _) {}));
+          unawaited(_writeForeground(true).catchError((Object _) {}));
       });
     }
     try {
@@ -159,14 +199,14 @@ class NotificationRuntime {
         (expectedEpoch != null && prefs.epoch != expectedEpoch) ||
         prefs.identity?.uid != uid ||
         prefs.identity?.fingerprint != fingerprint) return;
-    await sync.run(
+    _clearBackoff(await sync.run(
         observed: counts,
         background: false,
         expected: prefs,
         // A read begun before the server reset must lose its lease before it
         // can write stale counters or dispatch a notification.
         supersedeLease: afterMarkRead,
-        isActive: current);
+        isActive: current));
   }
 
   Future<void> _seedForegroundBaseline({String? expectedEpoch}) async {
@@ -194,11 +234,11 @@ class NotificationRuntime {
           !_disposed && _foreground && revision == _observationRevision;
       final result = await load(identity).timeout(const Duration(seconds: 8));
       if (result == null || !current() || !result.isCurrent()) return;
-      await sync.run(
+      _clearBackoff(await sync.run(
           observed: result.counts,
           background: false,
           expected: prefs,
-          isActive: () => current() && result.isCurrent());
+          isActive: () => current() && result.isCurrent()));
     } catch (_) {
       // A transient unread failure does not roll back the saved preference.
       DiagnosticLog.app.record(
@@ -214,8 +254,8 @@ class NotificationRuntime {
     _observationRevision++;
     _heartbeat?.cancel();
     _foreground = active;
-    await store.foregroundWithGrace(active,
-        grace: active ? Duration.zero : grace);
+    await _writeForeground(active,
+        grace: active ? Duration.zero : grace, transition: true);
     final epoch = _deferredBaselineEpoch;
     if (active && _foreground && epoch != null) {
       _deferredBaselineEpoch = null;
@@ -240,6 +280,16 @@ class NotificationRuntime {
       required String verifiedFingerprint}) async {
     final tap = pendingTap.value;
     if (_disposed || tap == null) return null;
+    // A tap can be dispatched while `bindVerifiedOwner` is still committing;
+    // reading SQLite before that lands would see the previous identity and
+    // discard the tap. Wait until no binding is queued.
+    var binding = _bindings;
+    while (true) {
+      await binding;
+      if (_disposed) return null;
+      if (identical(binding, _bindings)) break;
+      binding = _bindings;
+    }
     final prefs = await store.read();
     if (_disposed) return null;
     final matches = prefs.identity?.uid == verifiedUid &&
