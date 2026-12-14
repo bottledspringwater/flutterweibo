@@ -22,6 +22,14 @@ import 'post_visibility.dart';
 
 export 'original_post_draft.dart' show ComposerQuote, DraftKind, DraftTarget;
 
+String repostChainPrefix(WeiboPost post) {
+  if (post.retweet == null) return '';
+  final author = post.author.trim();
+  final body = post.text.trim();
+  if (author.isEmpty) return body;
+  return '//@$author:$body';
+}
+
 Future<bool?> openInteractionComposer(
   BuildContext context, {
   required PostActionsApi actions,
@@ -34,6 +42,8 @@ Future<bool?> openInteractionComposer(
   VoidCallback? onDraftCleanupFailure,
   bool quoteBelow = false,
   bool offerLongPressGuard = false,
+  String initialText = '',
+  bool cursorAtStart = false,
 }) async {
   final generation = actions.generation?.call();
   final scope = DraftsBoxScope.of(context);
@@ -67,6 +77,8 @@ Future<bool?> openInteractionComposer(
       isCurrent: current,
       sessionChanges: scope?.sessionChanges,
       allowEmpty: allowEmpty,
+      initialText: initialText,
+      cursorAtStart: cursorAtStart,
       onEmptyExit: () => emptyExit = true,
       getEntitySuggestions: (uri) async {
         requireCurrentSession();
@@ -150,12 +162,13 @@ class ActionComposer extends StatefulWidget {
       this.hasUnsavedOptions = false,
       this.allowEmpty = false,
       this.initialText = '',
+      this.cursorAtStart = false,
       this.onEmptyExit,
       this.onTextChanged})
       : assert(send != null ||
             sendWithPhoto != null ||
             (original != null && sendOriginal != null));
-  final bool interaction, quoteBelow;
+  final bool interaction, quoteBelow, cursorAtStart;
   final bool editingLivePhoto, recoveredMotionPhoto;
   final ComposerQuote? quote;
   final Copy submitLabel;
@@ -238,6 +251,11 @@ class _ActionComposerState extends State<ActionComposer> {
   @override
   void initState() {
     super.initState();
+    if (widget.cursorAtStart &&
+        widget.draftEntry == null &&
+        _text.text.isNotEmpty) {
+      _text.selection = const TextSelection.collapsed(offset: 0);
+    }
     _textFocus.addListener(_keyboardFocusChanged);
     widget.sessionChanges?.addListener(_sessionChanged);
     if (widget.draftsBox case final box?) {
@@ -536,6 +554,11 @@ class _ActionComposerState extends State<ActionComposer> {
         imageQuality: Platform.isIOS ? 90 : null,
       );
       if (!mounted || !_current) return;
+      // An in-flight draft save may still prune the photo directory, so let it
+      // settle before staging new files, then publish every photo at once.
+      await _pendingSave;
+      if (!mounted || !_current) return;
+      final staged = <File>[];
       for (final candidate in picked.take(remaining)) {
         try {
           final photo = await (store == null || widget.draftsBox != null
@@ -543,11 +566,14 @@ class _ActionComposerState extends State<ActionComposer> {
               : store.savePhoto(candidate,
                   onMotionPhotoStripped: markStripped));
           if (!mounted || !_current) return;
-          setState(() => _photos.add(photo));
-          _draftChanged();
+          staged.add(photo);
         } on FeedException catch (error) {
           if (mounted) setState(() => _error = error.displayMessage);
         }
+      }
+      if (staged.isNotEmpty) {
+        setState(() => _photos.addAll(staged.take(_maxPhotos - _photos.length)));
+        _draftChanged();
       }
     } on FeedException catch (error) {
       if (mounted) setState(() => _error = error.displayMessage);

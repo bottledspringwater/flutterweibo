@@ -656,6 +656,9 @@ class ChatRemoteApi {
     for (final chat in conversations) {
       if (count >= maxConversations) break;
       if (chat.unread <= 0 || !seen.add((chat.group, chat.id))) continue;
+      // Requests are already covered by resetUnfollowUnread(); do not spend
+      // the conversation budget on them.
+      if (!chat.group && chat.request && clearRequests) continue;
       count++;
       if (chat.group) {
         tasks.add(() => clearGroupUnread(chat.id));

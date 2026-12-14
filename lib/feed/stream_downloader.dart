@@ -21,6 +21,14 @@ class StreamFetchResponse {
   final void Function()? close;
 }
 
+Future<void> cancelUnusedStreamBody(Stream<List<int>> bytes) async {
+  try {
+    await bytes.listen((_) {}, onError: (Object _) {}).cancel();
+  } catch (_) {
+    // Preserve the original failure when the response cannot be cancelled.
+  }
+}
+
 class StreamDownloadResult {
   const StreamDownloadResult(
       {required this.directory,
@@ -111,6 +119,7 @@ class StreamDownloader {
       final file = File('${directory.path}/$name');
       StreamFetchResponse? response;
       IOSink? sink;
+      var readingBody = false;
       try {
         response = await fetch(uri, range).timeout(const Duration(seconds: 30));
         check();
@@ -145,6 +154,7 @@ class StreamDownloader {
         }
         sink = file.openWrite(mode: append ? FileMode.append : FileMode.write);
         var size = 0;
+        readingBody = true;
         await for (final chunk
             in response.bytes.timeout(const Duration(seconds: 30))) {
           check();
@@ -175,7 +185,11 @@ class StreamDownloader {
         return name;
       } finally {
         try {
-          response?.close?.call();
+          if (response?.close case final close?) {
+            close();
+          } else if (response != null && !readingBody) {
+            await cancelUnusedStreamBody(response.bytes);
+          }
         } finally {
           await sink?.close();
         }

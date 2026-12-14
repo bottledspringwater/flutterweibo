@@ -631,4 +631,287 @@ void main() {
     await tester.pumpAndSettle();
     expect(likes, 1);
   });
+
+  testWidgets(
+      'SubCommentSheet opens Scheme A conversation chain view, loads unloaded ancestors, and restores flat list',
+      (tester) async {
+    final api = PostDetailApi(
+      canReadDesktopMedia: () => true,
+      getJson: (uri) async {
+        switch (uri.path) {
+          case '/statuses/show':
+            return {
+              'ok': 1,
+              'data': {
+                'idstr': '100',
+                'text': '原帖',
+                'user': {'idstr': '42', 'screen_name': '原帖作者'},
+              },
+            };
+          case '/comments/hotflow':
+            return {
+              'ok': 1,
+              'data': {
+                'data': [
+                  {
+                    'idstr': '700',
+                    'text': '主评论700',
+                    'reply_count': 6,
+                    'user': {'idstr': '50', 'screen_name': '根作者'},
+                  },
+                ],
+                'max': 0,
+              },
+            };
+          case '/ajax/statuses/buildComments':
+            final cursor = uri.queryParameters['max_id'];
+            if (uri.queryParameters['fetch_level'] == '0') {
+              return {
+                'ok': 1,
+                'data': [
+                  {
+                    'idstr': '700',
+                    'text': '主评论700',
+                    'total_number': 6,
+                    'user': {'idstr': '50', 'screen_name': '根作者'},
+                  },
+                ],
+                'max': 0,
+              };
+            }
+            if (cursor == null || cursor == '0') {
+              return {
+                'ok': 1,
+                'total_number': 6,
+                'max_id': 'page2',
+                'data': [
+                  {
+                    'idstr': '701',
+                    'text': '独立子评论无强关联',
+                    'user': {'idstr': '61', 'screen_name': '路人甲'},
+                  },
+                  {
+                    'idstr': '703',
+                    'text': '回复@父层用户: 焦点子评论',
+                    'created_at': 'Tue Dec 01 10:10:00 +0800 2026',
+                    'user': {'idstr': '63', 'screen_name': '焦点用户'},
+                    'reply_comment': {
+                      'idstr': '702',
+                      'text': '未加载父评论摘要',
+                      'user': {'idstr': '62', 'screen_name': '父层用户'},
+                    },
+                  },
+                  {
+                    'idstr': '704',
+                    'text': '直接下级子回复',
+                    'created_at': 'Tue Dec 01 10:12:00 +0800 2026',
+                    'user': {'idstr': '64', 'screen_name': '追问用户'},
+                    'reply_comment': {
+                      'idstr': '703',
+                      'text': '焦点子评论',
+                      'user': {'idstr': '63', 'screen_name': '焦点用户'},
+                    },
+                  },
+                  for (var i = 5; i <= 10; i++)
+                    {
+                      'idstr': '${700 + i}',
+                      'text': '分页占位回复$i',
+                      'user': {'idstr': '${70 + i}', 'screen_name': '楼友$i'},
+                    },
+                ],
+              };
+            }
+            return {
+              'ok': 1,
+              'total_number': 6,
+              'max_id': '0',
+              'data': [
+                {
+                  'idstr': '702',
+                  'text': '补全加载出来的真实父评论',
+                  'created_at': 'Tue Dec 01 10:05:00 +0800 2026',
+                  'user': {'idstr': '62', 'screen_name': '父层用户'},
+                },
+              ],
+            };
+          default:
+            return {'ok': 0};
+        }
+      },
+    );
+
+    await tester.pumpWidget(wrapApp(PostDetailPage(
+      initial: const WeiboPost(
+        id: '100',
+        author: '原帖作者',
+        authorUid: '42',
+        text: '原帖',
+      ),
+      api: api,
+    )));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('查看全部 6 条回复'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SubCommentSheet), findsOneWidget);
+
+    // 1. Standalone sub-comment must NOT offer 查看对话链.
+    await tester.tap(find.text('独立子评论无强关联'));
+    await tester.pumpAndSettle();
+    expect(find.text('查看对话链'), findsNothing);
+    Navigator.of(tester.element(find.byType(BottomSheet).last)).pop();
+    await tester.pumpAndSettle();
+
+    // 2. Strong-linked sub-comment offers 查看对话链 and opens filtered chain view.
+    await tester.tap(find.textContaining('焦点子评论'));
+    await tester.pumpAndSettle();
+    expect(find.text('查看对话链'), findsOneWidget);
+    await tester.tap(find.text('查看对话链'));
+    await tester.pumpAndSettle();
+
+    final chainView = find.byKey(const ValueKey('sub-comment-chain-703'));
+    expect(chainView, findsOneWidget);
+    expect(find.text('对话链'), findsOneWidget);
+    expect(find.text('独立子评论无强关联'), findsNothing);
+    expect(
+      find.descendant(of: chainView, matching: find.text('主评论700')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('missing-chain-node-702')), findsOneWidget);
+    expect(find.text('原评论未加载 · 回复摘要'), findsOneWidget);
+    expect(find.text('未加载父评论摘要'), findsOneWidget);
+    expect(
+      find.descendant(of: chainView, matching: find.text('直接下级子回复')),
+      findsOneWidget,
+    );
+
+    // 3. Loading more context upgrades the missing ancestor summary to the real comment.
+    final loadContext = find.byKey(const ValueKey('sub-comment-chain-load-more'));
+    await tester.ensureVisible(loadContext);
+    await tester.tap(loadContext);
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('missing-chain-node-702')), findsNothing);
+    expect(
+      find.descendant(
+        of: chainView,
+        matching: find.text('补全加载出来的真实父评论'),
+      ),
+      findsOneWidget,
+    );
+
+    // 4. Back button restores the full flat sub-comment list.
+    await tester.tap(find.byKey(const ValueKey('sub-comment-chain-back')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('sub-comment-chain-703')), findsNothing);
+    expect(find.text('独立子评论无强关联'), findsOneWidget);
+  });
+
+  testWidgets(
+      'inline sub-comment menu opens SubCommentSheet directly in conversation chain view',
+      (tester) async {
+    final api = PostDetailApi(
+      canReadDesktopMedia: () => true,
+      getJson: (uri) async {
+        switch (uri.path) {
+          case '/statuses/show':
+            return {
+              'ok': 1,
+              'data': {
+                'idstr': '100',
+                'text': '原帖',
+                'user': {'idstr': '42', 'screen_name': '原帖作者'},
+              },
+            };
+          case '/ajax/statuses/buildComments':
+            if (uri.queryParameters['fetch_level'] == '0') {
+              return {
+                'ok': 1,
+                'data': [
+                  {
+                    'idstr': '900',
+                    'text': '小楼根评论',
+                    'total_number': 2,
+                    'user': {'idstr': '50', 'screen_name': '主评'},
+                    'comments': [
+                      {
+                        'idstr': '901',
+                        'text': '楼友第一条',
+                        'user': {'idstr': '51', 'screen_name': '楼友甲'},
+                      },
+                      {
+                        'idstr': '902',
+                        'text': '精准回复楼友甲',
+                        'user': {'idstr': '52', 'screen_name': '楼友乙'},
+                        'reply_comment': {
+                          'idstr': '901',
+                          'text': '楼友第一条',
+                          'user': {'idstr': '51', 'screen_name': '楼友甲'},
+                        },
+                      },
+                    ],
+                  },
+                ],
+                'max': 0,
+              };
+            }
+            return {
+              'ok': 1,
+              'total_number': 2,
+              'max_id': '0',
+              'data': [
+                {
+                  'idstr': '901',
+                  'text': '楼友第一条',
+                  'user': {'idstr': '51', 'screen_name': '楼友甲'},
+                },
+                {
+                  'idstr': '902',
+                  'text': '精准回复楼友甲',
+                  'user': {'idstr': '52', 'screen_name': '楼友乙'},
+                  'reply_comment': {
+                    'idstr': '901',
+                    'text': '楼友第一条',
+                    'user': {'idstr': '51', 'screen_name': '楼友甲'},
+                  },
+                },
+              ],
+            };
+          default:
+            return {'ok': 0};
+        }
+      },
+    );
+
+    await tester.pumpWidget(wrapApp(PostDetailPage(
+      initial: const WeiboPost(
+        id: '100',
+        author: '原帖作者',
+        authorUid: '42',
+        text: '原帖',
+      ),
+      api: api,
+    )));
+    await tester.pumpAndSettle();
+
+    // Tap inline preview row directly (count <= 2, fully previewed).
+    await tester.tap(find.text('精准回复楼友甲'));
+    await tester.pumpAndSettle();
+    expect(find.text('查看对话链'), findsOneWidget);
+    await tester.tap(find.text('查看对话链'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SubCommentSheet), findsOneWidget);
+    final chainView = find.byKey(const ValueKey('sub-comment-chain-902'));
+    expect(chainView, findsOneWidget);
+    expect(find.text('对话链'), findsOneWidget);
+    expect(
+      find.descendant(of: chainView, matching: find.text('小楼根评论')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: chainView, matching: find.text('楼友第一条')),
+      findsOneWidget,
+    );
+  });
 }

@@ -35,6 +35,14 @@ class NotificationUnreadReader {
   final Future<Map<String, dynamic>> Function(Uri, SessionSnapshot)? request;
   WeiboTransport? _transport;
   bool _closed = false;
+
+  /// The saved cookies now belong to another account (or the reader was
+  /// closed mid-read). This is not a server-side session expiry: the
+  /// background runner reports it as `sessionChanged` and leaves the newly
+  /// active account's periodic job alone
+  /// (see `NotificationBackgroundRunner.isAccountChange`).
+  static const accountChanged =
+      FeedException(Copy.yourAccountHasChanged, needsSession: true);
   static String? _fingerprint(List<Cookie> cookies) {
     final value = cookies.where((c) => c.name == 'SUB').firstOrNull?.value;
     return value == null
@@ -53,8 +61,7 @@ class NotificationUnreadReader {
     try {
       await session.restore();
       if (_closed || session.loginFingerprint != identity.fingerprint)
-        throw const FeedException(Copy.yourAccountHasChanged,
-            needsSession: true);
+        throw accountChanged;
       final snapshot = session.snapshot;
       _transport = WeiboTransport(session);
       Future<Map<String, dynamic>> fetchJson(Uri uri) =>
@@ -81,8 +88,7 @@ class NotificationUnreadReader {
       }
       final saved = await backup.read();
       if (_closed || _fingerprint(saved) != identity.fingerprint)
-        throw const FeedException(Copy.yourAccountHasChanged,
-            needsSession: true);
+        throw accountChanged;
       return result;
     } finally {
       _transport?.close();

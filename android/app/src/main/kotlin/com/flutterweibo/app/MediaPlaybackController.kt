@@ -1,6 +1,7 @@
 package com.flutterweibo.app
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -341,6 +342,9 @@ class MediaPlaybackController(
     }
 
     fun onUserLeaveHint() {
+        // API 31+ enters PiP automatically via setAutoEnterEnabled(); a manual
+        // enter here would race it.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
         if (autoPipEnabled && lastIsPlaying && !activity.isInPictureInPictureMode) {
             enterPip(pipAspectWidth, pipAspectHeight)
         }
@@ -431,6 +435,28 @@ class MediaPlaybackController(
         isPlaying: Boolean,
         isLive: Boolean,
     ) {
+        MediaPlaybackService.latestState = MediaPlaybackService.NowPlaying(title, subtitle, isPlaying, isLive)
+
+        // Already foregrounded: update the notification in place instead of
+        // re-issuing startForegroundService() on every progress tick.
+        MediaPlaybackService.activeInstance?.let { running ->
+            MediaPlaybackService.stopRequested = false
+            running.refreshNotification()
+            serviceRunning = true
+            return
+        }
+
+        // A launch is in flight; onStartCommand() will pick up latestState.
+        if (MediaPlaybackService.startPending) {
+            MediaPlaybackService.stopRequested = false
+            serviceRunning = true
+            return
+        }
+
+        // Only start an inactive service while playing and while the app is
+        // visible; background starts throw ForegroundServiceStartNotAllowedException.
+        if (!isPlaying || !isAppVisible()) return
+
         val intent = Intent(activity, MediaPlaybackService::class.java).apply {
             action = MediaPlaybackService.ACTION_UPDATE
             putExtra(MediaPlaybackService.EXTRA_TITLE, title)
@@ -438,20 +464,34 @@ class MediaPlaybackController(
             putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying)
             putExtra(MediaPlaybackService.EXTRA_IS_LIVE, isLive)
         }
+        MediaPlaybackService.stopRequested = false
         runCatching {
             activity.startForegroundService(intent)
+            MediaPlaybackService.startPending = true
             serviceRunning = true
         }
+    }
+
+    private fun isAppVisible(): Boolean {
+        if (activity.isFinishing || activity.isDestroyed) return false
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
     }
 
     private fun stopPlaybackService() {
         if (!serviceRunning) return
         serviceRunning = false
-        val intent = Intent(activity, MediaPlaybackService::class.java).apply {
-            action = MediaPlaybackService.ACTION_STOP_SERVICE
-        }
-        runCatching {
-            activity.stopService(intent)
+        val running = MediaPlaybackService.activeInstance
+        when {
+            running != null -> running.stopNow()
+            // Calling stopService() before the pending launch reaches
+            // startForeground() crashes the app; let onStartCommand() promote
+            // and then stop itself instead.
+            MediaPlaybackService.startPending -> MediaPlaybackService.stopRequested = true
+            else -> runCatching {
+                activity.stopService(Intent(activity, MediaPlaybackService::class.java))
+            }
         }
     }
 

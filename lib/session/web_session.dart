@@ -132,7 +132,8 @@ class WebSession extends ChangeNotifier {
       canOpenContent &&
       hasCookies &&
       _userAgent != null;
-  String? get loginFingerprint => canOpenContent ? fingerprint(_cookies) : null;
+  String? get loginFingerprint =>
+      canOpenContent ? fingerprint(_cookies.where(_usable)) : null;
 
   static String? fingerprint(Iterable<Cookie> cookies) {
     final login = cookies.where((cookie) => cookie.name == 'SUB').firstOrNull;
@@ -144,7 +145,7 @@ class WebSession extends ChangeNotifier {
   // when they still belong to the verified credential.
   List<Cookie> exportCookies() {
     if (!canOpenContent) return const [];
-    final cookies = fingerprint(_knownCookies) == loginFingerprint
+    final cookies = fingerprint(_knownCookies.where(_usable)) == loginFingerprint
         ? _knownCookies
         : _cookies;
     return List.unmodifiable(cookies
@@ -238,7 +239,8 @@ class WebSession extends ChangeNotifier {
           final native = await _store.read(null);
           for (final cookie in saved) {
             if (!current()) return false;
-            if (!_usable(cookie) || native.any((c) => c.name == cookie.name))
+            if (!_usable(cookie) ||
+                native.any((c) => c.name == cookie.name && _usable(c)))
               continue;
             await _store.restoreCookie(cookie);
           }
@@ -357,7 +359,28 @@ class WebSession extends ChangeNotifier {
                 : cookie.expires?.millisecondsSinceEpoch));
       }
       if (current() && changed) {
-        final latest = _withKnownMetadata(await _store.read(null));
+        final priorUsable = _cookies.where(_usable).toList();
+        final hadSub = fingerprint(priorUsable) != null;
+        final responseTouchedSub = cookies
+            .any((c) => c.name == 'SUB' && site.acceptsDomain(c.domain));
+        var latest = _withKnownMetadata(await _store.read(null));
+        if (current() &&
+            hadSub &&
+            !responseTouchedSub &&
+            fingerprint(latest) == null) {
+          final restoredSub =
+              priorUsable.where((c) => c.name == 'SUB').toList();
+          for (final sub in restoredSub) {
+            if (!current()) return;
+            try {
+              await _store.restoreCookie(sub);
+            } catch (_) {}
+          }
+          latest = [
+            ...restoredSub,
+            ...latest.where((c) => c.name != 'SUB'),
+          ];
+        }
         if (current()) {
           _cookies = latest;
           _knownCookies = latest;

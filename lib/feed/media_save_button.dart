@@ -26,7 +26,6 @@ class MediaSaveButton extends StatefulWidget {
 class MediaSaveButtonState extends State<MediaSaveButton> {
   bool _saving = false;
   bool _publishing = false;
-  int _revision = 0;
   int _attempt = 0;
   double? _progress;
   @override
@@ -34,11 +33,16 @@ class MediaSaveButtonState extends State<MediaSaveButton> {
     super.didUpdateWidget(oldWidget);
     if (widget.url != oldWidget.url ||
         widget.video != oldWidget.video ||
-        widget.livePhotoVideoUrl != oldWidget.livePhotoVideoUrl) _revision++;
+        widget.livePhotoVideoUrl != oldWidget.livePhotoVideoUrl) {
+      _attempt++;
+      _saving = false;
+      _publishing = false;
+      _progress = null;
+    }
   }
 
   Future<void> save() async {
-    if (_saving) return;
+    if (!mounted || _saving) return;
     final attempt = ++_attempt;
     setState(() {
       _saving = true;
@@ -48,10 +52,8 @@ class MediaSaveButtonState extends State<MediaSaveButton> {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
     String message;
-    final revision = _revision;
     bool active() =>
         mounted &&
-        revision == _revision &&
         attempt == _attempt &&
         ModalRoute.of(context)?.isCurrent != false;
     final saver = MediaSaver(

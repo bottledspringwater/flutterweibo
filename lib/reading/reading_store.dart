@@ -116,16 +116,37 @@ class ReadingStore {
     final expected = generation;
     return _enqueue(() async {
       if (!isCurrent(uid, expected)) return;
+      await _indexFiles();
       final root = await _root(), key = _mediaKey(url);
-      if (_db != null) _protectedFiles = await _db!.protectedMedia();
+      final db = _db;
+      final alias = await db?.aliasPath(uid, key);
+      if (db != null) _protectedFiles = await db.protectedMedia();
+      if (!isCurrent(uid, expected)) return;
+      final prefix = '${root.path}/$uid/';
+      String? aliasFile;
+      if (alias != null) {
+        await db!.removeAlias(uid, key);
+        if (alias.startsWith(prefix) && await File(alias).exists()) {
+          // Aliases are persisted absolute paths. Reject traversal and links
+          // before using one as an owner-scoped deletion target.
+          final relative = alias.substring(prefix.length);
+          final resolved = await File(alias).resolveSymbolicLinks();
+          if (!relative.split('/').contains('..') &&
+              resolved ==
+                  '${await root.resolveSymbolicLinks()}/$uid/$relative') {
+            aliasFile = alias;
+          }
+        }
+      }
       var removed = false;
-      for (final path in [
-        '$uid/media/$key.img',
-        '$uid/media/$key.mp4',
-        '$uid/media/$key.bin',
-        '$uid/thumbnails/$key.img',
-      ]) {
-        final file = File('${root.path}/$path');
+      for (final path in {
+        '${prefix}media/$key.img',
+        '${prefix}media/$key.mp4',
+        '${prefix}media/$key.bin',
+        '${prefix}thumbnails/$key.img',
+        if (aliasFile != null) aliasFile,
+      }) {
+        final file = File(path);
         if (_protectedFiles.contains(file.path)) continue;
         if (await file.exists()) {
           await _deleteFile(file);
@@ -416,19 +437,21 @@ class ReadingStore {
 
   bool _isThumbnail(String path) => path.endsWith('.img');
 
+  bool _canEvictFile(String path) =>
+      !_protectedFiles.contains(path) &&
+      !_mediaReaders.containsKey(path) &&
+      !path.endsWith('/anchor.json');
+
   Future<void> _trim() async {
     final budget = _limitMb * bytesPerMb -
         _reservations.values.fold<int>(0, (a, b) => a + b);
     if (_db != null) _protectedFiles = await _db!.protectedMedia();
     try {
-      var dbBytes =
+      final dbBytes =
           (await _db?.usage())?.values.fold<int>(0, (a, b) => a + b) ?? 0;
       if (_usedBytes + dbBytes <= budget) return;
       final candidates = _files.entries.toList()
-        ..removeWhere((entry) =>
-            _protectedFiles.contains(entry.key) ||
-            _mediaReaders.containsKey(entry.key) ||
-            entry.key.endsWith('/anchor.json'))
+        ..removeWhere((entry) => !_canEvictFile(entry.key))
         ..sort((a, b) {
           final priority = (_isThumbnail(a.key) ? 0 : 1)
               .compareTo(_isThumbnail(b.key) ? 0 : 1);
@@ -444,10 +467,8 @@ class ReadingStore {
         if (_mediaReaders.containsKey(entry.key)) continue;
         await _deleteFile(File(entry.key));
       }
-      while (
-          _usedBytes + dbBytes > budget && await _db?.evictOldest() == true) {
-        await _db!.compact();
-        dbBytes = (await _db!.usage()).values.fold<int>(0, (a, b) => a + b);
+      if (_usedBytes + dbBytes > budget) {
+        await _db?.trimDocuments(budget - _usedBytes);
       }
     } finally {
       await _publishUsage();
@@ -577,12 +598,15 @@ class ReadingStore {
   }
 
   Future<void> saveFeatureSnapshot(
-          String uid, String key, Map<String, dynamic> value) =>
-      _enqueue(() async {
-        if (_disposed || owner.value != uid) return;
-        final name = 'feature-${sha256.convert(utf8.encode(key))}';
-        await _write(uid, name, value);
-      });
+      String uid, String key, Map<String, dynamic> value,
+      {int? expectedGeneration}) {
+    final expected = expectedGeneration ?? generation;
+    return _enqueue(() async {
+      if (!isCurrent(uid, expected)) return;
+      final name = 'feature-${sha256.convert(utf8.encode(key))}';
+      await _write(uid, name, value, generation: expected);
+    });
+  }
 
   Future<void> saveSharedSnapshot(
           String uid, String key, Map<String, dynamic> value,
@@ -698,6 +722,7 @@ class ReadingStore {
       });
 
   Future<void> updatePost(String uid, WeiboPost post) async {
+    final expected = generation;
     if (post.pin case final pin?) {
       _publishPins(uid, {post.id: pin.pinned}, pin.observedAt);
     }
@@ -724,24 +749,29 @@ class ReadingStore {
         {
           'posts': [postToSnapshot(post)]
         },
-        authoritative: true);
+        authoritative: true,
+        expectedGeneration: expected);
     if (_isOwnPost(uid, post)) {
       await _enqueue(() async {
-        if (_disposed || (owner.value != null && owner.value != uid)) return;
+        if (!isCurrent(uid, expected)) return;
         final saved = await _read(uid, 'history');
         final existing = decodePosts(saved['posts']);
         if (!existing
             .any((item) => item.id == post.id || _isOwnPost(uid, item))) {
           return;
         }
-        await _write(uid, 'history', {
-          'posts': [
-            for (final item in existing)
-              if (item.id != post.id && !_isOwnPost(uid, item))
-                postToSnapshot(item),
-          ],
-        });
-        _notifyHistoryChanged();
+        await _write(
+            uid,
+            'history',
+            {
+              'posts': [
+                for (final item in existing)
+                  if (item.id != post.id && !_isOwnPost(uid, item))
+                    postToSnapshot(item),
+              ],
+            },
+            generation: expected);
+        if (isCurrent(uid, expected)) _notifyHistoryChanged();
       }).catchError((Object _) {});
     }
   }
@@ -897,23 +927,52 @@ class ReadingStore {
           String uid, String job, int bytes, int generation) =>
       _enqueue(() async {
         if (!isCurrent(uid, generation)) throw const MediaCacheCancelled();
+        await _indexFiles();
         final old = _reservations[job];
         final other = _reservations.entries
             .where((e) => e.key != job)
             .fold<int>(0, (n, e) => n + e.value);
-        if (bytes + other > _limitMb * bytesPerMb)
-          throw const OfflineStorageFull();
+        final remaining = _limitMb * bytesPerMb - other - bytes;
+        if (remaining < 0) throw const OfflineStorageFull();
+        final db = _db;
+        final dbBytes =
+            (await db?.usage())?.values.fold<int>(0, (a, b) => a + b) ?? 0;
+        if (db != null) _protectedFiles = await db.protectedMedia();
+        if (!isCurrent(uid, generation)) throw const MediaCacheCancelled();
+        if (_usedBytes + dbBytes > remaining) {
+          final fixedBytes = _files.entries
+              .where((entry) => !_canEvictFile(entry.key))
+              .fold<int>(0, (n, entry) => n + entry.value.size);
+          if (fixedBytes > remaining) throw const OfflineStorageFull();
+          // Only if even evicting every disposable file would fall short,
+          // check the database's remaining pages transactionally. This also
+          // accounts for canonical posts shared with protected documents.
+          final dbBudget = remaining - fixedBytes;
+          if (db != null &&
+              dbBytes > dbBudget &&
+              !await db.trimDocuments(dbBudget, requireFit: true)) {
+            throw const OfflineStorageFull();
+          }
+        }
+        if (!isCurrent(uid, generation)) throw const MediaCacheCancelled();
         _reservations[job] = bytes;
-        await _indexFiles();
-        await _trim();
-        if (_usage.value.usedBytes > _limitMb * bytesPerMb) {
+        try {
+          if (_usedBytes + dbBytes > remaining) {
+            await _trim();
+            if (_usage.value.usedBytes > _limitMb * bytesPerMb) {
+              throw const OfflineStorageFull();
+            }
+          } else {
+            await _publishUsage();
+          }
+        } catch (_) {
           if (old == null) {
             _reservations.remove(job);
           } else {
             _reservations[job] = old;
           }
           await _publishUsage();
-          throw const OfflineStorageFull();
+          rethrow;
         }
       });
   Future<File> commitMedia(
@@ -996,11 +1055,19 @@ class ReadingStore {
       });
 
   Future<void> saveLatest(String uid, Map<String, dynamic> snapshot) =>
-      _enqueue(() => _write(uid, 'latest', snapshot)).catchError((Object _) {});
+      _saveTimelineDocument(uid, 'latest', snapshot);
 
   Future<void> saveAnchor(String uid, String id) =>
-      _enqueue(() => _write(uid, 'anchor', {'id': id}))
-          .catchError((Object _) {});
+      _saveTimelineDocument(uid, 'anchor', {'id': id});
+
+  Future<void> _saveTimelineDocument(
+      String uid, String name, Map<String, dynamic> value) {
+    final expected = generation;
+    return _enqueue(() async {
+      if (!isCurrent(uid, expected)) return;
+      await _write(uid, name, value, generation: expected);
+    }).catchError((Object _) {});
+  }
 
   Future<Map<String, dynamic>> loadTimeline(String uid, String key) {
     if (key == 'latest') return loadLatest(uid);
@@ -1015,14 +1082,12 @@ class ReadingStore {
   Future<void> saveTimeline(
       String uid, String key, Map<String, dynamic> snapshot) {
     if (key == 'latest') return saveLatest(uid, snapshot);
-    return _enqueue(() => _write(uid, _timelineDocName(key), snapshot))
-        .catchError((Object _) {});
+    return _saveTimelineDocument(uid, _timelineDocName(key), snapshot);
   }
 
   Future<void> saveTimelineAnchor(String uid, String key, String id) {
     if (key == 'latest') return saveAnchor(uid, id);
-    return _enqueue(() => _write(uid, _anchorDocName(key), {'id': id}))
-        .catchError((Object _) {});
+    return _saveTimelineDocument(uid, _anchorDocName(key), {'id': id});
   }
 
   Future<List<WeiboPost>> history(String uid) =>
@@ -1049,35 +1114,48 @@ class ReadingStore {
   }
 
   Future<void> record(String uid, WeiboPost post) {
+    final expected = generation;
     if (_isOwnPost(uid, post)) return Future.value();
     return _enqueue(() async {
+      if (!isCurrent(uid, expected)) return;
       await _indexFiles();
       final db = await _database;
+      if (!isCurrent(uid, expected)) return;
       final updated = await db.recordHistoryPost(
         uid,
         postToSnapshot(post),
         maxEntries: 300,
       );
+      if (!isCurrent(uid, expected)) return;
       if (updated) {
         await _trim();
       } else {
         final recent = await _readHistory(uid);
-        await _write(uid, 'history', {
-          'posts': [
-            postToSnapshot(post),
-            for (final item in recent.where((p) => p.id != post.id).take(299))
-              postToSnapshot(item),
-          ],
-        });
+        await _write(
+            uid,
+            'history',
+            {
+              'posts': [
+                postToSnapshot(post),
+                for (final item
+                    in recent.where((p) => p.id != post.id).take(299))
+                  postToSnapshot(item),
+              ],
+            },
+            generation: expected);
       }
-      _notifyHistoryChanged();
+      if (isCurrent(uid, expected)) _notifyHistoryChanged();
     }).catchError((Object _) {});
   }
 
-  Future<void> clearHistory(String uid, {int? generation}) => _enqueue(() async {
-        await _write(uid, 'history', {'posts': []}, generation: generation);
-        _notifyHistoryChanged();
-      });
+  Future<void> clearHistory(String uid, {int? generation}) {
+    final expected = generation ?? this.generation;
+    return _enqueue(() async {
+      if (!isCurrent(uid, expected)) return;
+      await _write(uid, 'history', {'posts': []}, generation: expected);
+      if (isCurrent(uid, expected)) _notifyHistoryChanged();
+    });
+  }
 
   Future<void> removeHistory(String uid, Set<String> ids, {int? generation}) {
     final selected = Set<String>.of(ids);
@@ -1107,7 +1185,10 @@ class ReadingStore {
     return _enqueue(() async {
       final db = await _database;
       final folder = Directory('${(await _root()).path}/$uid');
-      await db.clearOwner(uid, mediaPrefix: '${folder.path}/');
+      final mediaPrefix = '${folder.path}/';
+      await db.clearOwner(uid, mediaPrefix: mediaPrefix);
+      _mediaAccessTimes.removeWhere((path, _) => path.startsWith(mediaPrefix));
+      _dirtyMediaAccess.removeWhere((path) => path.startsWith(mediaPrefix));
       _protectedFiles = await db.protectedMedia();
       if (await folder.exists()) {
         await for (final entry
@@ -1149,8 +1230,10 @@ class ReadingStore {
         final path = _db!.path;
         await _db!.close();
         _db = null;
-        final file = File(path);
-        if (await file.exists()) await file.delete();
+        for (final suffix in ['', '-wal', '-shm', '-journal']) {
+          final file = File('$path$suffix');
+          if (await file.exists()) await file.delete();
+        }
       }
       _indexed = false;
       await _indexFiles();

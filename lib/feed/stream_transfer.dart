@@ -106,67 +106,72 @@ class StreamTransfer {
         }
         final response =
             await request.close().timeout(const Duration(seconds: 30));
-        if (const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
-          final location = response.headers.value(HttpHeaders.locationHeader);
-          if (location == null || redirects == 5) {
-            unawaited(response
-                .listen((_) {})
-                .cancel()
-                .then<void>((_) {}, onError: (_) {}));
-            throw const HttpException('Invalid media redirect');
+        var bodyClaimed = false;
+        Future<void> discardBody() async {
+          if (bodyClaimed) return;
+          bodyClaimed = true;
+          await cancelUnusedStreamBody(response);
+        }
+
+        try {
+          if (const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+            // Release the connection before resolving or validating Location.
+            await discardBody();
+            final location = response.headers.value(HttpHeaders.locationHeader);
+            if (location == null || redirects == 5) {
+              throw const HttpException('Invalid media redirect');
+            }
+            var next = current.resolve(location);
+            if (next.scheme == 'http' &&
+                MediaCache.allowed(next.replace(scheme: 'https'))) {
+              next = next.replace(scheme: 'https');
+            }
+            validate(next);
+            current = next;
+            continue;
           }
-          var next = current.resolve(location);
-          if (next.scheme == 'http' &&
-              MediaCache.allowed(next.replace(scheme: 'https'))) {
-            next = next.replace(scheme: 'https');
+          if (response.statusCode != (range == null ? 200 : 206)) {
+            throw const HttpException('Media unavailable');
           }
-          validate(next);
-          // Cancel rather than buffer an arbitrary redirect response body.
-          await response.listen((_) {}).cancel();
-          current = next;
-          continue;
+          final contentRange =
+              response.headers.value(HttpHeaders.contentRangeHeader);
+          if (range != null &&
+              (response.compressionState !=
+                      HttpClientResponseCompressionState.notCompressed ||
+                  (response.headers
+                              .value(HttpHeaders.contentEncodingHeader)
+                              ?.toLowerCase() ??
+                          'identity') !=
+                      'identity')) {
+            throw const HttpException('Compressed media byte range');
+          }
+          if (range != null && !_validRange(contentRange, range)) {
+            throw const HttpException('Invalid media byte range');
+          }
+          var closed = false;
+          return StreamTransferResponse(
+              bytes: Stream<List<int>>.eventTransformed(response, (sink) {
+                bodyClaimed = true;
+                return sink;
+              }),
+              contentType: response.headers.contentType?.mimeType ?? '',
+              length: response.compressionState ==
+                      HttpClientResponseCompressionState.decompressed
+                  ? -1
+                  : response.contentLength,
+              statusCode: response.statusCode,
+              contentRange: contentRange,
+              uri: current,
+              close: () {
+                if (closed) return;
+                closed = true;
+                unawaited(discardBody());
+                closeClient();
+              });
+        } catch (_) {
+          await discardBody();
+          rethrow;
         }
-        if (response.statusCode != (range == null ? 200 : 206)) {
-          unawaited(response
-              .listen((_) {})
-              .cancel()
-              .then<void>((_) {}, onError: (_) {}));
-          throw const HttpException('Media unavailable');
-        }
-        final contentRange =
-            response.headers.value(HttpHeaders.contentRangeHeader);
-        if (range != null &&
-            (response.compressionState !=
-                    HttpClientResponseCompressionState.notCompressed ||
-                (response.headers
-                            .value(HttpHeaders.contentEncodingHeader)
-                            ?.toLowerCase() ??
-                        'identity') !=
-                    'identity')) {
-          unawaited(response
-              .listen((_) {})
-              .cancel()
-              .then<void>((_) {}, onError: (_) {}));
-          throw const HttpException('Compressed media byte range');
-        }
-        if (range != null && !_validRange(contentRange, range)) {
-          unawaited(response
-              .listen((_) {})
-              .cancel()
-              .then<void>((_) {}, onError: (_) {}));
-          throw const HttpException('Invalid media byte range');
-        }
-        return StreamTransferResponse(
-            bytes: response,
-            contentType: response.headers.contentType?.mimeType ?? '',
-            length: response.compressionState ==
-                    HttpClientResponseCompressionState.decompressed
-                ? -1
-                : response.contentLength,
-            statusCode: response.statusCode,
-            contentRange: contentRange,
-            uri: current,
-            close: customClient != null ? closeClient : null);
       }
       throw const HttpException('Too many media redirects');
     } catch (_) {
@@ -201,10 +206,12 @@ class StreamTransfer {
       check();
       if (source == uri && manifest != null) return manifest;
       final response = await fetch(source);
+      var readingBody = false;
       try {
         canonical[source] = response.uri ?? source;
         validate(canonical[source]!);
         final bytes = <int>[];
+        readingBody = true;
         await for (final chunk
             in response.bytes.timeout(const Duration(seconds: 30))) {
           check();
@@ -216,7 +223,11 @@ class StreamTransfer {
           throw const HttpException('Incomplete manifest');
         return utf8.decode(bytes);
       } finally {
-        response.close?.call();
+        if (response.close case final close?) {
+          close();
+        } else if (!readingBody) {
+          await cancelUnusedStreamBody(response.bytes);
+        }
       }
     }
 

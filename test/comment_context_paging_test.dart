@@ -103,7 +103,9 @@ void main() {
       () async {
     var failed = true;
     final api = MessagesApi(
-        getJson: (_) async => failed ? {'ok': 1, 'data': false} : mobile([]),
+        getJson: (_) async => failed
+            ? throw const FeedException('temporary mobile error')
+            : mobile([]),
         getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
             ? {'ok': 1, 'data': '1'}
             : desktop([row('10')]));
@@ -116,6 +118,18 @@ void main() {
     failed = false;
     expect((await api.fetch(MessageKind.comments, 2, cursor: next)).hasMore,
         false);
+
+    // An unavailable first-page mobile feed (ok: 1, data: false) still shows
+    // desktop data and terminates cleanly without a dead mobile cursor.
+    final unavailable = MessagesApi(
+        getJson: (_) async => {'ok': 1, 'data': false},
+        getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
+            ? {'ok': 1, 'data': '1'}
+            : desktop([row('10')]));
+    final clean = await unavailable.fetch(MessageKind.comments, 1);
+    expect(clean.items, hasLength(1));
+    expect(clean.hasMore, false);
+    expect(clean.nextCursor, isNull);
   });
 
   test('comment cursor is bound to its category', () async {

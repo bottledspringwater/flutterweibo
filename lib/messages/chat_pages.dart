@@ -101,7 +101,13 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
   String _query = '';
   int _page = 1;
   bool _loading = false, _more = true;
-  bool _ready = false, _loadedOnline = false, _recoverAfterLoad = false;
+  bool _ready = false, _loadedOnline = false;
+  // Error-only recovery requested while loading.
+  bool _recoverAfterLoad = false;
+  // A sync/refresh request that arrived mid-load (or while covered by a
+  // thread) must run once the in-flight load ends and the inbox is visible,
+  // even though the loaded data looks healthy.
+  bool _syncAfterLoad = false;
   Object? _error;
   int _request = 0;
   bool _retryReset = false;
@@ -118,7 +124,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     startMessageSync(
       () {
         if (_loading) {
-          _recoverAfterLoad = true;
+          _syncAfterLoad = true;
         } else {
           unawaited(_load(reset: true, silent: _items.isNotEmpty));
         }
@@ -138,7 +144,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     }
     if (oldWidget.syncRevision != widget.syncRevision) {
       if (_loading) {
-        _recoverAfterLoad = true;
+        _syncAfterLoad = true;
       } else {
         unawaited(_load(reset: true, silent: _items.isNotEmpty));
       }
@@ -183,11 +189,32 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
       api.isCurrent?.call() != false;
 
   void _recover() {
-    if (_loadedOnline && _error == null) return;
+    if (_loadedOnline && _error == null) {
+      _flushPendingSync();
+      return;
+    }
     if (_loading) {
       _recoverAfterLoad = true;
     } else {
       unawaited(_load(reset: true, silent: _items.isNotEmpty));
+    }
+  }
+
+  /// Runs a deferred sync once no load is in flight and the inbox is visible.
+  void _flushPendingSync() {
+    if (!_syncAfterLoad || _loading || !messageViewVisible) return;
+    _syncAfterLoad = false;
+    unawaited(_load(reset: true, silent: _items.isNotEmpty));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reading the visibility subscribes this state to route/ticker changes,
+    // which land here when a covering thread is popped.
+    if (messageViewVisible && _syncAfterLoad) {
+      WidgetsBinding.instance
+          .addPostFrameCallback((_) => _flushPendingSync());
     }
   }
 
@@ -304,6 +331,8 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         await _snapshot?.write(_items.values);
       }
     }
+    // A sync requested while the thread covered this inbox runs now.
+    if (_isCurrentApi(api)) _flushPendingSync();
   }
 
   Future<void> _open() async {
@@ -376,7 +405,11 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         final recover = _recoverAfterLoad;
         _recoverAfterLoad = false;
         setState(() => _loading = false);
-        if (recover && messageViewVisible) _recover();
+        if (_syncAfterLoad && messageViewVisible) {
+          _flushPendingSync();
+        } else if (recover && messageViewVisible) {
+          _recover();
+        }
       }
     }
   }
@@ -848,9 +881,11 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     _draftLifecycle?.dispose();
     _input.removeListener(_draftChanged);
     final store = widget.drafts;
-    if (store != null && !_sending) {
+    final textChanged = _draftRevision > 0, photoChanged = _photoRevision > 0;
+    // Without any edit there is nothing to persist; saving could replace a
+    // stored draft with an empty one when the restore failed transiently.
+    if (store != null && !_sending && (textChanged || photoChanged)) {
       final text = _input.text, photo = _photo;
-      final textChanged = _draftRevision > 0, photoChanged = _photoRevision > 0;
       unawaited(() async {
         await _draftRestoration;
         await store.save(OriginalPostDraft(
@@ -1052,12 +1087,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         await send(widget.chat, photo, text);
       }
       AppMutationBus.instance.markDirty(AppMutationDomain.chats, ownerUid: owner);
-      if (!mounted || !_current || _threadIdentity != sendingThread) return;
-      unawaited(AppHaptics.medium(context));
-      if (widget.chat.requiresExplicitHistoryRead && !_serviceConnected) {
-        setState(() => _connectedThread = sendingThread);
-        _startThreadSync();
-      }
+      // The store is bound to the sending account and conversation and only
+      // clears when it still holds exactly the sent draft, so run the cleanup
+      // even if the route was popped or the account changed mid-send. Otherwise
+      // the already-delivered text/file would be restored as a draft.
       var draftCleanupFailed = false;
       try {
         await drafts?.clearAfterSend(sentDraft, expectedFile: file);
@@ -1065,8 +1098,17 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         draftCleanupFailed = true;
       }
       if (!mounted || !_current || _threadIdentity != sendingThread) return;
+      unawaited(AppHaptics.medium(context));
+      if (widget.chat.requiresExplicitHistoryRead && !_serviceConnected) {
+        setState(() => _connectedThread = sendingThread);
+        _startThreadSync();
+      }
       final directory = _photoDirectory;
       _photoRevision++;
+      // Neither the revision-based restore nor dispose() may resurrect the
+      // text that was just sent.
+      _draftRevision++;
+      _loadedDraft = const OriginalPostDraft();
       setState(() {
         _photo = null;
         _pickedFile = null;

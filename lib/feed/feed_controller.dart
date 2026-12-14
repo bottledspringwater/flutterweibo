@@ -25,6 +25,7 @@ class FeedController extends ChangeNotifier {
   final _timeline = LatestTimeline();
   int timelineRefreshPageLimit = 1;
   String? _owner;
+  String? _pendingRestoreOwner;
   int _restoreRevision = 0;
   String? get readingOwner => _owner;
   int get readingRevision => _restoreRevision;
@@ -46,21 +47,32 @@ class FeedController extends ChangeNotifier {
   }
 
   Future<void> restoreTimeline(String? uid) async {
-    if (readingStore == null || uid == _owner) return;
+    if (_disposed ||
+        readingStore == null ||
+        (uid == _owner && _pendingRestoreOwner == null)) {
+      return;
+    }
     reset();
     if (uid == null) return;
     final revision = _restoreRevision;
-    final data = await readingStore!.loadTimeline(uid, readingKey);
-    if (_disposed || revision != _restoreRevision) return;
-    final snapshots = data['posts'];
-    final posts = await decodeInBackground(snapshots, ReadingStore.decodePosts,
-        large: snapshots is List && snapshots.length >= 12);
-    if (_disposed || revision != _restoreRevision) return;
-    _owner = uid;
-    _timeline.restore(data, decodedPosts: posts);
-    _publishTimelinePosts();
-    _next = _timeline.older;
-    notifyListeners();
+    _pendingRestoreOwner = uid;
+    try {
+      final data = await readingStore!.loadTimeline(uid, readingKey);
+      if (_disposed || revision != _restoreRevision) return;
+      final snapshots = data['posts'];
+      final posts = await decodeInBackground(
+          snapshots, ReadingStore.decodePosts,
+          large: snapshots is List && snapshots.length >= 12);
+      if (_disposed || revision != _restoreRevision) return;
+      _owner = uid;
+      _pendingRestoreOwner = null;
+      _timeline.restore(data, decodedPosts: posts);
+      _publishTimelinePosts();
+      _next = _timeline.older;
+      notifyListeners();
+    } finally {
+      if (revision == _restoreRevision) _pendingRestoreOwner = null;
+    }
   }
 
   void rememberPost(String id) {
@@ -150,6 +162,12 @@ class FeedController extends ChangeNotifier {
         (!refresh && (gap == null ? _next : _timeline.gaps[gap]) == null))
       return;
     final generation = ++_generation;
+    if (refresh && _pendingRestoreOwner != null) {
+      // Keep the account's timeline active when the network supersedes disk.
+      _owner = _pendingRestoreOwner;
+      _pendingRestoreOwner = null;
+      _restoreRevision++;
+    }
     final cursor = refresh ? null : (gap == null ? _next : _timeline.gaps[gap]);
     _lastGap = gap;
     _lastWasRefresh = refresh;
@@ -304,6 +322,7 @@ class FeedController extends ChangeNotifier {
     _restoreRevision++;
     _standardRefreshRevision++;
     _owner = null;
+    _pendingRestoreOwner = null;
     _timeline.restore({});
     _lastGap = null;
     _posts = const [];

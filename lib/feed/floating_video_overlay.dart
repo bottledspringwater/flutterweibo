@@ -9,6 +9,8 @@ import '../diagnostics/diagnostic_log.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/media_cache.dart';
+import '../reading/reading_history.dart';
+import '../reading/reading_store.dart';
 import '../ui/app_ui.dart';
 import 'feed_data.dart';
 import 'media_system_control.dart';
@@ -23,6 +25,8 @@ class FloatingVideoSession {
     required this.video,
     required this.controller,
     this.localLease,
+    this.localSource,
+    this.onSaveLocal,
     this.refresh,
     this.onOpenWebFallback,
     this.speed = 1.0,
@@ -38,6 +42,8 @@ class FloatingVideoSession {
   PostVideo video;
   VideoPlayerController controller;
   MediaFileLease? localLease;
+  final Future<MediaFileLease?> Function(bool Function())? localSource;
+  final Future<void> Function(BuildContext)? onSaveLocal;
   final Future<PostVideo?> Function()? refresh;
   final Future<void> Function(BuildContext)? onOpenWebFallback;
   double speed;
@@ -145,23 +151,29 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
 
   void _detachSession(FloatingVideoSession s) {
     s.controller.removeListener(_onControllerTick);
-    if (!hasHost &&
-        SchedulerBinding.instance.schedulerPhase !=
-            SchedulerPhase.persistentCallbacks) {
-      unawaited(_disposeSession(s));
+    if (s.controller.value.isPlaying) {
+      unawaited(
+          Future<void>.microtask(s.controller.pause).catchError((Object _) {}));
+    }
+    _disposeAfterOverlayUpdate(() => _disposeSession(s));
+  }
+
+  void _disposeAfterOverlayUpdate(Future<void> Function() dispose) {
+    final binding = WidgetsBinding.instance;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (!hasHost && phase != SchedulerPhase.persistentCallbacks) {
+      unawaited(dispose());
       return;
     }
-    if (SchedulerBinding.instance.schedulerPhase ==
-        SchedulerPhase.persistentCallbacks) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          unawaited(_disposeSession(s));
-        });
-      });
+    void releaseAfterFrame() {
+      binding.addPostFrameCallback((_) => unawaited(dispose()));
+      binding.ensureVisualUpdate();
+    }
+
+    if (phase == SchedulerPhase.persistentCallbacks) {
+      binding.addPostFrameCallback((_) => releaseAfterFrame());
     } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(_disposeSession(s));
-      });
+      releaseAfterFrame();
     }
   }
 
@@ -299,7 +311,9 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
         http: classified.http,
         path: currentUrl,
       );
-      if (s.localLease == null && s.runtimeRecoveries < 1) {
+      if (s.localSource == null &&
+          s.localLease == null &&
+          s.runtimeRecoveries < 1) {
         unawaited(_recoverFloatingSession(s, _recoveryGeneration));
       } else {
         _recoveringError = false;
@@ -393,7 +407,14 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
         }
       }
       await replacement.setVolume(s.muted ? 0.0 : 1.0);
-      await replacement.play();
+      if (identical(_session, s) &&
+          generation == _recoveryGeneration &&
+          (_foreground || _allowsBackgroundPlayback)) {
+        await replacement.play();
+        if (!_foreground && !_allowsBackgroundPlayback) {
+          await replacement.pause();
+        }
+      }
       if (!identical(_session, s) || generation != _recoveryGeneration) {
         unawaited(replacement.dispose().catchError((Object _) {}));
         return;
@@ -408,7 +429,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
       _syncAutoPip();
       _syncNowPlaying(force: true);
       notifyListeners();
-      unawaited(old.dispose().catchError((Object _) {}));
+      _disposeAfterOverlayUpdate(() => old.dispose().catchError((Object _) {}));
     } catch (error) {
       unawaited(replacement.dispose().catchError((Object _) {}));
       if (identical(_session, s) && generation == _recoveryGeneration) {
@@ -519,19 +540,20 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  bool get _allowsBackgroundPlayback =>
+      VideoPlaybackSettings.backgroundExitBehavior.value !=
+          VideoExitBehavior.off ||
+      MediaSystemControl.isInPictureInPicture.value;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
     final s = _session;
     if (s == null) return;
-    if (!_foreground) {
-      final bg = VideoPlaybackSettings.backgroundExitBehavior.value;
-      final keepPlaying = bg == VideoExitBehavior.audioOnly ||
-          bg == VideoExitBehavior.floatingWindow ||
-          MediaSystemControl.isInPictureInPicture.value;
-      if (!keepPlaying && s.controller.value.isPlaying) {
-        unawaited(s.controller.pause());
-      }
+    if (!_foreground &&
+        !_allowsBackgroundPlayback &&
+        s.controller.value.isPlaying) {
+      unawaited(s.controller.pause());
     }
   }
 
@@ -578,6 +600,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
   bool _showControls = true;
   bool _changeScheduled = false;
   Timer? _hideTimer;
+  ReadingStore? _mediaStore;
 
   @override
   void initState() {
@@ -590,8 +613,36 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final store = ReadingScope.of(context);
+    if (_mediaStore != store) {
+      _mediaStore?.owner.removeListener(_closeStaleSession);
+      _mediaStore?.cacheRevision.removeListener(_closeStaleSession);
+      _mediaStore = store;
+      store?.owner.addListener(_closeStaleSession);
+      store?.cacheRevision.addListener(_closeStaleSession);
+    }
+    _closeStaleSession();
+  }
+
+  bool _closeStaleSession() {
+    final manager = FloatingVideoManager.instance;
+    final session = manager.session;
+    if (session == null ||
+        (session.mediaOwner == _mediaStore?.owner.value &&
+            session.mediaGeneration == _mediaStore?.generation)) {
+      return false;
+    }
+    manager.close();
+    return true;
+  }
+
+  @override
   void dispose() {
     _hideTimer?.cancel();
+    _mediaStore?.owner.removeListener(_closeStaleSession);
+    _mediaStore?.cacheRevision.removeListener(_closeStaleSession);
     FloatingVideoManager.instance.unregisterHost();
     FloatingVideoManager.instance.removeListener(_changed);
     MediaSystemControl.isInPictureInPicture.removeListener(_changed);
@@ -600,7 +651,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
   }
 
   void _changed() {
-    if (!mounted) return;
+    if (!mounted || _closeStaleSession()) return;
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
       if (_changeScheduled) return;
@@ -653,7 +704,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
 
   void _expandFullscreen() {
     final nav = widget.navigatorKey.currentState;
-    if (nav == null) return;
+    if (nav == null || _closeStaleSession()) return;
     final session = FloatingVideoManager.instance.takeSession();
     if (session == null) return;
     nav.push<void>(

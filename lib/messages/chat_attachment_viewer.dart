@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
@@ -5,9 +6,11 @@ import '../feed/floating_video_overlay.dart';
 import '../feed/video_playback_settings.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
+import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
 import '../reading/reading_history.dart';
 import 'chat_file_attachment.dart';
+import 'chat_media_bubbles.dart';
 import 'chat_files.dart';
 import '../ui/app_ui.dart';
 
@@ -35,15 +38,40 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
       _playbackError = false,
       _foreground = true;
   Object? _error;
+  // Cache lease protecting the file shown (or its temporary playback copy)
+  // from eviction while the viewer may play or export it.
+  MediaFileLease? _lease;
+  int _loadRevision = 0;
   bool get _current => mounted && _store?.owner.value == widget.uid;
+
+  /// Disposes the player before releasing the lease that protects its file.
+  void _releaseResources() {
+    final player = _player, lease = _lease;
+    _player = null;
+    _lease = null;
+    if (player == null) {
+      lease?.release();
+      return;
+    }
+    unawaited(() async {
+      try {
+        await player.dispose();
+      } catch (_) {}
+      lease?.release();
+    }());
+  }
+
   void _ownerChanged() {
     if (_store?.owner.value == widget.uid) return;
-    _player?.pause();
-    if (mounted)
+    _loadRevision++;
+    _releaseResources();
+    if (mounted) {
       setState(() {
         _file = null;
+        _loading = false;
         _error = Copy.logInToContinue;
       });
+    }
   }
 
   @override
@@ -64,41 +92,76 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
   }
 
   Future<void> _load() async {
+    final revision = ++_loadRevision;
+    bool active() => revision == _loadRevision && _current;
     if (widget.preview && widget.attachment.kind == ChatAttachmentKind.video) {
       FloatingVideoManager.instance.close();
     }
+    // A reload replaces whatever the previous attempt left behind.
+    _releaseResources();
     setState(() {
       _loading = true;
       _error = null;
+      _playbackError = false;
+      _file = null;
     });
+    // Owned locally until it is handed to `_lease`.
+    MediaFileLease? pending;
     try {
-      final file = await _store?.media
-          .obtain(widget.uid, widget.attachment.url, attachment: true);
-      if (!_current) return;
-      if (file == null)
+      pending = await _store?.media.obtainLease(
+          widget.uid, widget.attachment.url,
+          attachment: true, isActive: active);
+      if (!active()) return;
+      if (pending == null)
         throw const FileSystemException('Attachment unavailable');
+      final playback =
+          widget.preview && widget.attachment.kind != ChatAttachmentKind.file;
+      if (playback) {
+        // prepareChatPlaybackFile owns (and releases) the source lease.
+        final source = pending;
+        pending = null;
+        pending = await prepareChatPlaybackFile(
+            source, widget.attachment.extension, active);
+        if (!active()) return;
+      }
+      final lease = pending;
+      pending = null;
+      _lease = lease;
+      final file = lease.file;
       setState(() => _file = file);
-      if (widget.preview && widget.attachment.kind != ChatAttachmentKind.file) {
+      if (playback) {
         final player = VideoPlayerController.file(file);
         _player = player;
         try {
           await player.initialize();
-          if (_current &&
-              _foreground &&
+          if (!active()) return;
+          if (_foreground &&
               widget.attachment.kind == ChatAttachmentKind.video &&
               VideoPlaybackSettings.autoPlayVideo.value) {
             await player.play();
           }
-          if (_current) setState(() {});
+          if (active()) setState(() {});
         } catch (_) {
-          if (_current) setState(() => _playbackError = true);
+          // A failed or overtaken initialization never keeps its controller.
+          if (identical(_player, player)) {
+            _player = null;
+            unawaited(player.dispose().catchError((Object _) {}));
+          }
+          if (active()) setState(() => _playbackError = true);
         }
       }
     } catch (_) {
-      if (_current || mounted && _store == null)
+      if (revision == _loadRevision &&
+          (_current || mounted && _store == null)) {
         setState(() => _error = Copy.unableToLoadPleaseTryAgainLater);
+      }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      pending?.release();
+      if (revision == _loadRevision) {
+        // Still the latest load, but the owner is gone: nothing may stay held.
+        if (!_current) _releaseResources();
+        if (mounted) setState(() => _loading = false);
+      }
     }
   }
 
@@ -131,7 +194,8 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _store?.owner.removeListener(_ownerChanged);
-    _player?.dispose();
+    _loadRevision++;
+    _releaseResources();
     super.dispose();
   }
 
@@ -152,7 +216,9 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
                 : _error != null
                     ? Column(mainAxisSize: MainAxisSize.min, children: [
                         UiText(_error!),
-                        TextButton(onPressed: _load, child: Text(strings.retry))
+                        if (_current)
+                          TextButton(
+                              onPressed: _load, child: Text(strings.retry))
                       ])
                     : player != null &&
                             player.value.isInitialized &&

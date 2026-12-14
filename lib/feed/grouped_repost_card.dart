@@ -12,6 +12,7 @@ import '../ui/app_theme_data.dart'
     show appCardDividerColor, appCardDividerThickness;
 import 'feed_data.dart';
 import 'filtered_content.dart';
+import 'keyword_filters.dart';
 import 'post_card.dart';
 
 class GroupedRepostCard extends StatefulWidget {
@@ -117,11 +118,22 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
 
   @override
   Widget build(BuildContext context) {
+    final filters = KeywordFilterScope.of(context);
+    final visiblePosts = filters == null
+        ? widget.posts
+        : widget.posts.where((post) => !filters.hides(post)).toList();
+    if (visiblePosts.isEmpty && filters?.showPlaceholder == false) {
+      return const SizedBox.shrink();
+    }
+
     final strings = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final original = widget.posts.first.retweet!;
+    final first = visiblePosts.firstOrNull ?? widget.posts.first;
+    final original = first.retweet!;
     final open = widget.onOpen;
-    return Padding(
+    final count =
+        visiblePosts.isEmpty ? widget.posts.length : visiblePosts.length;
+    final content = Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       child: AppSection(children: [
         Padding(
@@ -131,7 +143,7 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
             overflowAlignment: OverflowBarAlignment.end,
             spacing: 6,
             children: [
-              Text(strings.groupedRepostCount(widget.posts.length),
+              Text(strings.groupedRepostCount(count),
                   style: theme.textTheme.labelLarge),
               TextButton(
                 onPressed: () {
@@ -173,6 +185,12 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
           ),
         ],
       ]),
+    );
+    if (visiblePosts.isNotEmpty) return content;
+    return FilteredContent(
+      identity: first.id,
+      match: (filters) => filters.match(first),
+      child: content,
     );
   }
 }

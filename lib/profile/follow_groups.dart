@@ -82,6 +82,27 @@ class FollowGroupsSessionUnavailable implements Exception {
   const FollowGroupsSessionUnavailable();
 }
 
+/// Thrown by batch group writes when at least one chunk was committed on the
+/// server before a later chunk failed. [committedUids] lists the accounts whose
+/// membership already changed so callers can reconcile their UI.
+class FollowGroupBatchPartialFailure extends FeedException {
+  FollowGroupBatchPartialFailure({
+    required this.committedUids,
+    required this.cause,
+  }) : super(
+          _feed(cause)?.displayMessage ?? Copy.followGroupsActionFailed,
+          needsSession: _feed(cause)?.needsSession ?? false,
+          rateLimited: _feed(cause)?.rateLimited ?? false,
+          kind: _feed(cause)?.kind,
+        );
+
+  static FeedException? _feed(Object cause) =>
+      cause is FeedException ? cause : null;
+
+  final List<String> committedUids;
+  final Object cause;
+}
+
 class FollowGroupMember {
   const FollowGroupMember(
       this.uid, this.name, this.avatar, this.bio, this.identity);
@@ -824,25 +845,40 @@ class FollowGroups extends ChangeNotifier {
       throw const FeedException(Copy.unableToReadUserDetails);
     }
     await _verifyWriteOwner(opened);
-    for (var i = 0; i < cleanUids.length; i += chunkSize) {
-      final chunk = cleanUids.sublist(
-        i,
-        i + chunkSize > cleanUids.length ? cleanUids.length : i + chunkSize,
-      );
-      final response = await guardedPostJson!(
-        Uri.https('weibo.com', '/ajax/profile/setGroup'),
-        {
-          'uids': chunk.join(','),
-          'list_ids': listIds.join(','),
-          'list_name': '',
-          'origin_list_ids': originListIds.join(','),
-        },
-        () => _guardBeforeSend(opened),
-      );
-      _requireGroupWriteSuccess(response, requireDataResult: true);
-      _markGroupsDirty(opened);
+    final committed = <String>[];
+    try {
+      for (var i = 0; i < cleanUids.length; i += chunkSize) {
+        final chunk = cleanUids.sublist(
+          i,
+          i + chunkSize > cleanUids.length ? cleanUids.length : i + chunkSize,
+        );
+        try {
+          final response = await guardedPostJson!(
+            Uri.https('weibo.com', '/ajax/profile/setGroup'),
+            {
+              'uids': chunk.join(','),
+              'list_ids': listIds.join(','),
+              'list_name': '',
+              'origin_list_ids': originListIds.join(','),
+            },
+            () => _guardBeforeSend(opened),
+          );
+          _requireGroupWriteSuccess(response, requireDataResult: true);
+        } catch (error) {
+          if (committed.isEmpty) rethrow;
+          throw FollowGroupBatchPartialFailure(
+            committedUids: List.unmodifiable(committed),
+            cause: error,
+          );
+        }
+        committed.addAll(chunk);
+        _markGroupsDirty(opened);
+      }
+    } finally {
+      // Any committed chunk changed the server directory; resync even when a
+      // later chunk failed so local groups never stay stale.
+      if (committed.isNotEmpty) await _syncAfterGroupMutation(opened);
     }
-    await _syncAfterGroupMutation(opened);
   }
 
   Future<void> setSpecialFollow(
@@ -884,62 +920,92 @@ class FollowGroups extends ChangeNotifier {
     List<String>? preferredCustomOrder,
   }) async {
     try {
-      final editable = await fetchEditableGroups(opened);
-      if (owner != opened || _disposed) return;
-      final existing = _groups ?? const <FollowGroup>[];
-      final defaults = [
-        for (final g in existing)
-          if (g.isDefault) g,
-      ];
-      final existingByMemberId = <String, FollowGroup>{};
-      for (final g in existing) {
-        if (g.isDefault) continue;
-        if (g.memberId != null) existingByMemberId[g.memberId!] = g;
-        existingByMemberId.putIfAbsent(g.board.target, () => g);
-      }
-      var customList = [
-        for (final item in editable)
-          if (item.isEditable)
-            () {
-              final prev = existingByMemberId[item.listId];
-              final gid = prev?.board.target ?? item.listId;
-              final usesDesktop = prev?.board.usesDesktop ?? true;
-              final prefix = usesDesktop ? 'desktop' : 'mobile';
-              final source = usesDesktop
-                  ? HomeSource.desktopGroup
-                  : HomeSource.mobileGroup;
-              return FollowGroup(
-                HomeBoard('$prefix-group:$gid', item.name, source, gid),
-                isDefault: false,
-                memberId: item.listId,
-              );
-            }(),
-      ];
-      if (preferredCustomOrder != null && preferredCustomOrder.isNotEmpty) {
-        final orderIndex = {
-          for (var i = 0; i < preferredCustomOrder.length; i++)
-            preferredCustomOrder[i]: i,
-        };
-        customList.sort((a, b) {
-          final ia = orderIndex[a.memberId ?? a.board.target];
-          final ib = orderIndex[b.memberId ?? b.board.target];
-          if (ia != null && ib != null) return ia.compareTo(ib);
-          if (ia != null) return -1;
-          if (ib != null) return 1;
-          return 0;
-        });
-      }
-      final updated = List<FollowGroup>.unmodifiable([...defaults, ...customList]);
-      _groups = updated;
-      _failed = false;
-      notifyListeners();
-      await _persistGroupsCache(opened, updated, () => owner == opened && !_disposed);
+      await _applyGroupMutation(opened, preferredCustomOrder);
     } catch (_) {
       // Keep mutation success even if background directory refresh fails transiently.
     }
     if (owner == opened && !_disposed) {
       onGroupsChanged?.call();
     }
+  }
+
+  Future<void> _fullRefreshAfterMutation() async {
+    // No authoritative directory (with its default groups) is loaded for this
+    // owner: do a full refresh instead of persisting a synthesized,
+    // default-less list. Invalidate any in-flight refresh first.
+    _revision++;
+    _loading = false;
+    await refresh();
+  }
+
+  Future<void> _applyGroupMutation(
+    FollowGroupsOwner opened,
+    List<String>? preferredCustomOrder,
+  ) async {
+    if (owner != opened || _disposed) return;
+    if (_groups == null || _boundOwner != opened) {
+      await _fullRefreshAfterMutation();
+      return;
+    }
+    final editable = await fetchEditableGroups(opened);
+    if (owner != opened || _disposed) return;
+    if (_groups == null || _boundOwner != opened) {
+      await _fullRefreshAfterMutation();
+      return;
+    }
+    // Discard any refresh that started before this mutation landed.
+    _revision++;
+    _loading = false;
+    final existing = _groups ?? const <FollowGroup>[];
+    final defaults = [
+      for (final g in existing)
+        if (g.isDefault) g,
+    ];
+    final existingByMemberId = <String, FollowGroup>{};
+    for (final g in existing) {
+      if (g.isDefault) continue;
+      if (g.memberId != null) existingByMemberId[g.memberId!] = g;
+      existingByMemberId.putIfAbsent(g.board.target, () => g);
+    }
+    var customList = [
+      for (final item in editable)
+        if (item.isEditable)
+          () {
+            final prev = existingByMemberId[item.listId];
+            final gid = prev?.board.target ?? item.listId;
+            final usesDesktop = prev?.board.usesDesktop ?? true;
+            final prefix = usesDesktop ? 'desktop' : 'mobile';
+            final source = usesDesktop
+                ? HomeSource.desktopGroup
+                : HomeSource.mobileGroup;
+            return FollowGroup(
+              HomeBoard('$prefix-group:$gid', item.name, source, gid),
+              isDefault: false,
+              memberId: item.listId,
+            );
+          }(),
+    ];
+    if (preferredCustomOrder != null && preferredCustomOrder.isNotEmpty) {
+      final orderIndex = {
+        for (var i = 0; i < preferredCustomOrder.length; i++)
+          preferredCustomOrder[i]: i,
+      };
+      customList.sort((a, b) {
+        final ia = orderIndex[a.memberId ?? a.board.target];
+        final ib = orderIndex[b.memberId ?? b.board.target];
+        if (ia != null && ib != null) return ia.compareTo(ib);
+        if (ia != null) return -1;
+        if (ib != null) return 1;
+        return 0;
+      });
+    }
+    final updated = List<FollowGroup>.unmodifiable([...defaults, ...customList]);
+    _groups = updated;
+    _failed = false;
+    notifyListeners();
+    final revision = _revision;
+    await _persistGroupsCache(opened, updated,
+        () => owner == opened && !_disposed && revision == _revision);
   }
 
   @override

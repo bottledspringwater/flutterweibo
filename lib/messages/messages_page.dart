@@ -187,7 +187,8 @@ class MessagesPage extends StatefulWidget {
       this.isSessionVerified,
       this.allowRelogin = true,
       this.enableReturnToReading = true,
-      this.unreadCount = 0});
+      this.unreadCount = 0,
+      this.syncRevision = 0});
   final bool mentionsOnly;
   final bool embedded;
   final int? embeddedCategory;
@@ -196,6 +197,7 @@ class MessagesPage extends StatefulWidget {
   final bool allowRelogin;
   final bool enableReturnToReading;
   final int unreadCount;
+  final int syncRevision;
   final ScrollController? scroll;
   final MessageCache? cache;
   final String? cacheUid;
@@ -632,11 +634,16 @@ class _MessagesPageState extends State<MessagesPage>
       if (TickerMode.valuesOf(context).enabled) {
         _syncCategoryIfNeeded();
       }
-    } else if (category != null && category != _selected) {
-      _select(category);
-    } else if (widget.unreadCount > oldWidget.unreadCount &&
-        TickerMode.valuesOf(context).enabled) {
-      _syncCategoryIfNeeded(unreadIncreased: true);
+    } else {
+      if (category != null && category != _selected) {
+        _select(category);
+      }
+      if (oldWidget.syncRevision != widget.syncRevision) {
+        _sync();
+      } else if (widget.unreadCount > oldWidget.unreadCount &&
+          TickerMode.valuesOf(context).enabled) {
+        _syncCategoryIfNeeded(unreadIncreased: true);
+      }
     }
   }
 

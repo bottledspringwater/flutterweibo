@@ -32,7 +32,7 @@ void main() {
 
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('weibo-reading-test-');
-    store = ReadingStore(directory: () async => directory);
+    store = ReadingStore(directory: () async => directory)..owner.value = '1';
   });
 
   tearDown(() async {
@@ -187,8 +187,10 @@ void main() {
       store.record('1', posts[0]),
       store.record('1', posts[1]),
       store.record('1', posts[0]),
-      store.record('2', posts[1]),
     ]);
+    store.owner.value = '2';
+    await store.record('2', posts[1]);
+    store.owner.value = '1';
     expect((await store.history('1')).map((post) => post.id), ['9', '8']);
     expect((await store.history('2')).map((post) => post.id), ['8']);
     final before = store.historyRevision.value;

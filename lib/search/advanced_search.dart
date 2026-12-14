@@ -70,10 +70,25 @@ class AdvancedSearchFilter {
     return duration == null ? null : (start: end.subtract(duration), end: end);
   }
 
+  /// Builds desktop search parameters. [kind] supplies the tab's implied
+  /// axis (hot / following / realtime ordering, image / video media) whenever
+  /// this filter leaves that axis at its default, so applying an unrelated
+  /// filter (e.g. a time range) never silently widens the selected tab.
   Map<String, String> toQueryParameters(String query,
-      {int page = 1, DateTime? now}) {
+      {int page = 1, DateTime? now, SearchKind kind = SearchKind.posts}) {
+    final impliedType = switch (kind) {
+      SearchKind.hot => ('xsort', 'hot'),
+      SearchKind.following => ('atten', '1'),
+      SearchKind.realtime => ('xsort', 'time'),
+      _ => null,
+    };
+    final impliedMedia = switch (kind) {
+      SearchKind.images => 'haspic',
+      SearchKind.videos => 'hasvideo',
+      _ => null,
+    };
     final (typeKey, typeValue) = switch (type) {
-      AdvancedSearchType.all => ('typeall', '1'),
+      AdvancedSearchType.all => impliedType ?? ('typeall', '1'),
       AdvancedSearchType.hot => ('xsort', 'hot'),
       AdvancedSearchType.original => ('scope', 'ori'),
       AdvancedSearchType.following => ('atten', '1'),
@@ -82,7 +97,7 @@ class AdvancedSearchFilter {
       AdvancedSearchType.viewpoint => ('viewpoint', '1'),
     };
     final mediaKey = switch (media) {
-      AdvancedSearchMedia.all => 'suball',
+      AdvancedSearchMedia.all => impliedMedia ?? 'suball',
       AdvancedSearchMedia.image => 'haspic',
       AdvancedSearchMedia.video => 'hasvideo',
       AdvancedSearchMedia.music => 'hasmusic',

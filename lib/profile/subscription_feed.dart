@@ -42,6 +42,18 @@ class SubscriptionFeedController extends ChangeNotifier {
   bool get hasMore => _sources.any((source) =>
       !source.ended || source.buffer.any((post) => !_seen.contains(post.id)));
   FeedException? get error => _error;
+
+  /// Rate limits and expired sessions affect every source alike: stop issuing
+  /// further requests in this load instead of hammering the remaining sources.
+  bool get _halted =>
+      _error != null && (_error!.rateLimited || _error!.needsSession);
+
+  /// A started source whose pages carry no orderable row (e.g. pinned-only)
+  /// stops blocking healthy sources after this many pages.
+  static const _maxNullWatermarkPages = 2;
+
+  /// Gentle spacing between consecutive source requests on one worker.
+  static const _sourceSpacing = Duration(milliseconds: 120);
   int get pages => _pages;
   int get loadedPages => _pages;
   bool isRefreshStale(Duration maxAge, {DateTime? now}) =>
@@ -130,6 +142,7 @@ class SubscriptionFeedController extends ChangeNotifier {
       // live. A later automatic page continues from the retained progress.
       for (var round = 0; round < 5 && emitted < pageSize; round++) {
         if (_disposed || generation != _generation) return;
+        if (_halted) break;
         if (round > 0 && useBackgroundWork) {
           await Future<void>.delayed(const Duration(milliseconds: 150));
           if (_disposed || generation != _generation) return;
@@ -140,6 +153,7 @@ class SubscriptionFeedController extends ChangeNotifier {
         if (initial.isNotEmpty) {
           await _fetchSources(initial, generation);
           if (_disposed || generation != _generation) return;
+          if (_halted) break;
         }
         for (final source in _sources) {
           source.buffer.removeWhere((post) => _seen.contains(post.id));
@@ -160,6 +174,13 @@ class SubscriptionFeedController extends ChangeNotifier {
           // Allow results from healthy sources when another source could not
           // load even its first page. Keep its failure and cursor for retry.
           if (source.failed && !source.started) return false;
+          // Bound blocking by a source that keeps returning no orderable row
+          // so healthy sources can still emit.
+          if (source.watermark == null &&
+              source.started &&
+              source.nullWatermarkPages >= _maxNullWatermarkPages) {
+            return false;
+          }
           return source.watermark == null ||
               _compare(candidate, source.watermark!) > 0;
         }).toList();
@@ -179,7 +200,9 @@ class SubscriptionFeedController extends ChangeNotifier {
       }
       if (!_disposed && generation == _generation) {
         _posts.sort(_compare);
-        _pages++;
+        // A load that emitted nothing is not a page; keeping the counter
+        // stable prevents auto-pagination from spinning on empty rounds.
+        if (emitted > 0) _pages++;
         if (isRefresh && _error == null) {
           lastRefreshedAt = DateTime.now();
         }
@@ -195,8 +218,17 @@ class SubscriptionFeedController extends ChangeNotifier {
   Future<void> _fetchSources(List<_Source> sources, int generation) async {
     var index = 0;
     Future<void> worker() async {
-      while (
-          index < sources.length && !_disposed && generation == _generation) {
+      var first = true;
+      while (index < sources.length &&
+          !_disposed &&
+          generation == _generation &&
+          !_halted) {
+        if (!first && useBackgroundWork) {
+          await Future<void>.delayed(_sourceSpacing);
+          if (_disposed || generation != _generation || _halted) return;
+          if (index >= sources.length) return;
+        }
+        first = false;
         final source = sources[index++];
         final cursor = source.cursor;
         try {
@@ -219,6 +251,9 @@ class SubscriptionFeedController extends ChangeNotifier {
               source.watermark = post;
             }
           }
+          if (source.watermark == null) {
+            source.nullWatermarkPages++;
+          }
           final next = result.next;
           final key = next == null ? null : _cursorKey(next);
           source.ended = next == null ||
@@ -229,11 +264,21 @@ class SubscriptionFeedController extends ChangeNotifier {
         } catch (failure) {
           if (_disposed || generation != _generation) return;
           source.failed = true;
-          _error ??= classifyUnexpectedError(
+          final classified = classifyUnexpectedError(
             failure,
             fallbackMessage: Copy.unableToLoadCheckYourConnectionAnd,
             diagnostics: DiagnosticLog.app,
           );
+          final current = _error;
+          // Prefer actionable rate-limit (then session) errors over generic
+          // per-source failures so callers back off correctly.
+          if (current == null ||
+              (classified.rateLimited && !current.rateLimited) ||
+              (classified.needsSession &&
+                  !current.needsSession &&
+                  !current.rateLimited)) {
+            _error = classified;
+          }
         }
       }
     }
@@ -285,4 +330,5 @@ class _Source {
   FeedCursor? cursor;
   WeiboPost? watermark;
   bool started = false, ended = false, failed = false;
+  int nullWatermarkPages = 0;
 }

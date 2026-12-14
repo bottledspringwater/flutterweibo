@@ -12,16 +12,27 @@ final class AudioRecorder: NSObject, AVAudioRecorderDelegate {
   private var permission: (session: String, result: FlutterResult)?
   private var permissionInFlight = false
   private var previousAudioSettings: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
+  private var observers: [NSObjectProtocol] = []
 
   override init() {
     super.init()
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(interrupt), name: UIApplication.didEnterBackgroundNotification, object: nil)
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(audioInterrupted(_:)), name: AVAudioSession.interruptionNotification, object: nil)
+    // Block observers on the main queue: AVAudioSession notifications are
+    // posted on CoreAudio threads, while all recorder state is main-thread only.
+    let center = NotificationCenter.default
+    observers.append(center.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      self?.interrupt()
+    })
+    observers.append(center.addObserver(
+      forName: AVAudioSession.interruptionNotification, object: nil, queue: .main
+    ) { [weak self] notification in
+      self?.audioInterrupted(notification)
+    })
   }
 
   deinit {
+    observers.forEach { NotificationCenter.default.removeObserver($0) }
     NotificationCenter.default.removeObserver(self)
     if let active = recording {
       active.device.stop()
@@ -156,21 +167,37 @@ final class AudioRecorder: NSObject, AVAudioRecorderDelegate {
     }
   }
 
-  @objc private func interrupt() {
+  private func interrupt() {
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { [weak self] in self?.interrupt() }
+      return
+    }
+    // Resolve a pending permission request too; its completion will find no
+    // pending entry and only clear `permissionInFlight`.
+    if let pending = permission {
+      permission = nil
+      pending.result(Self.error("recording_interrupted"))
+    }
     if let active = recording { cancel(active.session) }
   }
 
-  @objc private func audioInterrupted(_ notification: Notification) {
+  private func audioInterrupted(_ notification: Notification) {
     if notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ==
         AVAudioSession.InterruptionType.began.rawValue { interrupt() }
   }
 
   func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-    if let active = recording, active.device === recorder { cancel(active.session) }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if let active = self.recording, active.device === recorder { self.cancel(active.session) }
+    }
   }
 
   func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
-    if let active = recording, active.device === recorder { cancel(active.session) }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if let active = self.recording, active.device === recorder { self.cancel(active.session) }
+    }
   }
 
   private static func error(_ code: String) -> FlutterError {

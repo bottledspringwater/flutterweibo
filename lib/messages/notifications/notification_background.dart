@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:path_provider/path_provider.dart';
@@ -15,6 +16,30 @@ import 'notification_unread_reader.dart';
 import 'notification_background_runner.dart';
 import 'background_backoff.dart';
 export 'notification_background_runner.dart' show runNotificationWithinBudget;
+
+const _notificationSettingsChannel =
+    MethodChannel('weibo/notification_settings');
+
+/// Cancels the periodic refresh job. On iOS the native side also re-submits
+/// BGAppRefresh from `SceneDelegate` while its persisted flag stays on, so
+/// that flag is turned off exactly like `SystemNotificationScheduler` does.
+Future<void> cancelNotificationSchedule(
+    {bool? ios,
+    Future<void> Function()? cancelWork,
+    Future<void> Function(bool enabled)? setBackgroundRefreshEnabled}) async {
+  if (ios ?? Platform.isIOS) {
+    try {
+      await (setBackgroundRefreshEnabled ??
+              (enabled) => _notificationSettingsChannel.invokeMethod<void>(
+                  'setBackgroundRefreshEnabled', enabled))(false)
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {/* Channel unavailable in this engine. */}
+  }
+  try {
+    await (cancelWork ??
+        () => Workmanager().cancelByUniqueName(notificationWorkName))();
+  } catch (_) {}
+}
 
 Future<AppLocalizations> notificationLocalizations(
     NotificationStore store) async {
@@ -35,12 +60,6 @@ void notificationCallbackDispatcher() {
         localizations: () => notificationLocalizations(store));
     final reader = NotificationUnreadReader();
     var stopSchedule = false;
-    Directory backoffDir;
-    try {
-      backoffDir = await getApplicationSupportDirectory();
-    } catch (_) {
-      backoffDir = Directory.systemTemp;
-    }
     final runner = activeRunner = NotificationBackgroundRunner(
         store: store,
         delivery: delivery,
@@ -50,8 +69,8 @@ void notificationCallbackDispatcher() {
         },
         diagnostics: DiagnosticLog.app,
         onCancel: reader.close,
-        backoff: FileBackgroundBackoffStore(() => File(
-            '${backoffDir.path}/weibo-notification-backoff.json')),
+        backoff: FileBackgroundBackoffStore.standard(
+            fallback: () => Directory.systemTemp),
         // Cancelling here would tear down this very task before diagnostics
         // are flushed, so the cancel happens in `finally`.
         stopSchedule: () async => stopSchedule = true,
@@ -74,15 +93,26 @@ void notificationCallbackDispatcher() {
       try {
         await DiagnosticLog.app.flush().timeout(const Duration(seconds: 2));
       } catch (_) {}
+      if (stopSchedule) {
+        // Re-read right before cancelling: if the app re-bound another
+        // account or re-enabled notifications (new epoch) meanwhile, the
+        // periodic job belongs to that session now.
+        try {
+          final current =
+              await store.read().timeout(const Duration(seconds: 2));
+          stopSchedule = NotificationBackgroundRunner.shouldStopSchedule(
+              current, runner.checkedEpoch);
+        } catch (_) {
+          stopSchedule = false;
+        }
+      }
       try {
         await store.close().timeout(const Duration(seconds: 2));
       } catch (_) {}
       if (stopSchedule) {
         // Nothing to check until the app is opened again; `reconcile`
         // re-registers the job then.
-        try {
-          await Workmanager().cancelByUniqueName(notificationWorkName);
-        } catch (_) {}
+        await cancelNotificationSchedule();
       }
     }
   }, onTaskStopped: (task, reason) async {

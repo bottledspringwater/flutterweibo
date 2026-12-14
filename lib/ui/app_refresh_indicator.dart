@@ -14,6 +14,7 @@ class AppRefreshController {
   Future<void> Function()? _fallbackRefresh;
   DateTime? _lastCompletedAt;
   Future<void>? _inFlight;
+  int _epoch = 0;
 
   GlobalKey<RefreshIndicatorState>? get _activeKey {
     for (final key in _attachments.reversed) {
@@ -30,6 +31,7 @@ class AppRefreshController {
   }
 
   void reset() {
+    _epoch++;
     _inFlight = null;
     _lastCompletedAt = null;
   }
@@ -37,13 +39,18 @@ class AppRefreshController {
   Future<void> runRefresh(Future<void> Function() action) {
     if (_inFlight != null) return _inFlight!;
     final completer = Completer<void>();
+    final epoch = _epoch;
     _inFlight = completer.future;
     completer.complete(() async {
       try {
         await action();
-        _lastCompletedAt = clock.now();
+        if (epoch == _epoch && identical(_inFlight, completer.future)) {
+          _lastCompletedAt = clock.now();
+        }
       } finally {
-        _inFlight = null;
+        if (epoch == _epoch && identical(_inFlight, completer.future)) {
+          _inFlight = null;
+        }
       }
     }());
     return completer.future;

@@ -222,6 +222,7 @@ class _CachedImageState extends State<CachedImage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url) {
       _request = null;
+      _lastFile = null;
       _failed = false;
       _fallbackNetwork = false;
     }

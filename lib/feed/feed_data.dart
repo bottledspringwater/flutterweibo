@@ -1839,46 +1839,73 @@ String plainText(String value,
   final output = StringBuffer();
   final anchors = <int, String>{};
   final rawWebAnchors = <(int, int, String)>[];
-  void visit(dom.Node node) {
+  void visit(dom.Node node, [StringBuffer? target]) {
+    final buf = target ?? output;
     if (node is dom.Text) {
-      output.write(node.data);
+      buf.write(node.data);
     } else if (node is dom.Element) {
       if (node.localName == 'script' || node.localName == 'style') return;
       final url = imageAnchors != null && node.localName == 'a'
           ? _postImageAnchor(node)
           : null;
       if (url != null) {
-        anchors[output.length] = url;
-        output.write(postImageLinkLabel);
-      } else if (node.localName == 'a' && webAnchors != null) {
-        final rawStart = output.length;
-        for (final child in node.nodes) {
-          visit(child);
-        }
-        final rawEnd = output.length;
+        if (target == null) anchors[buf.length] = url;
+        buf.write(postImageLinkLabel);
+      } else if (node.localName == 'a') {
         final hrefAttr = node.attributes['href'];
         final dataUrlAttr = node.attributes['data-url'];
         final resolvedUrl = webUrl(hrefAttr) ?? webUrl(dataUrlAttr);
-        if (resolvedUrl != null &&
-            !isMentionAnchorHref(hrefAttr) &&
-            !isMentionAnchorHref(dataUrlAttr) &&
-            superTopicContainerId(hrefAttr) == null &&
-            superTopicContainerId(dataUrlAttr) == null &&
-            superTopicContainerId(resolvedUrl) == null) {
-          final visible = output.toString().substring(rawStart, rawEnd).trim();
-          final uri = Uri.tryParse(resolvedUrl);
-          final isFullTextLink = const {'全文', '查看全文', '展开全文'}.contains(visible) &&
-              uri != null &&
-              RegExp(r'^/(?:status|detail)/').hasMatch(uri.path);
-          final isTopicSearch = RegExp(r'^#[^#\n]+#$').hasMatch(visible) &&
-              isWeiboTopicSearchUri(uri);
-          if (visible.isNotEmpty && !isFullTextLink && !isTopicSearch) {
-            rawWebAnchors.add((rawStart, rawEnd, resolvedUrl));
+        final isSuperTopicAnchor = superTopicContainerId(hrefAttr) != null ||
+            superTopicContainerId(dataUrlAttr) != null ||
+            superTopicContainerId(resolvedUrl) != null;
+        if (isSuperTopicAnchor) {
+          final labelBuf = StringBuffer();
+          for (final child in node.nodes) {
+            visit(child, labelBuf);
+          }
+          final rawLabel = labelBuf.toString();
+          final visible = rawLabel.trim();
+          if (visible.isNotEmpty &&
+              !(visible.startsWith('#') && visible.endsWith('#'))) {
+            var base = visible;
+            if (base.endsWith('[超话]') && base.length > 4) {
+              base = base.substring(0, base.length - 4).trim();
+            } else if (base.endsWith('超话') && base.length > 2) {
+              base = base.substring(0, base.length - 2).trim();
+            }
+            buf.write(base == '超话' || base.isEmpty ? '#超话#' : '#$base[超话]#');
+          } else {
+            buf.write(rawLabel);
+          }
+        } else if (webAnchors != null && target == null) {
+          final rawStart = buf.length;
+          for (final child in node.nodes) {
+            visit(child, buf);
+          }
+          final rawEnd = buf.length;
+          if (resolvedUrl != null &&
+              !isMentionAnchorHref(hrefAttr) &&
+              !isMentionAnchorHref(dataUrlAttr)) {
+            final visible = buf.toString().substring(rawStart, rawEnd).trim();
+            final uri = Uri.tryParse(resolvedUrl);
+            final isFullTextLink =
+                const {'全文', '查看全文', '展开全文'}.contains(visible) &&
+                    uri != null &&
+                    RegExp(r'^/(?:status|detail)/').hasMatch(uri.path);
+            final isTopicSearch = RegExp(r'^#[^#\n]+#$').hasMatch(visible) &&
+                isWeiboTopicSearchUri(uri);
+            if (visible.isNotEmpty && !isFullTextLink && !isTopicSearch) {
+              rawWebAnchors.add((rawStart, rawEnd, resolvedUrl));
+            }
+          }
+        } else {
+          for (final child in node.nodes) {
+            visit(child, buf);
           }
         }
       } else if (node.localName == 'img') {
         final alt = node.attributes['alt'] ?? '';
-        output.write(alt);
+        buf.write(alt);
         final token = alt.trim();
         if (emojiImages != null &&
             emojiImages.length < 100 &&
@@ -1887,12 +1914,12 @@ String plainText(String value,
           if (url != null) emojiImages.putIfAbsent(token, () => url);
         }
       } else if (node.localName == 'br') {
-        output.writeln();
+        buf.writeln();
       } else {
         for (final child in node.nodes) {
-          visit(child);
+          visit(child, buf);
         }
-        if (['p', 'div', 'li'].contains(node.localName)) output.writeln();
+        if (['p', 'div', 'li'].contains(node.localName)) buf.writeln();
       }
     }
   }

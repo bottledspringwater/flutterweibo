@@ -5661,6 +5661,18 @@ abstract class AppLocalizations {
   /// **'Couldn’t update recent searches. Try again.'**
   String get searchHistoryUpdateFailed;
 
+  /// No description provided for @searchExpandRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Expand'**
+  String get searchExpandRecent;
+
+  /// No description provided for @searchCollapseRecent.
+  ///
+  /// In en, this message translates to:
+  /// **'Collapse'**
+  String get searchCollapseRecent;
+
   /// No description provided for @articleCardLabel.
   ///
   /// In en, this message translates to:
@@ -8222,6 +8234,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Photo comment'**
   String get imageCommentPlaceholder;
+
+  /// No description provided for @viewReplyChain.
+  ///
+  /// In en, this message translates to:
+  /// **'View conversation'**
+  String get viewReplyChain;
+
+  /// No description provided for @replyChainTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Conversation'**
+  String get replyChainTitle;
+
+  /// No description provided for @backToAllReplies.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to all replies'**
+  String get backToAllReplies;
+
+  /// No description provided for @replyChainDeletedComment.
+  ///
+  /// In en, this message translates to:
+  /// **'Original comment deleted'**
+  String get replyChainDeletedComment;
+
+  /// No description provided for @replyChainMissingComment.
+  ///
+  /// In en, this message translates to:
+  /// **'Replied comment not loaded or deleted'**
+  String get replyChainMissingComment;
+
+  /// No description provided for @replyChainUnloadedSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Not loaded · reply summary'**
+  String get replyChainUnloadedSummary;
+
+  /// No description provided for @replyChainLoadMoreContext.
+  ///
+  /// In en, this message translates to:
+  /// **'Load more replies for context'**
+  String get replyChainLoadMoreContext;
+
+  /// No description provided for @replyChainFootnote.
+  ///
+  /// In en, this message translates to:
+  /// **'Exact reply links from loaded replies'**
+  String get replyChainFootnote;
+
+  /// No description provided for @settingsStripPhotoExif.
+  ///
+  /// In en, this message translates to:
+  /// **'Strip photo EXIF metadata on upload'**
+  String get settingsStripPhotoExif;
 }
 
 class _AppLocalizationsDelegate

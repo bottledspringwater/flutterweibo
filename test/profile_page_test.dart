@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:material_ui/material_ui.dart';
@@ -12,7 +13,10 @@ import 'package:flutterweibo/profile/profile_api.dart';
 import 'package:flutterweibo/profile/profile_chrome.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
 import 'package:flutterweibo/profile/profile_people_page.dart';
+import 'package:flutterweibo/reading/reading_history.dart';
+import 'package:flutterweibo/reading/reading_store.dart';
 import 'package:flutterweibo/navigation/tab_swipe_settings.dart';
+import 'package:flutterweibo/navigation/top_tab_double_tap_settings.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/navigation/home_board_navigation.dart';
@@ -1654,5 +1658,210 @@ void _selfProfileTests() {
 
     expect(requestedPaths, isNot(contains('/api/config')));
     expect(requestedPaths, isNot(contains('/ajax/setting/getFilteredUsers')));
+  });
+
+  testWidgets(
+      'embedded ProfilePage keeps settings action on invalidation and owner-keyed rebuild recovers',
+      (tester) async {
+    late Directory dir;
+    late ReadingStore store;
+    await tester.runAsync(() async {
+      dir = await Directory.systemTemp.createTemp('profile-owner-key-');
+      store = ReadingStore(directory: () async => dir);
+    });
+    addTearDown(() async {
+      await tester.runAsync(() async {
+        store.dispose();
+        await dir.delete(recursive: true);
+      });
+    });
+
+    var settingsTaps = 0;
+    await tester.pumpWidget(_localized(ReadingScope(
+      store: store,
+      child: ProfilePage(
+        uid: '12',
+        getJson: _selfJson,
+        onOpenSettings: () => settingsTaps++,
+        selfTabs: const [
+          ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博'),
+        ],
+      ),
+    )));
+    await tester.pumpAndSettle();
+
+    // Changing ReadingStore.owner invalidates the current ProfilePage, yet the
+    // embedded fallback bar preserves the settings action instead of locking up.
+    store.owner.value = '12';
+    await tester.pump();
+    final settingsIcon = find.byIcon(Icons.settings_outlined);
+    expect(settingsIcon, findsOneWidget);
+    await tester.tap(settingsIcon);
+    expect(settingsTaps, 1);
+
+    // Keying the embedded self-profile by `owner` replaces the stale state cleanly
+    // when login handoff binds `ReadingStore.owner`.
+    store.owner.value = null;
+    await tester.pumpWidget(_localized(ReadingScope(
+      store: store,
+      child: ValueListenableBuilder<String?>(
+        valueListenable: store.owner,
+        builder: (_, owner, __) => ProfilePage(
+          key: ValueKey(('me', '12', 1, 1, owner)),
+          uid: '12',
+          getJson: _selfJson,
+          onOpenSettings: () => settingsTaps++,
+          selfTabs: const [
+            ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博'),
+          ],
+        ),
+      ),
+    )));
+    await tester.pumpAndSettle();
+
+    store.owner.value = '12';
+    for (var i = 0;
+        i < 50 &&
+            (find.byKey(const ValueKey('profile-settings')).evaluate().isEmpty ||
+                find.text('我自己').evaluate().isEmpty);
+        i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+    }
+    expect(find.byKey(const ValueKey('profile-settings')), findsOneWidget);
+    expect(find.text('我自己'), findsWidgets);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'double-tapping a pinned Me tab scrolls content to top while keeping tab bar pinned',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    TopTabDoubleTapSettings.resetForTest(mode: TopTabDoubleTapMode.scrollOnly);
+    addTearDown(() => TopTabDoubleTapSettings.resetForTest());
+
+    Future<Map<String, dynamic>> meJson(Uri uri) async {
+      if (uri.host == 'weibo.com') return {'ok': 0};
+      if (!uri.queryParameters.containsKey('containerid')) {
+        return {
+          'ok': 1,
+          'data': {
+            'userInfo': {'id': 12, 'screen_name': '我自己'},
+            'tabsInfo': {
+              'tabs': [
+                {'tab_type': 'weibo', 'containerid': 'posts'},
+              ],
+            },
+          },
+        };
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'statuses': [
+            for (var i = 1; i <= 30; i++)
+              {'idstr': '$i', 'text': '我的微博 #$i 正文内容'},
+          ],
+        },
+      };
+    }
+
+    final outerScroll = ScrollController();
+    final commentScroll = ScrollController();
+    addTearDown(() {
+      outerScroll.dispose();
+      commentScroll.dispose();
+    });
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(
+          size: Size(400, 800),
+          padding: EdgeInsets.only(top: 44, bottom: 24),
+        ),
+        child: MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.iOS),
+          locale: const Locale('zh'),
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: ProfilePage(
+            uid: '12',
+            getJson: meJson,
+            scrollController: outerScroll,
+            onSwitchAccount: () {},
+            onOpenSettings: () {},
+            onEditProfile: () {},
+            onFollowGroups: () {},
+            selfTabs: [
+              const ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博'),
+              ProfileSelfTab(
+                id: 'comments',
+                label: '评论',
+                builder: (_, __) => ListView.builder(
+                  controller: commentScroll,
+                  itemCount: 40,
+                  itemBuilder: (_, i) => ListTile(title: Text('评论 #$i')),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tabsFinder = find.byKey(const ValueKey('profile-tabs'));
+    final tabsWidgetFinder = find.byType(HomeStyleTabs<String>);
+
+    // 1. Embedded custom tab ('评论'): scroll header past collapse, then scroll inner list.
+    await tester.tap(
+        find.descendant(of: tabsWidgetFinder, matching: find.text('评论')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.text('评论 #1'), const Offset(0, -650));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(ListView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(find.text('评论 #0'), findsNothing);
+    expect(outerScroll.offset, greaterThan(100));
+    expect(commentScroll.offset, greaterThan(50));
+
+    final commentsTab =
+        find.descendant(of: tabsWidgetFinder, matching: find.text('评论'));
+    await tester.tap(commentsTab);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(commentsTab);
+    await tester.pumpAndSettle();
+
+    // Inner list returned to top, while tab bar stays pinned at y = 44.0.
+    expect(commentScroll.offset, closeTo(0.0, 1.0));
+    expect(find.text('评论 #0'), findsOneWidget);
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(outerScroll.offset, greaterThan(100));
+    expect(find.text('我自己').hitTestable(), findsNothing);
+
+    // 2. Outer posts tab ('微博'): drag past collapse + further down posts, double-tap keeps tab bar pinned.
+    final postsTab =
+        find.descendant(of: tabsWidgetFinder, matching: find.text('微博'));
+    await tester.tap(postsTab);
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(find.textContaining('我的微博 #1 正文内容'), findsNothing);
+
+    await tester.tap(postsTab);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(postsTab);
+    await tester.pumpAndSettle();
+
+    expect(tester.getRect(tabsFinder).top, closeTo(44.0, 0.5));
+    expect(outerScroll.offset, greaterThan(100));
+    expect(find.textContaining('我的微博 #1 正文内容'), findsOneWidget);
   });
 }

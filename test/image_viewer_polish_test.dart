@@ -400,6 +400,52 @@ void main() {
       expect(isUltraTallImage(extremeSize, viewport), isTrue);
       expect(imageFitWidthScale(extremeSize, viewport), closeTo(15.0, .001));
       expect(imageMaxScale(extremeSize, viewport), closeTo(37.5, .001));
+
+      // At fit-width scale (15.0x), horizontal panning is locked and tx stays centered.
+      expect(imageCanPanHorizontally(15.0, extremeSize, viewport), isFalse);
+      final clampedFit = clampImageTransform(
+        Matrix4.identity()
+          ..translateByDouble(-2700.0, 20.0, 0, 1)
+          ..scaleByDouble(15.0, 15.0, 1, 1),
+        extremeSize,
+        viewport,
+      );
+      expect(clampedFit.getTranslation().x, closeTo(-2800.0, .01));
+      expect(clampedFit.getTranslation().y, closeTo(0.0, .01));
+
+      final clampedBottom = clampImageTransform(
+        Matrix4.identity()
+          ..translateByDouble(-2900.0, -12000.0, 0, 1)
+          ..scaleByDouble(15.0, 15.0, 1, 1),
+        extremeSize,
+        viewport,
+      );
+      expect(clampedBottom.getTranslation().x, closeTo(-2800.0, .01));
+      expect(clampedBottom.getTranslation().y, closeTo(-11200.0, .01));
+
+      // Zooming deeper beyond fit-width unlocks bounded horizontal panning.
+      expect(imageCanPanHorizontally(20.0, extremeSize, viewport), isTrue);
+      final deepFittedLeft =
+          (viewport.width - applyBoxFit(BoxFit.contain, extremeSize, viewport).destination.width) / 2;
+      final deepFittedRight = viewport.width - deepFittedLeft;
+      final minTx = viewport.width - deepFittedRight * 20.0;
+      final maxTx = -deepFittedLeft * 20.0;
+      final clampedDeep = clampImageTransform(
+        Matrix4.identity()
+          ..translateByDouble(minTx - 50.0, 0, 0, 1)
+          ..scaleByDouble(20.0, 20.0, 1, 1),
+        extremeSize,
+        viewport,
+      );
+      expect(clampedDeep.getTranslation().x, closeTo(minTx, .01));
+      final clampedDeepRight = clampImageTransform(
+        Matrix4.identity()
+          ..translateByDouble(maxTx + 50.0, 0, 0, 1)
+          ..scaleByDouble(20.0, 20.0, 1, 1),
+        extremeSize,
+        viewport,
+      );
+      expect(clampedDeepRight.getTranslation().x, closeTo(maxTx, .01));
     });
 
     testWidgets(
@@ -460,20 +506,47 @@ void main() {
       final controller = viewer.transformationController!;
       expect(viewer.maxScale, closeTo(37.5, .01));
       expect(viewer.panEnabled, isTrue);
+      expect(viewer.panAxis, PanAxis.vertical);
       expect(controller.value.getMaxScaleOnAxis(), closeTo(15.0, .01));
+      expect(controller.value.getTranslation().x, closeTo(-2800.0, .01));
       expect(controller.value.getTranslation().y, closeTo(0, .01));
 
-      // Double tap from initial full-width fit zooms out to overview (1.0).
+      // Horizontal drags at fit-width must not pan left or right.
+      await tester.dragFrom(tester.getCenter(_canvas), const Offset(160, 0));
+      await tester.pumpAndSettle();
+      expect(controller.value.getTranslation().x, closeTo(-2800.0, .01));
+      await tester.dragFrom(tester.getCenter(_canvas), const Offset(-160, 0));
+      await tester.pumpAndSettle();
+      expect(controller.value.getTranslation().x, closeTo(-2800.0, .01));
+
+      // Diagonal drag only scrolls vertically while horizontal translation stays locked.
+      await tester.dragFrom(tester.getCenter(_canvas), const Offset(100, -180));
+      await tester.pumpAndSettle();
+      expect(controller.value.getTranslation().x, closeTo(-2800.0, .01));
+      expect(controller.value.getTranslation().y, lessThan(-50));
+
+      // Zooming deeper beyond fit-width enables bounded horizontal panning.
+      controller.value = Matrix4.identity()
+        ..translateByDouble(-3800.0, 0, 0, 1)
+        ..scaleByDouble(20.0, 20.0, 1, 1);
+      await tester.pumpAndSettle();
+      expect(tester.widget<InteractiveViewer>(_canvas).panAxis, PanAxis.free);
+      final txBeforeHoriz = controller.value.getTranslation().x;
+      await tester.dragFrom(tester.getCenter(_canvas), const Offset(40, 0));
+      await tester.pumpAndSettle();
+      expect(controller.value.getTranslation().x, isNot(closeTo(txBeforeHoriz, 5)));
+
+      // Double tap from zoomed view returns to overview (1.0), then second double tap returns to fit-width.
       await _doubleTap(tester, tester.getCenter(_canvas));
       await tester.pumpAndSettle();
       expect(controller.value.isIdentity(), isTrue);
       expect(tester.widget<InteractiveViewer>(_canvas).panEnabled, isFalse);
 
-      // Second double tap returns to full-width scale (15.0).
       await _doubleTap(tester, tester.getCenter(_canvas));
       await tester.pumpAndSettle();
       expect(controller.value.getMaxScaleOnAxis(), closeTo(15.0, .01));
       expect(tester.widget<InteractiveViewer>(_canvas).panEnabled, isTrue);
+      expect(tester.widget<InteractiveViewer>(_canvas).panAxis, PanAxis.vertical);
     });
   });
 }

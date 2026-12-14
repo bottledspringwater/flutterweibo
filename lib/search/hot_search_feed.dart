@@ -37,11 +37,21 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
   final _loading = <HotSearchBoard>{};
   final _errors = <HotSearchBoard, Object>{};
   HotSearchBoard _selected = HotSearchBoard.realtime;
+  // Per-board request revision: a forced reload or an API swap supersedes
+  // any request still in flight for that board.
+  final _revisions = <HotSearchBoard, int>{};
 
   @override
   void initState() {
     super.initState();
     _bindTab();
+    _restoreFromCache();
+    if (!_rows.containsKey(_selected)) {
+      _load(_selected);
+    }
+  }
+
+  void _restoreFromCache() {
     final cached = _boardCache[widget.api];
     if (cached != null) {
       final now = DateTime.now();
@@ -50,9 +60,6 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
           _rows[entry.key] = entry.value.rows;
         }
       }
-    }
-    if (!_rows.containsKey(_selected)) {
-      _load(_selected);
     }
   }
 
@@ -68,6 +75,22 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
       oldWidget.tabController?.detach(this);
       _bindTab();
     }
+    if (!identical(oldWidget.api, widget.api)) {
+      // A different API (session) owns new data: drop everything the old one
+      // produced and invalidate its in-flight requests.
+      for (final board in HotSearchBoard.values) {
+        _revisions[board] = (_revisions[board] ?? 0) + 1;
+      }
+      _rows.clear();
+      _loading.clear();
+      _errors.clear();
+      _restoreFromCache();
+      if (!_rows.containsKey(_selected)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_rows.containsKey(_selected)) _load(_selected);
+        });
+      }
+    }
   }
 
   @override
@@ -78,32 +101,38 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
   }
 
   Future<void> _load(HotSearchBoard board, {bool force = false}) async {
-    if (_loading.contains(board)) return;
+    if (!mounted) return;
+    if (_loading.contains(board) && !force) return;
+    final api = widget.api;
     if (!force) {
-      final entry = _boardCache[widget.api]?[board];
+      final entry = _boardCache[api]?[board];
       if (entry != null &&
           DateTime.now().difference(entry.fetchedAt) < _cacheTtl) {
-        if (mounted) setState(() => _rows[board] = entry.rows);
+        setState(() => _rows[board] = entry.rows);
         return;
       }
     }
+    final revision = (_revisions[board] ?? 0) + 1;
+    _revisions[board] = revision;
+    bool current() =>
+        mounted && identical(api, widget.api) && _revisions[board] == revision;
     setState(() {
       _loading.add(board);
       _errors.remove(board);
     });
     try {
-      final rows = await widget.api.fetch(board);
-      final cache = _boardCache[widget.api] ??= {};
+      final rows = await api.fetch(board);
+      final cache = _boardCache[api] ??= {};
       cache[board] = (rows: rows, fetchedAt: DateTime.now());
-      if (mounted) setState(() => _rows[board] = rows);
+      if (current()) setState(() => _rows[board] = rows);
     } catch (error) {
-      if (mounted) {
+      if (current()) {
         setState(() => _errors[board] = error is FeedException
             ? error.displayMessage
             : Copy.searchFailedCheckYourConnectionAndTry);
       }
     } finally {
-      if (mounted) setState(() => _loading.remove(board));
+      if (current()) setState(() => _loading.remove(board));
     }
   }
 
@@ -175,7 +204,7 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
         ),
         Expanded(
           child: AppRefreshIndicator(
-            onRefresh: () => _load(board),
+            onRefresh: () => _load(board, force: true),
             child: ListView.builder(
               controller: widget.scrollController ?? _ownedScroll,
               key: PageStorageKey(board),

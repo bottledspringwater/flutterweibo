@@ -54,6 +54,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private var pipPossibleObservation: NSKeyValueObservation?
   private var pipAutoStartPending = false
   private var pipStartTimeoutWork: DispatchWorkItem?
+  private var pipStartCompletion: ((Bool) -> Void)?
 
   // Automatic background-exit PiP host reusing Flutter's AVPlayer
   private var autoPipHostView: UIView?
@@ -101,7 +102,9 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   }
 
   @objc private func handleDidEnterBackground() {
-    guard backgroundPlaybackAllowed && !mixWithOthers && !isPipActive && !autoPipEnabled else { return }
+    // Do not gate on `autoPipEnabled`: auto-PiP may never attach (e.g. texture
+    // backed players), and `isPipActive` already covers an attached PiP.
+    guard backgroundPlaybackAllowed && !mixWithOthers && !isPipActive else { return }
     configureAudioSession(active: true, forceActive: true)
     detachFlutterPlayerLayersForBackground()
   }
@@ -167,6 +170,11 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   }
 
   @objc private func handleAudioInterruption(_ notification: Notification) {
+    // AVAudioSession posts on a CoreAudio thread; all controller state is main-only.
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { [weak self] in self?.handleAudioInterruption(notification) }
+      return
+    }
     guard let info = notification.userInfo,
           let rawType = info[AVAudioSessionInterruptionTypeKey] as? UInt,
           let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
@@ -192,6 +200,10 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   }
 
   @objc private func handleAudioRouteChange(_ notification: Notification) {
+    guard Thread.isMainThread else {
+      DispatchQueue.main.async { [weak self] in self?.handleAudioRouteChange(notification) }
+      return
+    }
     guard let info = notification.userInfo,
           let rawReason = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
           let reason = AVAudioSession.RouteChangeReason(rawValue: rawReason) else { return }
@@ -320,6 +332,10 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       }
       MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
       unregisterRemoteCommands()
+      if !isPipActive {
+        // Let audio paused by our exclusive session (music, podcasts) resume.
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      }
       result(nil)
 
     case "setAutoPip":
@@ -349,6 +365,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     case "exitPictureInPicture":
       DispatchQueue.main.async { [weak self] in
         self?.pipController?.stopPictureInPicture()
+        self?.autoPipController?.stopPictureInPicture()
         result(nil)
       }
 
@@ -412,7 +429,10 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
           session.categoryOptions != desiredOptions {
         try session.setCategory(desiredCategory, mode: desiredMode, options: desiredOptions)
       }
-      if active && (forceActive || !audioSessionActive) {
+      // Always (re)activate when requested: other owners of the shared session
+      // (e.g. AudioRecorder.deactivate()) can deactivate it behind our back, so
+      // a cached `audioSessionActive` flag is not trustworthy.
+      if active {
         try session.setActive(true)
         audioSessionActive = true
       }
@@ -672,11 +692,15 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     }
 
     var completed = false
-    let finish: (Bool) -> Void = { ok in
+    let finish: (Bool) -> Void = { [weak self] ok in
       guard !completed else { return }
       completed = true
+      self?.pipStartCompletion = nil
       result(ok)
     }
+    // Retained on self so cleanupPip(...) can resolve it if PiP is torn down
+    // before it starts (otherwise the Dart future would never complete).
+    pipStartCompletion = finish
 
     let timeout = DispatchWorkItem { [weak self] in
       guard let self = self, self.pipAutoStartPending else { return }
@@ -697,7 +721,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
         [weak self] ctrl, change in
         guard let self = self, self.pipAutoStartPending, change.newValue == true else { return }
         DispatchQueue.main.async {
-          guard self.pipAutoStartPending else { return }
+          guard self.pipAutoStartPending, ctrl === self.pipController else { return }
           self.pipAutoStartPending = false
           self.pipStartTimeoutWork?.cancel()
           ctrl.startPictureInPicture()
@@ -725,6 +749,11 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     pipHostView = nil
     pipController?.delegate = nil
     pipController = nil
+
+    if let pending = pipStartCompletion {
+      pipStartCompletion = nil
+      pending(false)
+    }
 
     if notifyFlutter {
       channel?.invokeMethod("onPipChanged", arguments: false)
@@ -755,6 +784,21 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
         }
         return
       }
+      self.cleanupPip(notifyFlutter: true)
+    }
+  }
+
+  func pictureInPictureController(
+    _ pictureInPictureController: AVPictureInPictureController,
+    failedToStartPictureInPictureWithError error: Error
+  ) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if pictureInPictureController === self.autoPipController {
+        self.channel?.invokeMethod("onPipChanged", arguments: false)
+        return
+      }
+      guard pictureInPictureController === self.pipController else { return }
       self.cleanupPip(notifyFlutter: true)
     }
   }

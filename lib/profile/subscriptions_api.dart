@@ -186,18 +186,41 @@ class SubscriptionsApi {
         .toSet()
         .toList();
     final allowed = <String>{};
-    var index = 0;
+    var index = 0, failures = 0;
+    Object? firstFailure;
+    StackTrace? firstStack;
+    Object? fatal;
+    StackTrace? fatalStack;
     Future<void> worker() async {
-      while (index < authors.length) {
+      while (index < authors.length && fatal == null) {
         final author = authors[index++];
-        if (await _readSpecialStatus(author, allowCache: cursor != null)) {
-          allowed.add(author);
+        try {
+          if (await _readSpecialStatus(author, allowCache: cursor != null)) {
+            allowed.add(author);
+          }
+        } catch (error, stack) {
+          // Session / rate-limit failures apply to every author: abort.
+          if (error is FeedException &&
+              (error.needsSession || error.rateLimited)) {
+            fatal ??= error;
+            fatalStack ??= stack;
+            return;
+          }
+          // Otherwise fail closed for this author only (row stays hidden) so
+          // one unreadable profile does not drop the whole page.
+          failures++;
+          firstFailure ??= error;
+          firstStack ??= stack;
         }
       }
     }
 
     await Future.wait(
         [for (var i = 0; i < authors.length && i < 2; i++) worker()]);
+    if (fatal != null) Error.throwWithStackTrace(fatal!, fatalStack!);
+    if (authors.isNotEmpty && failures == authors.length) {
+      Error.throwWithStackTrace(firstFailure!, firstStack!);
+    }
     await _verifyAccount();
     return FeedPage(
         posts: result.posts

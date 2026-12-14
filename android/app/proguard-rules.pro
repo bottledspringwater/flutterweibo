@@ -1,0 +1,11 @@
+# Always keep Flutter's generated plugin registrant (invoked by reflection from FlutterEngine).
+-keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
+
+# Keep app-owned Android entrypoints, channels, services, and diagnostics.
+-keep class com.flutterweibo.app.** { *; }
+
+# Defensive keep rules for critical plugins relied on at cold startup.
+-keep class com.it_nomads.fluttersecurestorage.** { *; }
+-keep class com.tekartik.sqflite.** { *; }
+-keep class com.dexterous.flutterlocalnotifications.** { *; }
+-keep class dev.fluttercommunity.workmanager.** { *; }

@@ -27,7 +27,7 @@ const _unbookmarkPath = '/ajax/statuses/destoryFavorites';
 
 Future<Map<String, dynamic>> _config(Uri _) async => {
       'ok': 1,
-      'data': {'login': true, 'st': 'test-token'},
+      'data': {'login': true, 'st': 'test-token', 'uid': '42'},
     };
 
 Map<String, dynamic> _postRow([bool? favorited]) => {
@@ -189,6 +189,11 @@ void main() {
     final paths = <String>[];
     final api = PostActionsApi(
       getJson: _config,
+      desktopGetJson: (uri) async {
+        expect(uri.host, 'weibo.com');
+        expect(uri.path, '/ajax/statuses/config');
+        return {'ok': 1, 'data': '42'};
+      },
       postForm: (uri, form) async {
         paths.add(uri.path);
         expect(form, {'id': '123', 'st': 'test-token'});

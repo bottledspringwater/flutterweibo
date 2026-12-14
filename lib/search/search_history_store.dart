@@ -11,7 +11,7 @@ class SearchHistoryStore extends ChangeNotifier {
     aOptions: AndroidOptions(resetOnError: false, storageNamespace: 'weibo_ui'),
     iOptions: IOSOptions(accountName: 'weibo_ui'),
   );
-  static const _limit = 20;
+  static const maxItems = 20;
   Future<void> _pending = Future.value();
   bool _disposed = false;
 
@@ -31,7 +31,7 @@ class SearchHistoryStore extends ChangeNotifier {
             .map((term) => term.trim())
             .where((term) => term.isNotEmpty)
             .toSet()
-            .take(_limit)
+            .take(maxItems)
             .toList(growable: false);
       }
     } on FormatException {
@@ -53,7 +53,7 @@ class SearchHistoryStore extends ChangeNotifier {
         () async => [
               term,
               ...(await _read(uid)).where((value) => value != term),
-            ].take(_limit).toList(growable: false));
+            ].take(maxItems).toList(growable: false));
   }
 
   Future<void> remove(String? uid, String query) => _edit(uid,

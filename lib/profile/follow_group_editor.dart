@@ -13,6 +13,9 @@ import 'follow_groups.dart';
 /// Formats a follow-group read or write failure into concise user-facing text.
 String followGroupErrorMessage(BuildContext context, Object error) {
   final strings = AppLocalizations.of(context)!;
+  if (error is FollowGroupBatchPartialFailure) {
+    return followGroupErrorMessage(context, error.cause);
+  }
   return switch (error) {
     FollowGroupsSessionUnavailable() => strings.followGroupsMembersUnavailable,
     FeedException(:final displayMessage) => ui(context, displayMessage),
@@ -153,6 +156,10 @@ Future<({Set<String> memberListIds, bool? specialFollow, bool changed})?>
   required String targetUid,
   required String targetName,
 }) async {
+  // Membership committed by the sheet before a later step failed (e.g. groups
+  // saved but special-follow failed). Reported even when the sheet is
+  // dismissed so callers never keep stale membership.
+  ({Set<String> memberListIds, bool? specialFollow, bool changed})? committed;
   final result = await showAppBottomSheet<
       ({Set<String> memberListIds, bool? specialFollow, bool changed})>(
     context,
@@ -162,9 +169,11 @@ Future<({Set<String> memberListIds, bool? specialFollow, bool changed})?>
       groups: groups,
       owner: owner,
       targetUid: targetUid,
+      onCommitted: (value) => committed = value,
     ),
   );
-  if (result != null && result.changed && context.mounted) {
+  if (result == null) return committed;
+  if (result.changed && context.mounted) {
     showAppToast(
       context,
       AppLocalizations.of(context)!.followGroupsSaved,
@@ -179,11 +188,15 @@ class _UserFollowGroupsSheet extends StatefulWidget {
     required this.groups,
     required this.owner,
     required this.targetUid,
+    this.onCommitted,
   });
 
   final FollowGroups groups;
   final FollowGroupsOwner owner;
   final String targetUid;
+  final ValueChanged<
+          ({Set<String> memberListIds, bool? specialFollow, bool changed})>?
+      onCommitted;
 
   @override
   State<_UserFollowGroupsSheet> createState() => _UserFollowGroupsSheetState();
@@ -302,6 +315,11 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
           originListIds: _initialIds.toList(),
         );
         _initialIds = Set<String>.of(_selectedIds);
+        widget.onCommitted?.call((
+          memberListIds: Set<String>.unmodifiable(_initialIds),
+          specialFollow: _initialSpecial,
+          changed: true,
+        ));
       }
       if (specialChanged) {
         await widget.groups.setSpecialFollow(
@@ -310,6 +328,11 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
           _specialFollow!,
         );
         _initialSpecial = _specialFollow;
+        widget.onCommitted?.call((
+          memberListIds: Set<String>.unmodifiable(_initialIds),
+          specialFollow: _initialSpecial,
+          changed: true,
+        ));
       }
       if (!mounted) return;
       Navigator.of(context).pop((
@@ -521,6 +544,9 @@ Future<List<FollowGroupMember>?> showAddGroupMembersSheet(
   required String groupName,
   required Set<String> existingMemberUids,
 }) async {
+  // Members committed by earlier chunks of a partially failed batch. Returned
+  // even when the sheet is cancelled/dismissed so the caller stays in sync.
+  final committed = <String, FollowGroupMember>{};
   final added = await showAppBottomSheet<List<FollowGroupMember>>(
     context,
     title: AppLocalizations.of(context)!.followGroupsAddMembers,
@@ -530,9 +556,17 @@ Future<List<FollowGroupMember>?> showAddGroupMembersSheet(
       owner: owner,
       listId: listId,
       existingMemberUids: existingMemberUids,
+      onCommitted: (members) {
+        for (final member in members) {
+          committed[member.uid] = member;
+        }
+      },
     ),
   );
-  if (added != null && added.isNotEmpty && context.mounted) {
+  if (added == null) {
+    return committed.isEmpty ? null : List.unmodifiable(committed.values);
+  }
+  if (added.isNotEmpty && context.mounted) {
     showAppToast(
       context,
       AppLocalizations.of(context)!.followGroupsMembersAdded,
@@ -548,12 +582,14 @@ class _AddGroupMembersSheet extends StatefulWidget {
     required this.owner,
     required this.listId,
     required this.existingMemberUids,
+    this.onCommitted,
   });
 
   final FollowGroups groups;
   final FollowGroupsOwner owner;
   final String listId;
   final Set<String> existingMemberUids;
+  final ValueChanged<List<FollowGroupMember>>? onCommitted;
 
   @override
   State<_AddGroupMembersSheet> createState() => _AddGroupMembersSheetState();
@@ -563,6 +599,7 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
   final _search = TextEditingController();
   final _loaded = <String, FollowGroupMember>{};
   final _selectedUids = <String>{};
+  final _committedUids = <String>{};
   int _nextPage = 1;
   bool _loading = false;
   bool _hasMore = true;
@@ -619,12 +656,16 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
     try {
       final uids = _selectedUids.toList();
       await widget.groups.addMembersToGroup(widget.owner, widget.listId, uids);
+      _recordCommitted(uids);
       if (!mounted) return;
       Navigator.of(context).pop([
-        for (final uid in uids)
+        for (final uid in _committedUids)
           if (_loaded[uid] case final member?) member,
       ]);
     } catch (error) {
+      if (error is FollowGroupBatchPartialFailure) {
+        _recordCommitted(error.committedUids);
+      }
       if (mounted) {
         setState(() => _inlineError = followGroupErrorMessage(context, error));
       }
@@ -633,6 +674,19 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
         setState(() => _saving = false);
       }
     }
+  }
+
+  void _recordCommitted(Iterable<String> uids) {
+    final fresh = [
+      for (final uid in uids)
+        if (_committedUids.add(uid)) uid,
+    ];
+    _selectedUids.removeAll(fresh);
+    if (fresh.isEmpty) return;
+    widget.onCommitted?.call([
+      for (final uid in fresh)
+        if (_loaded[uid] case final member?) member,
+    ]);
   }
 
   @override
@@ -721,7 +775,8 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
                   }
                   final member = filtered[index];
                   final alreadyIn =
-                      widget.existingMemberUids.contains(member.uid);
+                      widget.existingMemberUids.contains(member.uid) ||
+                          _committedUids.contains(member.uid);
                   final checked =
                       alreadyIn || _selectedUids.contains(member.uid);
                   return ListTile(

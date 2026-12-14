@@ -3106,6 +3106,12 @@ class AppLocalizationsEn extends AppLocalizations {
       'Couldn’t update recent searches. Try again.';
 
   @override
+  String get searchExpandRecent => 'Expand';
+
+  @override
+  String get searchCollapseRecent => 'Collapse';
+
+  @override
   String get articleCardLabel => 'Article';
 
   @override
@@ -4569,4 +4575,32 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get imageCommentPlaceholder => 'Photo comment';
+
+  @override
+  String get viewReplyChain => 'View conversation';
+
+  @override
+  String get replyChainTitle => 'Conversation';
+
+  @override
+  String get backToAllReplies => 'Back to all replies';
+
+  @override
+  String get replyChainDeletedComment => 'Original comment deleted';
+
+  @override
+  String get replyChainMissingComment =>
+      'Replied comment not loaded or deleted';
+
+  @override
+  String get replyChainUnloadedSummary => 'Not loaded · reply summary';
+
+  @override
+  String get replyChainLoadMoreContext => 'Load more replies for context';
+
+  @override
+  String get replyChainFootnote => 'Exact reply links from loaded replies';
+
+  @override
+  String get settingsStripPhotoExif => 'Strip photo EXIF metadata on upload';
 }

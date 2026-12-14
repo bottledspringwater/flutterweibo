@@ -982,8 +982,14 @@ class MessagesApi {
             (error is FeedException && error.needsSession)) failure = error;
         // An unavailable page stays pending. A source with no valid login can
         // be rediscovered on refresh after the user restores that site session.
-        final retry =
-            cursor != null || !(error is FeedException && error.needsSession);
+        // A mobile feed that does not exist for this account will not appear
+        // on a retried first page either (matching likes), and a trailing
+        // `mobile: 1` request would only fail again. Later pages stay pending.
+        final unavailable = !desktop &&
+            cursor == null &&
+            error is _UnavailableMobileNotifications;
+        final retry = !unavailable &&
+            (cursor != null || !(error is FeedException && error.needsSession));
         return (source, null, retry ? position : null);
       }
     }

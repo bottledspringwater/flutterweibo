@@ -110,6 +110,9 @@ class NewFollowersSeenSession {
   NewFollowersSeenState? _seen;
   int? _count;
   bool _newHead = false;
+  // Set once this session records a newer observation; a slower initial
+  // `_load()` must then never overwrite the in-memory state.
+  bool _savedDuringSession = false;
 
   int? get visibleCount {
     final count = _count;
@@ -120,7 +123,7 @@ class NewFollowersSeenSession {
   Future<void> _load() async {
     try {
       final seen = await _store.read(uid);
-      if (isCurrent()) _seen = seen;
+      if (isCurrent() && !_savedDuringSession) _seen = seen;
     } catch (_) {
       // An unavailable store must not hide unread followers.
     }
@@ -171,6 +174,7 @@ class NewFollowersSeenSession {
       updatedAt: DateTime.now().toUtc(),
     );
     _seen = state;
+    _savedDuringSession = true;
     _store.save(uid, state, isCurrent: isCurrent).catchError((Object _) {
       // Keep this generation's badge state if durable storage is unavailable.
     });
