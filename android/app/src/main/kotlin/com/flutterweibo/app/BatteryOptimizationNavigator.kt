@@ -14,7 +14,7 @@ internal object BatteryOptimizationNavigator {
 
     private enum class Family { XIAOMI, OPLUS, VIVO, HUAWEI, HONOR, SAMSUNG, MEIZU }
 
-    private fun family(value: String): Family? = when (value.trim().lowercase()) {
+    private fun family(value: String?): Family? = when (value?.trim()?.lowercase()) {
         "xiaomi", "redmi", "poco", "blackshark" -> Family.XIAOMI
         "oppo", "oneplus", "realme" -> Family.OPLUS
         "vivo", "iqoo" -> Family.VIVO
@@ -25,7 +25,12 @@ internal object BatteryOptimizationNavigator {
         else -> null
     }
 
-    fun targets(manufacturer: String, brand: String, packageName: String, appLabel: String): List<Target> {
+    fun targets(
+        manufacturer: String?,
+        brand: String?,
+        packageName: String,
+        appLabel: String,
+    ): List<Target> {
         val appDetails = Target.AppDetails(packageName)
         val standardSettings = Target.BatteryOptimizationSettings
         val oemTargets = when (family(brand) ?: family(manufacturer)) {
@@ -34,10 +39,6 @@ internal object BatteryOptimizationNavigator {
                     "com.miui.powerkeeper",
                     "com.miui.powerkeeper.ui.HiddenAppsConfigActivity",
                     mapOf("package_name" to packageName, "package_label" to appLabel),
-                ),
-                Target.Activity(
-                    "com.miui.securitycenter",
-                    "com.miui.permcenter.autostart.AutoStartManagementActivity",
                 ),
             )
             Family.OPLUS -> listOf(
@@ -59,47 +60,50 @@ internal object BatteryOptimizationNavigator {
                 Target.Activity("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
                 Target.Activity("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
             )
-            Family.SAMSUNG -> emptyList()
-            Family.MEIZU -> listOf(
-                Target.Activity("com.meizu.safe", "com.meizu.safe.powerui.PowerAppPermissionActivity"),
-            )
-            null -> return listOf(standardSettings, appDetails)
-        }
-        return oemTargets + listOf(appDetails, standardSettings)
-    }
-
-    fun autoStartTargets(manufacturer: String, brand: String, packageName: String): List<Target> {
-        val appDetails = Target.AppDetails(packageName)
-        val oemTargets = when (family(brand) ?: family(manufacturer)) {
-            Family.XIAOMI -> listOf(
-                Target.Activity(
-                    "com.miui.securitycenter",
-                    "com.miui.permcenter.autostart.AutoStartManagementActivity",
-                ),
-            )
-            Family.OPLUS -> listOf(
-                Target.Activity("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"),
-                Target.Activity("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
-            )
-            Family.VIVO -> listOf(
-                Target.Activity("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
-                Target.Activity("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
-            )
-            Family.HUAWEI -> listOf(
-                Target.Activity("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
-                Target.Activity("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
-            )
-            Family.HONOR -> listOf(
-                Target.Activity("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
-                Target.Activity("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
-            )
             Family.MEIZU -> listOf(
                 Target.Activity("com.meizu.safe", "com.meizu.safe.powerui.PowerAppPermissionActivity"),
             )
             Family.SAMSUNG, null -> emptyList()
         }
-        return oemTargets + listOf(appDetails)
+        return oemTargets + listOf(appDetails, standardSettings)
     }
+
+    @Suppress("UNUSED_PARAMETER")
+    fun oemAutoStartTargets(
+        manufacturer: String?,
+        brand: String?,
+        packageName: String,
+    ): List<Target> = when (family(brand) ?: family(manufacturer)) {
+        Family.XIAOMI -> listOf(
+            Target.Activity(
+                "com.miui.securitycenter",
+                "com.miui.permcenter.autostart.AutoStartManagementActivity",
+            ),
+        )
+        Family.OPLUS -> listOf(
+            Target.Activity("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"),
+            Target.Activity("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+        )
+        Family.VIVO -> listOf(
+            Target.Activity("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager"),
+            Target.Activity("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+        )
+        Family.HUAWEI -> listOf(
+            Target.Activity("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            Target.Activity("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
+        )
+        Family.HONOR -> listOf(
+            Target.Activity("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            Target.Activity("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+        )
+        Family.MEIZU -> listOf(
+            Target.Activity("com.meizu.safe", "com.meizu.safe.powerui.PowerAppPermissionActivity"),
+        )
+        Family.SAMSUNG, null -> emptyList()
+    }
+
+    fun autoStartTargets(manufacturer: String?, brand: String?, packageName: String): List<Target> =
+        oemAutoStartTargets(manufacturer, brand, packageName) + listOf(Target.AppDetails(packageName))
 
     fun open(targets: List<Target>, launch: (Target) -> Unit): Boolean =
         targets.any { target -> runCatching { launch(target) }.isSuccess }

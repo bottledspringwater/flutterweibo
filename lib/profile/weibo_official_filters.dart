@@ -157,7 +157,9 @@ class WeiboOfficialFilters extends ChangeNotifier {
             ((uid) => AppPreferencesStore.instance
                 .delete(_key(uid), legacy: _storage));
 
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false),
+  );
   static String _key(String uid) => 'settings.official_filters.v1.$uid';
   static const _maxPostPages = 5;
   static const syncTtl = Duration(hours: 6);

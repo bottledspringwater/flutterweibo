@@ -130,6 +130,9 @@ DetailEntry _mergeReplyMedia(DetailEntry incoming, DetailEntry? preview) {
     text: incoming.text,
     emojiImages: incoming.emojiImages,
     mentionLinks: incoming.mentionLinks,
+    superTopicLinks: incoming.superTopicLinks.isNotEmpty
+        ? incoming.superTopicLinks
+        : preview.superTopicLinks,
     webLinks: incoming.webLinks,
     images: images,
     replyToId: replyToId,
@@ -214,7 +217,8 @@ class ThreadCommentRow extends StatelessWidget {
               Padding(padding: const EdgeInsets.only(top: 2),
                 child: FilterableSelection(enableTranslation: true,
                   child: GestureDetector(onTap: rowTap, child: EmojiText(entry.text,
-                    mentions: entry.mentionLinks, observed: entry.emojiImages, webLinks: entry.webLinks,
+                    mentions: entry.mentionLinks, superTopicLinks: entry.superTopicLinks,
+                    observed: entry.emojiImages, webLinks: entry.webLinks,
                     onOpenWeb: embed == null ? null : (uri) => embed.onOpenWeb(context, uri),
                     imageLinkAction: (label, uri) => label == postImageLinkLabel && isPostImageLink(uri)
                         ? () => unawaited(openInlineImageLink(context, uri)) : null,
@@ -792,6 +796,7 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
                         child: EmojiText(
                           summary.text,
                           mentions: summary.mentionLinks,
+                          superTopicLinks: summary.superTopicLinks,
                           observed: summary.emojiImages,
                           webLinks: summary.webLinks,
                           onOpenWeb: embed == null

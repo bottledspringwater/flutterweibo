@@ -18,7 +18,9 @@ class OfficialPreferencesSettings extends ChangeNotifier {
         _readCache = readCache ?? _read,
         _writeCache = writeCache ?? _write,
         _now = now ?? DateTime.now;
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false),
+  );
   static Future<String?> _read(String uid) => AppPreferencesStore.instance
       .read('settings.official.summary.$uid', legacy: _storage);
   static Future<void> _write(String uid, String value) =>

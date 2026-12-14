@@ -172,10 +172,13 @@ void main() {
       ),
     ));
     expect(
-        find.byWidgetPredicate((widget) =>
-            widget is Image &&
-            widget.image is AssetImage &&
-            (widget.image as AssetImage).assetName == asset),
+        find.byWidgetPredicate((widget) {
+          if (widget is! Image) return false;
+          final provider = widget.image;
+          final inner =
+              provider is ResizeImage ? provider.imageProvider : provider;
+          return inner is AssetImage && inner.assetName == asset;
+        }),
         findsOneWidget);
     expect(find.textContaining('[未收录]', findRichText: true), findsOneWidget);
   });

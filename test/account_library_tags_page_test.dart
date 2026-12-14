@@ -186,7 +186,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('All bookmarks'), findsOneWidget);
     expect(find.text('Untagged'), findsOneWidget);
-    expect(find.text('Couldn’t load tags'), findsOneWidget);
+    expect(find.text("Couldn't load tags"), findsOneWidget);
     failed = false;
     await tester.tap(find.text('Retry'));
     await tester.pumpAndSettle();

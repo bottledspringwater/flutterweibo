@@ -251,7 +251,7 @@ class WebSession extends ChangeNotifier {
         final userAgent = _userAgent ?? await _store.userAgent();
         if (!current()) return false;
         _cookies = cookies;
-        _knownCookies = cookies;
+        _knownCookies = List.of(cookies);
         _userAgent = userAgent;
         _needsRestore = false;
         restoreFailed = false;
@@ -332,6 +332,7 @@ class WebSession extends ChangeNotifier {
           _webFlows == 0 &&
           generation == _generation;
       if (!current()) return;
+      final priorFingerprint = loginFingerprint;
       var changed = false;
       for (final cookie in cookies) {
         if (!site.acceptsDomain(cookie.domain)) continue;
@@ -360,7 +361,7 @@ class WebSession extends ChangeNotifier {
       }
       if (current() && changed) {
         final priorUsable = _cookies.where(_usable).toList();
-        final hadSub = fingerprint(priorUsable) != null;
+        final hadSub = priorFingerprint != null;
         final responseTouchedSub = cookies
             .any((c) => c.name == 'SUB' && site.acceptsDomain(c.domain));
         var latest = _withKnownMetadata(await _store.read(null));
@@ -383,14 +384,19 @@ class WebSession extends ChangeNotifier {
         }
         if (current()) {
           _cookies = latest;
-          _knownCookies = latest;
+          _knownCookies = List.of(latest);
           var saveFailed = false;
           try {
             await _backup?.write(latest);
           } catch (_) {
             saveFailed = true;
           }
-          if (current()) persistenceFailed = saveFailed;
+          if (current()) {
+            persistenceFailed = saveFailed;
+            if (hadSub && loginFingerprint != priorFingerprint) {
+              notifyListeners();
+            }
+          }
         }
       }
     });

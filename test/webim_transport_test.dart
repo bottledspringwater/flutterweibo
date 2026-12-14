@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
+import 'dart:typed_data';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
@@ -9,6 +10,7 @@ import 'package:flutterweibo/messages/chat_remote_api.dart';
 import 'package:flutterweibo/messages/webim_transport.dart';
 import 'package:flutterweibo/session/web_session.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
+import 'package:flutterweibo/settings/photo_exif_settings.dart';
 
 class _Store extends SessionCookieStore {
   @override
@@ -552,6 +554,109 @@ void main() {
         allowCachedIdentity: true,
       ),
       throwsA(isA<FeedException>()),
+    );
+  });
+
+  test(
+      'uploadFile strips EXIF and Motion Photo trailers across chunks when PhotoExifSettings is enabled',
+      () async {
+    PhotoExifSettings.resetForTest(enabled: true);
+    addTearDown(() => PhotoExifSettings.resetForTest());
+
+    final dir = await io.Directory.systemTemp.createTemp('webim-exif-');
+    addTearDown(() => dir.delete(recursive: true));
+
+    final app1Gps = [
+      0xFF,
+      0xE1,
+      0,
+      20,
+      ...ascii.encode('Exif\x00\x00GPS_SECRET!!'),
+    ];
+    final payload = List.filled(1400, 0x33);
+    final rawJpeg = Uint8List.fromList([
+      0xFF, 0xD8,
+      ...app1Gps,
+      0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 0, 0,
+      ...payload,
+      0xFF, 0xD9,
+      0, 0, 0, 16, ...ascii.encode('ftypmp42'), 0, 0, 0, 0,
+    ]);
+    final expectedStripped = Uint8List.fromList([
+      0xFF, 0xD8,
+      0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 0, 0,
+      ...payload,
+      0xFF, 0xD9,
+    ]);
+
+    // Also test detection via magic bytes when extension is .bin.
+    final jpegFile =
+        await io.File('${dir.path}/photo.bin').writeAsBytes(rawJpeg);
+    identity();
+    client.responses.addAll([
+      _Response('{"fileToken":"exif-token","length":1}'),
+      _Response('{}'),
+      _Response('{"fid":"exif-fid"}'),
+    ]);
+
+    expect(
+      await transport.uploadFile(jpegFile, '1',
+          target: '9', group: false, displayName: 'photo.bin'),
+      'exif-fid',
+    );
+    final init = Uri.splitQueryString(client.requests[1].$3.body.toString());
+    expect(init['length'], '${expectedStripped.length}');
+    final chunk0 = latin1.decode(client.requests[2].$3.bytes);
+    final chunk1 = latin1.decode(client.requests[3].$3.bytes);
+    expect(chunk0, contains('name="chunks"\r\n\r\n2'));
+    expect(chunk0, isNot(contains('GPS_SECRET')));
+    expect(chunk1, isNot(contains('ftyp')));
+    expect('$chunk0$chunk1', contains(latin1.decode(expectedStripped.sublist(0, 1024))));
+    expect('$chunk0$chunk1', contains(latin1.decode(expectedStripped.sublist(1024))));
+  });
+
+  test(
+      'uploadFile fails closed on unsupported or malformed images when PhotoExifSettings is enabled while leaving text files untouched',
+      () async {
+    PhotoExifSettings.resetForTest(enabled: true);
+    addTearDown(() => PhotoExifSettings.resetForTest());
+
+    final dir = await io.Directory.systemTemp.createTemp('webim-fail-closed-');
+    addTearDown(() => dir.delete(recursive: true));
+
+    final heicByMagic = await io.File('${dir.path}/shot.dat').writeAsBytes([
+      0, 0, 0, 20, ...ascii.encode('ftypheic'), 0, 0, 0, 0, ...ascii.encode('mif1'),
+    ]);
+    final tiffByMagic = await io.File('${dir.path}/scan.bin')
+        .writeAsBytes([0x49, 0x49, 0x2A, 0x00, 8, 0, 0, 0]);
+    final badJpgByExt = await io.File('${dir.path}/corrupt.jpg')
+        .writeAsBytes([0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x20]);
+
+    for (final file in [heicByMagic, tiffByMagic, badJpgByExt]) {
+      await expectLater(
+        transport.uploadFile(file, '1', target: '9', group: false),
+        throwsA(isA<FeedException>()),
+      );
+    }
+    expect(client.requests, isEmpty);
+
+    // Non-image files (including text starting with "BM") stream untouched.
+    final textFile = await io.File('${dir.path}/notes.txt')
+        .writeAsString('BMO statement line 1');
+    identity();
+    client.responses.addAll([
+      _Response('{"fileToken":"txt-token","length":256}'),
+      _Response('{"fid":"txt-fid"}'),
+    ]);
+    expect(
+      await transport.uploadFile(textFile, '1', target: '9', group: false),
+      'txt-fid',
+    );
+    final init = Uri.splitQueryString(client.requests[1].$3.body.toString());
+    expect(init['length'], '${await textFile.length()}');
+    expect(
+      latin1.decode(client.requests[2].$3.bytes),
+      contains('BMO statement line 1'),
     );
   });
 }

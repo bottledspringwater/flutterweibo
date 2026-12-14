@@ -129,9 +129,10 @@ import UniformTypeIdentifiers
         return
       }
       do {
-        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
+        try support.setResourceValues(values)
         for name in ["reading-v1", "offline-v2"] {
           var cache = support.appendingPathComponent(name, isDirectory: true)
           try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)

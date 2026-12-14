@@ -1,10 +1,19 @@
 import 'dart:async';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 const largeJsonThreshold = 16 * 1024;
+
+void configurePlatformImageCache({ImageCache? imageCache}) {
+  if (defaultTargetPlatform != TargetPlatform.android) return;
+  final cache = imageCache ?? PaintingBinding.instance.imageCache;
+  cache.maximumSizeBytes = 80 << 20;
+  cache.maximumSize = 400;
+}
 
 // Widget tests use a fake clock and can't pump work from another isolate.
 bool get useBackgroundWork {

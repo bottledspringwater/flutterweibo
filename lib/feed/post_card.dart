@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:clock/clock.dart';
@@ -581,23 +582,28 @@ class _PostCardState extends State<PostCard> {
       }
 
       final repost = action == PostAction.repost;
-      if (repost && post.canRepost == null && getJson != null) {
+      var effectivePost = post;
+      if (repost &&
+          getJson != null &&
+          (post.canRepost == null ||
+              (post.retweet != null && post.isLongText))) {
         final detail = await PostDetailApi(getJson: getJson!).fetchPost(id);
         if (!current()) return;
         if (detail.canRepost == false) {
           throw const FeedException(Copy.repostingIsUnavailableForThisPost2);
         }
+        effectivePost = detail.post;
       }
       if (!current()) return;
       final sent = await openInteractionComposer(
         context,
         actions: api,
         title: action.label,
-        target: DraftTarget(postId: id, quote: ComposerQuote.post(post)),
+        target: DraftTarget(postId: id, quote: ComposerQuote.post(effectivePost)),
         quoteBelow: repost,
         allowEmpty: repost,
-        initialText: repost ? repostChainPrefix(post) : '',
-        cursorAtStart: repost && post.retweet != null,
+        initialText: repost ? repostChainPrefix(effectivePost) : '',
+        cursorAtStart: repost && effectivePost.retweet != null,
         offerLongPressGuard: true,
         send: (text, photo) {
           if (!current()) {
@@ -1166,7 +1172,8 @@ class _PostCardState extends State<PostCard> {
   Widget _avatarFallback(BuildContext context) => ColoredBox(
       color: Theme.of(context).colorScheme.primaryContainer,
       child: Center(
-          child: Text(post.author.isEmpty ? '微' : post.author.characters.first,
+          child: Text(
+              post.author.isEmpty ? ui(context, Copy.w) : post.author.characters.first,
               style: TextStyle(
                   color: Theme.of(context).colorScheme.onPrimaryContainer))));
 }
@@ -1307,6 +1314,17 @@ class _PostMediaGrid extends StatelessWidget {
       final cacheWidth = (width * MediaQuery.devicePixelRatioOf(context))
           .round()
           .clamp(1, 1200);
+      int imageCacheWidth(PostImage image) {
+        final w = image.width;
+        final h = image.height;
+        if (w == null || h == null || w <= 0 || h <= w * 2.5) {
+          return cacheWidth;
+        }
+        final bounded = math.sqrt(1600 * 1600 * w / h).floor();
+        final minWidth = math.min(360, cacheWidth);
+        return bounded.clamp(minWidth, cacheWidth);
+      }
+
       final imageOccurrences = <String, int>{};
       return Wrap(
         spacing: spacing,
@@ -1355,7 +1373,7 @@ class _PostMediaGrid extends StatelessWidget {
                           _isLongImage(image)
                               ? Alignment.topCenter
                               : Alignment.center,
-                          cacheWidth,
+                          imageCacheWidth(image),
                         ),
                       ),
                     PostMediaVideo(:final video) => Tooltip(

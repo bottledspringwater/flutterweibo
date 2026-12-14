@@ -169,4 +169,102 @@ void main() {
     await tester.pumpAndSettle();
     expect(sent.single, startsWith('//@Morioh-chou:'));
   });
+
+  testWidgets(
+      'PostCard._act expands long-text retweet before opening repost composer and validates canRepost',
+      (tester) async {
+    const truncated = WeiboPost(
+      id: '300',
+      author: 'Morioh-chou',
+      authorUid: '22',
+      text: '长转发前50字截断预览...全文',
+      canRepost: true,
+      isLongText: true,
+      retweet: WeiboPost(
+        id: '100',
+        author: '无边桃炎',
+        authorUid: '11',
+        text: '原博正文',
+      ),
+    );
+    const expandedText =
+        '长转发完整正文第一段，包含完整转发链说明//@--复仇者--:补充背景//@鱼的头:同意';
+    final sent = <(String id, String text)>[];
+    final fetchedPaths = <String>[];
+    var serverCanRepost = true;
+
+    final actions = PostActionsApi(
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {'login': 1, 'st': 'tok', 'uid': '1'},
+      },
+      postForm: (_, fields) async {
+        sent.add((fields['mid'] ?? '', fields['content'] ?? fields['text'] ?? ''));
+        return {'ok': 1};
+      },
+    );
+
+    Future<Map<String, dynamic>> getJson(Uri uri) async {
+      fetchedPaths.add(uri.path);
+      if (uri.path == '/statuses/show') {
+        return {
+          'ok': 1,
+          'data': {
+            'idstr': '300',
+            'text': '长转发前50字截断预览...全文',
+            'isLongText': true,
+            'can_repost': serverCanRepost,
+            'user': {'idstr': '22', 'screen_name': 'Morioh-chou'},
+            'longText': {'longTextContent': expandedText},
+            'retweeted_status': {
+              'idstr': '100',
+              'text': '原博正文',
+              'user': {'idstr': '11', 'screen_name': '无边桃炎'},
+            },
+          },
+        };
+      }
+      return {'ok': 1};
+    }
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: PostActions(
+        api: actions,
+        child: Scaffold(
+          body: SingleChildScrollView(
+            child: PostCard(post: truncated, getJson: getJson),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('转发').last);
+    await tester.pumpAndSettle();
+
+    expect(fetchedPaths, ['/statuses/show']);
+    final composer = tester.widget<ActionComposer>(find.byType(ActionComposer));
+    expect(composer.draftTarget?.quote?.text, expandedText);
+    expect(composer.quote?.text, expandedText);
+
+    final field = tester.widget<TextField>(find.byType(TextField));
+    expect(field.controller!.text, '//@Morioh-chou:$expandedText');
+    expect(field.controller!.selection, const TextSelection.collapsed(offset: 0));
+
+    await tester.tap(find.byKey(const Key('composer-send')));
+    await tester.pumpAndSettle();
+    expect(sent, [('300', '//@Morioh-chou:$expandedText')]);
+
+    // When server detail reports can_repost: false, composer must not open.
+    serverCanRepost = false;
+    await tester.tap(find.byKey(const Key('action-repost')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionComposer), findsNothing);
+    expect(find.byKey(const Key('action-repost')), findsOneWidget);
+  });
 }

@@ -658,27 +658,45 @@ class _PostDetailPageState extends State<PostDetailPage> {
     required bool repost,
   }) async {
     if (_mutating || _loading || !ShareContent.validId(target.id)) return;
+    final current = _captureActionSession(api);
     setState(() => _mutating = true);
     try {
+      var effectiveTarget = target;
+      if (repost) {
+        if (target.canRepost == false) {
+          throw const FeedException(Copy.repostingIsUnavailableForThisPost2);
+        }
+        if (target.canRepost == null || target.isLongText) {
+          final detail = await widget.api.fetchPost(target.id);
+          if (!current()) return;
+          if (detail.canRepost == false) {
+            throw const FeedException(Copy.repostingIsUnavailableForThisPost2);
+          }
+          effectiveTarget = detail.post;
+        }
+      }
+      if (!current()) return;
       final sent = await openInteractionComposer(
         context,
         actions: api,
         title: repost ? Copy.repost : Copy.comment,
-        target:
-            DraftTarget(postId: target.id, quote: ComposerQuote.post(target)),
+        target: DraftTarget(
+            postId: target.id, quote: ComposerQuote.post(effectiveTarget)),
         quoteBelow: repost,
         allowEmpty: repost,
-        initialText: repost ? repostChainPrefix(target) : '',
-        cursorAtStart: repost && target.retweet != null,
+        initialText: repost ? repostChainPrefix(effectiveTarget) : '',
+        cursorAtStart: repost && effectiveTarget.retweet != null,
         send: (text, photo) => repost
             ? api.repost(target.id, text, photo: photo)
             : api.comment(target.id, text, photo: photo),
       );
-      if (sent == true && mounted) {
+      if (sent == true && current()) {
         showAppToast(
             context, ui(context, repost ? Copy.reposted : Copy.commentSent),
             tone: AppToastTone.success);
       }
+    } catch (error) {
+      if (current()) _actionError(error);
     } finally {
       if (mounted) setState(() => _mutating = false);
     }
@@ -2600,7 +2618,9 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                 ConstrainedBox(
                   constraints: BoxConstraints(maxWidth: authorMaxWidth),
                   child: Text(
-                    '${reply.author}：',
+                    Localizations.maybeLocaleOf(context)?.languageCode == 'zh'
+                        ? '${reply.author}：'
+                        : (hasText ? '${reply.author}: ' : '${reply.author}:'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: baseStyle.copyWith(fontWeight: FontWeight.w600),
@@ -2613,6 +2633,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                     child: EmojiText(
                       reply.text,
                       mentions: reply.mentionLinks,
+                      superTopicLinks: reply.superTopicLinks,
                       observed: reply.emojiImages,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
@@ -2811,6 +2832,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                                     : PostEmbedScope.of(linkContext);
                                 return EmojiText(entry.text,
                                     mentions: entry.mentionLinks,
+                                    superTopicLinks: entry.superTopicLinks,
                                     observed: entry.emojiImages,
                                     webLinks: entry.webLinks,
                                     onOpenWeb: scope == null

@@ -548,5 +548,174 @@ void main() {
       expect(tester.widget<InteractiveViewer>(_canvas).panEnabled, isTrue);
       expect(tester.widget<InteractiveViewer>(_canvas).panAxis, PanAxis.vertical);
     });
+
+    testWidgets(
+        'ultra-tall image in multi-image gallery keeps horizontal paging and top-edge dismiss',
+        (tester) async {
+      tester.view.physicalSize = const Size(400, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const longUrl = 'https://example.invalid/ultra-long-gallery.png';
+      const nextUrl = 'https://example.invalid/next-square.png';
+      const gallery = [
+        PostImage(
+          thumbnailUrl: longUrl,
+          fullUrl: longUrl,
+          width: 100,
+          height: 3000,
+        ),
+        PostImage(
+          thumbnailUrl: nextUrl,
+          fullUrl: nextUrl,
+          width: 400,
+          height: 400,
+        ),
+      ];
+
+      final longRec = PictureRecorder();
+      Canvas(longRec).drawRect(
+        const Rect.fromLTWH(0, 0, 100, 3000),
+        Paint()..color = Colors.white,
+      );
+      final longPic = longRec.endRecording();
+      final longDecoded = longPic.toImageSync(100, 3000);
+      longPic.dispose();
+      addTearDown(longDecoded.dispose);
+
+      final sqRec = PictureRecorder();
+      Canvas(sqRec).drawRect(
+        const Rect.fromLTWH(0, 0, 400, 400),
+        Paint()..color = Colors.blue,
+      );
+      final sqPic = sqRec.endRecording();
+      final sqDecoded = sqPic.toImageSync(400, 400);
+      sqPic.dispose();
+      addTearDown(sqDecoded.dispose);
+
+      debugNetworkImageHttpClientProvider = () => CoverImageClient();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugNetworkImageHttpClientProvider = null;
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      });
+
+      PaintingBinding.instance.imageCache.putIfAbsent(
+        const NetworkImage(longUrl),
+        () => OneFrameImageStreamCompleter(
+          SynchronousFuture(ImageInfo(image: longDecoded.clone())),
+        ),
+      );
+      PaintingBinding.instance.imageCache.putIfAbsent(
+        const NetworkImage(nextUrl),
+        () => OneFrameImageStreamCompleter(
+          SynchronousFuture(ImageInfo(image: sqDecoded.clone())),
+        ),
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: true),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MediaViewerRoute<void>(
+                  builder: (_) => const ImageViewer(
+                    images: gallery,
+                    initialIndex: 0,
+                  ),
+                ),
+              ),
+              child: const Text('Open gallery'),
+            ),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.text('Open gallery'));
+      await tester.pumpAndSettle();
+
+      // Page 0 opens zoomed to fit-width at top edge, while PageView stays scrollable.
+      expect(find.text('1 / 2'), findsOneWidget);
+      var pageView = tester.widget<PageView>(find.byType(PageView));
+      expect(pageView.physics, isNot(isA<NeverScrollableScrollPhysics>()));
+      var controller = _transform(tester);
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(15.0, .01));
+      expect(controller.value.getTranslation().y, closeTo(0.0, .01));
+
+      // Even a fast single-step horizontal drag (> kPanSlop) reaches PageView
+      // instead of getting swallowed by InteractiveViewer.
+      final fastSwipe = await tester.startGesture(tester.getCenter(_canvas));
+      await fastSwipe.moveBy(const Offset(-240, 0));
+      await tester.pump();
+      await fastSwipe.up();
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+
+      // Swipe back to the ultra-tall slide.
+      await tester.dragFrom(tester.getCenter(_canvas), const Offset(260, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      controller = _transform(tester);
+      expect(controller.value.getMaxScaleOnAxis(), closeTo(15.0, .01));
+      expect(controller.value.getTranslation().y, closeTo(0.0, .01));
+
+      // Scroll down vertically: ty drops below 0 and downward drag does NOT dismiss.
+      await tester.timedDragFrom(
+        tester.getCenter(_canvas),
+        const Offset(0, -300),
+        const Duration(milliseconds: 200),
+      );
+      await tester.pumpAndSettle();
+      expect(controller.value.getTranslation().y, lessThan(-100));
+      await tester.timedDragFrom(
+        tester.getCenter(_canvas),
+        const Offset(0, 120),
+        const Duration(milliseconds: 160),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewer), findsOneWidget);
+
+      // Still mid-scroll at fit-width: horizontal swipe still pages to slide 2.
+      await tester.dragFrom(tester.getCenter(_canvas), const Offset(-260, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+
+      // Return to slide 1 (resets to fit-width top edge).
+      await tester.dragFrom(tester.getCenter(_canvas), const Offset(260, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('1 / 2'), findsOneWidget);
+      controller = _transform(tester);
+      expect(controller.value.getTranslation().y, closeTo(0.0, .01));
+
+      // Zooming deeper beyond fit-width unlocks horizontal pan and locks PageView.
+      controller.value = Matrix4.identity()
+        ..translateByDouble(-3800.0, 0, 0, 1)
+        ..scaleByDouble(20.0, 20.0, 1, 1);
+      await tester.pumpAndSettle();
+      pageView = tester.widget<PageView>(find.byType(PageView));
+      expect(pageView.physics, isA<NeverScrollableScrollPhysics>());
+
+      // Returning to fit-width top unlocks PageView and top-edge swipe-to-dismiss.
+      controller.value = buildFitWidthTopTransform(
+        const Size(100, 3000),
+        const Size(400, 800),
+      );
+      await tester.pumpAndSettle();
+      pageView = tester.widget<PageView>(find.byType(PageView));
+      expect(pageView.physics, isNot(isA<NeverScrollableScrollPhysics>()));
+
+      await tester.dragFrom(tester.getCenter(_canvas), const Offset(0, 260));
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewer), findsNothing);
+    });
   });
 }

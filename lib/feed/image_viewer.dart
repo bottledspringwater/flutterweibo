@@ -4,7 +4,16 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart'
-    show LongPressGestureRecognizer, kLongPressTimeout;
+    show
+        Drag,
+        GestureDisposition,
+        LongPressGestureRecognizer,
+        OneSequenceGestureRecognizer,
+        VelocityTracker,
+        computeHitSlop,
+        kLongPressTimeout,
+        kMaxFlingVelocity,
+        kMinFlingVelocity;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
@@ -176,7 +185,7 @@ class _ImageViewerState extends State<ImageViewer> {
   final _refreshedVideos = <int, PostVideo>{};
   late final _media = widget._mixedMedia ??
       widget.images.map(PostMediaImage.new).toList(growable: false);
-  bool _zoomed = false, _recognizing = false;
+  bool _canPanHorizontally = false, _recognizing = false;
   int _pageRevision = 0;
   late final _pages = PageController(initialPage: widget.initialIndex);
   late int _index = widget.initialIndex;
@@ -267,8 +276,9 @@ class _ImageViewerState extends State<ImageViewer> {
         actions: actions,
         bodyBuilder: (context, chrome) => PageView.builder(
               controller: _pages,
-              // Keep the page drag from taking over a two-finger scale gesture.
-              physics: _zoomed || chrome.isMultitouchSequence
+              // Keep the page drag from taking over a horizontal pan or
+              // two-finger scale gesture.
+              physics: _canPanHorizontally || chrome.isMultitouchSequence
                   ? const NeverScrollableScrollPhysics()
                   : null,
               itemCount: _media.length,
@@ -276,7 +286,7 @@ class _ImageViewerState extends State<ImageViewer> {
                 setState(() {
                   _index = index;
                   _pageRevision++;
-                  _zoomed = false;
+                  _canPanHorizontally = false;
                 });
                 chrome.dismissEnabled = true;
                 _updateHintVisibility();
@@ -374,6 +384,23 @@ class _ImageViewerState extends State<ImageViewer> {
     }
   }
 
+  void _updateViewportState(
+      int index, bool canPanHorizontally, bool canDismiss) {
+    if (index != _index || !mounted) return;
+    _chrome.dismissEnabled = canDismiss;
+    if (canPanHorizontally == _canPanHorizontally) return;
+    _canPanHorizontally = canPanHorizontally;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      setState(() {});
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    }
+  }
+
   Widget _page(int index, MediaViewerController chrome) {
     final active = index == _index && !chrome.closing;
     return switch (_media[index]) {
@@ -383,12 +410,11 @@ class _ImageViewerState extends State<ImageViewer> {
           active: active,
           showHint: _showHint,
           chrome: chrome,
+          pageController: _pages,
+          pageCount: _media.length,
           onShowOptions: () => _imageMenu.currentState?.showOptions(),
-          onZoomChanged: (zoomed) {
-            if (index != _index || zoomed == _zoomed) return;
-            setState(() => _zoomed = zoomed);
-            chrome.dismissEnabled = !zoomed;
-          }),
+          onViewportStateChanged: (canPanHorizontally, canDismiss) =>
+              _updateViewportState(index, canPanHorizontally, canDismiss)),
       PostMediaVideo(:final video) => MediaVideoPlayback(
           key: ValueKey(index),
           video: video,
@@ -408,15 +434,182 @@ class _GalleryImage extends StatefulWidget {
       required this.active,
       required this.showHint,
       required this.chrome,
+      required this.pageController,
+      required this.pageCount,
       required this.onShowOptions,
-      required this.onZoomChanged});
+      required this.onViewportStateChanged});
   final PostImage image;
   final bool active, showHint;
   final MediaViewerController chrome;
+  final PageController pageController;
+  final int pageCount;
   final VoidCallback onShowOptions;
-  final ValueChanged<bool> onZoomChanged;
+  final void Function(bool canPanHorizontally, bool canDismiss)
+      onViewportStateChanged;
   @override
   State<_GalleryImage> createState() => _GalleryImageState();
+}
+
+class _GalleryHorizontalPageDragRecognizer
+    extends OneSequenceGestureRecognizer {
+  _GalleryHorizontalPageDragRecognizer({
+    required this.canPage,
+    required this.onStartDrag,
+  });
+
+  bool Function() canPage;
+  Drag? Function(DragStartDetails details, VoidCallback disposeCallback)
+      onStartDrag;
+
+  int? _pointer;
+  Offset? _startGlobal;
+  Offset? _lastGlobal;
+  VelocityTracker? _velocity;
+  bool _thresholdMet = false;
+  bool _accepted = false;
+  Drag? _drag;
+
+  @override
+  void addPointer(PointerDownEvent event) {
+    if (_pointer != null) {
+      if (!_accepted) {
+        resolve(GestureDisposition.rejected);
+      }
+      return;
+    }
+    if (!canPage()) return;
+    _pointer = event.pointer;
+    _startGlobal = event.position;
+    _lastGlobal = event.position;
+    _thresholdMet = false;
+    _accepted = false;
+    _velocity = VelocityTracker.withKind(event.kind)
+      ..addPosition(event.timeStamp, event.position);
+    super.addPointer(event);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    if (event is PointerMoveEvent) {
+      if (!event.synthesized) {
+        _velocity?.addPosition(event.timeStamp, event.position);
+      }
+      if (_accepted) {
+        final dx = event.position.dx - _lastGlobal!.dx;
+        _lastGlobal = event.position;
+        _drag?.update(DragUpdateDetails(
+          sourceTimeStamp: event.timeStamp,
+          delta: Offset(dx, 0),
+          primaryDelta: dx,
+          globalPosition: event.position,
+          localPosition: event.position,
+        ));
+      } else {
+        if (!canPage()) {
+          resolve(GestureDisposition.rejected);
+          stopTrackingPointer(event.pointer);
+          return;
+        }
+        final total = event.position - _startGlobal!;
+        final slop = computeHitSlop(event.kind, gestureSettings);
+        if (total.dy.abs() > slop && total.dy.abs() >= total.dx.abs()) {
+          resolve(GestureDisposition.rejected);
+          stopTrackingPointer(event.pointer);
+          return;
+        }
+        _lastGlobal = event.position;
+        if (total.dx.abs() > slop && total.dx.abs() > total.dy.abs()) {
+          _thresholdMet = true;
+          resolve(GestureDisposition.accepted);
+        }
+      }
+    } else if (event is PointerUpEvent) {
+      if (_accepted) {
+        var velocity = Velocity.zero;
+        var primaryVelocity = 0.0;
+        final estimate = _velocity?.getVelocityEstimate();
+        if (estimate != null &&
+            estimate.pixelsPerSecond.dx.abs() > kMinFlingVelocity &&
+            estimate.offset.dx.abs() >
+                computeHitSlop(event.kind, gestureSettings)) {
+          final dx = estimate.pixelsPerSecond.dx
+              .clamp(-kMaxFlingVelocity, kMaxFlingVelocity)
+              .toDouble();
+          velocity = Velocity(pixelsPerSecond: Offset(dx, 0));
+          primaryVelocity = dx;
+        }
+        _drag?.end(DragEndDetails(
+          velocity: velocity,
+          primaryVelocity: primaryVelocity,
+          globalPosition: event.position,
+          localPosition: event.position,
+        ));
+        _drag = null;
+      } else {
+        resolve(GestureDisposition.rejected);
+      }
+      stopTrackingPointer(event.pointer);
+    } else if (event is PointerCancelEvent) {
+      _drag?.cancel();
+      _drag = null;
+      resolve(GestureDisposition.rejected);
+      stopTrackingPointer(event.pointer);
+    }
+  }
+
+  @override
+  void acceptGesture(int pointer) {
+    if (pointer != _pointer || _accepted || !_thresholdMet || !canPage()) {
+      stopTrackingPointer(pointer);
+      return;
+    }
+    _accepted = true;
+    final start = _startGlobal!;
+    _drag = onStartDrag(
+      DragStartDetails(globalPosition: start, localPosition: start),
+      () => _drag = null,
+    );
+    final current = _lastGlobal;
+    if (current != null) {
+      final dx = current.dx - start.dx;
+      if (dx != 0) {
+        _drag?.update(DragUpdateDetails(
+          delta: Offset(dx, 0),
+          primaryDelta: dx,
+          globalPosition: current,
+          localPosition: current,
+        ));
+      }
+    }
+  }
+
+  @override
+  void rejectGesture(int pointer) {
+    _drag?.cancel();
+    _drag = null;
+    stopTrackingPointer(pointer);
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _pointer = null;
+    _startGlobal = null;
+    _lastGlobal = null;
+    _velocity = null;
+    _thresholdMet = false;
+    _accepted = false;
+  }
+
+  @override
+  void dispose() {
+    _drag?.cancel();
+    _drag = null;
+    super.dispose();
+  }
+
+  @override
+  String get debugDescription => 'gallery horizontal page drag';
 }
 
 class _GalleryImageState extends State<_GalleryImage>
@@ -431,7 +624,7 @@ class _GalleryImageState extends State<_GalleryImage>
   bool _appliedInitialFit = false;
   bool _userInteracted = false;
   bool _isZoomed = false;
-  bool _canPanHorizontally = true;
+  bool _canPanHorizontally = false;
   bool _clampingTransform = false;
   bool _zoomRebuildScheduled = false;
   bool _initialFitScheduled = false;
@@ -478,6 +671,30 @@ class _GalleryImageState extends State<_GalleryImage>
     }
   }
 
+  bool _canDismissForState({
+    required bool zoomed,
+    required bool canPanHorizontally,
+    required double ty,
+    required bool holding,
+  }) {
+    if (holding) return false;
+    if (!zoomed) return true;
+    return !canPanHorizontally && ty >= -0.5;
+  }
+
+  bool _canProxyHorizontalPageDrag() =>
+      widget.active &&
+      !_canPanHorizontally &&
+      !widget.chrome.isMultitouchSequence &&
+      widget.chrome.dragOffset == 0 &&
+      widget.pageCount > 1 &&
+      widget.pageController.positions.length == 1;
+
+  Drag? _startPageDrag(DragStartDetails details, VoidCallback disposeCallback) {
+    if (widget.pageController.positions.length != 1) return null;
+    return widget.pageController.position.drag(details, disposeCallback);
+  }
+
   void _zoomChanged() {
     if (_clampingTransform) return;
     final imageSize = _imageSize;
@@ -496,13 +713,21 @@ class _GalleryImageState extends State<_GalleryImage>
     final scale = _transform.value.getMaxScaleOnAxis();
     final zoomed = scale > 1.01;
     final canPanHorizontally =
-        imageCanPanHorizontally(scale, imageSize, viewport);
+        zoomed && imageCanPanHorizontally(scale, imageSize, viewport);
+    final canDismiss = _canDismissForState(
+      zoomed: zoomed,
+      canPanHorizontally: canPanHorizontally,
+      ty: _transform.value.getTranslation().y,
+      holding: _pressing,
+    );
     if (zoomed != _isZoomed || canPanHorizontally != _canPanHorizontally) {
       _isZoomed = zoomed;
       _canPanHorizontally = canPanHorizontally;
       _scheduleZoomRebuild();
     }
-    if (widget.active) widget.onZoomChanged(zoomed);
+    if (widget.active) {
+      widget.onViewportStateChanged(canPanHorizontally, canDismiss);
+    }
   }
 
   void _applyInitialFitIfNeeded(Size viewport) {
@@ -589,9 +814,13 @@ class _GalleryImageState extends State<_GalleryImage>
   }
 
   void _hold(bool holding) {
-    if (widget.active)
-      widget.chrome.dismissEnabled =
-          !holding && _transform.value.getMaxScaleOnAxis() <= 1.01;
+    if (!widget.active) return;
+    widget.chrome.dismissEnabled = _canDismissForState(
+      zoomed: _isZoomed,
+      canPanHorizontally: _canPanHorizontally,
+      ty: _transform.value.getTranslation().y,
+      holding: holding,
+    );
   }
 
   int _attempt = 0;
@@ -955,12 +1184,29 @@ class _GalleryImageState extends State<_GalleryImage>
                         _userInteracted = true;
                         _zoomAnimation.stop();
                       },
-                      panEnabled: _isZoomed,
+                      panEnabled: _isZoomed && widget.chrome.dragOffset == 0,
                       panAxis:
                           _canPanHorizontally ? PanAxis.free : PanAxis.vertical,
                       minScale: 1,
                       maxScale: imageMaxScale(_imageSize, constraints.biggest),
-                      child: Stack(fit: StackFit.expand, children: [
+                      child: RawGestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        gestures: {
+                          _GalleryHorizontalPageDragRecognizer:
+                              GestureRecognizerFactoryWithHandlers<
+                                  _GalleryHorizontalPageDragRecognizer>(
+                            () => _GalleryHorizontalPageDragRecognizer(
+                              canPage: _canProxyHorizontalPageDrag,
+                              onStartDrag: _startPageDrag,
+                            ),
+                            (recognizer) {
+                              recognizer
+                                ..canPage = _canProxyHorizontalPageDrag
+                                ..onStartDrag = _startPageDrag;
+                            },
+                          ),
+                        },
+                        child: Stack(fit: StackFit.expand, children: [
                         CachedImage(
                           _higherQuality
                               ? widget.image.fullUrl
@@ -1014,7 +1260,8 @@ class _GalleryImageState extends State<_GalleryImage>
                               ),
                             ),
                           ),
-                      ]),
+                        ]),
+                      ),
                     ),
                   ),
                 );

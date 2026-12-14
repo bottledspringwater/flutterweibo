@@ -53,6 +53,12 @@ class EditHistoryPage extends StatefulWidget {
 
 class _EditHistoryPageState extends State<EditHistoryPage> {
   bool _loading = true;
+  List<EditHistoryEntry> _ephemeralEntries = const [];
+  String? _sessionOwner;
+  int? _sessionEpoch;
+
+  bool get _canPersist =>
+      widget.post.visibilityType == null || widget.post.visibilityType == 0;
 
   @override
   void initState() {
@@ -67,17 +73,39 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
 
   Future<void> _refresh() async {
     final store = EditHistoryStore.instance;
+    final initialOwner = store.currentOwner;
+    final initialEpoch = store.ownerEpoch;
     await store.ensureLoaded();
-    if (mounted) setState(() {});
+    if (!mounted ||
+        store.ownerEpoch != initialEpoch ||
+        (initialOwner != null && store.currentOwner != initialOwner)) {
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    final snapshotOwner = store.currentOwner;
+    final snapshotEpoch = store.ownerEpoch;
+    _sessionOwner = snapshotOwner;
+    _sessionEpoch = snapshotEpoch;
+    setState(() {});
     try {
       final remote = await widget.loadHistory();
+      if (!mounted ||
+          store.currentOwner != snapshotOwner ||
+          store.ownerEpoch != snapshotEpoch) {
+        return;
+      }
       if (remote.isNotEmpty) {
-        store.recordSnapshots(
-          widget.post.id,
-          remote,
-          editCount: widget.post.editCount > 0 ? widget.post.editCount : null,
-          verified: widget.post.editCount > 0 || remote.length >= 2,
-        );
+        if (_canPersist) {
+          store.recordSnapshots(
+            widget.post.id,
+            remote,
+            editCount: widget.post.editCount > 0 ? widget.post.editCount : null,
+            verified: widget.post.editCount > 0 || remote.length >= 2,
+            owner: snapshotOwner,
+          );
+        } else {
+          setState(() => _ephemeralEntries = List.unmodifiable(remote));
+        }
       }
     } catch (_) {
       // Fall back silently to locally archived snapshots.
@@ -111,7 +139,15 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
         lookupAppLocalizations(Localizations.localeOf(context));
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final entries = EditHistoryStore.instance.entriesFor(widget.post.id);
+    final store = EditHistoryStore.instance;
+    final sessionValid = _sessionEpoch == null ||
+        (store.ownerEpoch == _sessionEpoch &&
+            store.currentOwner == _sessionOwner);
+    final entries = !sessionValid
+        ? const <EditHistoryEntry>[]
+        : (_canPersist
+            ? store.entriesFor(widget.post.id)
+            : _ephemeralEntries);
 
     return Scaffold(
       appBar: AppBar(title: Text(strings.editHistoryTitle)),

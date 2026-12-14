@@ -284,7 +284,7 @@ void main() {
         started.add(uri.path);
         active++;
         if (active > peak) peak = active;
-        if (active == 6 && !saturated.isCompleted) saturated.complete();
+        if (active == 4 && !saturated.isCompleted) saturated.complete();
         await release.future;
         active--;
         return MediaResponse(
@@ -292,10 +292,10 @@ void main() {
       },
     )..owner.value = '1';
     final jobs = [
-      for (var i = 0; i < 9; i++)
+      for (var i = 0; i < 7; i++)
         store.media
             .obtain('1', 'https://wx1.sinaimg.cn/limit-$i.png',
-                thumbnail: true, isActive: () => i != 6 || !release.isCompleted)
+                thumbnail: true, isActive: () => i != 4 || !release.isCompleted)
             .then((result) => result != null, onError: (Object error) {
           if (error is MediaCacheCancelled) return false;
           throw error;
@@ -304,15 +304,15 @@ void main() {
 
     try {
       await saturated.future.timeout(const Duration(seconds: 10));
-      expect(started, hasLength(6));
+      expect(started, hasLength(4));
     } finally {
       release.complete();
     }
     expect(await Future.wait(jobs),
-        [true, true, true, true, true, true, false, true, true]);
-    expect(peak, 6);
-    expect(started, hasLength(8));
-    expect(started, isNot(contains('/limit-6.png')));
+        [true, true, true, true, false, true, true]);
+    expect(peak, 4);
+    expect(started, hasLength(6));
+    expect(started, isNot(contains('/limit-4.png')));
     await store.refreshStorage();
     store.dispose();
     await directory.delete(recursive: true);

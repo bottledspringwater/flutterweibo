@@ -64,6 +64,7 @@ class NotificationBackgroundRunner {
   final DateTime Function() _now;
   final _stopped = Completer<void>();
   bool _cancelled = false;
+  bool _finishedRecord = false;
   Future<bool>? _running;
   Future<void> _recordQueue = Future.value();
   BackgroundCheckHandle? _handle;
@@ -133,8 +134,10 @@ class NotificationBackgroundRunner {
   }
 
   Future<void> _finishRecord() async {
+    if (_finishedRecord) return;
     final handle = _handle, state = _terminal;
     if (handle != null && state != null) {
+      _finishedRecord = true;
       await _record(
           () => store.finishBackgroundCheck(handle, state, _reason, _progress));
     }
@@ -154,7 +157,13 @@ class NotificationBackgroundRunner {
     await _record(() async {
       _handle = await store.beginBackgroundCheck(
           version: version, build: build, startedAtMs: _startedAtMs);
-      if (!_active) await _finishRecord();
+      final handle = _handle, state = _terminal;
+      if (!_active && !_finishedRecord && handle != null && state != null) {
+        _finishedRecord = true;
+        try {
+          await store.finishBackgroundCheck(handle, state, _reason, _progress);
+        } catch (_) {}
+      }
     });
     if (!_active) return;
     await _record(() async {

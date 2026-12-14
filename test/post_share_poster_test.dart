@@ -371,7 +371,7 @@ void main() {
       await tester.tapAt(const Offset(20, 80));
       await tester.pumpAndSettle();
       expect(
-          find.text(failed ? 'Couldn’t load top comments' : 'No top comments'),
+          find.text(failed ? "Couldn't load top comments" : 'No top comments'),
           findsOneWidget);
       expect(find.byKey(const ValueKey('poster-hot-comments')), findsNothing);
       expect(

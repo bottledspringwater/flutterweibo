@@ -160,7 +160,7 @@ void main() {
     expect(server.writes, hasLength(1));
     server.reject = true;
     await _tap(tester, 'confirm-delete-favorite-tag');
-    expect(find.text('Couldn’t save tags. Try again.'), findsWidgets);
+    expect(find.text("Couldn't save tags. Try again."), findsWidgets);
     expect(server.tags, contains('9'));
     server.reject = false;
     await _tap(tester, 'confirm-delete-favorite-tag');
@@ -178,7 +178,7 @@ void main() {
     server.reject = true;
     await _tap(tester, 'save-favorite-tags');
     expect(server.posts['51'], ['7']);
-    expect(find.text('Couldn’t save tags. Try again.'), findsWidgets);
+    expect(find.text("Couldn't save tags. Try again."), findsWidgets);
 
     server.reject = false;
     await _tap(tester, 'save-favorite-tags');

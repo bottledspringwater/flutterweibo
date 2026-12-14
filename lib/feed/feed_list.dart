@@ -86,6 +86,7 @@ class _FeedListState extends State<FeedList>
   ReadingPosition? _returnPosition;
   ReadingPosition? _upwardAnchor;
   double? _lastScrollPixels;
+  double? _lastReturnCheckPixels;
   bool _returnDismissed = false;
   double? _dismissedAtPixels;
   int _positionRevision = 0;
@@ -136,6 +137,7 @@ class _FeedListState extends State<FeedList>
     _returnPosition = null;
     _upwardAnchor = null;
     _lastScrollPixels = null;
+    _lastReturnCheckPixels = null;
     _returnDismissed = false;
     _dismissedAtPixels = null;
   }
@@ -145,6 +147,7 @@ class _FeedListState extends State<FeedList>
     setState(() {
       _returnPosition = null;
       _upwardAnchor = null;
+      _lastReturnCheckPixels = null;
       _returnDismissed = true;
       _dismissedAtPixels = _scroll.hasClients &&
               _scroll.position.hasContentDimensions
@@ -287,6 +290,7 @@ class _FeedListState extends State<FeedList>
       if (restored && revision == _positionRevision) {
         _returnPosition = null;
         _upwardAnchor = null;
+        _lastReturnCheckPixels = null;
         _returnDismissed = false;
         _dismissedAtPixels = null;
       }
@@ -425,6 +429,7 @@ class _FeedListState extends State<FeedList>
     final center = _postIndexes[_centerPost]!;
     if (!_returnToReadingEnabled || !_hasReturnTarget()) {
       _returnPosition = null;
+      _lastReturnCheckPixels = null;
     }
     _updateRows(posts, center);
 
@@ -682,11 +687,17 @@ class _FeedListState extends State<FeedList>
     final saved = _returnPosition;
     if (saved != null) {
       if (prev != null &&
-          _hasScrolledDownToReturnTarget(saved, prev, pixels, clampedPixels)) {
-        setState(() {
-          _returnPosition = null;
-          _upwardAnchor = null;
-        });
+          pixels > prev &&
+          (_lastReturnCheckPixels == null ||
+              (clampedPixels - _lastReturnCheckPixels!).abs() >= 24.0)) {
+        _lastReturnCheckPixels = clampedPixels;
+        if (_hasScrolledDownToReturnTarget(saved, prev, pixels, clampedPixels)) {
+          setState(() {
+            _returnPosition = null;
+            _upwardAnchor = null;
+            _lastReturnCheckPixels = null;
+          });
+        }
       }
       return;
     }
@@ -803,6 +814,7 @@ class _FeedListState extends State<FeedList>
           }
           if (!_returnToReadingEnabled || !_hasReturnTarget()) {
             _returnPosition = null;
+            _lastReturnCheckPixels = null;
           }
           _updateRows(posts, 0);
           return AutoPagination(

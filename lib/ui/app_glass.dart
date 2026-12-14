@@ -14,10 +14,13 @@ GlassQuality? appGlassQuality(BuildContext context) {
       appGlassReduceMotion(context)) {
     return GlassQuality.minimal;
   }
-  return defaultTargetPlatform == TargetPlatform.android ||
-          GlassAdaptiveScopeData.maybeOf(context) == null
+  final adaptive = GlassAdaptiveScopeData.maybeOf(context)?.effectiveQuality;
+  if (adaptive == GlassQuality.minimal) {
+    return GlassQuality.minimal;
+  }
+  return defaultTargetPlatform == TargetPlatform.android
       ? GlassQuality.standard
-      : null;
+      : adaptive;
 }
 
 /// Restrained LiquidGlass surface settings with softened specular and Fresnel
@@ -55,12 +58,13 @@ class AppGlassBar extends StatelessWidget {
     if (quality == GlassQuality.minimal) {
       return ColoredBox(color: surface, child: child);
     }
+    final sigma = defaultTargetPlatform == TargetPlatform.android ? 12.0 : 18.0;
     // Edge-to-edge translucent bar without a 4-sided 3D glass refraction bezel
     // (GlassContainer in premium mode on iOS draws a visible rectangular rim
     // along the top/left/right screen edges).
     return ClipRect(
       child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: surface.withValues(alpha: .80),

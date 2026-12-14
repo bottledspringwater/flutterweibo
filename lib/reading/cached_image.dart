@@ -74,6 +74,7 @@ class CachedImage extends StatefulWidget {
       this.width,
       this.height,
       this.cacheWidth,
+      this.cacheHeight,
       this.alignment = Alignment.center,
       this.placeholder,
       this.cacheStore,
@@ -87,11 +88,36 @@ class CachedImage extends StatefulWidget {
       this.onDecoded,
       this.excludeFromSemantics = false});
 
+  static ImageProvider _sizedProvider(
+    ImageProvider provider, {
+    int? cacheWidth,
+    int? cacheHeight,
+  }) {
+    if (cacheWidth != null && cacheHeight != null) {
+      return ResizeImage(
+        provider,
+        width: cacheWidth,
+        height: cacheHeight,
+        policy: ResizeImagePolicy.fit,
+      );
+    }
+    return ResizeImage.resizeIfNeeded(cacheWidth, cacheHeight, provider);
+  }
+
+  static void _evictProviderKey(ImageCache cache, ImageProvider provider) {
+    unawaited(
+      provider.obtainKey(ImageConfiguration.empty).then((key) {
+        cache.evict(key, includeLive: true);
+      }),
+    );
+  }
+
   /// Evicts decoded/live image cache entries (and optionally unpinned disk cache)
   /// so the next render performs a fresh fetch instead of replaying a cached error.
   static void evict(
     String url, {
     int? cacheWidth,
+    int? cacheHeight,
     ReadingStore? store,
     String? owner,
     bool evictDiskCache = false,
@@ -99,10 +125,14 @@ class CachedImage extends StatefulWidget {
     final cache = PaintingBinding.instance.imageCache;
     final network = NetworkImage(url, headers: cachedImageHeaders(url));
     cache.evict(network, includeLive: true);
-    if (cacheWidth != null) {
-      cache.evict(
-        ResizeImage.resizeIfNeeded(cacheWidth, null, network),
-        includeLive: true,
+    if (cacheWidth != null || cacheHeight != null) {
+      _evictProviderKey(
+        cache,
+        _sizedProvider(
+          network,
+          cacheWidth: cacheWidth,
+          cacheHeight: cacheHeight,
+        ),
       );
     }
     if (store != null && owner != null) {
@@ -110,10 +140,14 @@ class CachedImage extends StatefulWidget {
       if (file != null) {
         final fileProvider = ReadingFileImage(file, store.imageCacheKey, store);
         cache.evict(fileProvider, includeLive: true);
-        if (cacheWidth != null) {
-          cache.evict(
-            ResizeImage.resizeIfNeeded(cacheWidth, null, fileProvider),
-            includeLive: true,
+        if (cacheWidth != null || cacheHeight != null) {
+          _evictProviderKey(
+            cache,
+            _sizedProvider(
+              fileProvider,
+              cacheWidth: cacheWidth,
+              cacheHeight: cacheHeight,
+            ),
           );
         }
       }
@@ -127,7 +161,7 @@ class CachedImage extends StatefulWidget {
   final String url;
   final BoxFit? fit;
   final double? width, height;
-  final int? cacheWidth;
+  final int? cacheWidth, cacheHeight;
   final AlignmentGeometry alignment;
   final Widget? placeholder, cacheFailure;
   final ReadingStore? cacheStore;
@@ -195,8 +229,11 @@ class _CachedImageState extends State<CachedImage> {
   ValueNotifier<bool>? _scrolling;
   String? _boundOwner;
 
-  ImageProvider _sized(ImageProvider provider) =>
-      ResizeImage.resizeIfNeeded(widget.cacheWidth, null, provider);
+  ImageProvider _sized(ImageProvider provider) => CachedImage._sizedProvider(
+        provider,
+        cacheWidth: widget.cacheWidth,
+        cacheHeight: widget.cacheHeight,
+      );
 
   bool _isDecoded(ImageProvider provider, BuildContext context) {
     var decoded = false;
@@ -231,6 +268,7 @@ class _CachedImageState extends State<CachedImage> {
       CachedImage.evict(
         widget.url,
         cacheWidth: widget.cacheWidth,
+        cacheHeight: widget.cacheHeight,
         store: store,
         owner: store?.owner.value,
         evictDiskCache: true,

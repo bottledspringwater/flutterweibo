@@ -447,7 +447,18 @@ void main() {
       bus.markDirty(domain, ownerUid: uid);
       await visible(true);
       expect(fetches, 2);
-      expect(bus.isDirty(domain, ownerUid: uid), isFalse);
+      if (profile) {
+        expect(bus.isDirty(domain, ownerUid: uid), isFalse);
+      } else {
+        // AccountLibraryPage tracks staleness per consumer via lastRefreshedAt
+        // instead of clearing the bus globally, so revisiting immediately does
+        // not re-fetch while sibling views/tags still observe the mutation.
+        expect(bus.isDirty(domain, ownerUid: uid), isTrue);
+        await visible(false);
+        await tester.pump(const Duration(seconds: 30));
+        await visible(true);
+        expect(fetches, 2);
+      }
 
       await visible(false);
       await tester.pump(const Duration(minutes: 3));
@@ -455,6 +466,165 @@ void main() {
       expect(fetches, 3);
     });
   }
+
+  testWidgets(
+      'two likes views track AppMutationBus staleness independently without global clear',
+      (tester) async {
+    var fetchesA = 0;
+    var fetchesB = 0;
+    const uid = '42';
+    AccountLibraryApi makeApi(void Function() onFetch) => AccountLibraryApi(
+          getJson: (uri) async {
+            if (uri.path == '/ajax/statuses/config') {
+              return {'ok': 1, 'data': uid};
+            }
+            if (uri.path == '/ajax/statuses/likelist') {
+              onFetch();
+              return {
+                'ok': 1,
+                'total_page': 1,
+                'data': {
+                  'list': [
+                    {'idstr': '${fetchesA + fetchesB}', 'text_raw': 'Like'},
+                  ],
+                },
+              };
+            }
+            return {'ok': 0};
+          },
+        );
+    final apiA = makeApi(() => fetchesA++);
+    final apiB = makeApi(() => fetchesB++);
+    final pageA = AccountLibraryPage(
+      uid: uid,
+      embeddedTab: AccountLibraryTab.likes,
+      api: apiA,
+      detailApi: PostDetailApi(getJson: apiA.getJson),
+      onLogin: () {},
+    );
+    final pageB = AccountLibraryPage(
+      uid: uid,
+      embeddedTab: AccountLibraryTab.likes,
+      api: apiB,
+      detailApi: PostDetailApi(getJson: apiB.getJson),
+      onLogin: () {},
+    );
+
+    Future<void> mount({required bool showA, required bool showB}) async {
+      await tester.pumpWidget(_app(Scaffold(
+        body: Column(
+          children: [
+            Expanded(child: TickerMode(enabled: showA, child: pageA)),
+            Expanded(child: TickerMode(enabled: showB, child: pageB)),
+          ],
+        ),
+      )));
+      await tester.pumpAndSettle();
+    }
+
+    await mount(showA: true, showB: true);
+    expect(fetchesA, 1);
+    expect(fetchesB, 1);
+
+    await mount(showA: false, showB: false);
+    await tester.pump(const Duration(seconds: 5));
+    bus.markDirty(AppMutationDomain.myLikes, ownerUid: uid);
+
+    // Consumer A refreshes on revisit, but must NOT clear dirty state for B.
+    await mount(showA: true, showB: false);
+    expect(fetchesA, 2);
+    expect(fetchesB, 1);
+
+    // Consumer B still sees the mutation when revisited shortly after.
+    await tester.pump(const Duration(seconds: 5));
+    await mount(showA: false, showB: true);
+    expect(fetchesA, 2);
+    expect(fetchesB, 2);
+
+    // Revisiting either consumer without a new mutation does not refetch.
+    await mount(showA: false, showB: false);
+    await tester.pump(const Duration(seconds: 5));
+    await mount(showA: true, showB: true);
+    expect(fetchesA, 2);
+    expect(fetchesB, 2);
+  });
+
+  testWidgets(
+      'favorite tag switch checks dirty state and preserves staleness across tags',
+      (tester) async {
+    final fetchesByTag = <String, int>{};
+    const uid = '42';
+    Future<Map<String, dynamic>> get(Uri uri) async {
+      switch (uri.path) {
+        case '/ajax/statuses/config':
+          return {'ok': 1, 'data': uid};
+        case '/ajax/favorites/tags':
+          return {
+            'ok': 1,
+            'total_number': 1,
+            'tags': [
+              {'id': '5', 'tag': '精选', 'count': 1},
+            ],
+          };
+        case '/ajax/favorites/all_fav':
+          final tag = uri.queryParameters['tid'] ?? '0';
+          final count = (fetchesByTag[tag] ?? 0) + 1;
+          fetchesByTag[tag] = count;
+          return {
+            'ok': 1,
+            'total_page': 1,
+            'data': {
+              'status': [
+                {'idstr': '${tag == '0' ? 100 : 200}$count', 'text_raw': 'Fav $tag #$count'},
+              ],
+            },
+          };
+        default:
+          return {'ok': 0};
+      }
+    }
+
+    final page = AccountLibraryPage(
+      uid: uid,
+      embeddedTab: AccountLibraryTab.favorites,
+      api: AccountLibraryApi(getJson: get),
+      detailApi: PostDetailApi(getJson: get),
+      onLogin: () {},
+    );
+
+    Future<void> mount(bool visible) async {
+      await tester.pumpWidget(_app(Scaffold(
+        body: TickerMode(enabled: visible, child: page),
+      )));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> selectTag(String tagId) async {
+      await tester.tap(find.byKey(const ValueKey('account-library-tag-filter')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('favorite-tag-$tagId')));
+      await tester.pumpAndSettle();
+    }
+
+    // Visit tag '0' (all bookmarks), then switch to tag '5' ('精选').
+    await mount(true);
+    expect(fetchesByTag['0'], 1);
+    await selectTag('5');
+    expect(fetchesByTag['5'], 1);
+
+    // Mark myFavorites dirty and refresh tag '5' via revisit.
+    await mount(false);
+    await tester.pump(const Duration(seconds: 5));
+    bus.markDirty(AppMutationDomain.myFavorites, ownerUid: uid);
+    await mount(true);
+    expect(fetchesByTag['5'], 2);
+    expect(fetchesByTag['0'], 1);
+
+    // Switching back to tag '0' must still detect dirty state and refresh it.
+    await tester.pump(const Duration(seconds: 5));
+    await selectTag('0');
+    expect(fetchesByTag['0'], 2);
+  });
 
   testWidgets('article retry and pull-to-refresh replace the displayed body',
       (tester) async {

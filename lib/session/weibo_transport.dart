@@ -1411,23 +1411,40 @@ class WeiboTransport {
     Uint8List? staticJpeg;
     try {
       if (photo != null) {
-        if (chatUpload) {
-          final size = photoSize = await photo.length();
-          if (size == 0 || size >= OriginalPostDraft.maxPhotoBytes) {
-            throw const FeedException(Copy.chatPhotoTooLarge);
-          }
-        } else {
+        try {
           final prepared =
               await OriginalPostDraftStore.inspectUploadPhoto(photo);
           photoSize = prepared.size;
           composerPhotoFormat = prepared.format;
           staticJpeg = prepared.still;
+        } on FeedException catch (error) {
+          if (chatUpload) {
+            throw FeedException(
+              error.displayMessage == Copy.composerPhotoTooLarge
+                  ? Copy.chatPhotoTooLarge
+                  : Copy.chatPhotoUnsupported,
+            );
+          }
+          rethrow;
+        }
+        if (chatUpload &&
+            !const {'jpg', 'jpeg', 'png', 'gif'}
+                .contains(composerPhotoFormat)) {
+          throw const FeedException(Copy.chatPhotoUnsupported);
         }
         if (PhotoExifSettings.enabled.value) {
           final rawBytes = staticJpeg ?? await photo.readAsBytes();
-          final stripped = stripImageExif(rawBytes);
-          staticJpeg = stripped;
-          photoSize = stripped.length;
+          try {
+            final stripped = stripImageExifStrict(rawBytes);
+            staticJpeg = stripped;
+            photoSize = stripped.length;
+          } on FormatException {
+            throw FeedException(
+              chatUpload
+                  ? Copy.chatPhotoUnsupported
+                  : Copy.composerUnsupportedPhoto,
+            );
+          }
         }
       }
       if (!session.isReadyForRequests) await session.restore();

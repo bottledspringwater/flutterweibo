@@ -51,6 +51,7 @@ class MediaPlaybackController(
     private var noisyReceiverRegistered = false
     private var serviceRunning = false
 
+    private var keepScreenOn = false
     private var autoPipEnabled = false
     private var pipActive = false
     private var pipAspectWidth = 16
@@ -123,6 +124,10 @@ class MediaPlaybackController(
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "setKeepScreenOn" -> {
+                setKeepScreenOn(call.arguments == true)
+                result.success(null)
+            }
             "getSystemVolume" -> {
                 val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                 val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -495,7 +500,23 @@ class MediaPlaybackController(
         }
     }
 
+    private fun setKeepScreenOn(enabled: Boolean) {
+        activity.runOnUiThread {
+            val window = activity.window ?: return@runOnUiThread
+            val currentlyOn =
+                (window.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+            if (keepScreenOn == enabled && currentlyOn == enabled) return@runOnUiThread
+            keepScreenOn = enabled
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
     fun dispose() {
+        setKeepScreenOn(false)
         if (receiverRegistered) {
             runCatching { activity.unregisterReceiver(remoteReceiver) }
             receiverRegistered = false

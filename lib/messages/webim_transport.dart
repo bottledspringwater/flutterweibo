@@ -14,6 +14,7 @@ import '../diagnostics/diagnostic_log.dart';
 import '../performance/background_work.dart';
 import '../session/web_session.dart';
 import '../session/weibo_site.dart';
+import '../settings/photo_exif_settings.dart';
 
 /// The WebIM API has its own cookie scope and identity. Desktop login alone
 /// does not authorize it. No credential, URL, body, or local path is logged.
@@ -631,6 +632,115 @@ class WebImTransport {
           () => _uploadFile(file, uid,
               target: target, group: group, displayName: displayName));
 
+  static const _imageExtensions = {
+    'jpg',
+    'jpeg',
+    'jpe',
+    'jfif',
+    'png',
+    'webp',
+    'gif',
+    'heic',
+    'heif',
+    'hif',
+    'tif',
+    'tiff',
+    'bmp',
+    'dib',
+    'avif',
+    'dng',
+    'cr2',
+    'nef',
+    'arw',
+    'orf',
+    'rw2',
+    'ico',
+  };
+  static const _heifBrands = {
+    'heic',
+    'heix',
+    'hevc',
+    'hevx',
+    'heif',
+    'mif1',
+    'msf1',
+    'avif',
+    'avis',
+  };
+
+  static String? _fileExtension(String pathOrName) {
+    final base = pathOrName.split(RegExp(r'[/\\]')).last;
+    final dot = base.lastIndexOf('.');
+    if (dot < 0 || dot == base.length - 1) return null;
+    return base.substring(dot + 1).toLowerCase();
+  }
+
+  static Future<bool> _isImageUpload(
+      File file, int fileSize, String? displayName) async {
+    final nameExt = displayName == null ? null : _fileExtension(displayName);
+    final pathExt = _fileExtension(file.path);
+    if ((nameExt != null && _imageExtensions.contains(nameExt)) ||
+        (pathExt != null && _imageExtensions.contains(pathExt))) {
+      return true;
+    }
+    final handle = await file.open();
+    final List<int> header;
+    try {
+      header = await handle.read(min(128, fileSize));
+    } finally {
+      await handle.close();
+    }
+    return _hasImageMagicBytes(header);
+  }
+
+  static bool _hasImageMagicBytes(List<int> header) {
+    bool starts(List<int> prefix, [int offset = 0]) {
+      if (header.length < offset + prefix.length) return false;
+      for (var i = 0; i < prefix.length; i++) {
+        if (header[offset + i] != prefix[i]) return false;
+      }
+      return true;
+    }
+
+    if (starts(const [0xFF, 0xD8, 0xFF])) return true;
+    if (starts(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
+      return true;
+    }
+    if (starts('GIF87a'.codeUnits) || starts('GIF89a'.codeUnits)) return true;
+    if (starts('RIFF'.codeUnits) && starts('WEBP'.codeUnits, 8)) return true;
+    if (starts(const [0x49, 0x49, 0x2A, 0x00]) ||
+        starts(const [0x4D, 0x4D, 0x00, 0x2A]) ||
+        starts(const [0x49, 0x49, 0x2B, 0x00]) ||
+        starts(const [0x4D, 0x4D, 0x00, 0x2B])) {
+      return true;
+    }
+    if (header.length >= 10 &&
+        header[0] == 0x42 &&
+        header[1] == 0x4D &&
+        header[6] == 0 &&
+        header[7] == 0 &&
+        header[8] == 0 &&
+        header[9] == 0) {
+      return true;
+    }
+    if (header.length >= 12 && starts('ftyp'.codeUnits, 4)) {
+      final boxSize = (header[0] << 24) |
+          (header[1] << 16) |
+          (header[2] << 8) |
+          header[3];
+      if (boxSize >= 12) {
+        final major = String.fromCharCodes(header, 8, 12);
+        if (_heifBrands.contains(major)) return true;
+        final limit = min(boxSize, header.length);
+        for (var offset = 16; offset + 4 <= limit; offset += 4) {
+          final compat = String.fromCharCodes(header, offset, offset + 4);
+          if (_heifBrands.contains(compat)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   Future<String> _uploadFile(File file, String uid,
       {required String target,
       required bool group,
@@ -644,6 +754,20 @@ class WebImTransport {
         stat.size > _maxFileBytes) {
       throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
     }
+    Uint8List? strippedBytes;
+    if (PhotoExifSettings.enabled.value &&
+        await _isImageUpload(file, stat.size, displayName)) {
+      final rawBytes = await file.readAsBytes();
+      try {
+        strippedBytes = stripImageExifStrict(rawBytes);
+      } on FormatException {
+        throw const FeedException(Copy.chatPhotoUnsupported);
+      }
+      if (strippedBytes.isEmpty || strippedBytes.length > _maxFileBytes) {
+        throw const FeedException(Copy.chatPhotoUnsupported);
+      }
+    }
+    final uploadLength = strippedBytes?.length ?? stat.size;
     var name = (displayName ?? file.path)
         .split(RegExp(r'[/\\]'))
         .last
@@ -655,7 +779,7 @@ class WebImTransport {
         fields: {
           'extprops':
               jsonEncode({'uploadType': group ? 3 : 1, 'recipientId': target}),
-          'length': '${stat.size}',
+          'length': '$uploadLength',
           'name': name,
           'type': 'dm_attachment_default',
           'source': _source,
@@ -670,19 +794,23 @@ class WebImTransport {
         length <= 0 ||
         length > _maxFileBytes ~/ 1024) _unconfirmed();
     final chunkSize = length * 1024;
-    final chunks = (stat.size / chunkSize).ceil();
+    final chunks = (uploadLength / chunkSize).ceil();
     final uploadUri = Uri.https('api.weibo.com', '/webim/uploadx.json',
         {'source': _source, 'is_chunk': '1'});
-    final handle = await file.open();
+    final handle = strippedBytes == null ? await file.open() : null;
     try {
-      for (var index = 0, offset = 0; offset < stat.size; index++) {
+      for (var index = 0, offset = 0; offset < uploadLength; index++) {
         await _guard(context, uploadUri);
-        final latest = await file.stat();
-        if (latest.size != stat.size || latest.modified != stat.modified) {
-          throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
+        if (handle != null) {
+          final latest = await file.stat();
+          if (latest.size != stat.size || latest.modified != stat.modified) {
+            throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
+          }
         }
-        final count = min(chunkSize, stat.size - offset);
-        final data = await handle.read(count);
+        final count = min(chunkSize, uploadLength - offset);
+        final data = strippedBytes != null
+            ? strippedBytes.sublist(offset, offset + count)
+            : await handle!.read(count);
         if (data.length != count) _unconfirmed();
         await _guard(context, uploadUri);
         final boundary = '----WebIm${Random.secure().nextInt(1 << 32)}';
@@ -713,7 +841,7 @@ class WebImTransport {
             boundary: boundary,
             intermediate: true);
         offset += count;
-        if (offset == stat.size) {
+        if (offset == uploadLength) {
           final fid = result['fid'];
           if (fid != null &&
               (fid is String || fid is int) &&
@@ -725,7 +853,7 @@ class WebImTransport {
       }
       _unconfirmed();
     } finally {
-      await handle.close();
+      await handle?.close();
     }
   }
 

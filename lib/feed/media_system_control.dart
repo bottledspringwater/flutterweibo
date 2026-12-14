@@ -38,6 +38,113 @@ abstract final class MediaSystemControl {
 
   static Stream<MediaRemoteCommand> get remoteCommands => _commands.stream;
 
+  static final Set<String> _keepScreenOnOwners = <String>{};
+  static bool? _lastKeepScreenOn;
+  static int _keepScreenOnRevision = 0;
+  static int _keepScreenOnSyncToken = 0;
+  static Future<void>? _keepScreenOnSync;
+  static bool _keepScreenOnDirty = false;
+  static String? _nowPlayingOwner;
+  static String? _autoPipOwner;
+
+  static Future<void> setKeepScreenOnFor(String owner, bool enabled) {
+    final changed = enabled
+        ? _keepScreenOnOwners.add(owner)
+        : _keepScreenOnOwners.remove(owner);
+    if (!changed &&
+        !enabled &&
+        _lastKeepScreenOn == null &&
+        !_keepScreenOnDirty) {
+      return Future<void>.value();
+    }
+    return _flushKeepScreenOn();
+  }
+
+  /// Forces a platform re-sync of the current keep-screen-on state (for
+  /// example after `AppLifecycleState.resumed` following Android Activity
+  /// recreation or a prior transient channel failure).
+  static Future<void> resyncKeepScreenOn() {
+    if (_keepScreenOnSync != null) return _keepScreenOnSync!;
+    if (_keepScreenOnOwners.isEmpty && !_keepScreenOnDirty) {
+      return Future<void>.value();
+    }
+    _lastKeepScreenOn = null;
+    return _flushKeepScreenOn();
+  }
+
+  static Future<void> _flushKeepScreenOn() {
+    final desired = _keepScreenOnOwners.isNotEmpty;
+    if (_keepScreenOnSync == null && _lastKeepScreenOn == desired) {
+      return Future<void>.value();
+    }
+    _keepScreenOnRevision++;
+    final active = _keepScreenOnSync;
+    if (active != null) {
+      return active;
+    }
+    final token = ++_keepScreenOnSyncToken;
+    final future = _runKeepScreenOnSync(token);
+    _keepScreenOnSync = future;
+    return future;
+  }
+
+  static Future<void> _runKeepScreenOnSync(int token) async {
+    try {
+      while (token == _keepScreenOnSyncToken) {
+        final desired = _keepScreenOnOwners.isNotEmpty;
+        if (_lastKeepScreenOn == desired) return;
+        final revision = _keepScreenOnRevision;
+        _lastKeepScreenOn = desired;
+        ensureInitialized();
+        try {
+          await channel.invokeMethod<void>('setKeepScreenOn', desired);
+          if (token != _keepScreenOnSyncToken) return;
+          _keepScreenOnDirty = false;
+        } catch (_) {
+          if (token != _keepScreenOnSyncToken) return;
+          // Clear cached platform state so subsequent calls or resync retry.
+          _lastKeepScreenOn = null;
+          _keepScreenOnDirty = true;
+          if (_keepScreenOnRevision == revision) {
+            return;
+          }
+          continue;
+        }
+        // Re-evaluate desired state after await in case owners changed while
+        // the platform call was in flight.
+        if (_keepScreenOnRevision == revision &&
+            _lastKeepScreenOn == _keepScreenOnOwners.isNotEmpty) {
+          return;
+        }
+      }
+    } finally {
+      if (token == _keepScreenOnSyncToken) {
+        _keepScreenOnSync = null;
+      }
+    }
+  }
+
+  @visibleForTesting
+  static bool get isKeepScreenOn => _keepScreenOnOwners.isNotEmpty;
+
+  @visibleForTesting
+  static String? get nowPlayingOwnerForTest => _nowPlayingOwner;
+
+  @visibleForTesting
+  static String? get autoPipOwnerForTest => _autoPipOwner;
+
+  @visibleForTesting
+  static void resetKeepScreenOnForTest() {
+    _keepScreenOnOwners.clear();
+    _lastKeepScreenOn = null;
+    _keepScreenOnRevision = 0;
+    _keepScreenOnSyncToken++;
+    _keepScreenOnSync = null;
+    _keepScreenOnDirty = false;
+    _nowPlayingOwner = null;
+    _autoPipOwner = null;
+  }
+
   static bool _initialized = false;
 
   static void ensureInitialized() {
@@ -162,7 +269,11 @@ abstract final class MediaSystemControl {
     double speed = 1.0,
     bool backgroundAllowed = false,
     bool isLive = false,
+    String? owner,
   }) async {
+    if (owner != null) {
+      _nowPlayingOwner = owner;
+    }
     ensureInitialized();
     try {
       await channel.invokeMethod<void>('updateNowPlaying', {
@@ -178,7 +289,16 @@ abstract final class MediaSystemControl {
     } catch (_) {}
   }
 
-  static Future<void> clearNowPlaying() async {
+  static Future<void> clearNowPlaying({String? owner}) async {
+    if (owner != null) {
+      if (_nowPlayingOwner != null && _nowPlayingOwner != owner) return;
+      if (_autoPipOwner != null && _autoPipOwner != owner) return;
+      if (_nowPlayingOwner == owner) _nowPlayingOwner = null;
+      if (_autoPipOwner == owner) _autoPipOwner = null;
+    } else {
+      _nowPlayingOwner = null;
+      _autoPipOwner = null;
+    }
     ensureInitialized();
     try {
       await channel.invokeMethod<void>('clearNowPlaying');
@@ -191,7 +311,19 @@ abstract final class MediaSystemControl {
     int aspectHeight = 9,
     bool isLive = false,
     bool isPlaying = false,
+    String? owner,
   }) async {
+    if (owner != null) {
+      if (enabled) {
+        _autoPipOwner = owner;
+      } else {
+        if (_autoPipOwner != null && _autoPipOwner != owner) return;
+        if (_nowPlayingOwner != null && _nowPlayingOwner != owner) return;
+        if (_autoPipOwner == owner) _autoPipOwner = null;
+      }
+    } else if (!enabled) {
+      _autoPipOwner = null;
+    }
     ensureInitialized();
     try {
       await channel.invokeMethod<void>('setAutoPip', {

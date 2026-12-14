@@ -233,7 +233,9 @@ class WeiboOfficialSettings extends ChangeNotifier {
         _writeCache = writeCache ?? _write,
         _deleteCache = deleteCache ?? _delete;
 
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false),
+  );
   static String _key(String uid) => 'settings.official.v1.$uid';
   static Future<String?> _read(String uid) =>
       AppPreferencesStore.instance.read(_key(uid), legacy: _storage);

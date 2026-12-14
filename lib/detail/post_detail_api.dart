@@ -3,6 +3,7 @@ import 'package:html/parser.dart' as html;
 import '../diagnostics/diagnostic_log.dart';
 import '../l10n/copy.dart';
 import '../identity/user_identity.dart';
+import '../supertopics/supertopic_link.dart';
 import '../text/mention_links.dart';
 import '../feed/feed_data.dart';
 import 'edit_history.dart';
@@ -46,6 +47,7 @@ class ReplyTargetSummary {
     this.images = const [],
     this.emojiImages = const {},
     this.mentionLinks = const {},
+    this.superTopicLinks = const {},
     this.webLinks = const {},
     this.parentReplyId,
   });
@@ -55,7 +57,7 @@ class ReplyTargetSummary {
   final String? uid, avatar;
   final String text, time;
   final List<PostImage> images;
-  final Map<String, String> emojiImages, mentionLinks, webLinks;
+  final Map<String, String> emojiImages, mentionLinks, superTopicLinks, webLinks;
   final String? parentReplyId;
 }
 
@@ -74,6 +76,7 @@ class DetailEntry {
       this.likeCount,
       this.emojiImages = const {},
       this.mentionLinks = const {},
+      this.superTopicLinks = const {},
       this.webLinks = const {},
       this.images = const [],
       this.replies = const [],
@@ -81,7 +84,7 @@ class DetailEntry {
       this.replyTarget,
       this.folded = false,
       this.post});
-  final Map<String, String> emojiImages, mentionLinks, webLinks;
+  final Map<String, String> emojiImages, mentionLinks, superTopicLinks, webLinks;
   final List<PostImage> images;
 
   /// Preview sub-comments (楼中楼) embedded in the comment row, if any.
@@ -106,7 +109,8 @@ class DetailEntry {
   }) => DetailEntry(
     id: id, author: author, identity: identity, text: text, avatar: avatar,
     uid: uid, time: time, region: region, post: post, folded: folded,
-    emojiImages: emojiImages, mentionLinks: mentionLinks, webLinks: webLinks,
+    emojiImages: emojiImages, mentionLinks: mentionLinks,
+    superTopicLinks: superTopicLinks, webLinks: webLinks,
     images: images, replies: replies ?? this.replies,
     replyToId: replyToId ?? this.replyToId,
     replyTarget: replyTarget ?? this.replyTarget,
@@ -130,6 +134,7 @@ class DetailEntry {
           likeCount: likeCount,
           emojiImages: emojiImages,
           mentionLinks: mentionLinks,
+          superTopicLinks: superTopicLinks,
           webLinks: webLinks,
           images: images,
           replies: replies,
@@ -812,6 +817,14 @@ class PostDetailApi {
         webAnchors: webAnchors,
       );
       final author = '${user['screen_name'] ?? '微博用户'}';
+      final post = tab == DetailTab.reposts ? WeiboPost.fromJson(row) : null;
+      final parsedSuperTopicLinks = parseSuperTopicLinks(markup);
+      final superTopicLinks = post != null && post.superTopicLinks.isNotEmpty
+          ? Map<String, String>.unmodifiable({
+              ...parsedSuperTopicLinks,
+              ...post.superTopicLinks,
+            })
+          : parsedSuperTopicLinks;
       entries.add(DetailEntry(
           id: entryId,
           uid: RegExp(r'^[1-9]\d*$')
@@ -825,6 +838,7 @@ class PostDetailApi {
           text: text,
           emojiImages: Map.unmodifiable(emojiImages),
           mentionLinks: parseMentionLinks(markup),
+          superTopicLinks: superTopicLinks,
           webLinks: webLinks,
           images: images,
           liked: weiboFlag(row['liked']),
@@ -846,7 +860,7 @@ class PostDetailApi {
                 )
               : const [],
           folded: isFolded,
-          post: tab == DetailTab.reposts ? WeiboPost.fromJson(row) : null));
+          post: post));
     }
     if (rows.isNotEmpty && entries.isEmpty && !sawNoticeRow) {
       throw const FeedException(
@@ -1034,6 +1048,7 @@ class PostDetailApi {
           images: summaryImages,
           emojiImages: Map.unmodifiable(summaryEmojiImages),
           mentionLinks: parseMentionLinks(summaryMarkup),
+          superTopicLinks: parseSuperTopicLinks(summaryMarkup),
           webLinks: summaryWebLinks,
           parentReplyId: parentReplyId,
         );
@@ -1051,6 +1066,7 @@ class PostDetailApi {
           text: text,
           emojiImages: Map.unmodifiable(emojiImages),
           mentionLinks: parseMentionLinks(markup),
+          superTopicLinks: parseSuperTopicLinks(markup),
           webLinks: webLinks,
           images: images,
           replyToId: strongReplyToId,

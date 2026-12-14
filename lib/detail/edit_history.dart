@@ -333,7 +333,15 @@ class EditHistoryStore extends ChangeNotifier {
   bool _savePending = false;
   Future<void> _writeChain = Future<void>.value();
   String? _owner;
+  int _ownerEpoch = 0;
   bool _clearedBeforeLoad = false;
+
+  String? get currentOwner => _owner;
+  int get ownerEpoch => _ownerEpoch;
+
+  bool _matchesSession(String? expectedOwner, int expectedEpoch) =>
+      _ownerEpoch == expectedEpoch &&
+      (expectedOwner == null || _owner == expectedOwner);
 
   /// Scopes the archive to [owner]. Switching accounts drops everything the
   /// previous account archived so edit histories never leak across sessions.
@@ -342,6 +350,7 @@ class EditHistoryStore extends ChangeNotifier {
     if (owner == null || owner == _owner) return;
     final previous = _owner;
     _owner = owner;
+    _ownerEpoch++;
     // Legacy archives written before owners were tracked are adopted by the
     // first account that identifies itself.
     if (previous == null) {
@@ -506,6 +515,7 @@ class EditHistoryStore extends ChangeNotifier {
     _loading = null;
     _savePending = false;
     _owner = null;
+    _ownerEpoch++;
     _clearedBeforeLoad = false;
   }
 
@@ -519,8 +529,13 @@ class EditHistoryStore extends ChangeNotifier {
     if (postId.isEmpty || incoming.isEmpty) return;
     if (!_loaded) {
       // Never mutate (or persist) before the on-disk archive has been read.
-      unawaited(ensureLoaded().then((_) => recordSnapshots(postId, incoming,
-          editCount: editCount, verified: verified, owner: owner)));
+      final capturedOwner = _owner;
+      final capturedEpoch = _ownerEpoch;
+      unawaited(ensureLoaded().then((_) {
+        if (!_matchesSession(capturedOwner, capturedEpoch)) return;
+        recordSnapshots(postId, incoming,
+            editCount: editCount, verified: verified, owner: owner);
+      }));
       return;
     }
     resetForOwner(owner);
@@ -553,11 +568,17 @@ class EditHistoryStore extends ChangeNotifier {
   }) {
     if (post.id.isEmpty) return;
     if (!_loaded) {
-      unawaited(ensureLoaded()
-          .then((_) => observePost(post, fetcher: fetcher, owner: owner)));
+      final capturedOwner = _owner;
+      final capturedEpoch = _ownerEpoch;
+      unawaited(ensureLoaded().then((_) {
+        if (!_matchesSession(capturedOwner, capturedEpoch)) return;
+        observePost(post, fetcher: fetcher, owner: owner);
+      }));
       return;
     }
     resetForOwner(owner);
+    final capturedOwner = _owner;
+    final capturedEpoch = _ownerEpoch;
     // Only publicly visible posts are archived; restricted ones must not be
     // kept in a long-lived local archive.
     final visibility = post.visibilityType;
@@ -605,32 +626,38 @@ class EditHistoryStore extends ChangeNotifier {
         previous != null && previous._fingerprint != current._fingerprint;
     if (contentChanged) {
       scheduleMicrotask(() {
+        if (!_matchesSession(capturedOwner, capturedEpoch)) return;
         recordSnapshots(
           post.id,
           [current, previous],
           editCount: post.editCount,
           verified: true,
-          owner: owner,
+          owner: capturedOwner,
         );
       });
     }
 
-    unawaited(_syncEditedPost(post, current, fetcher, owner));
+    unawaited(_syncEditedPost(
+        post, current, fetcher, capturedOwner, capturedEpoch));
   }
 
   Future<void> _syncEditedPost(
     WeiboPost post,
     EditHistoryEntry current,
     Future<List<EditHistoryEntry>> Function(String postId) fetcher,
-    String? owner,
+    String? capturedOwner,
+    int capturedEpoch,
   ) async {
     await ensureLoaded();
+    if (!_matchesSession(capturedOwner, capturedEpoch)) return;
     final recorded = _recordedEditCount[post.id] ?? 0;
     final key = '${post.id}:${post.editCount}';
     if (recorded >= post.editCount || !_inFlight.add(key)) return;
     try {
       final remote = await fetcher(post.id);
-      if (remote.isEmpty) return;
+      if (remote.isEmpty || !_matchesSession(capturedOwner, capturedEpoch)) {
+        return;
+      }
       final merged = _mergeEntries([...remote, ...?_archive[post.id]]);
       if (remote.length >= 2 || merged.length >= 2) {
         recordSnapshots(
@@ -638,13 +665,15 @@ class EditHistoryStore extends ChangeNotifier {
           remote,
           editCount: post.editCount,
           verified: true,
-          owner: owner,
+          owner: capturedOwner,
         );
       }
     } catch (_) {
       // Do not poison local archives with a lone snapshot when remote history fails.
     } finally {
-      _inFlight.remove(key);
+      if (_matchesSession(capturedOwner, capturedEpoch)) {
+        _inFlight.remove(key);
+      }
     }
   }
 }

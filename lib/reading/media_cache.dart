@@ -54,7 +54,7 @@ class MediaCache {
   final Future<MediaResponse> Function(Uri, String)? _attachmentFetch;
   late final Future<MediaResponse> Function(Uri) _fetch;
   final _pending = <(String, String, bool, bool, int), _MediaJob>{};
-  static const _thumbnailLimit = 6;
+  static const _thumbnailLimit = 4;
   var _activeThumbnails = 0;
   final _thumbnailQueue = Queue<void Function()>();
   static int _job = 0;

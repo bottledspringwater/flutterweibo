@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/performance/background_work.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
 import 'package:flutterweibo/reading/media_cache.dart';
 import 'package:flutterweibo/reading/offline_database.dart';
@@ -262,6 +263,188 @@ void main() {
     expect(store.usage.value.usedBytes, lessThanOrEqualTo(32 * _mb));
     await store.refreshStorage();
     expect(await schemaVersion(), before + 1);
+  });
+
+  test('clearAll and clearAccount are safe no-ops after dispose and on concurrent dispose',
+      () async {
+    final local = ReadingStore(directory: () async => dir)..owner.value = '1';
+    await local.saveLatest('1', {'saved': true});
+    await _sizedFile('${dir.path}/reading-v1/1/thumbnails/a.img', 16);
+
+    local.dispose();
+    await local.clearAll();
+    await local.clearAccount('1');
+
+    final racing = ReadingStore(directory: () async => dir)..owner.value = '1';
+    await racing.saveLatest('1', {'saved': true});
+    await _sizedFile('${dir.path}/reading-v1/1/thumbnails/b.img', 16);
+    final clearing = racing.clearAccount('1');
+    racing.dispose();
+    await clearing;
+    await racing.close();
+  });
+
+  test(
+      'cold-start saveSharedBatch, updatePins, and updateProfilePins load saved limit and index files',
+      () async {
+    await store.setStorageLimit(128);
+    await store.close();
+    await _sizedFile('${dir.path}/reading-v1/1/anchor.json', 80 * _mb);
+
+    store = ReadingStore(directory: () async => dir)..owner.value = '1';
+    await store.saveSharedBatch(
+      '1',
+      {
+        'saved': {
+          'posts': [
+            {'id': '7', 'author': 'A', 'text': 'ok', 'images': [], 'videos': []}
+          ]
+        }
+      },
+      protect: true,
+    );
+    expect(store.usage.value.limitMb, 128);
+    expect(store.usage.value.usedBytes, greaterThanOrEqualTo(80 * _mb));
+
+    await store.close();
+    final lowDir = await Directory.systemTemp.createTemp('v123-low-limit-');
+    addTearDown(() => lowDir.delete(recursive: true));
+    final setupStore = ReadingStore(directory: () async => lowDir)
+      ..owner.value = '1';
+    await setupStore.setStorageLimit(32);
+    await setupStore.close();
+
+    await _sizedFile('${lowDir.path}/reading-v1/1/anchor.json', 31 * _mb);
+    final coldBatch = ReadingStore(directory: () async => lowDir)
+      ..owner.value = '1';
+    addTearDown(coldBatch.close);
+    await expectLater(
+        coldBatch.saveSharedBatch(
+            '1',
+            {
+              'big': {'text': 'x' * (2 * _mb)}
+            },
+            protect: true),
+        throwsA(isA<OfflineStorageFull>()));
+    expect(coldBatch.usage.value.limitMb, 32);
+
+    final thumb1 =
+        await _sizedFile('${lowDir.path}/reading-v1/1/thumbnails/t1.img', 2 * _mb);
+    final coldPins = ReadingStore(directory: () async => lowDir)
+      ..owner.value = '1';
+    addTearDown(coldPins.close);
+    await coldPins.updatePins('1', {'7': true}, observedAt: 10);
+    expect(coldPins.usage.value.limitMb, 32);
+    expect(await thumb1.exists(), isFalse);
+
+    final thumb2 =
+        await _sizedFile('${lowDir.path}/reading-v1/1/thumbnails/t2.img', 2 * _mb);
+    final coldProfilePins = ReadingStore(directory: () async => lowDir)
+      ..owner.value = '1';
+    addTearDown(coldProfilePins.close);
+    await coldProfilePins.updateProfilePins('1', {'7'}, observedAt: 11);
+    expect(coldProfilePins.usage.value.limitMb, 32);
+    expect(await thumb2.exists(), isFalse);
+  });
+
+  test(
+      'authoritative write dropping retweet edge immediately garbage-collects orphaned child post',
+      () async {
+    await db.write(
+        '1',
+        'post:10',
+        {
+          'posts': [
+            {
+              'id': '10',
+              'author': 'A',
+              'text': 'parent',
+              'images': [],
+              'videos': [],
+              'retweet': {
+                'id': '20',
+                'author': 'B',
+                'text': 'child',
+                'images': [],
+                'videos': [],
+              },
+            }
+          ]
+        },
+        authoritative: true);
+
+    final raw = await db.database;
+    expect(
+        (await raw.query('posts',
+                columns: ['id'], where: 'owner=?', whereArgs: ['1']))
+            .map((r) => r['id'])
+            .toSet(),
+        {'10', '20'});
+    expect(
+        await raw.query('post_edges',
+            where: 'owner=? AND parent=?', whereArgs: ['1', '10']),
+        hasLength(1));
+
+    await db.write(
+        '1',
+        'post:10',
+        {
+          'posts': [
+            {
+              'id': '10',
+              'author': 'A',
+              'text': 'parent edited',
+              'images': [],
+              'videos': [],
+            }
+          ]
+        },
+        authoritative: true);
+
+    expect(
+        await raw.query('post_edges',
+            where: 'owner=? AND parent=?', whereArgs: ['1', '10']),
+        isEmpty);
+    expect(
+        (await raw.query('posts',
+                columns: ['id'], where: 'owner=?', whereArgs: ['1']))
+            .map((r) => r['id'])
+            .toSet(),
+        {'10'});
+  });
+
+  test(
+      'large post and history payloads above threshold decode cleanly in recordHistoryPost and patchPins',
+      () async {
+    final longText = 'z' * (largeJsonThreshold + 1024);
+    await db.write('1', 'history', {
+      'posts': [
+        for (var i = 1; i <= 5; i++)
+          {
+            'id': '$i',
+            'author': 'A',
+            'uid': '1',
+            'text': longText,
+            'images': [],
+            'videos': [],
+            'pinned': true,
+            'pinnedObservedAt': 10,
+          }
+      ]
+    });
+    final ok = await db.recordHistoryPost('1', {
+      'id': '99',
+      'author': 'A',
+      'uid': '1',
+      'text': longText,
+      'images': [],
+      'videos': [],
+    });
+    expect(ok, isTrue);
+    final patched = await db.patchPins('1', {'99': true},
+        observedAt: 20, completeOwnProfile: true);
+    expect(patched['99'], isTrue);
+    expect(patched['1'], isFalse);
   });
   });
 

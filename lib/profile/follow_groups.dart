@@ -130,7 +130,9 @@ class FollowGroups extends ChangeNotifier {
   })  : _owner = owner,
         _storage = storage;
 
-  static const _defaultStorage = FlutterSecureStorage();
+  static const _defaultStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false),
+  );
   final FollowGroupsOwner? Function() _owner;
   final bool Function() hasDesktopCredential;
   final Future<Map<String, dynamic>> Function(Uri) getJson;

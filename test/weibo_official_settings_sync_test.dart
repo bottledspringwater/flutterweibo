@@ -315,7 +315,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Test account'), findsOneWidget);
     expect(
-        find.text('Couldn’t refresh. Showing saved settings.'), findsOneWidget);
+        find.text("Couldn't refresh. Showing saved settings."), findsOneWidget);
     expect(
         tester
             .widgetList<AppSection>(find.byType(AppSection))

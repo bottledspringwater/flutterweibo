@@ -203,7 +203,7 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
           '1': _text(context, '单身', 'Single'),
           '2': _text(context, '求交往', 'Looking for a relationship'),
           '3': _text(context, '暗恋中', 'Have a crush'),
-          '4': _text(context, '暧昧中', 'It’s complicated'),
+          '4': _text(context, '暧昧中', "It's complicated"),
           '5': _text(context, '恋爱中', 'In a relationship'),
           '6': _text(context, '订婚', 'Engaged'),
           '7': _text(context, '已婚', 'Married'),

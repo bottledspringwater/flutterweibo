@@ -26,7 +26,9 @@ abstract final class TabSwipeSettings {
       }
 
       // Older ClientShell builds stored these options under appearance.
-      const legacy = FlutterSecureStorage();
+      const legacy = FlutterSecureStorage(
+        aOptions: AndroidOptions(resetOnError: false),
+      );
       Future<String?> readPrevious(String option) async =>
           await store.read('weibo.navigation.$option', legacy: legacy) ??
           await store.read('weibo.appearance.$option', legacy: _legacyStorage);
