@@ -9,6 +9,7 @@ import '../l10n/ui_text.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../identity/user_identity.dart';
 import '../identity/user_name.dart';
@@ -570,7 +571,7 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
                 title: UserName(name: user.name, identity: user.identity),
                 subtitle: user.description.isEmpty
                     ? null
-                    : Text(
+                    : SafeEmojiText(
                         user.description,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,

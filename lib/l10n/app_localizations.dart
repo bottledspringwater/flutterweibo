@@ -6978,8 +6978,26 @@ abstract class AppLocalizations {
   /// No description provided for @videoSpeedBoost.
   ///
   /// In en, this message translates to:
-  /// **'⏩ Playing at 2.0x'**
+  /// **'Playing at 2.0x'**
   String get videoSpeedBoost;
+
+  /// No description provided for @videoSpeedBoostSlideUpToLock.
+  ///
+  /// In en, this message translates to:
+  /// **'Slide up to lock 2.0x'**
+  String get videoSpeedBoostSlideUpToLock;
+
+  /// No description provided for @videoSpeedBoostReleaseToLock.
+  ///
+  /// In en, this message translates to:
+  /// **'Release to lock 2.0x'**
+  String get videoSpeedBoostReleaseToLock;
+
+  /// No description provided for @videoSpeedBoostLocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Locked at 2.0x'**
+  String get videoSpeedBoostLocked;
 
   /// No description provided for @videoSpeedValue.
   ///

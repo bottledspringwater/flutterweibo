@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../emoji/emoji_picker.dart';
 import '../emoji/emoji_text.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_actions_settings.dart';
 import '../feed/feed_data.dart';
 import '../l10n/app_localizations.dart';
@@ -217,7 +218,7 @@ class _ActionComposerState extends State<ActionComposer> {
   late OriginalPostDraft _persisted = _entry?.content ??
       widget.original ??
       OriginalPostDraft(text: widget.initialText);
-  late final _text = TextEditingController(text: _persisted.text);
+  late final _text = EmojiSafeTextEditingController(text: _persisted.text);
   late var _photos = [..._persisted.photos];
   late var _visibility = _persisted.visibility;
   final _picker = ImagePicker();
@@ -804,12 +805,12 @@ class _ActionComposerState extends State<ActionComposer> {
         Expanded(
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(quote.author,
+          SafeEmojiText(quote.author,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 4),
-          Text(quote.text,
+          SafeEmojiText(quote.text,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context)

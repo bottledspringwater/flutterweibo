@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/image_viewer.dart';
 import '../feed/live_photo_indicator.dart';
@@ -190,7 +191,7 @@ List<Widget> profileSectionSlivers(BuildContext context,
                             decoration: BoxDecoration(
                                 color: scheme.surfaceContainerHighest,
                                 borderRadius: BorderRadius.circular(16)),
-                            child: Text(
+                            child: SafeEmojiText(
                                 link.title.isEmpty
                                     ? strings.profileSectionMore
                                     : link.title,

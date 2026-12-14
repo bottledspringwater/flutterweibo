@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../ui/app_ui.dart';
 import '../messages/notifications/weibo_notification_settings.dart';
 import 'official_profile.dart';
@@ -183,7 +184,7 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
           return ListTile(
               key: ValueKey('profile-edit-$key'),
               title: Text(title),
-              subtitle: Text(value ?? label(key)),
+              subtitle: SafeEmojiText(value ?? label(key)),
               trailing: available ? const Icon(Icons.chevron_right) : null,
               onTap: available
                   ? edit ?? () => unawaited(_edit(key, title, choices: choices))
@@ -306,7 +307,7 @@ class _TextDialog extends StatefulWidget {
 }
 
 class _TextDialogState extends State<_TextDialog> {
-  late final _controller = TextEditingController(text: widget.initial);
+  late final _controller = EmojiSafeTextEditingController(text: widget.initial);
   @override
   void dispose() {
     _controller.dispose();

@@ -24,6 +24,7 @@ import '../detail/post_action_button.dart';
 import '../detail/post_actions.dart';
 import '../detail/post_detail_api.dart';
 import '../emoji/emoji_text.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../profile/profile_navigation.dart';
 import '../session/weibo_site.dart';
 import '../ui/app_theme_data.dart'
@@ -951,7 +952,7 @@ class _PostCardState extends State<PostCard> {
           runSpacing: 2,
           children: [
             if (metadata.isNotEmpty)
-              Text(
+              SafeEmojiText(
                 metadata,
                 style: style,
                 maxLines: 2,
@@ -1192,8 +1193,10 @@ class _PostCardState extends State<PostCard> {
   Widget _avatarFallback(BuildContext context) => ColoredBox(
       color: Theme.of(context).colorScheme.primaryContainer,
       child: Center(
-          child: Text(
-              post.author.isEmpty ? ui(context, Copy.w) : post.author.characters.first,
+          child: SafeEmojiText(
+              post.author.isEmpty
+                  ? ui(context, Copy.w)
+                  : post.author.characters.first,
               style: TextStyle(
                   color: Theme.of(context).colorScheme.onPrimaryContainer))));
 }

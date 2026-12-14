@@ -6,6 +6,7 @@ import 'package:qr/qr.dart';
 
 import '../detail/post_detail_api.dart';
 import '../emoji/emoji_text.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/live_photo_indicator.dart';
 import '../feed/post_videos.dart';
@@ -342,7 +343,7 @@ class PostSharePoster extends StatelessWidget {
         child: value.author.isEmpty
             ? Icon(Icons.person_outline,
                 size: size * .5, color: scheme.onPrimaryContainer)
-            : Text(value.author.characters.first,
+            : SafeEmojiText(value.author.characters.first,
                 style: TextStyle(
                     color: scheme.onPrimaryContainer, fontSize: size * .4)),
       ),
@@ -409,7 +410,7 @@ class PostSharePoster extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
+                        child: SafeEmojiText(
                           comment.author,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -489,7 +490,7 @@ class PostSharePoster extends StatelessWidget {
                           size: 12, color: scheme.primary),
                       const SizedBox(width: 4),
                       Flexible(
-                          child: Text(topic,
+                          child: SafeEmojiText(topic,
                               style: TextStyle(
                                   color: scheme.primary, fontSize: 12))),
                     ]),

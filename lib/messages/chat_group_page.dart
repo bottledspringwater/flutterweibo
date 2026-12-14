@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
@@ -174,9 +175,10 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
             ListTile(
                 leading: CachedAvatar(
                     url: info.avatar, child: const Icon(Icons.group_outlined)),
-                title: Text(info.name),
-                subtitle:
-                    info.description == null ? null : Text(info.description!)),
+                title: SafeEmojiText(info.name),
+                subtitle: info.description == null
+                    ? null
+                    : SafeEmojiText(info.description!)),
             if (info.canManage)
               ListTile(
                   title: Text(strings.chatGroupRename),
@@ -195,7 +197,7 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
                   leading: CachedAvatar(
                       url: member.avatar,
                       child: const Icon(Icons.person_outline)),
-                  title: Text(member.name),
+                  title: SafeEmojiText(member.name),
                   subtitle: member.id == info.owner
                       ? Text(strings.chatGroupOwner)
                       : member.isAdmin

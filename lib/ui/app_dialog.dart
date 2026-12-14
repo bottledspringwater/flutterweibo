@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import 'app_haptics.dart';
-
 import 'app_theme_data.dart';
 
 class AppDialog extends StatelessWidget {
@@ -85,8 +85,8 @@ Future<bool> showAppConfirmDialog(
       final theme = Theme.of(dialogContext);
       final colors = theme.colorScheme;
       return AppDialog(
-        title: Text(title),
-        content: content ?? (message == null ? null : Text(message)),
+        title: SafeEmojiText(title),
+        content: content ?? (message == null ? null : SafeEmojiText(message)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),

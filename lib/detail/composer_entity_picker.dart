@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
@@ -145,7 +146,7 @@ class _ComposerEntityPickerState extends State<ComposerEntityPicker> {
                         ),
                       for (final suggestion in _suggestions)
                         ListTile(
-                          title: Text(widget.entity.token(suggestion)),
+                          title: SafeEmojiText(widget.entity.token(suggestion)),
                           onTap: () => _choose(suggestion),
                         ),
                       if (_failed)

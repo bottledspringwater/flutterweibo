@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../ui/app_ui.dart';
@@ -35,7 +36,7 @@ class FavoriteTagEditor extends StatefulWidget {
 }
 
 class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
-  final _name = TextEditingController();
+  final _name = EmojiSafeTextEditingController();
   final _selected = <String, FavoriteTag>{};
   late final _catalog = widget.catalog;
   late _View _view = widget.post == null ? _View.manage : _View.assign;
@@ -403,7 +404,7 @@ class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
             shrinkWrap: true,
             padding: const EdgeInsets.all(16),
             children: [
-              Text(_tag!.name, style: theme.textTheme.titleMedium),
+              SafeEmojiText(_tag!.name, style: theme.textTheme.titleMedium),
               const SizedBox(height: 6),
               Text(strings.favoriteTagDeleteEffect),
             ]),

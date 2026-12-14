@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
@@ -14,7 +15,7 @@ class ChatGroupComposer extends StatefulWidget {
 }
 
 class _ChatGroupComposerState extends State<ChatGroupComposer> {
-  final _name = TextEditingController();
+  final _name = EmojiSafeTextEditingController();
   final _selected = <String>{};
   List<ChatGroupMember> _friends = [];
   String _query = '';
@@ -167,7 +168,7 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
                   leading: CachedAvatar(
                       url: member.avatar,
                       child: const Icon(Icons.person_outline)),
-                  title: Text(member.name),
+                  title: SafeEmojiText(member.name),
                   trailing: Icon(_selected.contains(member.id)
                       ? Icons.check_box
                       : Icons.check_box_outline_blank),

@@ -42,6 +42,7 @@ import '../feed/feed_list.dart' show ReadingFeedButton;
 import '../navigation/glass_bottom_navigation.dart' show GlassBottomNavigation;
 import '../navigation/top_tab_double_tap_settings.dart';
 import 'package:material_ui/material_ui.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/ip_location_settings.dart';
 import '../feed/feed_controller.dart';
@@ -623,7 +624,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                             size: 16, color: colors.onSurface),
                         const SizedBox(width: 6),
                         Flexible(
-                          child: Text(
+                          child: SafeEmojiText(
                             saved.preview.isEmpty
                                 ? strings.profileLastSeenPost
                                 : strings.profileLastSeen(saved.preview),
@@ -2908,7 +2909,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             Padding(
                 padding: const EdgeInsets.only(top: 5),
                 child: SelectionArea(
-                    child: Text(profile.description,
+                    child: SafeEmojiText(profile.description,
                         style: theme.textTheme.bodyMedium))),
           if (_ipLocation.isNotEmpty)
             ValueListenableBuilder<bool>(
@@ -3078,7 +3079,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 const SizedBox(width: 6),
               ],
               Expanded(
-                child: Text(
+                child: SafeEmojiText(
                   summary,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,

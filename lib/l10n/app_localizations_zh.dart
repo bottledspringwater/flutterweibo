@@ -3638,7 +3638,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get videoSeekForward => '+10 秒';
 
   @override
-  String get videoSpeedBoost => '⏩ 2.0x 倍速播放中';
+  String get videoSpeedBoost => '2.0x 倍速播放中';
+
+  @override
+  String get videoSpeedBoostSlideUpToLock => '上滑锁定倍速';
+
+  @override
+  String get videoSpeedBoostReleaseToLock => '松手锁定 2.0x 倍速';
+
+  @override
+  String get videoSpeedBoostLocked => '已锁定 2.0x 倍速';
 
   @override
   String videoSpeedValue(String speed) {

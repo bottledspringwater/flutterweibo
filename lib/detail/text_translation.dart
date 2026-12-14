@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/app_ui.dart';
 
@@ -37,7 +38,7 @@ Future<void> showTextTranslation(BuildContext context, String value) async {
             padding: const EdgeInsets.all(14),
             child: Align(
               alignment: AlignmentDirectional.centerStart,
-              child: SelectableText(text),
+              child: SafeEmojiSelectableText(text),
             ),
           ),
           AppRow(

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../ui/app_ui.dart';
@@ -152,13 +153,13 @@ class _DraftsBoxPageState extends State<DraftsBoxPage> {
                       if (entry.content.text.trim().isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: Text(entry.content.text.trim(),
+                          child: SafeEmojiText(entry.content.text.trim(),
                               maxLines: 2, overflow: TextOverflow.ellipsis),
                         ),
                       if (entry.target?.quote case final quote?)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
-                          child: Text(
+                          child: SafeEmojiText(
                               [quote.author, quote.text]
                                   .where((part) => part.isNotEmpty)
                                   .join(' · '),

@@ -6,6 +6,8 @@ import 'package:html/parser.dart' as html;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../emoji/safe_emoji_text.dart';
+import '../emoji/unicode_emoji_runs.dart' show needsEmojiFontIsolation;
 import '../feed/feed_data.dart';
 import '../feed/image_viewer.dart';
 import '../feed/keyword_filters.dart';
@@ -164,7 +166,7 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
   }) {
     final hasLinks = spans.any((s) => s.url != null);
     if (!hasLinks) {
-      return Text(
+      return SafeEmojiText(
         spans.map((s) => s.text).join(),
         textScaler: scaler,
         style: style,
@@ -223,14 +225,14 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(displayTitle,
+                SafeEmojiText(displayTitle,
                     textScaler: scaler,
                     style: theme.textTheme.headlineSmall
                         ?.copyWith(fontWeight: FontWeight.w700)),
                 if (metadata.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text(metadata,
+                    child: SafeEmojiText(metadata,
                         textScaler: scaler,
                         style: theme.textTheme.labelLarge?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant)),
@@ -469,6 +471,30 @@ class _ArticleLinkTextState extends State<_ArticleLinkText> {
       decorationColor: linkColor.withValues(alpha: .55),
     );
     var recognizerIndex = 0;
+    final fullText = widget.spans.map((s) => s.text).join();
+    if (needsEmojiFontIsolation(fullText)) {
+      final fontStyles = resolveEmojiSafeFontStyles(
+        context,
+        textStyle: widget.style,
+      );
+      return Text.rich(
+        TextSpan(
+          style: widget.style,
+          children: [
+            for (final span in widget.spans)
+              ...buildEmojiSafeTextSpans(
+                context,
+                span.text,
+                styles: fontStyles,
+                style: span.url == null ? widget.style : linkStyle,
+                recognizer:
+                    span.url == null ? null : _recognizers[recognizerIndex++],
+              ),
+          ],
+        ),
+        textScaler: widget.scaler,
+      );
+    }
     return Text.rich(
       TextSpan(
         style: widget.style,

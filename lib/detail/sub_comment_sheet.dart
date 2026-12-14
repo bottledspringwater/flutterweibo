@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../emoji/emoji_text.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/filtered_content.dart';
 import '../feed/keyword_filters.dart';
@@ -464,7 +465,7 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
   late SubCommentCacheSnapshot _cache;
   final _menuKeys = <String, GlobalKey<CommentLikeMenuState>>{};
   final _focusKey = GlobalKey();
-  final _input = TextEditingController();
+  final _input = EmojiSafeTextEditingController();
   final _inputFocus = FocusNode();
   final _knownIds = <String>{};
   bool _loading = false, _silent = false, _sending = false;
@@ -756,7 +757,7 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
             Padding(
               padding: const EdgeInsetsDirectional.only(start: 12),
               child: InputChip(
-                label: Text(strings.replyingToTarget(target.author)),
+                label: SafeEmojiText(strings.replyingToTarget(target.author)),
                 onDeleted: _sending
                     ? null
                     : () => setState(() => _replyTarget = null),
@@ -911,7 +912,7 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
                     ),
                     const SizedBox(height: 4),
                     if (summary.author.isNotEmpty)
-                      Text(
+                      SafeEmojiText(
                         summary.author,
                         style: theme.textTheme.labelMedium?.copyWith(
                           fontWeight: FontWeight.w600,

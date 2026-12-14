@@ -1290,7 +1290,10 @@
       }
     }
   },
-  "videoSpeedBoost": "⏩ 2.0x 倍速播放中",
+  "videoSpeedBoost": "2.0x 倍速播放中",
+  "videoSpeedBoostSlideUpToLock": "上滑锁定倍速",
+  "videoSpeedBoostReleaseToLock": "松手锁定 2.0x 倍速",
+  "videoSpeedBoostLocked": "已锁定 2.0x 倍速",
   "videoSeekForward": "+10 秒",
   "videoSeekBackward": "−10 秒",
   "videoBrightness": "亮度",

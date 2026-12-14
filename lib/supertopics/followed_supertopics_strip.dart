@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/cached_image.dart';
 import '../ui/app_ui.dart';
@@ -149,7 +150,7 @@ class _FollowedSuperTopicsStripState extends State<FollowedSuperTopicsStrip> {
                       ]),
                       const SizedBox(height: 5),
                       ExcludeSemantics(
-                          child: Text(label,
+                          child: SafeEmojiText(label,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelSmall)),

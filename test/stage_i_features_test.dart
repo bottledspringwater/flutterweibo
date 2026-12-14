@@ -1281,12 +1281,14 @@ void main() {
       final surface = find.byKey(const ValueKey('video-gesture-surface'));
       final press = await tester.startGesture(tester.getCenter(surface));
       await tester.pump(const Duration(milliseconds: 600));
-      expect(find.text('⏩ Playing at 2.0x'), findsOneWidget);
+      expect(find.text('Playing at 2.0x'), findsOneWidget);
+      expect(find.byIcon(Icons.fast_forward_rounded), findsOneWidget);
       expect(native.speeds.last, 2);
       expect(haptics.last, 'HapticFeedbackType.mediumImpact');
       await press.up();
       await tester.pump();
-      expect(find.text('⏩ Playing at 2.0x'), findsNothing);
+      expect(find.text('Playing at 2.0x'), findsNothing);
+      expect(find.byIcon(Icons.fast_forward_rounded), findsNothing);
       expect(native.speeds.last, 1.25);
       expect(find.text('1.25x'), findsOneWidget);
 
@@ -1295,7 +1297,8 @@ void main() {
       await cancelled.cancel();
       await tester.pump();
       expect(native.speeds.last, 1.25);
-      expect(find.text('⏩ Playing at 2.0x'), findsNothing);
+      expect(find.text('Playing at 2.0x'), findsNothing);
+      expect(find.byIcon(Icons.fast_forward_rounded), findsNothing);
       expect(tester.takeException(), isNull);
     });
 

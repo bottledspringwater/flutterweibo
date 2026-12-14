@@ -9,6 +9,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassAccessibilityData;
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../feed/home_boards.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
@@ -320,7 +321,7 @@ class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
         : activation <= 0.001
             ? FontWeight.w500
             : FontWeight.lerp(FontWeight.w500, FontWeight.w700, activation);
-    final text = Text(
+    final text = SafeEmojiText(
       label,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
@@ -520,7 +521,7 @@ class HomeBoardPanel extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Expanded(
-          child: Text(title,
+          child: SafeEmojiText(title,
               style: theme.textTheme.labelLarge
                   ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         ),
@@ -574,7 +575,7 @@ class HomeBoardPanel extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: Text(homeBoardLabel(context, board),
+                  child: SafeEmojiText(homeBoardLabel(context, board),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelLarge),
@@ -653,7 +654,7 @@ class HomeBoardPanel extends StatelessWidget {
                 const SizedBox(width: 4),
               ],
               Flexible(
-                child: Text(
+                child: SafeEmojiText(
                   homeBoardLabel(context, board),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

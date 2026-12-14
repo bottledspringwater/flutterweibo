@@ -2,6 +2,7 @@ import '../reading/cached_image.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../detail/post_actions.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../l10n/app_localizations.dart';
 import '../identity/user_name.dart';
@@ -128,7 +129,7 @@ class _BlockedUsersPageState extends State<BlockedUsersPage> {
                       title: UserName(name: user.name, identity: user.identity),
                       subtitle: user.description.isEmpty
                           ? null
-                          : Text(user.description),
+                          : SafeEmojiText(user.description),
                       trailing: TextButton(
                           onPressed: _loading || _removing != null
                               ? null
