@@ -13,6 +13,157 @@ import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test(
+      'later pages strip inherited root and sibling photos using cached replies',
+      () {
+    const rootPhoto = PostImage(
+      thumbnailUrl: 'https://wx1.sinaimg.cn/large/root.jpg',
+      fullUrl: 'https://wx1.sinaimg.cn/large/root.jpg',
+    );
+    const siblingPhoto = PostImage(
+      thumbnailUrl: 'https://wx1.sinaimg.cn/large/sibling.jpg',
+      fullUrl: 'https://wx1.sinaimg.cn/large/sibling.jpg',
+    );
+    const parent = DetailEntry(id: '1', author: 'Root', text: '');
+    const hydrated =
+        DetailEntry(id: '1', author: 'Root', text: '', images: [rootPhoto]);
+    const sibling = DetailEntry(
+        id: '2', author: 'Sibling Name', text: '', images: [siblingPhoto]);
+    final first = SubCommentCacheSnapshot.empty(parent).withPage(
+      parent,
+      const DetailEntries([sibling], hasMore: false, rootComment: hydrated),
+      requestedOrder: DetailOrder.hot,
+    );
+    final second = first.withPage(
+      parent,
+      const DetailEntries([
+        DetailEntry(id: '3', author: 'Reply', text: '', images: [rootPhoto]),
+        DetailEntry(
+            id: '4',
+            author: 'Reply',
+            text: '',
+            replyToId: '1',
+            images: [rootPhoto]),
+        DetailEntry(
+            id: '5',
+            author: 'Reply',
+            text: '',
+            replyToId: '2',
+            images: [siblingPhoto]),
+        DetailEntry(
+            id: '6',
+            author: 'Reply',
+            text: '回复@Sibling Name：你好',
+            images: [siblingPhoto]),
+        DetailEntry(
+            id: '7',
+            author: 'Reply',
+            text: '',
+            replyToId: '2',
+            images: [siblingPhoto],
+            hasOwnPhotoText: true),
+        DetailEntry(
+            id: '8',
+            author: 'Reply',
+            text: '',
+            replyToId: '2',
+            images: [siblingPhoto, rootPhoto]),
+        DetailEntry(
+            id: '9',
+            author: 'Reply',
+            text: '',
+            replyTarget: ReplyTargetSummary(id: '2', author: 'Sibling Name'),
+            images: [siblingPhoto]),
+        DetailEntry(
+            id: '10',
+            author: 'Reply',
+            text: '',
+            replyToId: '11',
+            images: [siblingPhoto]),
+        DetailEntry(
+            id: '11', author: 'New sibling', text: '', images: [siblingPhoto]),
+      ], hasMore: false),
+      requestedOrder: DetailOrder.hot,
+      more: true,
+    );
+    for (final id in ['3', '4', '5', '6', '9', '10']) {
+      expect(second.replies[id]!.images, isEmpty, reason: id);
+    }
+    expect(second.replies['7']!.images, [siblingPhoto]);
+    expect(second.replies['8']!.images, [siblingPhoto, rootPhoto]);
+    expect(second.replies['2']!.images, [siblingPhoto]);
+  });
+
+  test('hydrating the root preserves parent and cached images across pages',
+      () {
+    const working = PostImage(
+      thumbnailUrl: 'https://wx1.sinaimg.cn/large/photo.jpg',
+      fullUrl: 'https://wx1.sinaimg.cn/large/photo.jpg',
+    );
+    const degraded = PostImage(
+      thumbnailUrl: 'https://wx2.sinaimg.cn/thumbnail/photo.jpg',
+      fullUrl: 'https://wx2.sinaimg.cn/thumbnail/photo.jpg',
+      width: 200,
+    );
+    const extra = PostImage(
+      thumbnailUrl: 'https://wx1.sinaimg.cn/large/extra.jpg',
+      fullUrl: 'https://wx1.sinaimg.cn/large/extra.jpg',
+    );
+    const parent = DetailEntry(
+      id: '2',
+      author: '主评',
+      text: '原正文',
+      images: [working],
+      time: '今天',
+    );
+    const root = DetailEntry(
+      id: '2',
+      author: '主评',
+      text: '新正文',
+      replyCount: 8,
+      avatar: 'https://tvax.sinaimg.cn/large/avatar.jpg',
+    );
+    final initial = SubCommentCacheSnapshot.empty(parent).withPage(
+      parent,
+      const DetailEntries([], hasMore: false, rootComment: root),
+      requestedOrder: DetailOrder.hot,
+    );
+    expect(initial.rootEntry!.images, [working]);
+    expect(initial.rootEntry!.text, root.text);
+    expect(initial.rootEntry!.time, parent.time);
+
+    const row = DetailEntry(
+      id: '2',
+      author: '主评',
+      text: '新正文',
+      region: '上海',
+      images: [extra, degraded],
+    );
+    final next = initial.withPage(
+      parent,
+      const DetailEntries([row], hasMore: false),
+      requestedOrder: DetailOrder.hot,
+      more: true,
+    );
+    final hydrated = next.rootEntry!;
+    expect(next.replies, isEmpty);
+    expect(hydrated.images.first, extra);
+    expect(hydrated.images.last.thumbnailUrl, working.thumbnailUrl);
+    expect(hydrated.images.last.viewerUrl, working.viewerUrl);
+    expect(hydrated.images.last.fullUrl, working.fullUrl);
+    expect(hydrated.images.last.width, degraded.width);
+    expect(hydrated.replyCount, 8);
+    expect(hydrated.avatar, root.avatar);
+    expect(hydrated.region, row.region);
+
+    final emptyRoot = next.withPage(
+      parent,
+      const DetailEntries([], hasMore: false, rootComment: root),
+      requestedOrder: DetailOrder.hot,
+    );
+    expect(emptyRoot.rootEntry!.images, hydrated.images);
+  });
+
   Widget wrapApp(Widget child, {PostActionsApi? actions}) {
     final app = MaterialApp(
       locale: const Locale('zh'),

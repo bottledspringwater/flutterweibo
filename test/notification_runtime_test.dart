@@ -1,6 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/messages/notifications/background_backoff.dart';
+import 'package:flutterweibo/messages/notifications/background_check_record.dart';
+import 'package:flutterweibo/messages/notifications/notification_keepalive_bridge.dart';
+import 'package:flutterweibo/messages/notifications/notification_settings.dart';
 import 'package:flutterweibo/messages/unread_counts.dart';
 import 'package:flutterweibo/messages/notifications/notification_types.dart';
 import 'package:flutterweibo/messages/notifications/notification_store.dart';
@@ -44,7 +48,101 @@ class TestScheduler implements NotificationScheduler {
   }
 }
 
+class _KeepAlive extends NotificationKeepAliveBridge {
+  final foreground = <bool>[];
+  Future<KeepAliveTickResult> Function(String)? tick;
+
+  @override
+  Future<void> setAppForeground(bool active) async => foreground.add(active);
+
+  @override
+  void setTickHandler(Future<KeepAliveTickResult> Function(String)? handler) {
+    tick = handler;
+  }
+}
+
 void main() {
+  test('power preferences preserve the notification epoch and pending outbox',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('notification-power-');
+    final store = NotificationStore(path: '${dir.path}/state.db');
+    final delivery = TestDelivery();
+    final settings = NotificationSettings(store: store, delivery: delivery);
+    addTearDown(() async {
+      settings.dispose();
+      await store.close();
+      await dir.delete(recursive: true);
+    });
+    await store.bind(const NotificationIdentity(
+        uid: '1', fingerprint: 'fp', userAgent: 'agent'));
+    await store.setEnabled(true);
+    final prefs = await store.read();
+    final baseline = await store.acquire();
+    await store.observe(baseline!, {NotificationKind.comments: 1},
+        notify: false);
+    await store.release(baseline);
+    final lease = await store.acquire();
+    await store.observe(lease!, {NotificationKind.comments: 2}, notify: true);
+    final before = await store.pending(lease);
+    expect(before, hasLength(1));
+
+    await settings.setKeepAlive(true);
+    await settings.setQuietHours(false);
+    final current = (await store.read());
+    expect((current.keepAlive, current.quietHours), (true, false));
+    expect((current.epoch, current.idBase), (prefs.epoch, prefs.idBase));
+    expect(
+        (await store.pending(lease)).single.encode(), before.single.encode());
+    final legacy = current.toJson()
+      ..remove('keepAlive')
+      ..remove('quietHours');
+    final decoded = NotificationPreferences.fromJson(legacy);
+    expect((decoded.keepAlive, decoded.quietHours), (false, true));
+    expect(await settings.runManualCheck(), isNull);
+    expect((await settings.readBackoff()).isIdle, isTrue);
+  });
+
+  test('keepalive ticks adapt, reset on backgrounding and detach on dispose',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('notification-tick-');
+    final store = NotificationStore(path: '${dir.path}/state.db');
+    final bridge = _KeepAlive();
+    final backoff = MemoryBackgroundBackoffStore();
+    final runtime = NotificationRuntime(
+        store: store,
+        delivery: TestDelivery(),
+        scheduler: TestScheduler(),
+        keepAlive: bridge,
+        backoff: backoff);
+    addTearDown(() async {
+      await runtime.dispose();
+      await dir.delete(recursive: true);
+    });
+    await runtime.settings.setQuietHours(false);
+    await runtime.settings.setKeepAlive(true);
+    final current = await store.read();
+    backoff.state = BackgroundBackoffState.none.rateLimitFailed(
+        DateTime.now().millisecondsSinceEpoch,
+        epoch: current.epoch);
+    expect(await runtime.settings.readBackoff(), same(backoff.state));
+    final manual = await runtime.settings.runManualCheck();
+    expect(manual?.reason, BackgroundCheckReason.disabled);
+    backoff.state = BackgroundBackoffState.none;
+
+    final first = await bridge.tick!('timer');
+    expect(first.stopService, isTrue);
+    expect(first.nextDelayMs, const Duration(minutes: 2).inMilliseconds);
+    expect((await bridge.tick!('timer')).nextDelayMs,
+        const Duration(minutes: 3).inMilliseconds);
+    await runtime.setForeground(true);
+    await runtime.setForeground(false);
+    expect(bridge.foreground, [true, false]);
+    expect((await bridge.tick!('timer')).nextDelayMs,
+        const Duration(minutes: 2).inMilliseconds);
+    await runtime.dispose();
+    expect(bridge.tick, isNull);
+  });
+
   group('settings baseline', () {
     const owner =
         NotificationIdentity(uid: '1', fingerprint: 'fp', userAgent: 'a');

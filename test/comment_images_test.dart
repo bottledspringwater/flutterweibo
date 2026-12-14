@@ -10,6 +10,7 @@ import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
 import 'package:flutterweibo/feed/live_photo_indicator.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/messages/messages_api.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
 import 'package:flutterweibo/reading/media_cache.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
@@ -38,6 +39,130 @@ const child = {
 };
 
 void main() {
+  test('post comments strip inherited photos but retain explicit attachments',
+      () async {
+    const photo = 'https://wx1.sinaimg.cn/large/shared.jpg';
+    const status = {
+      'idstr': '1',
+      'pics': [
+        {'url': photo}
+      ],
+    };
+    final api = PostDetailApi(
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'data': [
+                  for (final (id, text) in [
+                    ('2', 'Comment'),
+                    ('3', 'Comment 查看图片')
+                  ])
+                    {
+                      'idstr': id,
+                      'user': {'screen_name': 'Author'},
+                      'text': text,
+                      'status': status,
+                      'pic': {'url': photo},
+                    },
+                ],
+              },
+            });
+    final entries = (await api.fetchEntries('1', DetailTab.comments)).entries;
+    expect(entries.first.images, isEmpty);
+    expect(entries.first.text, 'Comment');
+    expect(entries.last.images, hasLength(1));
+    expect(entries.last.text, 'Comment');
+    expect(entries.last.copyWith().withFolded(true).hasOwnPhotoText, isTrue);
+  });
+
+  for (final kind in [MessageKind.comments, MessageKind.reposts]) {
+    test('$kind notifications keep images only on their owners', () async {
+      const photo = 'https://wx1.sinaimg.cn/large/shared.jpg';
+      const status = {
+        'idstr': '1',
+        'pics': [
+          {'url': photo}
+        ],
+      };
+      const reply = {
+        'idstr': '2',
+        'pic': {'url': photo},
+        'user': {'screen_name': 'Parent'},
+      };
+      final api = MessagesApi(
+        getJson: (_) async => throw StateError('unexpected mobile request'),
+        getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
+            ? {'ok': 1, 'data': '10'}
+            : {
+                'ok': 1,
+                'data': {
+                  'comments': [
+                    for (final (id, parent, own) in [
+                      ('3', false, false),
+                      ('4', true, false),
+                      ('5', true, true),
+                    ])
+                      {
+                        'idstr': id,
+                        'text': own ? 'Comment 查看图片' : 'Comment',
+                        'user': {'idstr': '20', 'screen_name': 'Author'},
+                        'status': status,
+                        if (parent) 'reply_comment': reply,
+                        'pic': {'url': photo},
+                      },
+                  ],
+                },
+              },
+      );
+      final page = await api.fetch(kind, 1,
+          commentCategory: CommentCategory.following,
+          mentionCategory: MentionCategory.followingComments);
+      final byId = {for (final item in page.items) item.targetEntryId: item};
+      expect(byId['3']!.images, isEmpty);
+      expect(byId['4']!.images, isEmpty);
+      expect(byId['5']!.images, hasLength(1));
+    });
+  }
+
+  test('replies default to desktop and keep the mobile fallback', () async {
+    final requests = <Uri>[];
+    var rejectDesktop = false;
+    final api = PostDetailApi(getJson: (uri) async {
+      requests.add(uri);
+      if (uri.host == 'weibo.com') {
+        return rejectDesktop
+            ? {'ok': 0}
+            : {
+                'ok': 1,
+                'data': [child],
+              };
+      }
+      return {
+        'ok': 1,
+        'data': [mainComment],
+      };
+    });
+
+    final desktop = await api.fetchReplies('2', authorUid: '42');
+    expect(desktop.entries.single.images.single.fullUrl,
+        'https://example.invalid/child-large.jpg');
+    final desktopRequest = requests.single;
+    expect(desktopRequest.path, '/ajax/statuses/buildComments');
+    expect(desktopRequest.queryParameters['fetch_level'], '1');
+    expect(desktopRequest.queryParameters['uid'], '42');
+
+    requests.clear();
+    rejectDesktop = true;
+    final mobile = await api.fetchReplies('2', authorUid: '42');
+    expect(requests.map((uri) => uri.path),
+        ['/ajax/statuses/buildComments', '/comments/hotFlowChild']);
+    expect(mobile.entries.single.id, '2');
+
+    requests.clear();
+    await api.fetchReplies('2');
+    expect(requests.single.path, '/comments/hotFlowChild');
+  });
+
   test('comment parser keeps preview and full URLs from mobile and desktop',
       () async {
     const id = '009999999y11111111111g11111111111';

@@ -44,6 +44,7 @@ class MainActivity : FlutterActivity() {
     private var imageVision: ImageVision? = null
     private var chatFiles: ChatFiles? = null
     private var mediaPlaybackController: MediaPlaybackController? = null
+    private var notificationKeepAliveController: NotificationKeepAliveController? = null
     private var recentsPrivacyChannel: MethodChannel? = null
     private val displayManager by lazy { getSystemService(DisplayManager::class.java) }
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
@@ -164,7 +165,12 @@ class MainActivity : FlutterActivity() {
         if (chatFiles?.onActivityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
+    override fun onStart() {
+        super.onStart()
+        notificationKeepAliveController?.onActivityVisibilityChanged(true)
+    }
     override fun onStop() {
+        notificationKeepAliveController?.onActivityVisibilityChanged(false)
         audioRecorder?.stopForBackground()
         super.onStop()
     }
@@ -209,6 +215,10 @@ class MainActivity : FlutterActivity() {
         imageVision = ImageVision(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         audioRecorder = AudioRecorder(this, flutterEngine.dartExecutor.binaryMessenger)
         mediaPlaybackController = MediaPlaybackController(this, flutterEngine.dartExecutor.binaryMessenger)
+        notificationKeepAliveController = NotificationKeepAliveController(
+            this,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/translation")
             .setMethodCallHandler { call, result ->
                 val text = call.arguments as? String
@@ -373,7 +383,13 @@ class MainActivity : FlutterActivity() {
         "video/mp4", "video/quicktime"
     )
 
-    private fun batterySettingsIntent(target: BatteryOptimizationNavigator.Target): Intent =
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        notificationKeepAliveController?.detach()
+        notificationKeepAliveController = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    internal fun batterySettingsIntent(target: BatteryOptimizationNavigator.Target): Intent =
         when (target) {
             is BatteryOptimizationNavigator.Target.Activity -> Intent().apply {
                 component = ComponentName(target.packageName, target.className)
@@ -387,7 +403,7 @@ class MainActivity : FlutterActivity() {
                 Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         }
 
-    private fun resolveActivityCompat(intent: Intent): ResolveInfo? =
+    internal fun resolveActivityCompat(intent: Intent): ResolveInfo? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             packageManager.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0))
         } else {
@@ -395,7 +411,7 @@ class MainActivity : FlutterActivity() {
             packageManager.resolveActivity(intent, 0)
         }
 
-    private fun launchBatterySettings(target: BatteryOptimizationNavigator.Target) {
+    internal fun launchBatterySettings(target: BatteryOptimizationNavigator.Target) {
         // The navigator catches launch failures. Package visibility can hide otherwise launchable targets.
         startActivity(batterySettingsIntent(target))
     }

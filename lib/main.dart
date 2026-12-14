@@ -2115,7 +2115,11 @@ class _FeedProbePageState extends State<FeedProbePage>
   bool _isBoardNearTop(int id) {
     final scroll = _feedScrolls[id];
     if (scroll == null || !scroll.hasClients) return true;
-    return scroll.offset <= 120;
+    final position = scroll.position;
+    if (!position.hasPixels) return true;
+    final leadingEdge =
+        position.hasContentDimensions ? position.minScrollExtent : 0.0;
+    return position.pixels - leadingEdge <= 120;
   }
 
   Future<void> _discoverBoards(

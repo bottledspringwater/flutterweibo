@@ -328,6 +328,9 @@ class _TextDialogState extends State<_TextDialog> {
                 autofocus: true,
                 minLines: widget.field == 'description' ? 3 : 1,
                 maxLines: widget.field == 'description' ? 5 : 1,
+                textAlignVertical: widget.field == 'description'
+                    ? TextAlignVertical.top
+                    : TextAlignVertical.center,
                 keyboardType: widget.field == 'birthday'
                     ? TextInputType.datetime
                     : TextInputType.text,

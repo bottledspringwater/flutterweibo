@@ -721,6 +721,10 @@
   "notificationTestTitle": "测试通知",
   "notificationTestSent": "测试通知已发送",
   "notificationTestFailed": "测试通知发送失败，请重试",
+  "notificationKeepAlive": "后台常驻检查",
+  "notificationKeepAliveSubtitle": "显示低优先级状态栏通知，按活动情况每 2–10 分钟检查一次",
+  "notificationQuietHours": "夜间免打扰（01:00–08:00）",
+  "notificationAutoStart": "自启动管理",
   "notificationBackgroundNote": "后台检查可能延迟",
   "notificationUnreadCount": "{count} 条未读消息",
   "notificationFollowerCount": "新增 {count} 位关注者",
@@ -843,6 +847,67 @@
   "backgroundCheckServiceUnavailable": "服务暂不可用",
   "backgroundCheckPermissionOff": "系统通知已关闭",
   "backgroundCheckDeliveryFailed": "通知提交失败",
+  "backgroundCheckQuietHours": "夜间免打扰",
+  "backgroundCheckRateLimited": "请求过于频繁",
+  "backgroundCheckSkippedQuietHours": "夜间免打扰，已跳过",
+  "backgroundCheckSkippedRateLimited": "限流冷却中，已跳过",
+  "backgroundCheckDiagnostics": "后台检查诊断",
+  "backgroundCheckKeepAliveRunning": "运行中",
+  "backgroundCheckNextAt": "下次检查：{time}",
+  "@backgroundCheckNextAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckLastAt": "上次检查：{time}",
+  "@backgroundCheckLastAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckLastTrigger": "上次触发：{trigger}",
+  "@backgroundCheckLastTrigger": {
+    "placeholders": {
+      "trigger": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckTriggerAlarm": "定时检查",
+  "backgroundCheckTriggerUnlock": "屏幕解锁",
+  "backgroundCheckTriggerNetwork": "网络重连",
+  "backgroundCheckRateLimitUntil": "限流冷却，{time} 恢复检查。",
+  "@backgroundCheckRateLimitUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckNetworkRetryAt": "网络异常，{time} 恢复检查。",
+  "@backgroundCheckNetworkRetryAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckNotificationTip": "可将「后台通知检查」通知渠道设为折叠或静默隐藏",
+  "backgroundCheckNow": "立即检查一次",
+  "backgroundCheckManualFailed": "检查未完成，请重试",
+  "backgroundCheckRecentHistory": "最近记录",
+  "backgroundCheckSubmitted": "已提交 {count} 条通知",
+  "@backgroundCheckSubmitted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "backgroundCheckReport": "后台检查（{count} 条）：",
   "manageFavoriteTags": "管理标签",
   "editFavoriteTags": "编辑标签",
@@ -1066,7 +1131,8 @@
   "settingsHaptics": "触感反馈",
   "settingsBodyTextSize": "正文字号",
   "settingsInterfaceLanguage": "界面语言",
-  "settingsReadingFeedBlocking": "阅读与屏蔽",
+  "settingsReadingFeed": "阅读与信息流",
+  "settingsPrivacySecurity": "隐私与安全",
   "settingsShowFeedActions": "信息流显示转评赞按钮",
   "settingsShowIpLocation": "显示 IP 属地",
   "profileIpLocation": "IP属地：{region}",
@@ -1096,7 +1162,7 @@
   "settingsBackgroundNotifications": "后台提醒与通知偏好",
   "settingsEnabled": "已开启",
   "settingsDisabled": "已关闭",
-  "settingsStorageDiagnosticsAbout": "存储、诊断与关于",
+  "settingsStorageDiagnosticsAbout": "存储、备份与关于",
   "settingsStorageCache": "存储与缓存",
   "settingsRuntimeDiagnostics": "运行诊断与日志",
   "settingsAboutLicenses": "关于与开源许可",
@@ -1341,7 +1407,7 @@
   "welcomeStart": "开始使用",
   "settingsSetupWizard": "设置向导",
   "settingsSetupWizardSubtitle": "重新打开启动引导，配置登录、通知与后台权限",
-  "settingsVideoMedia": "视频与媒体播放",
+  "settingsVideoMedia": "图片与视频",
   "settingsAutoPlayVideo": "点进视频自动播放",
   "settingsMuteVideo": "视频默认静音播放",
   "settingsMuteLivePhoto": "实况照片静音播放",

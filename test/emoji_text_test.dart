@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -10,12 +11,185 @@ import 'package:flutterweibo/detail/original_post_draft.dart';
 import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
 import 'package:flutterweibo/emoji/emoji_picker.dart';
 import 'package:flutterweibo/emoji/emoji_text.dart';
+import 'package:flutterweibo/emoji/unicode_emoji_runs.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/copy.dart';
+import 'package:flutterweibo/supertopics/supertopic_link.dart';
+import 'package:flutterweibo/ui/app_theme_data.dart';
+
+const _afcTopic = '#亚冠联赛[超话]#';
+const _afcLink = 'http://t.cn/AXQAk009';
+const _afcPost = '📅 2026/27亚冠二级联赛\n🆚 上海申花的1/8决赛\n'
+    '$_afcTopic $_afcLink';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('splits the AFC post into emoji and ordinary text runs', () {
+    expect(hasUnicodeEmoji(_afcPost), isTrue);
+    expect(splitUnicodeEmojiRuns(_afcPost), [
+      (text: '📅', isEmoji: true),
+      (text: ' 2026/27亚冠二级联赛\n', isEmoji: false),
+      (text: '🆚', isEmoji: true),
+      (text: ' 上海申花的1/8决赛\n$_afcTopic $_afcLink', isEmoji: false),
+    ]);
+  });
+
+  test('keeps complete emoji graphemes and coalesces adjacent emoji', () {
+    const examples = [
+      '🩵',
+      '🐦‍🔥',
+      '👨‍👩‍👧‍👦',
+      '🫰🏻',
+      '🇨🇳',
+      '1️⃣',
+      '#️⃣',
+      '*\u20E3',
+      '❤️',
+      '☀️',
+      '✈️',
+      '⌚',
+      '©️',
+      '㊗️',
+      '🫪',
+    ];
+    for (final emoji in examples) {
+      expect(hasUnicodeEmoji(emoji), isTrue, reason: emoji);
+      expect(splitUnicodeEmojiRuns('前$emoji 0#*'), [
+        (text: '前', isEmoji: false),
+        (text: emoji, isEmoji: true),
+        (text: ' 0#*', isEmoji: false),
+      ]);
+    }
+    final adjacent = examples.join();
+    expect(splitUnicodeEmojiRuns(adjacent), [(text: adjacent, isEmoji: true)]);
+  });
+
+  test('keeps ASCII, CJK, and text-presentation symbols in text runs', () {
+    expect(hasUnicodeEmoji(''), isFalse);
+    expect(splitUnicodeEmojiRuns(''), isEmpty);
+    for (final value in [
+      '0123456789 #*/: 上海',
+      '©®™→❤❤\uFE0E⌚\uFE0E📅\uFE0E〰〽㊗㊙',
+      '𠮷🏳\u{1FAC7}',
+    ]) {
+      expect(hasUnicodeEmoji(value), isFalse, reason: value);
+      expect(splitUnicodeEmojiRuns(value), [(text: value, isEmoji: false)]);
+    }
+  });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+        'isolates emoji fonts and preserves AFC post links on $platform',
+        (tester) async {
+      final theme = ThemeData(platform: platform);
+      final topics = <String>[];
+      final links = <Uri>[];
+      final urlStart = _afcPost.indexOf(_afcLink);
+      final urlEnd = urlStart + _afcLink.length;
+      await tester.pumpWidget(MaterialApp(
+        theme: theme,
+        home: Scaffold(
+          body: SuperTopicLinkScope(
+            onOpen: topics.add,
+            child: DefaultTextStyle(
+              style: const TextStyle(fontSize: 16),
+              child: EmojiText(
+                _afcPost,
+                superTopicLinks: const {'亚冠联赛': '100808afc'},
+                webLinks: {'$urlStart:$urlEnd': _afcLink},
+                onOpenWeb: links.add,
+              ),
+            ),
+          ),
+        ),
+      ));
+
+      final richText = find.descendant(
+          of: find.byType(EmojiText), matching: find.byType(RichText));
+      final paragraph = tester.renderObject<RenderParagraph>(richText);
+      expect(paragraph.text.toPlainText(), _afcPost);
+
+      final text = tester.widget<Text>(find.descendant(
+          of: find.byType(EmojiText), matching: find.byType(Text)));
+      final spans = (text.textSpan! as TextSpan).children!.cast<TextSpan>();
+      final emojiFont = platform == TargetPlatform.iOS
+          ? 'Apple Color Emoji'
+          : appEmojiFontFamily;
+      expect(
+          spans
+              .where((span) => span.style?.fontFamily == emojiFont)
+              .map((span) => span.text),
+          ['📅', '🆚']);
+      final textFont = theme.textTheme.bodyMedium!.fontFamily;
+      expect(textFont, isNotNull);
+      expect(
+          spans
+              .singleWhere((span) => span.text!.contains('2026/27'))
+              .style!
+              .fontFamily,
+          textFont);
+      for (final label in [_afcTopic, _afcLink]) {
+        final span = spans.singleWhere((span) => span.text == label);
+        expect(span.style!.fontFamily, textFont);
+        expect(span.style!.color, theme.colorScheme.primary);
+        final start = _afcPost.indexOf(label);
+        final boxes = paragraph.getBoxesForSelection(TextSelection(
+          baseOffset: start,
+          extentOffset: start + label.length,
+        ));
+        await tester
+            .tapAt(paragraph.localToGlobal(boxes.first.toRect().center));
+      }
+      expect(topics, ['100808afc']);
+      expect(links, [Uri.parse(_afcLink)]);
+    });
+  }
+
+  testWidgets('plain emoji text retains the caller font for ordinary text',
+      (tester) async {
+    for (final value in ['📅 2026/27', '📅 2026/27 # *']) {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.android),
+        home: Scaffold(
+          body: EmojiText(value, style: const TextStyle(fontFamily: 'Custom')),
+        ),
+      ));
+      final text = tester.widget<Text>(find.descendant(
+          of: find.byType(EmojiText), matching: find.byType(Text)));
+      final span = text.textSpan! as TextSpan;
+      expect(span.toPlainText(), value);
+      final children = span.children!.cast<TextSpan>();
+      expect(children.first.text, '📅');
+      expect(children.first.style!.fontFamily, appEmojiFontFamily);
+      expect(children.last.text, value.substring('📅'.length));
+      expect(children.last.style!.fontFamily, 'Custom');
+    }
+  });
+
+  testWidgets('a hash keycap stays together beside and inside a topic',
+      (tester) async {
+    const value = '#️⃣ #比分#️⃣1#';
+    final theme = ThemeData(platform: TargetPlatform.android);
+    await tester.pumpWidget(MaterialApp(
+      theme: theme,
+      home: const Scaffold(
+        body: EmojiText(value, highlightReferences: true),
+      ),
+    ));
+    final text = tester.widget<Text>(find.descendant(
+        of: find.byType(EmojiText), matching: find.byType(Text)));
+    final span = text.textSpan! as TextSpan;
+    expect(span.toPlainText(), value);
+    final children = span.children!.cast<TextSpan>();
+    expect(children.map((span) => span.text), ['#️⃣', ' ', '#比分', '#️⃣', '1#']);
+    expect(children[0].style!.fontFamily, appEmojiFontFamily);
+    expect(children[3].style!.fontFamily, appEmojiFontFamily);
+    for (final child in children.skip(2)) {
+      expect(child.style!.color, theme.colorScheme.primary);
+    }
+  });
 
   test('recent emoji are unique, newest first, and survive reopening',
       () async {

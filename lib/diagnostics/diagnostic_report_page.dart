@@ -211,6 +211,9 @@ class _DiagnosticReportPageState extends State<DiagnosticReportPage> {
                       decoration: InputDecoration(
                         labelText: ui(context, label),
                         border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
                       ),
                     ),
                   ),

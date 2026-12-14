@@ -2,8 +2,50 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'dart:collection';
+import '../diagnostics/diagnostic_log.dart';
 import '../feed/stream_transfer.dart';
 import 'reading_store.dart';
+
+final _mediaHostPrefix = RegExp(r'^(?:w[xw][1-4]|ss(?:[1-9]|1[0-6]))$');
+
+/// Emits only fixed media buckets so signed URLs and IDs stay out of logs.
+String sanitizedMediaDiagnosticPath(Uri uri) {
+  final label = uri.host.toLowerCase().split('.').first;
+  final host = _mediaHostPrefix.stringMatch(label) == label ||
+          const {'h5', 'n', 'photo', 'tvax', 'tva'}.contains(label)
+      ? label
+      : 'other';
+  final segments = uri.path.toLowerCase().split('/');
+  final first = segments.length > 2 ? segments[1] : '';
+  final size = const {
+    'orj360',
+    'orj480',
+    'bmiddle',
+    'thumbnail',
+    'thumb180',
+    'thumb150',
+    'large',
+    'largest',
+    'original',
+    'mw690',
+    'mw1024',
+    'mw2000',
+    'wap360',
+    'wap720',
+    'crop',
+  }.contains(first)
+      ? first
+      : 'other';
+  final name = segments.last;
+  final dot = name.lastIndexOf('.');
+  final suffix = dot > 0 ? name.substring(dot + 1) : '';
+  final ext = const {
+    'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'avif', 'mp4', 'mov', 'm3u8',
+  }.contains(suffix)
+      ? suffix
+      : 'none';
+  return '/media/$host/$size/$ext';
+}
 
 class OfflineStorageFull implements Exception {
   const OfflineStorageFull();
@@ -287,8 +329,16 @@ class MediaCache {
                 'application/javascript',
                 'text/javascript'
               }.contains(mime)
-          : !(mime.startsWith(video ? 'video/' : 'image/') || videoOctet))
+          : !(mime.startsWith(video ? 'video/' : 'image/') || videoOctet)) {
+        DiagnosticLog.app.record(
+          DiagnosticEvent.http,
+          DiagnosticOutcome.invalidResponse,
+          stage: DiagnosticStage.response,
+          reason: DiagnosticReason.invalidResponse,
+          path: sanitizedMediaDiagnosticPath(effectiveUri),
+        );
         throw const FormatException('Unsupported media type');
+      }
       if (attachment && response.length > 100 * 1024 * 1024)
         throw const FormatException('Attachment too large');
       var reserved = response.length > 0 ? response.length + 64 * 1024 : 0;

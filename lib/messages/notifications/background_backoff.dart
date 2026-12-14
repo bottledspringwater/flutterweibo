@@ -11,9 +11,13 @@ import 'package:path_provider/path_provider.dart';
 /// backoff left over from the previous session.
 class BackgroundBackoffState {
   const BackgroundBackoffState(
-      {this.failures = 0, this.retryAtMs = 0, this.epoch});
+      {this.failures = 0,
+      this.retryAtMs = 0,
+      this.epoch,
+      this.rateLimited = false});
   final int failures, retryAtMs;
   final String? epoch;
+  final bool rateLimited;
   static const none = BackgroundBackoffState();
   bool get isIdle => failures == 0 && retryAtMs == 0;
 
@@ -34,6 +38,15 @@ class BackgroundBackoffState {
         epoch: epoch ?? this.epoch);
   }
 
+  BackgroundBackoffState rateLimitFailed(int nowMs, {String? epoch}) {
+    final delay = const Duration(minutes: 30) * (1 << failures.clamp(0, 4));
+    return BackgroundBackoffState(
+        failures: failures + 1,
+        retryAtMs: nowMs + (delay > maxDelay ? maxDelay : delay).inMilliseconds,
+        epoch: epoch ?? this.epoch,
+        rateLimited: true);
+  }
+
   /// A backoff persisted for another epoch (or by a build that did not record
   /// one) belongs to an earlier session and is treated as cleared.
   BackgroundBackoffState forEpoch(String epoch) =>
@@ -46,7 +59,10 @@ class BackgroundBackoffState {
     final limit = nowMs + maxDelay.inMilliseconds;
     return retryAtMs > limit
         ? BackgroundBackoffState(
-            failures: failures, retryAtMs: limit, epoch: epoch)
+            failures: failures,
+            retryAtMs: limit,
+            epoch: epoch,
+            rateLimited: rateLimited)
         : this;
   }
 
@@ -77,7 +93,8 @@ class FileBackgroundBackoffStore implements BackgroundBackoffStore {
   /// The file shared by the background worker and the foreground runtime.
   /// Without a support directory (tests, missing plugin) [fallback] decides
   /// where to keep it; with no fallback the store fails and callers ignore it.
-  factory FileBackgroundBackoffStore.standard({Directory Function()? fallback}) =>
+  factory FileBackgroundBackoffStore.standard(
+          {Directory Function()? fallback}) =>
       FileBackgroundBackoffStore(() async {
         Directory dir;
         try {
@@ -105,7 +122,8 @@ class FileBackgroundBackoffStore implements BackgroundBackoffStore {
         return BackgroundBackoffState(
             failures: json['failures'] as int,
             retryAtMs: json['retryAtMs'] as int,
-            epoch: epoch is String ? epoch : null);
+            epoch: epoch is String ? epoch : null,
+            rateLimited: json['rateLimited'] == true);
       }
     } catch (_) {}
     return BackgroundBackoffState.none;
@@ -122,6 +140,7 @@ class FileBackgroundBackoffStore implements BackgroundBackoffStore {
         jsonEncode({
           'failures': state.failures,
           'retryAtMs': state.retryAtMs,
+          'rateLimited': state.rateLimited,
           if (state.epoch != null) 'epoch': state.epoch,
         }),
         flush: true);

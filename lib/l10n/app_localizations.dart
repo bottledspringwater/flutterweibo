@@ -4341,6 +4341,30 @@ abstract class AppLocalizations {
   /// **'Couldn\'t send the test notification. Try again.'**
   String get notificationTestFailed;
 
+  /// No description provided for @notificationKeepAlive.
+  ///
+  /// In en, this message translates to:
+  /// **'Background keep-alive'**
+  String get notificationKeepAlive;
+
+  /// No description provided for @notificationKeepAliveSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Shows a low-priority status bar notification and checks every 2-10 minutes as needed.'**
+  String get notificationKeepAliveSubtitle;
+
+  /// No description provided for @notificationQuietHours.
+  ///
+  /// In en, this message translates to:
+  /// **'Quiet hours (01:00-08:00)'**
+  String get notificationQuietHours;
+
+  /// No description provided for @notificationAutoStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto-start management'**
+  String get notificationAutoStart;
+
   /// No description provided for @notificationBackgroundNote.
   ///
   /// In en, this message translates to:
@@ -4862,6 +4886,120 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t submit notifications'**
   String get backgroundCheckDeliveryFailed;
+
+  /// No description provided for @backgroundCheckQuietHours.
+  ///
+  /// In en, this message translates to:
+  /// **'Quiet hours'**
+  String get backgroundCheckQuietHours;
+
+  /// No description provided for @backgroundCheckRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests'**
+  String get backgroundCheckRateLimited;
+
+  /// No description provided for @backgroundCheckSkippedQuietHours.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped during quiet hours'**
+  String get backgroundCheckSkippedQuietHours;
+
+  /// No description provided for @backgroundCheckSkippedRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Skipped due to rate limits'**
+  String get backgroundCheckSkippedRateLimited;
+
+  /// No description provided for @backgroundCheckDiagnostics.
+  ///
+  /// In en, this message translates to:
+  /// **'Background check diagnostics'**
+  String get backgroundCheckDiagnostics;
+
+  /// No description provided for @backgroundCheckKeepAliveRunning.
+  ///
+  /// In en, this message translates to:
+  /// **'Running'**
+  String get backgroundCheckKeepAliveRunning;
+
+  /// No description provided for @backgroundCheckNextAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Next check: {time}'**
+  String backgroundCheckNextAt(String time);
+
+  /// No description provided for @backgroundCheckLastAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Last check: {time}'**
+  String backgroundCheckLastAt(String time);
+
+  /// No description provided for @backgroundCheckLastTrigger.
+  ///
+  /// In en, this message translates to:
+  /// **'Last trigger: {trigger}'**
+  String backgroundCheckLastTrigger(String trigger);
+
+  /// No description provided for @backgroundCheckTriggerAlarm.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled check'**
+  String get backgroundCheckTriggerAlarm;
+
+  /// No description provided for @backgroundCheckTriggerUnlock.
+  ///
+  /// In en, this message translates to:
+  /// **'Screen unlock'**
+  String get backgroundCheckTriggerUnlock;
+
+  /// No description provided for @backgroundCheckTriggerNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Network reconnect'**
+  String get backgroundCheckTriggerNetwork;
+
+  /// No description provided for @backgroundCheckRateLimitUntil.
+  ///
+  /// In en, this message translates to:
+  /// **'Rate limit cooldown. Checks resume at {time}.'**
+  String backgroundCheckRateLimitUntil(String time);
+
+  /// No description provided for @backgroundCheckNetworkRetryAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Network error. Checks resume at {time}.'**
+  String backgroundCheckNetworkRetryAt(String time);
+
+  /// No description provided for @backgroundCheckNotificationTip.
+  ///
+  /// In en, this message translates to:
+  /// **'You can collapse or hide the background check notification using its channel settings.'**
+  String get backgroundCheckNotificationTip;
+
+  /// No description provided for @backgroundCheckNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Check now'**
+  String get backgroundCheckNow;
+
+  /// No description provided for @backgroundCheckManualFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t complete the check. Try again.'**
+  String get backgroundCheckManualFailed;
+
+  /// No description provided for @backgroundCheckRecentHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Recent checks'**
+  String get backgroundCheckRecentHistory;
+
+  /// No description provided for @backgroundCheckSubmitted.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 notification submitted} other{{count} notifications submitted}}'**
+  String backgroundCheckSubmitted(int count);
 
   /// No description provided for @backgroundCheckReport.
   ///
@@ -6141,11 +6279,17 @@ abstract class AppLocalizations {
   /// **'App language'**
   String get settingsInterfaceLanguage;
 
-  /// No description provided for @settingsReadingFeedBlocking.
+  /// No description provided for @settingsReadingFeed.
   ///
   /// In en, this message translates to:
-  /// **'Reading & blocking'**
-  String get settingsReadingFeedBlocking;
+  /// **'Reading & feed'**
+  String get settingsReadingFeed;
+
+  /// No description provided for @settingsPrivacySecurity.
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy & security'**
+  String get settingsPrivacySecurity;
 
   /// No description provided for @settingsShowFeedActions.
   ///
@@ -6282,7 +6426,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsStorageDiagnosticsAbout.
   ///
   /// In en, this message translates to:
-  /// **'Storage, diagnostics & about'**
+  /// **'Storage, backup & about'**
   String get settingsStorageDiagnosticsAbout;
 
   /// No description provided for @settingsStorageCache.
@@ -7416,7 +7560,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsVideoMedia.
   ///
   /// In en, this message translates to:
-  /// **'Video & media playback'**
+  /// **'Photos & video'**
   String get settingsVideoMedia;
 
   /// No description provided for @settingsAutoPlayVideo.

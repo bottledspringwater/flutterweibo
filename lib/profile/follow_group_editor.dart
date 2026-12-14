@@ -709,6 +709,7 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: TextField(
               controller: _search,
+              textAlignVertical: TextAlignVertical.center,
               onChanged: (value) => setState(() => _query = value),
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.search),

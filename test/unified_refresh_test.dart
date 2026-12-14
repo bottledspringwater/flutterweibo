@@ -19,6 +19,7 @@ import 'package:flutterweibo/profile/profile_page.dart';
 import 'package:flutterweibo/session/app_mutation_bus.dart';
 import 'package:flutterweibo/settings/app_preferences_store.dart';
 import 'package:flutterweibo/ui/app_refresh_indicator.dart';
+import 'package:flutterweibo/widgets/status_bar_scroll_to_top.dart';
 import 'package:material_ui/material_ui.dart';
 
 Widget _app(Widget home) => MaterialApp(
@@ -310,9 +311,11 @@ void main() {
     }
   });
 
-  testWidgets('selected Home bottom tab scrolls and uses the native refresh',
+  testWidgets('Home bottom double-tap awaits scroll before native refresh',
       (tester) async {
+    final allowScroll = Completer<void>();
     final done = Completer<void>();
+    var scrollRequests = 0;
     var refreshes = 0;
     var clears = 0;
     final pageRefreshes = <int?>[];
@@ -345,6 +348,14 @@ void main() {
     await tester.pumpAndSettle();
     final list = find.byKey(const ValueKey('feed-3'));
     final scroll = tester.widget<ListView>(list).controller!;
+    Future<void> scrollToTop() async {
+      scrollRequests++;
+      await allowScroll.future;
+      scroll.jumpTo(scroll.position.minScrollExtent);
+    }
+
+    registerScrollToTopHandler(scroll, scrollToTop);
+    addTearDown(() => unregisterScrollToTopHandler(scroll, scrollToTop));
     scroll.jumpTo(600);
     await tester.pump();
     final tab = find.byTooltip('首页');
@@ -354,6 +365,15 @@ void main() {
     await tester.tap(tab);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
+    expect(scrollRequests, 1);
+    expect(scroll.offset, 600);
+    expect(refreshes, 0);
+    expect(find.byType(RefreshProgressIndicator), findsNothing);
+    allowScroll.complete();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(scroll.offset, 0);
     expect(refreshes, 1);
     expect(find.byType(RefreshProgressIndicator), findsOneWidget);
     done.complete();

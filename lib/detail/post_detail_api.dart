@@ -79,6 +79,7 @@ class DetailEntry {
       this.superTopicLinks = const {},
       this.webLinks = const {},
       this.images = const [],
+      this.hasOwnPhotoText = false,
       this.replies = const [],
       this.replyToId,
       this.replyTarget,
@@ -86,6 +87,7 @@ class DetailEntry {
       this.post});
   final Map<String, String> emojiImages, mentionLinks, superTopicLinks, webLinks;
   final List<PostImage> images;
+  final bool hasOwnPhotoText;
 
   /// Preview sub-comments (楼中楼) embedded in the comment row, if any.
   final List<DetailEntry> replies;
@@ -102,21 +104,36 @@ class DetailEntry {
   DetailEntry copyWith({
     int? replyCount,
     List<DetailEntry>? replies,
+    List<PostImage>? images,
     bool? liked,
     int? likeCount,
     String? replyToId,
     ReplyTargetSummary? replyTarget,
-  }) => DetailEntry(
-    id: id, author: author, identity: identity, text: text, avatar: avatar,
-    uid: uid, time: time, region: region, post: post, folded: folded,
-    emojiImages: emojiImages, mentionLinks: mentionLinks,
-    superTopicLinks: superTopicLinks, webLinks: webLinks,
-    images: images, replies: replies ?? this.replies,
-    replyToId: replyToId ?? this.replyToId,
-    replyTarget: replyTarget ?? this.replyTarget,
-    replyCount: replyCount ?? this.replyCount, liked: liked ?? this.liked,
-    likeCount: likeCount ?? this.likeCount,
-  );
+  }) =>
+      DetailEntry(
+        id: id,
+        author: author,
+        identity: identity,
+        text: text,
+        avatar: avatar,
+        uid: uid,
+        time: time,
+        region: region,
+        post: post,
+        folded: folded,
+        emojiImages: emojiImages,
+        mentionLinks: mentionLinks,
+        superTopicLinks: superTopicLinks,
+        webLinks: webLinks,
+        images: images ?? this.images,
+        hasOwnPhotoText: hasOwnPhotoText,
+        replies: replies ?? this.replies,
+        replyToId: replyToId ?? this.replyToId,
+        replyTarget: replyTarget ?? this.replyTarget,
+        replyCount: replyCount ?? this.replyCount,
+        liked: liked ?? this.liked,
+        likeCount: likeCount ?? this.likeCount,
+      );
 
   DetailEntry withFolded(bool value) => folded == value
       ? this
@@ -137,6 +154,7 @@ class DetailEntry {
           superTopicLinks: superTopicLinks,
           webLinks: webLinks,
           images: images,
+          hasOwnPhotoText: hasOwnPhotoText,
           replies: replies,
           replyToId: replyToId,
           replyTarget: replyTarget,
@@ -622,7 +640,7 @@ class PostDetailApi {
     final source = cursor?.parameters['_source'];
     final useDesktop = authorUid != null &&
         authorUid.isNotEmpty &&
-        canReadDesktopMedia?.call() == true &&
+        canReadDesktopMedia?.call() != false &&
         source != 'mobile';
     if (useDesktop) {
       try {
@@ -795,9 +813,16 @@ class PostDetailApi {
               weiboFlag(row['folded']) == true ||
               integer(row['fold']) == 1);
       final emojiImages = <String, String>{};
-      final images = tab == DetailTab.comments
+      final hasOwnPhotoText =
+          tab == DetailTab.comments && hasOwnCommentPhotoTextSignal(row);
+      final rawImages = tab == DetailTab.comments
           ? parseCommentImages(row)
           : const <PostImage>[];
+      final images =
+          rawImages.isNotEmpty && !hasOwnPhotoText && row['status'] is Map
+              ? stripInheritedCommentImages(
+                  rawImages, [parsePostImages(asMap(row['status']))])
+              : rawImages;
       // The photo is rendered below the text, so drop its link placeholder.
       final markup = images.isEmpty
           ? '${row['text'] ?? ''}'
@@ -841,6 +866,7 @@ class PostDetailApi {
           superTopicLinks: superTopicLinks,
           webLinks: webLinks,
           images: images,
+          hasOwnPhotoText: hasOwnPhotoText,
           liked: weiboFlag(row['liked']),
           likeCount: integer(row['like_count']) ?? integer(row['like_counts']),
           time: '${row['created_at'] ?? ''}',
@@ -919,7 +945,7 @@ class PostDetailApi {
         id: entryId,
         author: author,
         rawImages: rawImages,
-        hasOwnPhotoText: _hasOwnCommentPhotoTextSignal(row),
+        hasOwnPhotoText: hasOwnCommentPhotoTextSignal(row),
         replyTargetId: replyTargetId,
         replyTargetAuthor: replyTargetAuthor,
         replyComment: replyComment,
@@ -968,9 +994,7 @@ class PostDetailApi {
             parentImages.isNotEmpty) {
           targets.add(parentImages);
         }
-        if (targets.any((target) => _allImagesMatchTarget(images, target))) {
-          images = const <PostImage>[];
-        }
+        images = stripInheritedCommentImages(images, targets);
       }
 
       final row = item.row;
@@ -1069,6 +1093,7 @@ class PostDetailApi {
           superTopicLinks: parseSuperTopicLinks(markup),
           webLinks: webLinks,
           images: images,
+          hasOwnPhotoText: item.hasOwnPhotoText,
           replyToId: strongReplyToId,
           replyTarget: replyTarget,
           liked: weiboFlag(row['liked']),
@@ -1246,7 +1271,7 @@ bool _hasCommentPhotoTextLabel(String markup, String rawText) {
       _commentLabelTail.hasMatch(rawText.trim());
 }
 
-bool _hasOwnCommentPhotoTextSignal(Map<String, dynamic> row) {
+bool hasOwnCommentPhotoTextSignal(Map<String, dynamic> row) {
   final markup = '${row['text'] ?? ''}';
   final rawText = '${row['text_raw'] ?? ''}';
   if (_hasCommentPhotoTextLabel(markup, rawText)) return true;
@@ -1263,6 +1288,14 @@ bool _hasOwnCommentPhotoTextSignal(Map<String, dynamic> row) {
   }
   return false;
 }
+
+/// Drops the attachment only when one target accounts for every image.
+List<PostImage> stripInheritedCommentImages(
+        List<PostImage> images, Iterable<List<PostImage>> targets) =>
+    images.isNotEmpty &&
+            targets.any((target) => _allImagesMatchTarget(images, target))
+        ? const <PostImage>[]
+        : images;
 
 bool _allImagesMatchTarget(
         List<PostImage> candidate, List<PostImage> target) =>

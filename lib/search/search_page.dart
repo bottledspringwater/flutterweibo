@@ -798,6 +798,7 @@ class _SearchPageState extends State<SearchPage> {
                 !widget.showHotSearch &&
                 widget.initialQuery?.isNotEmpty != true,
             style: Theme.of(context).textTheme.bodyLarge,
+            textAlignVertical: TextAlignVertical.center,
             textInputAction: TextInputAction.search,
             onChanged: _editQuery,
             onSubmitted: (_) => _submit(),

@@ -314,6 +314,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
                 Expanded(
                     child: TextField(
                   controller: _search,
+                  textAlignVertical: TextAlignVertical.center,
                   textInputAction: TextInputAction.search,
                   onSubmitted: (value) => _select(query: value),
                   decoration: InputDecoration(

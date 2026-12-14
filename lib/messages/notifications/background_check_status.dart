@@ -33,6 +33,8 @@ String backgroundCheckStatus(AppLocalizations s, BackgroundCheckRecord record,
     BackgroundCheckReason.unavailable => s.backgroundCheckServiceUnavailable,
     BackgroundCheckReason.permissionOff => s.backgroundCheckPermissionOff,
     BackgroundCheckReason.deliveryFailed => s.backgroundCheckDeliveryFailed,
+    BackgroundCheckReason.quietHours => s.backgroundCheckQuietHours,
+    BackgroundCheckReason.rateLimited => s.backgroundCheckRateLimited,
   };
   return reason.isEmpty ? state : '$state · $reason';
 }
@@ -50,6 +52,10 @@ String backgroundCheckSummary(
         return s.backgroundCheckSkippedWifi;
       case BackgroundCheckReason.foreground:
         return s.backgroundCheckSkippedForeground;
+      case BackgroundCheckReason.quietHours:
+        return s.backgroundCheckSkippedQuietHours;
+      case BackgroundCheckReason.rateLimited:
+        return s.backgroundCheckSkippedRateLimited;
       default:
         break;
     }
@@ -57,9 +63,12 @@ String backgroundCheckSummary(
   return backgroundCheckStatus(s, record);
 }
 
-String backgroundCheckTime(BuildContext context, BackgroundCheckRecord record) {
-  final time =
-      DateTime.fromMillisecondsSinceEpoch(record.startedAtMs).toLocal();
+String backgroundCheckTime(
+        BuildContext context, BackgroundCheckRecord record) =>
+    backgroundCheckTimestamp(context, record.startedAtMs);
+
+String backgroundCheckTimestamp(BuildContext context, int timestampMs) {
+  final time = DateTime.fromMillisecondsSinceEpoch(timestampMs);
   final localizations = MaterialLocalizations.of(context);
   return '${localizations.formatShortDate(time)} '
       '${localizations.formatTimeOfDay(TimeOfDay.fromDateTime(time), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context))}';

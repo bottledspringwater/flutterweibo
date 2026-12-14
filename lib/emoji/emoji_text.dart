@@ -3,12 +3,15 @@ import '../reading/reading_text_settings.dart';
 import '../supertopics/supertopic_link.dart';
 import '../text/mention_links.dart';
 import '../text/topic_links.dart';
-import 'package:flutter/foundation.dart' show listEquals, mapEquals;
+import '../ui/app_theme_data.dart' show appEmojiFontFamily;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, listEquals, mapEquals;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'emoji_catalog.dart';
 import 'emoji_catalog_store.dart';
+import 'unicode_emoji_runs.dart';
 
 class EmojiScope extends InheritedNotifier<EmojiCatalogStore> {
   const EmojiScope(
@@ -62,7 +65,10 @@ class EmojiText extends StatefulWidget {
 }
 
 class _EmojiTextState extends State<EmojiText> {
-  static final _topics = RegExp(r'#[^#\n]+#');
+  // A hash with an emoji selector or keycap mark is part of a grapheme.
+  static final _topics = RegExp(
+    r'#(?![\uFE0F\u20E3])(?:[^#\n]|#(?=[\uFE0F\u20E3]))+#(?![\uFE0F\u20E3])',
+  );
   final _recognizers = <TapGestureRecognizer>[];
 
   _ParsedLinkKey? _parsedLinkKey;
@@ -358,18 +364,61 @@ class _EmojiTextState extends State<EmojiText> {
     BuildContext context,
     _SegmentPlan plan,
     Color accent,
-    double size,
-  ) {
+    double size, {
+    required bool hasEmoji,
+    required TextStyle? textStyle,
+  }) {
     final linkStyle = TextStyle(color: accent);
     final actionStyle = TextStyle(color: accent, fontWeight: FontWeight.w500);
     final spans = <InlineSpan>[];
+    String? baseFontFamily;
+    TextStyle? emojiStyle;
+    if (hasEmoji) {
+      final theme = Theme.of(context);
+      final isApple = theme.platform == TargetPlatform.iOS ||
+          theme.platform == TargetPlatform.macOS;
+      final inheritedFontFamily = textStyle?.inherit == false
+          ? null
+          : DefaultTextStyle.of(context).style.fontFamily;
+      baseFontFamily = textStyle?.fontFamily ??
+          inheritedFontFamily ??
+          theme.textTheme.bodyMedium?.fontFamily ??
+          (isApple ? 'CupertinoSystemText' : 'Roboto');
+      emojiStyle = isApple
+          ? const TextStyle(fontFamily: 'Apple Color Emoji')
+          : const TextStyle(
+              fontFamily: appEmojiFontFamily,
+              fontFamilyFallback: ['Noto Color Emoji'],
+            );
+    }
+
+    void addStyledText(String text,
+        {TextStyle? style, GestureRecognizer? recognizer}) {
+      if (!hasEmoji) {
+        spans.add(TextSpan(text: text, style: style, recognizer: recognizer));
+        return;
+      }
+
+      // Separate font families keep SkParagraph's emoji fallback from being
+      // reused for ordinary characters such as spaces, digits and keycap bases.
+      final runStyle = style ?? const TextStyle();
+      final ordinaryStyle = runStyle.copyWith(fontFamily: baseFontFamily);
+      final colorEmojiStyle = runStyle.merge(emojiStyle);
+      for (final run in splitUnicodeEmojiRuns(text)) {
+        spans.add(TextSpan(
+          text: run.text,
+          style: run.isEmoji ? colorEmojiStyle : ordinaryStyle,
+          recognizer: recognizer,
+        ));
+      }
+    }
+
     for (final segment in plan.segments) {
       switch (segment) {
         case _PlainSegment(:final text):
-          spans.add(TextSpan(text: text));
+          addStyledText(text);
         case _MentionSegment(:final text, :final recognizer):
-          spans.add(
-              TextSpan(text: text, style: linkStyle, recognizer: recognizer));
+          addStyledText(text, style: linkStyle, recognizer: recognizer);
         case _EmojiSegment(:final token, :final emoji):
           spans.add(WidgetSpan(
             alignment: PlaceholderAlignment.middle,
@@ -377,8 +426,7 @@ class _EmojiTextState extends State<EmojiText> {
                 _icon(context, token, emoji, size),
           ));
         case _TopicSegment(:final text, :final recognizer):
-          spans.add(
-              TextSpan(text: text, style: linkStyle, recognizer: recognizer));
+          addStyledText(text, style: linkStyle, recognizer: recognizer);
         case _LinkSegment(
             :final text,
             :final tapIndex,
@@ -399,14 +447,13 @@ class _EmojiTextState extends State<EmojiText> {
               ),
             ));
           }
-          spans.add(TextSpan(
-            text: text,
+          addStyledText(
+            text,
             style: isImage ? actionStyle : linkStyle,
             recognizer: recognizer,
-          ));
+          );
         case _TrailingSegment(:final text, :final recognizer):
-          spans.add(TextSpan(
-              text: text, style: actionStyle, recognizer: recognizer));
+          addStyledText(text, style: actionStyle, recognizer: recognizer);
       }
     }
     return spans;
@@ -414,6 +461,7 @@ class _EmojiTextState extends State<EmojiText> {
 
   @override
   Widget build(BuildContext context) {
+    final hasEmoji = hasUnicodeEmoji(text);
     final settings = reading ? ReadingTextScope.of(context) : null;
     final scaler = settings?.value.scaler;
     final textStyle = settings == null
@@ -439,7 +487,8 @@ class _EmojiTextState extends State<EmojiText> {
     final bodyEnd = trailing?.start ?? text.length;
     final resolvedLinks = _resolveLinks(bodyEnd);
 
-    if (!widget.highlightReferences &&
+    if (!hasEmoji &&
+        !widget.highlightReferences &&
         trailing == null &&
         resolvedLinks.signatures.isEmpty &&
         observed.isEmpty &&
@@ -472,7 +521,7 @@ class _EmojiTextState extends State<EmojiText> {
       hasSuperTopicHandler: onOpenSuperTopic != null,
       signatures: resolvedLinks.signatures,
     );
-    if (!plan.hasRich) {
+    if (!hasEmoji && !plan.hasRich) {
       return Text(text,
           style: textStyle,
           strutStyle: widget.strutStyle,
@@ -486,7 +535,10 @@ class _EmojiTextState extends State<EmojiText> {
             1.25;
     final accent = Theme.of(context).colorScheme.primary;
     return Text.rich(
-      TextSpan(children: _buildSpans(context, plan, accent, size)),
+      TextSpan(
+        children: _buildSpans(context, plan, accent, size,
+            hasEmoji: hasEmoji, textStyle: textStyle),
+      ),
       style: textStyle,
       strutStyle: widget.strutStyle,
       textScaler: scaler,

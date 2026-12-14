@@ -92,6 +92,7 @@ class _FeedListState extends State<FeedList>
   int _positionRevision = 0;
   bool _returning = false;
   bool _jumpingToNewest = false;
+  bool _indicatorRefreshing = false;
   late int _renderedStandardRefreshRevision =
       widget.controller.standardRefreshRevision;
 
@@ -156,14 +157,12 @@ class _FeedListState extends State<FeedList>
     });
   }
 
-  void _handleScrollToTop() {
+  Future<void> _handleScrollToTop() async {
     if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
     if (widget.controller.readingOwner != null &&
-        widget.controller.posts.isNotEmpty) {
-      if (_homeReadingEnabled) {
-        unawaited(_showNewest(haptic: false));
-        return;
-      }
+        widget.controller.posts.isNotEmpty &&
+        _homeReadingEnabled) {
+      return _showNewest(haptic: false);
     }
     final position = _scroll.position;
     if (_returnToReadingEnabled &&
@@ -469,6 +468,7 @@ class _FeedListState extends State<FeedList>
           );
         }),
       ),
+      if (_topRefreshBar(context, controller) case final bar?) bar,
       if (_returnToReadingEnabled && _returnPosition != null)
         _returnOverlay(context),
     ]);
@@ -749,20 +749,51 @@ class _FeedListState extends State<FeedList>
 
   Future<void> _refresh() async {
     final controller = widget.controller;
-    if (widget.sessionPending || controller.refreshing) return;
-    final allowed = await widget.onRefresh?.call();
-    if (allowed == false ||
-        !mounted ||
-        !identical(controller, widget.controller) ||
-        widget.sessionPending ||
-        controller.refreshing) return;
-    if (controller.readingOwner == null &&
-        (_returnPosition != null ||
-            _upwardAnchor != null ||
-            _returnDismissed)) {
-      setState(_resetReturnTracking);
+    if (!mounted || widget.sessionPending) return;
+    if (!controller.refreshing) {
+      final allowed = await widget.onRefresh?.call();
+      if (allowed == false ||
+          !mounted ||
+          !identical(controller, widget.controller) ||
+          widget.sessionPending) return;
     }
-    await controller.refresh();
+    final joining = controller.refreshing;
+    setState(() {
+      _indicatorRefreshing = true;
+      if (!joining &&
+          controller.readingOwner == null &&
+          (_returnPosition != null ||
+              _upwardAnchor != null ||
+              _returnDismissed)) {
+        _resetReturnTracking();
+      }
+    });
+    try {
+      if (joining) {
+        await controller.waitForRefresh();
+      } else {
+        await controller.refresh();
+      }
+    } finally {
+      if (mounted) setState(() => _indicatorRefreshing = false);
+    }
+  }
+
+  Widget? _topRefreshBar(BuildContext context, FeedController controller) {
+    if (!controller.refreshing ||
+        _indicatorRefreshing ||
+        controller.posts.isEmpty) return null;
+    return Positioned(
+      top: widget.topContentInset,
+      left: 0,
+      right: 0,
+      child: const IgnorePointer(
+        child: LinearProgressIndicator(
+          key: ValueKey('feed-top-refresh-bar'),
+          minHeight: 2,
+        ),
+      ),
+    );
   }
 
   @override
@@ -857,6 +888,8 @@ class _FeedListState extends State<FeedList>
                         ],
                       ),
                     ),
+                    if (_topRefreshBar(context, controller) case final bar?)
+                      bar,
                     if (_returnToReadingEnabled && _returnPosition != null)
                       _returnOverlay(context),
                   ])));

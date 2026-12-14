@@ -14,6 +14,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:flutterweibo/feed/home_boards.dart';
+import 'package:flutterweibo/feed/timeline_image_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
@@ -998,33 +999,45 @@ void main() {
     expect(haptics, List.filled(2, 'HapticFeedbackType.selectionClick'));
   });
 
-  testWidgets(
-      'settings group account, appearance, reading, notifications and diagnostics',
+  testWidgets('settings show eight ordered groups and a separate logout',
       (tester) async {
-    await tester.pumpWidget(shell());
+    tester.view.physicalSize = const Size(800, 6000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final images = TimelineImageSettings();
+    addTearDown(images.dispose);
+    await tester
+        .pumpWidget(TimelineImageScope(settings: images, child: shell()));
     await openBottomPage(tester, '我的');
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('账号与资料').hitTestable(), findsOneWidget);
-    expect(find.text('登录与账号'), findsOneWidget);
-    expect(find.text('导航与手势'), findsNothing);
 
-    for (final (heading, option) in [
-      ('外观与显示', '外观模式'),
-      ('交互与手势', '长按才打开新微博'),
-      ('阅读与屏蔽', '合并连续重复转发'),
-      ('消息与通知', '后台提醒与通知偏好'),
-      ('存储、诊断与关于', '运行诊断与日志'),
-    ]) {
-      final title = find.text(heading);
-      await tester.scrollUntilVisible(title, 150,
-          scrollable: find.byType(Scrollable).first);
-      await Scrollable.ensureVisible(tester.element(title), alignment: .25);
-      await tester.pumpAndSettle();
-      expect(title.hitTestable(), findsOneWidget);
-      expect(find.text(option), findsOneWidget);
-      expect(tester.getTopLeft(title).dy,
-          lessThan(tester.getTopLeft(find.text(option)).dy));
+    final groups = {
+      '账号与资料': ['登录与账号'],
+      '外观与显示': ['外观模式'],
+      '阅读与信息流': ['合并连续重复转发'],
+      '图片与视频': ['图片自动加载', '点进视频自动播放'],
+      '交互与手势': ['长按才打开新微博'],
+      '隐私与安全': [
+        '发布图片时清除 EXIF 信息',
+        '后台多任务模糊',
+        '屏蔽与黑名单',
+        '隐私与水印摘要',
+      ],
+      '消息与通知': ['后台提醒与通知偏好'],
+      '存储、备份与关于': ['运行诊断与日志'],
+      null: ['退出当前账号'],
+    };
+    final sections = tester.widgetList<AppSection>(find.byType(AppSection));
+    expect(sections.map((section) => section.title), groups.keys.toList());
+    for (final MapEntry(key: title, value: rows) in groups.entries) {
+      final section = find.byWidgetPredicate(
+        (widget) => widget is AppSection && widget.title == title,
+      );
+      for (final row in rows) {
+        expect(find.descendant(of: section, matching: find.text(row)),
+            findsOneWidget);
+      }
     }
   });
 
@@ -1501,7 +1514,7 @@ void main() {
       await tester.enterText(find.byType(TextField), '  IP ');
       await tester.pumpAndSettle();
       expect(find.text('显示 IP 属地'), findsOneWidget);
-      expect(find.text('阅读与屏蔽'), findsOneWidget);
+      expect(find.text('阅读与信息流'), findsOneWidget);
       expect(find.text('外观与显示'), findsNothing);
       await tester.enterText(find.byType(TextField), '属地');
       await tester.pumpAndSettle();
@@ -1511,7 +1524,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('触感反馈'), findsWidgets);
       expect(find.text('交互与手势'), findsOneWidget);
-      expect(find.text('阅读与屏蔽'), findsNothing);
+      expect(find.text('阅读与信息流'), findsNothing);
     });
 
     testWidgets('feed action switch appears for all search keywords',
@@ -1521,7 +1534,7 @@ void main() {
       for (final keyword in ['转评赞', '转发', '评论', '点赞', 'actions', 'buttons']) {
         await tester.enterText(find.byType(TextField), keyword);
         await tester.pumpAndSettle();
-        expect(find.text('阅读与屏蔽'), findsOneWidget);
+        expect(find.text('阅读与信息流'), findsOneWidget);
         expect(row, findsOneWidget);
       }
       expect(tester.widget<AppSwitchRow>(row).value, isTrue);

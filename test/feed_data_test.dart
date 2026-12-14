@@ -22,6 +22,149 @@ class _ExplodingMap extends MapBase<String, dynamic> {
 }
 
 void main() {
+  test('article matching prefers IDs and normalized URLs over titles', () {
+    const article = PostArticle(
+        title: 'Channel story', id: '1', url: 'http://example.com/story/');
+    expect(article.matches(const PostArticle(title: 'Other', id: '1')), isTrue);
+    expect(
+        article.matches(const PostArticle(
+            title: 'Other', url: 'https://example.com/story')),
+        isTrue);
+    expect(
+        article.matches(const PostArticle(title: ' channel STORY ')), isTrue);
+    expect(article.matches(const PostArticle(title: 'Channel story', id: '2')),
+        isFalse);
+    expect(
+        article.matches(const PostArticle(
+            title: 'Channel story', url: 'https://example.com/elsewhere')),
+        isFalse);
+  });
+
+  for (final (outer, quoted, check)
+      in <(Map<String, Object>, Map<String, Object>, void Function(WeiboPost))>[
+    (
+      {'type': 'article', 'content1': 'Story', 'content2': 'Summary'},
+      {'type': 'article', 'content1': 'Story', 'author_name': 'Original'},
+      (post) {
+        expect(post.article, isNull);
+        expect(post.retweet!.article!.summary, 'Summary');
+        expect(post.retweet!.article!.author, 'Original');
+      },
+    ),
+    (
+      {
+        'type': 'vote',
+        'page_title': 'Poll',
+        'part_info': 5,
+        'vote_list': [
+          {'content': 'Option A'}
+        ],
+      },
+      {'type': 'vote', 'page_title': 'poll', 'is_multi_select': false},
+      (post) {
+        expect(post.poll, isNull);
+        expect(post.retweet!.poll!.options.single.text, 'Option A');
+        expect(post.retweet!.poll!.participants, 5);
+        expect(post.retweet!.poll!.multiple, isFalse);
+      },
+    ),
+    (
+      {
+        'type': 'live',
+        'object_id': '1:12345',
+        'page_title': 'Channel live',
+        'live_status': 1,
+      },
+      {'type': 'live', 'object_id': '1:12345'},
+      (post) {
+        expect(post.live, isNull);
+        expect(post.retweet!.live!.title, 'Channel live');
+        expect(post.retweet!.live!.isLive, isTrue);
+      },
+    ),
+  ]) {
+    test('repost gives the quoted ${outer['type']} card ownership', () {
+      final post = WeiboPost.fromJson({
+        'idstr': '1',
+        'page_info': outer,
+        'retweeted_status': {'idstr': '2', 'page_info': quoted},
+      });
+      check(postFromSnapshot(postToSnapshot(post)));
+    });
+  }
+
+  test('short links use local entities before outer entities and card titles',
+      () {
+    final post = WeiboPost.fromJson({
+      'url_struct': [
+        {'short_url': 'https://t.cn/one', 'url_title': 'Outer duplicate'},
+        {
+          'short_url': 'https://t.cn/two',
+          'url_title': 'Outer title',
+          'long_url': 'https://example.com/two',
+        },
+      ],
+      'retweeted_status': {
+        'text_raw': 'https://t.cn/one https://t.cn/two https://t.cn/three',
+        'url_struct': [
+          {'short_url': 'https://t.cn/one', 'url_title': 'Local title'},
+        ],
+        'page_info': {
+          'content1': 'Channel title',
+          'media_info': {'h5_url': 'http://t.cn/three'},
+        },
+      },
+    });
+    final quoted = post.retweet!;
+    expect(quoted.text, 'Local title Outer title Channel title');
+    expect(quoted.shortLinks.values,
+        ['https://t.cn/one', 'https://example.com/two', 'http://t.cn/three']);
+  });
+
+  test('short-link anchors recognize both attributes and unwrap Weibo URLs',
+      () {
+    final redirect =
+        Uri.https('weibo.cn', '/sinaurl', {'u': 'https://example.com/channel'});
+    final post = WeiboPost.fromJson({
+      'text_raw': 'https://t.cn/href https://t.cn/data https://t.cn/wrapped',
+      'text': '<a href="https://t.cn/href" data-url="$redirect">Channel</a> '
+          '<a href="https://example.com/other" data-url="https://t.cn/data">Other</a> '
+          '<a href="https://weibo.cn/sinaurl?u=https%3A%2F%2Ft.cn%2Fwrapped" '
+          'data-url="https://example.com/third">Third</a>',
+    });
+    expect(post.text, 'Channel Other Third');
+    expect(post.shortLinks.values, [
+      'https://example.com/channel',
+      'https://example.com/other',
+      'https://example.com/third',
+    ]);
+  });
+
+  test('page links supply titles without treating mention anchors as links',
+      () {
+    final post = WeiboPost.fromJson({
+      'text_raw': 'https://t.cn/page https://t.cn/short https://t.cn/mention',
+      'text':
+          '<a href="/n/Someone" data-url="https://t.cn/mention">@Someone</a>',
+      'page_info': {
+        'page_title': 'Channel title',
+        'page_url': 'http://t.cn/page',
+        'short_url': 'https://t.cn/short',
+      },
+    });
+    expect(post.text, 'Channel title Channel title https://t.cn/mention');
+  });
+
+  for (final label in ['微博视频', '查看图片']) {
+    test('ignores generic page title $label for short links', () {
+      final post = WeiboPost.fromJson({
+        'text_raw': 'https://t.cn/one',
+        'page_info': {'page_title': label, 'short_url': 'https://t.cn/one'},
+      });
+      expect(post.text, 'https://t.cn/one');
+    });
+  }
+
   test('post metadata survives a cached snapshot', () {
     final post = WeiboPost.fromJson({
       'idstr': '1',

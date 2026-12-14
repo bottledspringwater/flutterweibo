@@ -2,10 +2,12 @@ import 'package:flutterweibo/ui/app_ui.dart';
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/messages/notifications/background_backoff.dart';
 import 'package:flutterweibo/messages/notifications/background_check_record.dart';
 import 'package:flutterweibo/messages/notifications/notification_settings.dart';
 import 'package:flutterweibo/messages/notifications/notification_settings_page.dart';
@@ -389,6 +391,191 @@ void main() {
       await _settleSettings(tester);
       expect(find.text('No checks yet'), findsOneWidget);
       expect(find.textContaining('No new alerts'), findsNothing);
+    });
+  });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets('keep-alive availability and preference on ${platform.name}',
+        (tester) async {
+      debugDefaultTargetPlatformOverride = platform;
+      try {
+        await _withSettings(tester, (settings) async {
+          await tester.pumpWidget(
+              _app(NotificationSettingsPage(settings: settings), 'zh'));
+          await _settleSettings(tester);
+          await tester.drag(find.byType(ListView), const Offset(0, -650));
+          await tester.pumpAndSettle();
+
+          final row = find.text('后台常驻检查');
+          if (platform == TargetPlatform.iOS) {
+            expect(row, findsNothing);
+            return;
+          }
+          expect(row, findsOneWidget);
+          final toggle =
+              find.ancestor(of: row, matching: find.byType(AppSwitchRow));
+          expect(tester.widget<AppSwitchRow>(toggle).value, isFalse);
+          await tester.tap(row);
+          await _settleSettings(tester);
+          expect((await settings.store.read()).keepAlive, isTrue);
+        });
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
+  }
+
+  testWidgets('quiet hours switch updates the preference', (tester) async {
+    await _withSettings(tester, (settings) async {
+      await tester
+          .pumpWidget(_app(NotificationSettingsPage(settings: settings), 'zh'));
+      await _settleSettings(tester);
+      await tester.drag(find.byType(ListView), const Offset(0, -650));
+      await tester.pumpAndSettle();
+
+      final row = find.text('夜间免打扰（01:00–08:00）');
+      final toggle =
+          find.ancestor(of: row, matching: find.byType(AppSwitchRow));
+      expect(tester.widget<AppSwitchRow>(toggle).value, isTrue);
+      await tester.tap(row);
+      await _settleSettings(tester);
+      expect((await settings.store.read()).quietHours, isFalse);
+    });
+  });
+
+  for (final hasAutoStart in [false, true]) {
+    testWidgets('Android auto-start row availability is $hasAutoStart',
+        (tester) async {
+      const channel = MethodChannel('weibo/notification_keepalive');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return switch (call.method) {
+          'getStatus' => {'running': false, 'hasAutoStart': hasAutoStart},
+          'openAutoStartSettings' => true,
+          _ => throw MissingPluginException(),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      await _withSettings(tester, (settings) async {
+        await tester.pumpWidget(
+            _app(NotificationSettingsPage(settings: settings), 'zh'));
+        await _settleSettings(tester);
+        await tester.drag(find.byType(ListView), const Offset(0, -650));
+        await tester.pumpAndSettle();
+
+        final row = find.text('自启动管理');
+        expect(row, hasAutoStart ? findsOneWidget : findsNothing);
+        if (hasAutoStart) {
+          await tester.tap(row);
+          await tester.pump();
+        }
+        expect(calls, ['getStatus', if (hasAutoStart) 'openAutoStartSettings']);
+      });
+    });
+  }
+
+  testWidgets('diagnostics show cooldown and refresh after a manual check',
+      (tester) async {
+    const channel = MethodChannel('weibo/notification_keepalive');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var trigger = 'alarm';
+    final now = DateTime.now();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'getStatus') throw MissingPluginException();
+      return {
+        'isRunning': true,
+        'lastTrigger': trigger,
+        'lastCheckAtWallMs': now.millisecondsSinceEpoch,
+        'nextCheckAtWallMs':
+            now.add(const Duration(minutes: 5)).millisecondsSinceEpoch,
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    await _withSettings(tester, (settings) async {
+      final store = settings.store;
+      final first = await store.beginBackgroundCheck(
+          startedAtMs:
+              now.subtract(const Duration(minutes: 1)).millisecondsSinceEpoch);
+      await store.finishBackgroundCheck(first, BackgroundCheckState.skipped,
+          BackgroundCheckReason.rateLimited, const BackgroundCheckProgress());
+
+      var backoff = BackgroundBackoffState(
+          failures: 1,
+          retryAtMs:
+              now.add(const Duration(minutes: 30)).millisecondsSinceEpoch,
+          rateLimited: true);
+      final completeCheck = Completer<void>();
+      var manualChecks = 0;
+      final diagnosticsSettings = NotificationSettings(
+          store: store,
+          delivery: settings.delivery,
+          onReadBackoff: () async => backoff,
+          onManualCheck: () async {
+            manualChecks++;
+            await completeCheck.future;
+            final handle = await store.beginBackgroundCheck();
+            await store.finishBackgroundCheck(
+                handle,
+                BackgroundCheckState.checked,
+                BackgroundCheckReason.none,
+                const BackgroundCheckProgress(
+                    readSucceeded: true,
+                    persisted: true,
+                    notificationsSubmitted: 2));
+            backoff = BackgroundBackoffState.none;
+            trigger = 'network_reconnect';
+            return (await store.backgroundChecks()).first;
+          });
+      try {
+        await tester.pumpWidget(_app(
+            NotificationSettingsPage(settings: diagnosticsSettings), 'zh'));
+        await _settleSettings(tester);
+        await tester.drag(find.byType(ListView), const Offset(0, -450));
+        await tester.pumpAndSettle();
+        final latest = find.text('最近后台检查');
+        await tester.ensureVisible(latest);
+        await tester.pumpAndSettle();
+        await tester.tap(latest);
+        await tester.pumpAndSettle();
+
+        final sheet = find.byType(BottomSheet);
+        Finder inSheet(Finder matching) =>
+            find.descendant(of: sheet, matching: matching);
+        expect(inSheet(find.textContaining('限流冷却')), findsOneWidget);
+        expect(inSheet(find.textContaining('已跳过 · 请求过于频繁')), findsOneWidget);
+        expect(inSheet(find.textContaining('定时检查')), findsOneWidget);
+        expect(inSheet(find.textContaining('下次检查')), findsOneWidget);
+
+        final action = inSheet(find.widgetWithText(FilledButton, '立即检查一次'));
+        await tester.ensureVisible(action);
+        await tester.tap(action);
+        await tester.pump();
+        expect(manualChecks, 1);
+        expect(tester.widget<FilledButton>(action).onPressed, isNull);
+        completeCheck.complete();
+        for (var i = 0;
+            i < 100 && inSheet(find.text('已提交 2 条通知')).evaluate().isEmpty;
+            i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+        expect(inSheet(find.text('已提交 2 条通知')), findsOneWidget);
+        expect(inSheet(find.textContaining('限流冷却')), findsNothing);
+        expect(inSheet(find.textContaining('网络重连')), findsOneWidget);
+        Navigator.of(tester.element(action)).pop();
+        await tester.pumpAndSettle();
+        expect(find.textContaining(' · 已检查'), findsOneWidget);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        diagnosticsSettings.dispose();
+      }
     });
   });
 }

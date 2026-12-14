@@ -27,6 +27,8 @@ class NotificationPreferences {
       required this.idBase,
       this.enabled = false,
       this.wifiOnly = false,
+      this.keepAlive = false,
+      this.quietHours = true,
       this.kinds = const {...NotificationKind.values},
       this.identity,
       this.foregroundUntil = 0,
@@ -34,7 +36,7 @@ class NotificationPreferences {
   final String epoch;
   final String language;
   final int idBase, foregroundUntil;
-  final bool enabled, wifiOnly;
+  final bool enabled, wifiOnly, keepAlive, quietHours;
   final Set<NotificationKind> kinds;
   final NotificationIdentity? identity;
   List<int> get ids =>
@@ -44,6 +46,8 @@ class NotificationPreferences {
         'base': idBase,
         'enabled': enabled,
         'wifi': wifiOnly,
+        'keepAlive': keepAlive,
+        'quietHours': quietHours,
         'kinds': kinds.map((k) => k.name).toList(),
         'identity': identity?.toJson(),
         'foreground': foregroundUntil,
@@ -55,6 +59,8 @@ class NotificationPreferences {
           idBase: row['base'] as int,
           enabled: row['enabled'] == true,
           wifiOnly: row['wifi'] == true,
+          keepAlive: row['keepAlive'] == true,
+          quietHours: row['quietHours'] != false,
           kinds: {
             for (final kind in NotificationKind.values)
               if ((row['kinds'] as List? ?? []).contains(kind.name)) kind
@@ -67,6 +73,8 @@ class NotificationPreferences {
           int? idBase,
           bool? enabled,
           bool? wifiOnly,
+          bool? keepAlive,
+          bool? quietHours,
           Set<NotificationKind>? kinds,
           NotificationIdentity? identity,
           bool clearIdentity = false,
@@ -77,6 +85,8 @@ class NotificationPreferences {
           idBase: idBase ?? this.idBase,
           enabled: enabled ?? this.enabled,
           wifiOnly: wifiOnly ?? this.wifiOnly,
+          keepAlive: keepAlive ?? this.keepAlive,
+          quietHours: quietHours ?? this.quietHours,
           kinds: kinds ?? this.kinds,
           identity: clearIdentity ? null : identity ?? this.identity,
           foregroundUntil: foregroundUntil ?? this.foregroundUntil,

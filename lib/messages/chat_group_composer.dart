@@ -137,6 +137,7 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: TextField(
                   enabled: !_sending,
+                  textAlignVertical: TextAlignVertical.center,
                   onChanged: (value) =>
                       setState(() => _query = value.trim().toLowerCase()),
                   decoration: InputDecoration(

@@ -33,7 +33,7 @@ class ProfileBackToTopAction extends StatelessWidget {
       );
 }
 
-/// Unified profile tab strip with an optional filter slot and pinned Android back-to-top button.
+/// Unified profile tab strip with optional trailing and pinned controls.
 class ProfileTabStrip extends StatelessWidget {
   const ProfileTabStrip({
     super.key,
@@ -47,6 +47,8 @@ class ProfileTabStrip extends StatelessWidget {
     this.canScroll,
     this.backToTopTooltip,
     this.onBackToTop,
+    this.onPinnedBack,
+    this.pinnedBackTooltip,
   });
 
   final Map<String, String> labels;
@@ -59,16 +61,18 @@ class ProfileTabStrip extends StatelessWidget {
   final ValueListenable<bool>? canScroll;
   final String? backToTopTooltip;
   final VoidCallback? onBackToTop;
+  final VoidCallback? onPinnedBack;
+  final String? pinnedBackTooltip;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final showPinnedControl =
-        Theme.of(context).platform == TargetPlatform.android &&
-            pinnedProgress != null &&
-            canScroll != null &&
-            onBackToTop != null;
+    final showPinnedControl = onPinnedBack == null &&
+        theme.platform == TargetPlatform.android &&
+        pinnedProgress != null &&
+        canScroll != null &&
+        onBackToTop != null;
     return Material(
       key: const ValueKey('profile-tabs'),
       color: theme.scaffoldBackgroundColor,
@@ -78,6 +82,47 @@ class ProfileTabStrip extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
+              if (pinnedProgress != null && onPinnedBack != null)
+                ValueListenableBuilder<double>(
+                  valueListenable: pinnedProgress!,
+                  builder: (context, progress, _) {
+                    final show = progress > 0.45;
+                    return AnimatedContainer(
+                      duration: const Duration(milliseconds: 140),
+                      curve: Curves.easeOutCubic,
+                      width: show ? 36 : 0,
+                      height: 36,
+                      clipBehavior: Clip.hardEdge,
+                      decoration: const BoxDecoration(),
+                      child: show
+                          ? Tooltip(
+                              message: pinnedBackTooltip ?? '',
+                              child: Semantics(
+                                button: true,
+                                label: pinnedBackTooltip ?? '',
+                                child: AppPressable(
+                                  key: const ValueKey('profile-pinned-back'),
+                                  onPressed: onPinnedBack,
+                                  borderRadius: BorderRadius.circular(18),
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      color: colors.surfaceContainerHigh,
+                                      shape: BoxShape.circle,
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      Icons.arrow_back_ios_new_rounded,
+                                      size: 16,
+                                      color: colors.onSurface,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            )
+                          : null,
+                    );
+                  },
+                ),
               Expanded(
                 child: HomeStyleTabs<String>(
                   id: 'profile',

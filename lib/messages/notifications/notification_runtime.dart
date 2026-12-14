@@ -11,6 +11,9 @@ import 'notification_background.dart';
 import 'notification_sync.dart';
 import 'notification_cleanup.dart';
 import 'background_backoff.dart';
+import 'background_check_record.dart';
+import 'notification_background_runner.dart';
+import 'notification_keepalive_bridge.dart';
 
 typedef ForegroundBaselineReader
     = Future<({UnreadCounts counts, bool Function() isCurrent})?> Function(
@@ -21,24 +24,35 @@ class NotificationRuntime {
       {NotificationStore? store,
       NotificationDelivery? delivery,
       NotificationScheduler? scheduler,
-      BackgroundBackoffStore? backoff}) {
+      BackgroundBackoffStore? backoff,
+      NotificationKeepAliveBridge? keepAlive}) {
     // Production (default store) shares the background worker's backoff file;
     // injected stores (tests) opt in by passing [backoff].
-    this.backoff =
-        backoff ?? (store == null ? FileBackgroundBackoffStore.standard() : null);
+    this.backoff = backoff ??
+        (store == null ? FileBackgroundBackoffStore.standard() : null);
     this.store = store ?? NotificationStore();
     this.delivery = delivery ??
         NotificationPlatform(
             localizations: () => notificationLocalizations(this.store));
-    this.scheduler = scheduler ?? SystemNotificationScheduler();
+    _keepAlive = keepAlive ?? NotificationKeepAliveBridge.instance;
+    this.scheduler = scheduler ??
+        SystemNotificationScheduler(
+            keepAlive: _keepAlive, isForeground: () => _foreground);
     settings = NotificationSettings(
         store: this.store,
         delivery: this.delivery,
         onChanged: reconcile,
-        onBaselineNeeded: _seedForegroundBaseline);
+        onBaselineNeeded: _seedForegroundBaseline,
+        onManualCheck: _runManualCheck,
+        onReadBackoff: _readBackoff);
     sync = NotificationSync(store: this.store, delivery: this.delivery);
     if (this.delivery case final NotificationPlatform platform) {
       platform.onTap = queueTap;
+    }
+    try {
+      _keepAlive.setTickHandler(_handleKeepAliveTick);
+    } catch (_) {
+      // The keepalive channel is optional for the foreground runtime.
     }
   }
   late final NotificationStore store;
@@ -47,6 +61,8 @@ class NotificationRuntime {
   late final NotificationSettings settings;
   late final NotificationSync sync;
   late final BackgroundBackoffStore? backoff;
+  late final NotificationKeepAliveBridge _keepAlive;
+  final _fallbackBackoff = MemoryBackgroundBackoffStore();
   ForegroundBaselineReader? loadForegroundBaseline;
   final pendingTap = ValueNotifier<NotificationTap?>(null);
   Future<void>? _starting;
@@ -54,6 +70,8 @@ class NotificationRuntime {
   bool _disposed = false, _foreground = true;
   int _reconcileRevision = 0, _observationRevision = 0, _foregroundRevision = 0;
   Future<void> _foregroundWrites = Future.value();
+  Future<void> _checks = Future.value();
+  int _consecutiveEmptyChecks = 0;
   String? _deferredBaselineEpoch;
   Timer? _heartbeat;
   Future<void> initialize() =>
@@ -247,6 +265,72 @@ class NotificationRuntime {
     }
   }
 
+  Future<BackgroundBackoffState> _readBackoff() async {
+    try {
+      final state = await (backoff ?? _fallbackBackoff).read();
+      final current = await store.read();
+      return state
+          .forEpoch(current.epoch)
+          .clamped(DateTime.now().millisecondsSinceEpoch);
+    } catch (_) {
+      return BackgroundBackoffState.none;
+    }
+  }
+
+  Future<T> _queueCheck<T>(Future<T> Function() check) {
+    final next = _checks.then((_) => check());
+    _checks = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
+
+  Future<NotificationBackgroundRunner> _runCheck({bool manual = false}) =>
+      runSingleBackgroundNotificationCheck(
+          store: store,
+          delivery: delivery,
+          backoff: backoff ?? _fallbackBackoff,
+          ignoreQuietHours: manual,
+          ignoreForeground: manual,
+          ignoreBackoff: manual);
+
+  Future<BackgroundCheckRecord?> _runManualCheck() => _queueCheck(() async {
+        if (_disposed) return null;
+        final runner = await _runCheck(manual: true);
+        final id = runner.checkRecordId;
+        if (id == null) return null;
+        return (await store.backgroundChecks())
+            .where((record) => record.id == id)
+            .firstOrNull;
+      });
+
+  Future<KeepAliveTickResult> _handleKeepAliveTick(String trigger) =>
+      _queueCheck(() async {
+        if (_disposed) {
+          // A replacement runtime or headless engine can handle the next tick.
+          throw StateError('Notification runtime disposed');
+        }
+        final revision = _foregroundRevision;
+        final runner = await _runCheck();
+        if (revision == _foregroundRevision) {
+          _consecutiveEmptyChecks = runner.notificationsSubmitted > 0
+              ? 0
+              : _consecutiveEmptyChecks + 1;
+        }
+        return buildKeepAliveTickResult(
+            runner: runner,
+            prefs: await store.read(),
+            consecutiveEmpty: _consecutiveEmptyChecks,
+            localNow: DateTime.now());
+      });
+
+  Future<void> _notifyAppForeground(bool active, int revision) async {
+    if (_disposed || revision != _foregroundRevision) return;
+    try {
+      await _keepAlive
+          .setAppForeground(active)
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {}
+  }
+
   Future<void> setForeground(bool active,
       {Duration grace = Duration.zero}) async {
     if (_disposed) return;
@@ -254,8 +338,12 @@ class NotificationRuntime {
     _observationRevision++;
     _heartbeat?.cancel();
     _foreground = active;
-    await _writeForeground(active,
+    if (!active) _consecutiveEmptyChecks = 0;
+    final write = _writeForeground(active,
         grace: active ? Duration.zero : grace, transition: true);
+    final revision = _foregroundRevision;
+    await write;
+    await _notifyAppForeground(active, revision);
     final epoch = _deferredBaselineEpoch;
     if (active && _foreground && epoch != null) {
       _deferredBaselineEpoch = null;
@@ -304,11 +392,15 @@ class NotificationRuntime {
     if (_disposed) return;
     _disposed = true;
     _heartbeat?.cancel();
+    try {
+      _keepAlive.setTickHandler(null);
+    } catch (_) {}
     if (delivery case final NotificationPlatform platform)
       platform.onTap = null;
     settings.dispose();
     pendingTap.dispose();
     await _bindings;
+    await _checks;
     await store.close();
   }
 }

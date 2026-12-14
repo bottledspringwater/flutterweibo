@@ -2401,6 +2401,19 @@ class AppLocalizationsEn extends AppLocalizations {
       'Couldn\'t send the test notification. Try again.';
 
   @override
+  String get notificationKeepAlive => 'Background keep-alive';
+
+  @override
+  String get notificationKeepAliveSubtitle =>
+      'Shows a low-priority status bar notification and checks every 2-10 minutes as needed.';
+
+  @override
+  String get notificationQuietHours => 'Quiet hours (01:00-08:00)';
+
+  @override
+  String get notificationAutoStart => 'Auto-start management';
+
+  @override
   String get notificationBackgroundNote => 'Background checks may be delayed.';
 
   @override
@@ -2684,6 +2697,83 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get backgroundCheckDeliveryFailed => 'Couldn\'t submit notifications';
+
+  @override
+  String get backgroundCheckQuietHours => 'Quiet hours';
+
+  @override
+  String get backgroundCheckRateLimited => 'Too many requests';
+
+  @override
+  String get backgroundCheckSkippedQuietHours => 'Skipped during quiet hours';
+
+  @override
+  String get backgroundCheckSkippedRateLimited => 'Skipped due to rate limits';
+
+  @override
+  String get backgroundCheckDiagnostics => 'Background check diagnostics';
+
+  @override
+  String get backgroundCheckKeepAliveRunning => 'Running';
+
+  @override
+  String backgroundCheckNextAt(String time) {
+    return 'Next check: $time';
+  }
+
+  @override
+  String backgroundCheckLastAt(String time) {
+    return 'Last check: $time';
+  }
+
+  @override
+  String backgroundCheckLastTrigger(String trigger) {
+    return 'Last trigger: $trigger';
+  }
+
+  @override
+  String get backgroundCheckTriggerAlarm => 'Scheduled check';
+
+  @override
+  String get backgroundCheckTriggerUnlock => 'Screen unlock';
+
+  @override
+  String get backgroundCheckTriggerNetwork => 'Network reconnect';
+
+  @override
+  String backgroundCheckRateLimitUntil(String time) {
+    return 'Rate limit cooldown. Checks resume at $time.';
+  }
+
+  @override
+  String backgroundCheckNetworkRetryAt(String time) {
+    return 'Network error. Checks resume at $time.';
+  }
+
+  @override
+  String get backgroundCheckNotificationTip =>
+      'You can collapse or hide the background check notification using its channel settings.';
+
+  @override
+  String get backgroundCheckNow => 'Check now';
+
+  @override
+  String get backgroundCheckManualFailed =>
+      'Couldn\'t complete the check. Try again.';
+
+  @override
+  String get backgroundCheckRecentHistory => 'Recent checks';
+
+  @override
+  String backgroundCheckSubmitted(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count notifications submitted',
+      one: '1 notification submitted',
+    );
+    return '$_temp0';
+  }
 
   @override
   String backgroundCheckReport(int count) {
@@ -3399,7 +3489,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsInterfaceLanguage => 'App language';
 
   @override
-  String get settingsReadingFeedBlocking => 'Reading & blocking';
+  String get settingsReadingFeed => 'Reading & feed';
+
+  @override
+  String get settingsPrivacySecurity => 'Privacy & security';
 
   @override
   String get settingsShowFeedActions => 'Show feed action buttons';
@@ -3471,7 +3564,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsDisabled => 'Off';
 
   @override
-  String get settingsStorageDiagnosticsAbout => 'Storage, diagnostics & about';
+  String get settingsStorageDiagnosticsAbout => 'Storage, backup & about';
 
   @override
   String get settingsStorageCache => 'Storage & cache';
@@ -4106,7 +4199,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Reopen onboarding to configure sign-in, notifications, and permissions';
 
   @override
-  String get settingsVideoMedia => 'Video & media playback';
+  String get settingsVideoMedia => 'Photos & video';
 
   @override
   String get settingsAutoPlayVideo => 'Auto-play videos on open';

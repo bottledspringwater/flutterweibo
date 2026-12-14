@@ -120,10 +120,76 @@ class ProfilePage extends StatefulWidget {
   State<ProfilePage> createState() => _ProfilePageState();
 }
 
-const _coverBaseHeight = 124.0;
-const _avatarSize = 70.0;
+const _coverBaseHeight = 100.0;
+const _avatarSize = 64.0;
 const _avatarRing = 3.0;
 const _tabStripHeight = kToolbarHeight + 1;
+
+/// Passes inner edge motion to the outer header as overscroll.
+class _ProfileInnerScrollPhysics extends ScrollPhysics {
+  const _ProfileInnerScrollPhysics({
+    required this.canExpandOuter,
+    required this.canCollapseOuter,
+    super.parent,
+  });
+
+  final bool Function() canExpandOuter;
+  final bool Function() canCollapseOuter;
+
+  @override
+  _ProfileInnerScrollPhysics applyTo(ScrollPhysics? ancestor) =>
+      _ProfileInnerScrollPhysics(
+        canExpandOuter: canExpandOuter,
+        canCollapseOuter: canCollapseOuter,
+        parent: buildParent(ancestor),
+      );
+
+  @override
+  double applyPhysicsToUserOffset(ScrollMetrics position, double offset) {
+    if ((offset > 0 &&
+            position.pixels <= position.minScrollExtent &&
+            canExpandOuter()) ||
+        (offset < 0 &&
+            position.pixels >= position.maxScrollExtent &&
+            canCollapseOuter())) {
+      return offset;
+    }
+    return super.applyPhysicsToUserOffset(position, offset);
+  }
+
+  @override
+  double applyBoundaryConditions(ScrollMetrics position, double value) {
+    if (value < position.minScrollExtent &&
+        position.pixels <= position.minScrollExtent &&
+        canExpandOuter()) {
+      return value - position.minScrollExtent;
+    }
+    if (value > position.maxScrollExtent &&
+        position.pixels >= position.maxScrollExtent &&
+        canCollapseOuter()) {
+      return value - position.maxScrollExtent;
+    }
+    return super.applyBoundaryConditions(position, value);
+  }
+}
+
+class _ProfileInnerScrollBehavior extends MaterialScrollBehavior {
+  const _ProfileInnerScrollBehavior({
+    required this.canExpandOuter,
+    required this.canCollapseOuter,
+  });
+
+  final bool Function() canExpandOuter;
+  final bool Function() canCollapseOuter;
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) =>
+      _ProfileInnerScrollPhysics(
+        canExpandOuter: canExpandOuter,
+        canCollapseOuter: canCollapseOuter,
+        parent: super.getScrollPhysics(context),
+      );
+}
 
 class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   ReadingStore? _cacheStore;
@@ -427,18 +493,21 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     unawaited(_scrollToTop(haptic: false));
   }
 
+  void _jumpInnerTabToTop() {
+    final tabId = _innerSelfTab;
+    final inner = tabId == null ? null : _liveSelfTabPosition(tabId);
+    if (inner != null &&
+        inner.hasPixels &&
+        inner.hasContentDimensions &&
+        (inner.pixels - inner.minScrollExtent).abs() >= 1) {
+      inner.jumpTo(inner.minScrollExtent);
+    }
+  }
+
   Future<void> _scrollToTop({bool haptic = true}) async {
     if (!_scroll.hasClients) return;
     if (haptic) unawaited(AppHaptics.light(context));
-    if (_selfTab != null) {
-      final inner = _liveSelfTabPosition(_selfTab!);
-      if (inner != null &&
-          inner.hasPixels &&
-          inner.hasContentDimensions &&
-          (inner.pixels - inner.minScrollExtent).abs() >= 1) {
-        inner.jumpTo(inner.minScrollExtent);
-      }
-    }
+    _jumpInnerTabToTop();
     _canScrollToTop.value = false;
     final position = _scroll.position;
     if (position.hasContentDimensions &&
@@ -461,6 +530,29 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _returnToActualTopAndPosts() async {
+    unawaited(AppHaptics.light(context));
+    final reduceMotion = MediaQuery.disableAnimationsOf(context) ||
+        MediaQuery.accessibleNavigationOf(context);
+    if (_selfSelected != ProfileSelfTab.posts) {
+      _selectSelfTab(ProfileSelfTab.posts, returnToTop: true);
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    if (!mounted ||
+        _selfSelected != ProfileSelfTab.posts ||
+        !_scroll.hasClients) return;
+    final position = _scroll.position;
+    if (!position.hasContentDimensions) return;
+    final top = position.minScrollExtent;
+    if (reduceMotion) {
+      position.jumpTo(top);
+    } else {
+      await position.animateTo(top,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic);
+    }
+  }
+
   Future<void> _scrollTabContentToTop({bool haptic = true}) async {
     if (!_scroll.hasClients) return;
     final collapse = _selfTabsCollapseOffset(context);
@@ -470,15 +562,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       return;
     }
     if (haptic) unawaited(AppHaptics.light(context));
-    if (_selfTab != null) {
-      final inner = _liveSelfTabPosition(_selfTab!);
-      if (inner != null &&
-          inner.hasPixels &&
-          inner.hasContentDimensions &&
-          (inner.pixels - inner.minScrollExtent).abs() >= 1) {
-        inner.jumpTo(inner.minScrollExtent);
-      }
-    }
+    _jumpInnerTabToTop();
     final position = _scroll.position;
     if (position.hasContentDimensions) {
       final target =
@@ -753,6 +837,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
 
   /// Embedded self tabs stay alive while hidden so switching keeps state.
   String? _selfTab;
+  bool _nestedDragStartedAtTop = false;
   final _visitedSelfTabs = <String>[];
   final _selfTabPositions =
       <String, ({ScrollableState scrollable, ScrollPosition position})>{};
@@ -782,17 +867,22 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
     return current;
   }
+
   final _outerRefreshController = AppRefreshController();
   final _selfTabRefreshControllers = <String, AppRefreshController>{};
   AppRefreshController? _shellRefresh;
 
-  AppRefreshController get _profileRefreshController => _selfTab == null
+  AppRefreshController get _profileRefreshController => _innerSelfTab == null
       ? _shellRefresh ?? _outerRefreshController
       : _outerRefreshController;
 
-  Future<void> _manualRefresh() async {
+  Future<void> _manualRefresh({bool fromAlbumIndicator = false}) async {
     if (!mounted || !_isSessionCurrent) return;
-    final inner = _selfTabRefreshControllers[_selfTab];
+    if (fromAlbumIndicator) {
+      await _load();
+      return;
+    }
+    final inner = _selfTabRefreshControllers[_innerSelfTab];
     if (inner != null && inner.hasIndicator) {
       await inner.trigger();
     } else if (_profileRefreshController.hasIndicator) {
@@ -816,9 +906,15 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           ? ProfileSelfTab.album
           : ProfileSelfTab.posts);
 
-  void _selectSelfTab(String id) {
+  String? get _innerSelfTab =>
+      widget.embedded && _selfSelected == ProfileSelfTab.album
+          ? ProfileSelfTab.album
+          : _selfTab;
+
+  void _selectSelfTab(String id, {bool returnToTop = false}) {
     final tab = widget.selfTabs.where((t) => t.id == id).firstOrNull;
     if (tab == null || id == _selfSelected) return;
+    _nestedDragStartedAtTop = false;
     final currentOffset = _scroll.hasClients ? _scroll.offset : 0.0;
     final collapse = _selfTabsCollapseOffset(context);
     final wasCollapsed = collapse > 0 && currentOffset >= collapse - 1.0;
@@ -839,20 +935,26 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       });
       final target = wasCollapsed ? collapse : currentOffset;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scroll.hasClients) return;
+        if (!mounted || _selfTab != id || !_scroll.hasClients) return;
         _scroll.jumpTo(target.clamp(0.0, _scroll.position.maxScrollExtent));
         _selfScrollChanged();
       });
       return;
     }
-    setState(() => _selfTab = null);
+    setState(() {
+      _selfTab = null;
+      if (id == ProfileSelfTab.album && !_visitedSelfTabs.contains(id)) {
+        _visitedSelfTabs.add(id);
+      }
+    });
     final targetId = id == ProfileSelfTab.album
         ? (_albumSection?.id ?? 'album')
         : (_sections.where((s) => s.isPosts).firstOrNull?.id ?? 'feed');
     _selectSection(
       targetId,
       saveCurrent: !wasSelfTab,
-      preserveEmbeddedCollapse: true,
+      preserveEmbeddedCollapse: !returnToTop,
+      restoreOffset: !returnToTop,
       wasCollapsed: wasCollapsed,
       currentOffset: currentOffset,
       collapseOffset: collapse,
@@ -867,34 +969,45 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
-  /// Lets an embedded tab's own list collapse and reveal the profile header.
-  bool _coordinateNested(ScrollNotification notification) {
-    if (notification.metrics.axis != Axis.vertical || !_scroll.hasClients) {
+  /// Expands the header only when a new drag starts at the inner top.
+  bool _coordinateNested(String tabId, ScrollNotification notification) {
+    if (tabId != _innerSelfTab ||
+        notification.depth != 0 ||
+        notification.metrics.axis != Axis.vertical ||
+        !_scroll.hasClients) {
       return false;
     }
-    if (_selfTab case final tabId?) {
-      if (notification.context case final ctx?) {
-        final scrollable = Scrollable.maybeOf(ctx, axis: Axis.vertical);
-        final pos = scrollable?.position;
-        if (scrollable != null &&
-            pos != null &&
-            !identical(pos, _scroll.position)) {
-          _selfTabPositions[tabId] = (scrollable: scrollable, position: pos);
-        }
+    final outer = _scroll.position;
+    if (notification.context case final ctx?) {
+      final scrollable = Scrollable.maybeOf(ctx, axis: Axis.vertical);
+      final pos = scrollable?.position;
+      if (scrollable != null && pos != null && !identical(pos, outer)) {
+        _selfTabPositions[tabId] = (scrollable: scrollable, position: pos);
       }
     }
-    final outer = _scroll.position;
-    if (notification is ScrollUpdateNotification) {
+    final canExpandHeader = outer.pixels > 0 && _nestedDragStartedAtTop;
+    if (notification is ScrollStartNotification) {
+      _nestedDragStartedAtTop = notification.dragDetails != null &&
+          notification.metrics.pixels <=
+              notification.metrics.minScrollExtent + 1.0;
+    } else if (notification is ScrollEndNotification) {
+      _nestedDragStartedAtTop = false;
+    } else if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta ?? 0;
-      if (delta > 0 && outer.pixels < outer.maxScrollExtent) {
+      if (delta > 0 &&
+          notification.metrics.pixels > notification.metrics.minScrollExtent &&
+          outer.pixels < outer.maxScrollExtent) {
         outer.jumpTo((outer.pixels + delta).clamp(0, outer.maxScrollExtent));
       } else if (delta < 0 &&
+          notification.dragDetails != null &&
           notification.metrics.pixels <= notification.metrics.minScrollExtent &&
-          outer.pixels > 0) {
+          canExpandHeader) {
         outer.jumpTo((outer.pixels + delta).clamp(0, outer.maxScrollExtent));
       }
     } else if (notification is OverscrollNotification) {
-      if (notification.overscroll < 0 && outer.pixels > 0) {
+      if (notification.overscroll < 0 &&
+          notification.dragDetails != null &&
+          canExpandHeader) {
         outer.jumpTo((outer.pixels + notification.overscroll)
             .clamp(0, outer.maxScrollExtent));
       } else if (notification.overscroll > 0 &&
@@ -909,6 +1022,15 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
 
   List<String> _desktopCovers = const [];
   String _desktopIpLocation = '';
+  bool? get _followMe {
+    final followState = _followState?.profile.followMe;
+    final mobile = _profile?.followMe;
+    final desktop = _desktopFollowMe;
+    return followState == true || mobile == true || desktop == true
+        ? true
+        : followState ?? mobile ?? desktop;
+  }
+
   String get _ipLocation {
     final mobile = _profile?.ipLocation ?? '';
     return mobile.isNotEmpty ? mobile : _desktopIpLocation;
@@ -926,7 +1048,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   final _canScrollToTop = ValueNotifier<bool>(false);
 
   bool get _isInnerSelfTabScrolled {
-    final tabId = _selfTab;
+    final tabId = _innerSelfTab;
     if (tabId == null) return false;
     final pos = _liveSelfTabPosition(tabId);
     return pos != null &&
@@ -980,19 +1102,19 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   final _sectionOffsets = <String, double>{};
   ProfileSection? get _primarySection =>
       _sections.where((s) => s.id == _sectionId).firstOrNull;
-  ProfileSection? get _selectedSection {
-    final primary = _primarySection;
-    return primary?.filters
-            .where((s) => s.id == _filters[primary.id])
-            .firstOrNull ??
-        primary;
-  }
+  ProfileSection? get _selectedSection => _filteredSection(_primarySection);
+
+  ProfileSection? _filteredSection(ProfileSection? primary) =>
+      primary?.filters.where((s) => s.id == _filters[primary.id]).firstOrNull ??
+      primary;
 
   bool get _showPosts => _selectedSection == null || _selectedSection!.isPosts;
   String _sectionKey(ProfileSection section) =>
       '${section.id}|${section.container}|${section.id == 'newVideo' && section.container != null ? null : section.desktopName}';
-  ProfileSectionController? get _sectionState {
-    final section = _selectedSection;
+  ProfileSectionController? get _sectionState =>
+      _sectionStateFor(_selectedSection);
+
+  ProfileSectionController? _sectionStateFor(ProfileSection? section) {
     if (section == null || section.isPosts || !section.isSupported) return null;
     final key = _sectionKey(section);
     return _sectionStates.putIfAbsent(key, () {
@@ -1066,6 +1188,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     String? filter,
     bool saveCurrent = true,
     bool preserveEmbeddedCollapse = false,
+    bool restoreOffset = true,
     bool wasCollapsed = false,
     double? currentOffset,
     double? collapseOffset,
@@ -1092,6 +1215,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     _ensureVideoFiltersIfNeeded(_generation);
     final state = _sectionState;
     if (state != null && !state.attempted) unawaited(state.refresh());
+    if (!restoreOffset) return;
     final saved = _sectionOffsets[_selectedSection == null
             ? 'feed'
             : _sectionKey(_selectedSection!)] ??
@@ -1135,65 +1259,110 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         page: _tabSwipeProgress,
         onSelected: _selectSelfTab,
         onDoubleTapSelected: _handleTopTabDoubleTap,
-        trailing: _selfTab == null && _showPosts
+        trailing: _innerSelfTab == null && _showPosts
             ? _postFilter(context, compact: true)
             : null,
         pinnedProgress: _selfTabsPinned,
-        canScroll: _canScrollToTop,
-        backToTopTooltip: _strings(context).profileBackToTop,
-        onBackToTop: _scrollToTop,
+        onPinnedBack: _returnToActualTopAndPosts,
+        pinnedBackTooltip: _strings(context).profileBackToTop,
       );
 
   /// Embedded self tabs stay alive while hidden so switching keeps state.
-  Widget _selfTabBody(BuildContext context) => SliverOffstage(
-        key: const ValueKey('profile-self-body'),
-        offstage: _selfTab == null,
-        sliver: SliverLayoutBuilder(builder: (context, constraints) {
-          final height = constraints.viewportMainAxisExtent -
-              MediaQuery.paddingOf(context).top -
-              _tabStripHeight;
-          final index = _visitedSelfTabs.indexOf(_selfTab ?? '');
-          return SliverToBoxAdapter(
-            child: SizedBox(
-              height: height < 240 ? 240 : height,
-              child: MediaQuery.removePadding(
-                context: context,
-                removeTop: true,
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _coordinateNested,
-                  child: IndexedStack(
-                    index: index < 0 ? null : index,
-                    sizing: StackFit.expand,
-                    children: [
-                      for (final id in _visitedSelfTabs)
-                        if (widget.selfTabs.where((t) => t.id == id).firstOrNull
-                            case final tab?)
-                          TickerMode(
-                            key: ValueKey('profile-self-$id'),
-                            enabled: _wasVisible && _selfTab == id,
+  Widget _selfTabBody(BuildContext context) {
+    final selected = _innerSelfTab;
+    final ids = [
+      ..._visitedSelfTabs,
+      if (selected == ProfileSelfTab.album &&
+          !_visitedSelfTabs.contains(ProfileSelfTab.album))
+        ProfileSelfTab.album,
+    ];
+    return SliverOffstage(
+      key: const ValueKey('profile-self-body'),
+      offstage: selected == null,
+      sliver: SliverLayoutBuilder(builder: (context, constraints) {
+        final height = constraints.viewportMainAxisExtent -
+            MediaQuery.paddingOf(context).top -
+            _tabStripHeight;
+        final index = ids.indexOf(selected ?? '');
+        return SliverToBoxAdapter(
+          child: SizedBox(
+            height: height < 240 ? 240 : height,
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: true,
+              child: ScrollConfiguration(
+                behavior: _ProfileInnerScrollBehavior(
+                  canExpandOuter: () =>
+                      _scroll.hasClients &&
+                      _scroll.position.pixels > 0 &&
+                      _nestedDragStartedAtTop,
+                  canCollapseOuter: () =>
+                      _scroll.hasClients &&
+                      _scroll.position.pixels < _scroll.position.maxScrollExtent,
+                ),
+                child: IndexedStack(
+                  index: index < 0 ? null : index,
+                  sizing: StackFit.expand,
+                  children: [
+                    for (final id in ids)
+                      if (widget.selfTabs.where((t) => t.id == id).firstOrNull
+                          case final tab?)
+                        TickerMode(
+                          key: ValueKey('profile-self-$id'),
+                          enabled: _wasVisible && selected == id,
+                          child: NotificationListener<ScrollNotification>(
+                            onNotification: (notification) =>
+                                _coordinateNested(id, notification),
                             child: AppRefreshSlot(
-                              controller: _selfTabRefreshControllers.putIfAbsent(
-                                  tab.id, AppRefreshController.new),
+                              controller: _selfTabRefreshControllers
+                                  .putIfAbsent(id, AppRefreshController.new),
                               child: Builder(
-                                builder: (context) => tab.builder!(
-                                    context, _wasVisible && _selfTab == id),
+                                builder: (context) => id == ProfileSelfTab.album
+                                    ? _embeddedAlbum(context)
+                                    : tab.builder!(
+                                        context, _wasVisible && selected == id),
                               ),
                             ),
-                          )
-                        else
-                          SizedBox.shrink(key: ValueKey('profile-self-$id')),
-                    ],
-                  ),
+                          ),
+                        )
+                      else
+                        SizedBox.shrink(key: ValueKey('profile-self-$id')),
+                  ],
                 ),
               ),
             ),
-          );
-        }),
-      );
+          ),
+        );
+      }),
+    );
+  }
+
+  Widget _embeddedAlbum(BuildContext context) {
+    final section = _filteredSection(_albumSection);
+    final state = _sectionStateFor(section);
+    return AppRefreshIndicator(
+      onRefresh: () => _manualRefresh(fromAlbumIndicator: true),
+      child: AutoPagination(
+        enabled: _innerSelfTab == ProfileSelfTab.album && _canLoadMore,
+        progress: (
+          section == null ? null : _sectionKey(section),
+          state?.pages,
+          state?.data.next?.parameters.toString(),
+        ),
+        onLoadMore: () async => await state?.more(),
+        child: CustomScrollView(
+          primary: false,
+          physics: const AlwaysScrollableScrollPhysics(),
+          slivers: _otherSectionSlivers(context, embeddedAlbum: true),
+        ),
+      ),
+    );
+  }
 
   List<Widget> _tabBodySlivers(BuildContext context) => [
-        if (_visitedSelfTabs.isNotEmpty) _selfTabBody(context),
-        if (_selfTab == null)
+        if (_visitedSelfTabs.isNotEmpty || _innerSelfTab != null)
+          _selfTabBody(context),
+        if (_innerSelfTab == null)
           if (!_showPosts)
             ..._otherSectionSlivers(context)
           else ...[
@@ -1244,14 +1413,16 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           ],
       ];
 
-  List<Widget> _otherSectionSlivers(BuildContext context) {
-    final section = _selectedSection;
+  List<Widget> _otherSectionSlivers(BuildContext context,
+      {bool embeddedAlbum = false}) {
+    final primary = embeddedAlbum ? _albumSection : _primarySection;
+    final section = _filteredSection(primary);
     if (section == null) return const [];
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
-    final state = _sectionState;
+    final state = _sectionStateFor(section);
     return [
-      if (_primarySection?.filters.isNotEmpty == true)
+      if (primary != null && primary.filters.isNotEmpty)
         SliverToBoxAdapter(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1259,7 +1430,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               AppRow(
                 title: profileSectionLabel(context, section),
                 onTap: () async {
-                  final primary = _primarySection!;
                   final id = await showAppActionSheet<String>(
                     context,
                     title: primary.label,
@@ -1286,8 +1456,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             state: state,
             getJson: _getJson,
             section: section,
-            reading: _readingViewport,
-            keyPrefix: _readingScope)
+            reading: embeddedAlbum ? null : _readingViewport,
+            keyPrefix: embeddedAlbum ? _sectionKey(section) : _readingScope)
       else
         SliverToBoxAdapter(
             child: Padding(
@@ -1935,7 +2105,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             section?.loading == true) return;
       }
       final syncPosts = _postsDirty ||
-          ((_showPosts || _restricted) && (_selfTab == null || !_feed.attempted));
+          ((_showPosts || _restricted) &&
+              (_selfTab == null || !_feed.attempted));
       if (syncPosts) {
         if ((profile.containerId != null || _sections.any((s) => s.isPosts)) &&
             !_restricted) {
@@ -2187,13 +2358,13 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                             widget.embedded ? _selfSelected : _sectionId;
                         return AppRefreshIndicator(
                             controller: _profileRefreshController,
-                            attachToSlot: _selfTab == null,
+                            attachToSlot: _innerSelfTab == null,
                             onRefresh: _load,
                             edgeOffset: MediaQuery.paddingOf(context).top,
                             child: AutoPagination(
-                                enabled: _canLoadMore,
-                                progress: _selfTab != null
-                                    ? ('self', _selfTab)
+                                enabled: _innerSelfTab == null && _canLoadMore,
+                                progress: _innerSelfTab != null
+                                    ? ('self', _innerSelfTab)
                                     : _showPosts
                                         ? (
                                             _sectionId,
@@ -2264,7 +2435,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                               ),
                                             ),
                                           ],
-                                          if (_selfTab == null)
+                                          if (_innerSelfTab == null)
                                             if (widget.embedded)
                                               SliverLayoutBuilder(
                                                 builder:
@@ -2532,8 +2703,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         message != null && owner != null && owner != widget.uid && !_restricted;
     final following = follow?.profile.isFollowing == true;
     final showSetGroup = showFollow && following && _canEditUserGroups(context);
-    final followMe =
-        follow?.profile.followMe ?? _profile?.followMe ?? _desktopFollowMe;
+    final followMe = _followMe;
     final isMutual = following && followMe == true;
     final followsMeOnly = !following && followMe == true;
     return Row(mainAxisSize: MainAxisSize.min, children: [
@@ -2647,15 +2817,13 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final isOwnProfile = self || (owner != null && owner == widget.uid);
     final following =
         _followState?.profile.isFollowing ?? _profile?.isFollowing;
-    final followMe = _followState?.profile.followMe ??
-        _profile?.followMe ??
-        _desktopFollowMe;
+    final followMe = _followMe;
     final showFollowsYou =
         !isOwnProfile && !_restricted && followMe == true && following != true;
     final relation = !isOwnProfile && !_restricted ? _relation : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
-        height: coverHeight + ringSize / 2 + 6,
+        height: coverHeight + math.max(ringSize / 2 + 2, 38.0),
         child: Stack(clipBehavior: Clip.none, children: [
           PositionedDirectional(
             top: 0,
@@ -2706,13 +2874,13 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           ),
           PositionedDirectional(
             end: 16,
-            top: coverHeight + 6,
+            top: coverHeight + 2,
             child: _primaryActions(context),
           ),
         ]),
       ),
       Padding(
-        padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 10),
+        padding: const EdgeInsetsDirectional.fromSTEB(16, 2, 16, 6),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -2726,23 +2894,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                   identity: profile?.identity ?? const UserIdentity(),
                   style: theme.textTheme.titleLarge
                       ?.copyWith(fontWeight: FontWeight.w800)),
-              if (showFollowsYou)
-                Container(
-                  key: const ValueKey('profile-follows-you'),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: colors.surfaceContainerHighest,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    strings.followsYouBadge,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: colors.onSurfaceVariant,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
             ],
           ),
           if (profile?.verifiedReason case final reason? when reason.isNotEmpty)
@@ -2755,7 +2906,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             ),
           if (profile != null && profile.description.isNotEmpty)
             Padding(
-                padding: const EdgeInsets.only(top: 8),
+                padding: const EdgeInsets.only(top: 5),
                 child: SelectionArea(
                     child: Text(profile.description,
                         style: theme.textTheme.bodyMedium))),
@@ -2764,7 +2915,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 valueListenable: IpLocationSettings.enabled,
                 builder: (context, show, _) => show
                     ? Padding(
-                        padding: const EdgeInsets.only(top: 6),
+                        padding: const EdgeInsets.only(top: 4),
                         child: Row(children: [
                           Icon(Icons.place_outlined,
                               size: 15, color: colors.onSurfaceVariant),
@@ -2778,7 +2929,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                           ),
                         ]))
                     : const SizedBox.shrink()),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             Expanded(
               child: Wrap(
@@ -2804,6 +2955,26 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 ],
               ),
             ),
+            if (showFollowsYou)
+              Container(
+                key: const ValueKey('profile-follows-you'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: colors.primary.withValues(alpha: 0.12),
+                  border: Border.all(
+                    color: colors.primary.withValues(alpha: 0.24),
+                    width: 0.8,
+                  ),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  strings.followsYouBadge,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
             if (self && widget.onFollowGroups != null)
               InkWell(
                 key: const ValueKey('profile-follow-groups'),
@@ -2847,7 +3018,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final stackWidth =
         preview.isEmpty ? 0.0 : avatarSize + (preview.length - 1) * overlap;
     return Padding(
-      padding: const EdgeInsets.only(top: 6),
+      padding: const EdgeInsets.only(top: 4),
       child: InkWell(
         key: const ValueKey('profile-common-follows'),
         borderRadius: BorderRadius.circular(8),

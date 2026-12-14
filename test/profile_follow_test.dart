@@ -102,7 +102,12 @@ void main() {
   testWidgets(
       'mutual follow shows 互相关注 and unfollowing follower shows 回关 and 关注了你',
       (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
     var following = true;
+    final name = List.filled(40, '长').join();
     Future<Map<String, dynamic>> get(Uri uri) async {
       if (uri.path == '/api/config') {
         return {
@@ -116,7 +121,7 @@ void main() {
         'data': {
           'userInfo': {
             'id': '12',
-            'screen_name': '互关好友',
+            'screen_name': name,
             'following': following,
             'follow_me': true,
           }
@@ -150,29 +155,44 @@ void main() {
     expect(find.descendant(of: button, matching: find.text('互相关注')),
         findsOneWidget);
     expect(find.byIcon(Icons.swap_horiz_rounded), findsOneWidget);
-    expect(find.byKey(const ValueKey('profile-follows-you')), findsNothing);
+    final badge = find.byKey(const ValueKey('profile-follows-you'));
+    final followers = find.bySemanticsLabel(RegExp(r'^粉丝 '));
+    final headerName = find.text(name);
+    final header = find.ancestor(of: headerName, matching: find.byType(Column)).at(1);
+    final initialHeight = tester.getSize(header).height;
+    final initialName = tester.getRect(headerName);
+    final initialStats = tester.getRect(followers);
+    expect(badge, findsNothing);
 
     await tester.tap(button);
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消关注'));
     await tester.pumpAndSettle();
 
-    expect(find.descendant(of: button, matching: find.text('回关')),
-        findsOneWidget);
-    expect(find.byKey(const ValueKey('profile-follows-you')), findsOneWidget);
+    expect(
+        find.descendant(of: button, matching: find.text('回关')), findsOneWidget);
+    expect(badge, findsOneWidget);
     expect(find.text('关注了你'), findsOneWidget);
+    final statsRow = find.ancestor(of: badge, matching: find.byType(Row)).first;
+    expect(find.descendant(of: statsRow, matching: followers), findsOneWidget);
+    expect(find.descendant(of: statsRow, matching: headerName), findsNothing);
+    expect(tester.getRect(badge).right, tester.getRect(statsRow).right);
+    expect(tester.getSize(header).height, initialHeight);
+    expect(tester.getRect(headerName), initialName);
+    expect(tester.getRect(followers), initialStats);
 
     await tester.tap(button);
     await tester.pumpAndSettle();
 
     expect(find.descendant(of: button, matching: find.text('互相关注')),
         findsOneWidget);
-    expect(find.byKey(const ValueKey('profile-follows-you')), findsNothing);
+    expect(badge, findsNothing);
   });
 
   testWidgets(
-      'desktop follow_me fallback upgrades 已关注 to 互相关注 when mobile omits follow_me',
+      'desktop follow_me true supplies the badge and actions despite mobile false',
       (tester) async {
+    var following = false;
     Future<Map<String, dynamic>> get(Uri uri) async {
       if (uri.path == '/api/config') {
         return {
@@ -184,7 +204,7 @@ void main() {
         return {
           'ok': 1,
           'data': {
-            'user': {'id': 12, 'following': true, 'follow_me': true},
+            'user': {'id': 12, 'following': following, 'follow_me': true},
             'tabList': <Object>[],
           }
         };
@@ -198,14 +218,20 @@ void main() {
           'userInfo': {
             'id': '12',
             'screen_name': '桌面互关',
-            'following': true,
+            'following': following,
+            'follow_me': false,
           }
         }
       };
     }
 
     await tester.pumpWidget(PostActions(
-      api: PostActionsApi(getJson: get, postForm: (_, __) async => {'ok': 1}),
+      api: PostActionsApi(
+          getJson: get,
+          postForm: (_, __) async {
+            following = true;
+            return {'ok': 1};
+          }),
       child: MaterialApp(
         locale: const Locale('zh'),
         supportedLocales: AppLocalizations.supportedLocales,
@@ -218,6 +244,14 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    final badge = find.byKey(const ValueKey('profile-follows-you'));
+    final button = find.byKey(const ValueKey('profile-follow'));
+    expect(badge, findsOneWidget);
+    expect(
+        find.descendant(of: button, matching: find.text('回关')), findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
     expect(find.text('互相关注'), findsOneWidget);
+    expect(badge, findsNothing);
   });
 }
