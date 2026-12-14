@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:workmanager/workmanager.dart';
 import 'notification_types.dart';
 import 'notification_background.dart';
+import 'notification_keepalive_bridge.dart';
 
 const notificationWorkName = 'com.flutterweibo.app.messageRefresh';
 
@@ -13,6 +14,14 @@ abstract class NotificationScheduler {
 }
 
 class SystemNotificationScheduler implements NotificationScheduler {
+  SystemNotificationScheduler({
+    NotificationKeepAliveBridge? keepAlive,
+    bool Function()? isForeground,
+  })  : _keepAlive = keepAlive ?? NotificationKeepAliveBridge.instance,
+        _isForeground = isForeground;
+
+  final NotificationKeepAliveBridge _keepAlive;
+  final bool Function()? _isForeground;
   Future<void>? _initializing;
   Future<void> _changes = Future.value();
   (bool, bool)? _configuration;
@@ -34,13 +43,36 @@ class SystemNotificationScheduler implements NotificationScheduler {
     await initialize();
     final enabled =
         prefs.enabled && prefs.identity != null && prefs.kinds.isNotEmpty;
-    final configuration = (enabled, prefs.wifiOnly);
     final ios = defaultTargetPlatform == TargetPlatform.iOS;
     const settingsChannel = MethodChannel('weibo/notification_settings');
     if (ios) {
       await settingsChannel.invokeMethod<void>(
           'setBackgroundRefreshEnabled', enabled);
     }
+    await _reconcileWork(prefs, enabled, ios, settingsChannel);
+    if (!ios) {
+      final language = prefs.language == 'system'
+          ? PlatformDispatcher.instance.locale.languageCode
+          : prefs.language;
+      final chinese = language == 'zh';
+      try {
+        await _keepAlive
+            .sync(
+                enabled: prefs.keepAlive,
+                active: enabled && prefs.keepAlive,
+                title: chinese ? '微博通知' : 'Weibo notifications',
+                subtitle: chinese ? '正在后台检查新消息' : 'Checking for new messages',
+                appInForeground: _isForeground?.call() ?? false)
+            .timeout(const Duration(seconds: 2));
+      } catch (_) {
+        // The periodic job remains available when keepalive cannot start.
+      }
+    }
+  }
+
+  Future<void> _reconcileWork(NotificationPreferences prefs, bool enabled,
+      bool ios, MethodChannel settingsChannel) async {
+    final configuration = (enabled, prefs.wifiOnly);
     if (!enabled) {
       await Workmanager().cancelByUniqueName(notificationWorkName);
       _configuration = configuration;

@@ -18,6 +18,70 @@ void main() {
               data: MediaQueryData(textScaler: TextScaler.linear(scale)),
               child: Align(alignment: Alignment.bottomCenter, child: child))));
 
+  const mobile =
+      TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android});
+  for (final scale in [0.85, 1.0]) {
+    testWidgets(
+        'composer centers one line and grows upward at text scale $scale',
+        (tester) async {
+      final input = TextEditingController(text: 'One line');
+      final emoji = EmojiCatalogStore();
+      addTearDown(input.dispose);
+      addTearDown(emoji.dispose);
+      await tester.pumpWidget(app(
+        EmojiScope(
+          store: emoji,
+          child: ChatComposer(
+            controller: input,
+            enabled: true,
+            canSend: true,
+            onChanged: (_) {},
+            onPickPhoto: () async {},
+            onRecordVoice: (_) async {},
+            onSend: () async {},
+          ),
+        ),
+        scale: scale,
+      ));
+
+      final shell = find.byKey(const Key('chat-input-shell'));
+      final attachment = find.byKey(const Key('chat-attachment-menu'));
+      final send = find.byKey(const Key('chat-send'));
+      final mic = find.widgetWithIcon(IconButton, Icons.mic_none_rounded);
+      final emojiButton = find.widgetWithIcon(
+          IconButton, Icons.sentiment_satisfied_alt_outlined);
+      final before = tester.getRect(shell);
+      expect(before.height, closeTo(44, 0.5));
+      for (final action in [attachment, mic, send]) {
+        final rect = tester.getRect(action);
+        expect(rect.height, closeTo(44, 0.5));
+        expect(rect.center.dy, closeTo(before.center.dy, 0.5));
+        expect(rect.bottom, closeTo(before.bottom, 0.5));
+      }
+      final editable =
+          find.descendant(of: shell, matching: find.byType(EditableText));
+      expect(tester.getCenter(editable).dy, closeTo(before.center.dy, 1));
+      expect(tester.widget<IconButton>(emojiButton).tooltip, 'Weibo emoji');
+      expect(tester.getSize(emojiButton).height, closeTo(42, 0.5));
+      final emojiBottom = tester.getRect(emojiButton).bottom;
+
+      var previousTop = before.top;
+      for (final draft in ['one\ntwo\nthree', 'one\ntwo\nthree\nfour']) {
+        await tester.enterText(find.byType(TextField), draft);
+        await tester.pump();
+        final after = tester.getRect(shell);
+        expect(after.top, lessThan(previousTop));
+        previousTop = after.top;
+        expect(after.bottom, closeTo(before.bottom, 1));
+        for (final action in [attachment, mic, send]) {
+          expect(tester.getRect(action).bottom, closeTo(after.bottom, 1));
+        }
+        expect(tester.getRect(emojiButton).bottom, closeTo(emojiBottom, 1));
+        expect(tester.takeException(), isNull);
+      }
+    }, variant: mobile);
+  }
+
   testWidgets('attachments stay behind plus and only the selected action runs',
       (tester) async {
     final input = TextEditingController();

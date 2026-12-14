@@ -836,7 +836,76 @@ void _selfProfileTests() {
         find.byKey(const ValueKey('profile-new-followers-dot')), findsNothing);
     expect(find.bySemanticsLabel('粉丝 8'), findsOneWidget);
     final avatar = tester.getSize(find.byKey(const ValueKey('profile-avatar')));
-    expect(avatar.width, 76);
+    expect(avatar.width, 70);
+  });
+
+  testWidgets('compact profile header fits the follow button and stats badge',
+      (tester) async {
+    const topPadding = 44.0;
+    tester.view.padding =
+        FakeViewPadding(top: topPadding * tester.view.devicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+
+    Future<Map<String, dynamic>> getJson(Uri uri) async {
+      if (uri.path == '/api/config') {
+        return {
+          'ok': 1,
+          'data': {'uid': '7', 'login': true, 'st': 't'},
+        };
+      }
+      if (uri.host == 'weibo.com' ||
+          uri.queryParameters.containsKey('containerid')) {
+        return _selfJson(uri);
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'userInfo': {
+            'id': 12,
+            'screen_name': '作者',
+            'following': false,
+            'follow_me': true,
+            'follow_count': 37,
+            'followers_count': 8,
+          },
+        },
+      };
+    }
+
+    await tester.pumpWidget(PostActions(
+      api: PostActionsApi(
+        getJson: getJson,
+        postForm: (_, __) async => throw StateError('unexpected write'),
+      ),
+      child: _localized(ProfilePage(uid: '12', getJson: getJson)),
+    ));
+    await tester.pumpAndSettle();
+
+    final banner = find.byKey(const ValueKey('profile-banner'));
+    final avatar = find.byKey(const ValueKey('profile-avatar'));
+    final follow = find.byKey(const ValueKey('profile-follow'));
+    final badge = find.byKey(const ValueKey('profile-follows-you'));
+    final headerStack = find.ancestor(of: banner, matching: find.byType(Stack));
+    final statsRow = find.ancestor(of: badge, matching: find.byType(Row));
+
+    final bannerRect = tester.getRect(banner);
+    final headerRect = tester.getRect(headerStack.first);
+    final followRect = tester.getRect(follow);
+    final statsRect = tester.getRect(statsRow.first);
+    final badgeRect = tester.getRect(badge);
+
+    expect(bannerRect.height, 100.0 + topPadding);
+    expect(tester.getSize(avatar), const Size.square(70));
+    expect(followRect.top, bannerRect.bottom + 2);
+    expect(followRect.height, 36.0);
+    expect(followRect.bottom, lessThanOrEqualTo(headerRect.bottom));
+    expect(follow.hitTestable(at: const Alignment(0, 0.98)), findsOneWidget);
+
+    final followers = find.bySemanticsLabel('粉丝 8');
+    expect(tester.getRect(followers).right, lessThan(badgeRect.left));
+    expect(badgeRect.right, headerRect.right - 16);
+    expect(badgeRect.right, statsRect.right);
+    expect(badgeRect.center.dy, statsRect.center.dy);
   });
 
   testWidgets(
@@ -1055,112 +1124,225 @@ void _selfProfileTests() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-      'Android Me page back-to-top resets both inner tab and outer profile; iOS omits it',
-      (tester) async {
-    Future<Map<String, dynamic>> meJson(Uri uri) async {
-      if (uri.host == 'weibo.com') return {'ok': 0};
-      if (!uri.queryParameters.containsKey('containerid')) {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+        '${platform.name} Me expands the pinned header on a new pull and back opens Posts',
+        (tester) async {
+      final albumCursors = <String?>[];
+      Future<Map<String, dynamic>> meJson(Uri uri) async {
+        if (uri.path == '/ajax/profile/getImageWall') {
+          final cursor = uri.queryParameters['sinceid'];
+          albumCursors.add(cursor);
+          return {
+            'ok': 1,
+            'data': {
+              'album_list': [
+                {
+                  'pic_title': cursor == '0' ? '相册首页' : '相册续页',
+                  'containerid': 'album_$cursor',
+                },
+              ],
+              'list': [],
+              'since_id': cursor == '0' ? 'album-next' : '0',
+            },
+          };
+        }
+        if (uri.host == 'weibo.com') return {'ok': 0};
+        if (!uri.queryParameters.containsKey('containerid')) {
+          return {
+            'ok': 1,
+            'data': {
+              'userInfo': {'id': 12, 'screen_name': '我自己'},
+              'tabsInfo': {
+                'tabs': [
+                  {'tab_type': 'weibo', 'containerid': 'posts'},
+                ],
+              },
+            },
+          };
+        }
         return {
           'ok': 1,
           'data': {
-            'userInfo': {'id': 12, 'screen_name': '我自己'},
-            'tabsInfo': {
-              'tabs': [
-                {'tab_type': 'weibo', 'containerid': 'posts'},
-              ],
-            },
+            'statuses': [
+              for (var i = 1; i <= 25; i++)
+                {'idstr': '$i', 'text': '我的第 $i 条微博'},
+            ],
           },
         };
       }
-      return {
-        'ok': 1,
-        'data': {
-          'statuses': [
-            for (var i = 1; i <= 25; i++) {'idstr': '$i', 'text': '我的第 $i 条微博'},
+
+      final outer = ScrollController();
+      addTearDown(outer.dispose);
+      await tester.pumpWidget(MediaQuery(
+        data: MediaQueryData(
+          size: const Size(400, 800),
+          padding: const EdgeInsets.only(top: 44, bottom: 24),
+          disableAnimations: platform == TargetPlatform.android,
+        ),
+        child: MaterialApp(
+          theme: ThemeData(platform: platform),
+          locale: const Locale('zh'),
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
           ],
-        },
-      };
-    }
-
-    Widget buildMe(TargetPlatform platform, ScrollController outerScroll) =>
-        MediaQuery(
-          data: const MediaQueryData(
-            size: Size(400, 800),
-            padding: EdgeInsets.only(top: 44, bottom: 24),
-          ),
-          child: MaterialApp(
-            theme: ThemeData(platform: platform),
-            locale: const Locale('zh'),
-            supportedLocales: const [Locale('zh'), Locale('en')],
-            localizationsDelegates: const [
-              AppLocalizations.delegate,
-              ...GlobalMaterialLocalizations.delegates,
-            ],
-            home: ProfilePage(
-              uid: '12',
-              getJson: meJson,
-              scrollController: outerScroll,
-              onSwitchAccount: () {},
-              onOpenSettings: () {},
-              onEditProfile: () {},
-              onFollowGroups: () {},
-              selfTabs: [
-                const ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博'),
-                ProfileSelfTab(
-                  id: 'likes',
-                  label: '赞',
-                  builder: (_, __) => ListView.builder(
-                    itemCount: 40,
-                    itemBuilder: (_, i) => ListTile(title: Text('赞的微博 #$i')),
-                  ),
+          home: ProfilePage(
+            uid: '12',
+            getJson: meJson,
+            scrollController: outer,
+            selfTabs: [
+              const ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博'),
+              ProfileSelfTab(
+                id: 'likes',
+                label: '赞',
+                builder: (_, __) => ListView.builder(
+                  itemCount: 40,
+                  itemBuilder: (_, i) => ListTile(title: Text('赞的微博 #$i')),
                 ),
-              ],
-            ),
+              ),
+              const ProfileSelfTab(id: ProfileSelfTab.album, label: '相册'),
+            ],
           ),
-        );
+        ),
+      ));
+      await tester.pumpAndSettle();
 
-    final androidScroll = ScrollController();
-    addTearDown(androidScroll.dispose);
-    await tester.pumpWidget(buildMe(TargetPlatform.android, androidScroll));
-    await tester.pumpAndSettle();
+      final tabs = find.byType(HomeStyleTabs<String>);
+      final strip = find.byKey(const ValueKey('profile-tabs'));
+      final header = find.text('我自己').hitTestable();
+      final expandedTop = find.byKey(const ValueKey('profile-scroll-to-top'));
+      final back = find.byKey(const ValueKey('profile-pinned-back'));
+      final initialStripTop = tester.getTopLeft(strip).dy;
+      final likesList = find.byType(ListView);
 
-    final expandedTop = find.byKey(const ValueKey('profile-scroll-to-top'));
-    expect(expandedTop, findsOneWidget);
-    expect(tester.widget<GlassTopAction>(expandedTop).onPressed, isNull);
-    expect(
-      find.byKey(const ValueKey('profile-pinned-scroll-to-top')),
-      findsNothing,
-    );
+      Future<void> select(String label) async {
+        await tester.tap(find.descendant(of: tabs, matching: find.text(label)));
+        await tester.pumpAndSettle();
+        expect(outer.offset, 0);
+        expect(tester.getTopLeft(strip).dy, initialStripTop);
+        expect(header, findsOneWidget);
+        expect(back, findsNothing);
+      }
 
-    await tester.tap(find.descendant(
-        of: find.byType(HomeStyleTabs<String>), matching: find.text('赞')));
-    await tester.pumpAndSettle();
-    await tester.drag(find.text('赞的微博 #1'), const Offset(0, -650));
-    await tester.pumpAndSettle();
-    expect(androidScroll.offset, greaterThan(100));
-    expect(find.text('赞的微博 #0'), findsNothing);
+      void expectPinned() {
+        expect(outer.offset, greaterThan(100));
+        expect(tester.getTopLeft(strip).dy, closeTo(44, 0.5));
+        expect(header, findsNothing);
+        expect(back, findsOneWidget);
+      }
 
-    final pinnedTop =
-        find.byKey(const ValueKey('profile-pinned-scroll-to-top'));
-    expect(pinnedTop, findsOneWidget);
+      Future<void> expectPullExpandsHeader(
+          Offset pullFrom, ScrollPosition inner) async {
+        expect(inner.pixels, inner.minScrollExtent);
+        final pinnedOffset = outer.offset;
+        final pull = await tester.startGesture(pullFrom);
+        await pull.moveBy(const Offset(0, 36));
+        await tester.pump();
+        final afterDragStart = outer.offset;
+        await pull.moveBy(const Offset(0, 36));
+        await tester.pump();
+        final expandedOffset = outer.offset;
+        expect(expandedOffset, lessThan(pinnedOffset));
+        expect(expandedOffset, closeTo(afterDragStart - 36, 0.01));
+        expect(inner.pixels, inner.minScrollExtent);
+        await pull.up();
+        await tester.pumpAndSettle();
+        expect(outer.offset, expandedOffset);
+        expect(inner.pixels, inner.minScrollExtent);
+      }
 
-    await tester.tap(pinnedTop);
-    await tester.pumpAndSettle();
-    expect(androidScroll.offset, 0);
-    expect(find.text('赞的微博 #0'), findsOneWidget);
-    expect(pinnedTop, findsNothing);
+      Future<void> expectPinnedBackOpensPosts() async {
+        expectPinned();
+        expect(tester.getTopLeft(back).dx, tester.getTopLeft(strip).dx);
+        expect(tester.getTopRight(back).dx,
+            lessThanOrEqualTo(tester.getTopLeft(tabs).dx));
+        expect(find.byKey(const ValueKey('profile-pinned-scroll-to-top')),
+            findsNothing);
 
-    final iosScroll = ScrollController();
-    addTearDown(iosScroll.dispose);
-    await tester.pumpWidget(buildMe(TargetPlatform.iOS, iosScroll));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('profile-scroll-to-top')), findsNothing);
-    expect(
-      find.byKey(const ValueKey('profile-pinned-scroll-to-top')),
-      findsNothing,
-    );
-  });
+        await tester.tap(back);
+        await tester.pumpAndSettle();
+        expect(outer.offset, 0);
+        expect(tester.widget<HomeStyleTabs<String>>(tabs).selected,
+            ProfileSelfTab.posts);
+        expect(find.text('我的第 1 条微博'), findsOneWidget);
+        expect(tester.getTopLeft(strip).dy, initialStripTop);
+        expect(header, findsOneWidget);
+        expect(back, findsNothing);
+      }
+
+      if (platform == TargetPlatform.android) {
+        expect(expandedTop, findsOneWidget);
+        expect(tester.widget<GlassTopAction>(expandedTop).onPressed, isNull);
+      } else {
+        expect(expandedTop, findsNothing);
+      }
+
+      await select('赞');
+      await tester.drag(find.text('赞的微博 #1'), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expectPinned();
+      final likesPosition = tester
+          .state<ScrollableState>(
+              find.descendant(of: likesList, matching: find.byType(Scrollable)))
+          .position;
+      final pinnedOffset = outer.offset;
+      expect(likesPosition.pixels, greaterThan(likesPosition.minScrollExtent));
+
+      // Cross the inner top while keeping the same pointer down.
+      final returnDrag = await tester.startGesture(
+          tester.getTopLeft(likesList) + const Offset(100, 24));
+      await returnDrag.moveBy(const Offset(0, 40));
+      await tester.pump();
+      expect(likesPosition.pixels, greaterThan(likesPosition.minScrollExtent));
+      await returnDrag.moveBy(Offset(
+          0, likesPosition.pixels - likesPosition.minScrollExtent + 72));
+      await tester.pump();
+      expect(
+          likesPosition.pixels, lessThanOrEqualTo(likesPosition.minScrollExtent));
+      expect(outer.offset, pinnedOffset);
+      expectPinned();
+      await returnDrag.up();
+      await tester.pumpAndSettle();
+      expect(likesPosition.pixels, closeTo(likesPosition.minScrollExtent, 0.01));
+      expect(outer.offset, pinnedOffset);
+      expectPinned();
+
+      await expectPullExpandsHeader(tester.getCenter(likesList), likesPosition);
+      await tester.drag(likesList, Offset(0, outer.offset + 40));
+      await tester.pumpAndSettle();
+      expect(outer.offset, 0);
+      expect(tester.getTopLeft(strip).dy, initialStripTop);
+      expect(header, findsOneWidget);
+      expect(back, findsNothing);
+      expect(tester.widget<HomeStyleTabs<String>>(tabs).selected, 'likes');
+      await tester.drag(find.text('赞的微博 #1'), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await expectPinnedBackOpensPosts();
+
+      await select('相册');
+      expect(albumCursors, ['0', 'album-next']);
+      expect(find.text('相册续页'), findsOneWidget);
+      final albumList = find.descendant(
+          of: find.byKey(const ValueKey('profile-self-body')),
+          matching: find.byType(CustomScrollView));
+      expect(albumList, findsOneWidget);
+      await tester.drag(albumList, const Offset(0, -500));
+      await tester.pumpAndSettle();
+      expectPinned();
+      final albumPosition = tester
+          .state<ScrollableState>(find.descendant(
+              of: albumList, matching: find.byType(Scrollable)).first)
+          .position;
+      expect(albumPosition.maxScrollExtent, albumPosition.minScrollExtent);
+      await expectPullExpandsHeader(tester.getCenter(albumList), albumPosition);
+      await tester.drag(albumList, const Offset(0, -300));
+      await tester.pumpAndSettle();
+      await expectPinnedBackOpensPosts();
+      expect(albumCursors, ['0', 'album-next']);
+    });
+  }
 
   testWidgets('non-embedded other-user profile tabs scroll with the page',
       (tester) async {
@@ -1766,7 +1948,10 @@ void _selfProfileTests() {
     store.owner.value = '12';
     for (var i = 0;
         i < 50 &&
-            (find.byKey(const ValueKey('profile-settings')).evaluate().isEmpty ||
+            (find
+                    .byKey(const ValueKey('profile-settings'))
+                    .evaluate()
+                    .isEmpty ||
                 find.text('我自己').evaluate().isEmpty);
         i++) {
       await tester.pump(const Duration(milliseconds: 20));
@@ -1862,8 +2047,8 @@ void _selfProfileTests() {
     final tabsWidgetFinder = find.byType(HomeStyleTabs<String>);
 
     // 1. Embedded custom tab ('评论'): scroll header past collapse, then scroll inner list.
-    await tester.tap(
-        find.descendant(of: tabsWidgetFinder, matching: find.text('评论')));
+    await tester
+        .tap(find.descendant(of: tabsWidgetFinder, matching: find.text('评论')));
     await tester.pumpAndSettle();
     await tester.drag(find.text('评论 #1'), const Offset(0, -650));
     await tester.pumpAndSettle();

@@ -878,11 +878,14 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
 
   Future<void> _handleTopTabDoubleTap() => performTopTabDoubleTap(
         scroll: _activeDestinationScroll,
-        scrollToTop: _scrollToTop,
+        scrollToTop: _scrollToTopAsync,
         onRefresh: _refreshPage,
       );
 
   void _scrollToTop() => scrollControllerToTop(_activeDestinationScroll);
+
+  Future<void> _scrollToTopAsync() =>
+      scrollControllerToTopAsync(_activeDestinationScroll);
 
   void _cancelBottomTap() {
     _pendingBottomTap?.cancel();
@@ -959,8 +962,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     }
     if (_pendingBottomTap != null) {
       _cancelBottomTap();
-      if (_enabled(_NavigationOption.bottomTop)) _scrollToTop();
-      unawaited(_refreshPage());
+      unawaited(_handleBottomDoubleTap());
       return;
     }
     final page = _currentPage;
@@ -974,6 +976,19 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
         _scrollToTop();
       }
     });
+  }
+
+  Future<void> _handleBottomDoubleTap() async {
+    final page = _currentPage;
+    final scroll = _activeDestinationScroll;
+    final displaced = scroll != null &&
+        scroll.hasClients &&
+        scroll.positions.length == 1 &&
+        scroll.position.hasContentDimensions &&
+        (scroll.position.pixels - scroll.position.minScrollExtent).abs() >= 2.0;
+    if (_enabled(_NavigationOption.bottomTop)) await _scrollToTopAsync();
+    if (displaced) await WidgetsBinding.instance.endOfFrame;
+    if (mounted && page == _currentPage) await _refreshPage();
   }
 
   Future<void> _refreshPage() async {
@@ -1941,15 +1956,6 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                                 ]
                               ),
                               (
-                                '${strings.settingsPrivacyWatermark} privacy watermark official 隐私 水印 官方',
-                                [
-                                  AppRow(
-                                      icon: Icons.shield_outlined,
-                                      title: strings.settingsPrivacyWatermark,
-                                      onTap: widget.onOfficialSettings)
-                                ]
-                              ),
-                              (
                                 '${ui(context, Copy.accountAndLogin)} account login 账号 登录',
                                 [
                                   AppRow(
@@ -2019,24 +2025,6 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                                   HomeTopBarGlassSettings.setEnabled)
                             ]
                           ),
-                          (
-                            '${strings.settingsBackgroundBlur} 后台 模糊 多任务 隐私 blur privacy switcher recents',
-                            [
-                              _deviceSwitch(
-                                  strings.settingsBackgroundBlur,
-                                  BackgroundBlurSettings.enabled,
-                                  BackgroundBlurSettings.setEnabled)
-                            ]
-                          ),
-                          (
-                            '${strings.settingsStripPhotoExif} exif 隐私 图片 元数据 定位 拍摄 抹去 清除 privacy photo metadata gps',
-                            [
-                              _deviceSwitch(
-                                  strings.settingsStripPhotoExif,
-                                  PhotoExifSettings.enabled,
-                                  PhotoExifSettings.setEnabled)
-                            ]
-                          ),
                           if (readingText != null)
                             (
                               '${strings.settingsBodyTextSize} font text size 字号 字体 正文',
@@ -2052,166 +2040,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                         ]
                       ),
                       (
-                        strings.settingsInteractionGestures,
-                        [
-                          (
-                            '${strings.longPressToCompose} long press compose 长按 发帖 发布',
-                            [
-                              _deviceSwitch(strings.longPressToCompose,
-                                  _longPressToCompose, _setLongPressToCompose)
-                            ]
-                          ),
-                          (
-                            '${strings.longPressToRepostAndComment} long press repost comment like feed 长按 转发 评论 点赞 转评赞 信息流 误触',
-                            [
-                              _deviceSwitch(
-                                strings.longPressToRepostAndComment,
-                                FeedActionsSettings.longPressActions,
-                                FeedActionsSettings.setLongPressActions,
-                              )
-                            ]
-                          ),
-                          (
-                            '${strings.tabHorizontalSwipe} home messages profile me search detail tab horizontal swipe 首页 消息 个人主页 我的 搜索 详情 标签 横滑 滑动切换',
-                            [
-                              _deviceSwitch(
-                                strings.tabHorizontalSwipe,
-                                TabSwipeSettings.enabled,
-                                TabSwipeSettings.setEnabled,
-                              )
-                            ]
-                          ),
-                          (
-                            '${strings.bottomTabCurrentIconTap} ${strings.bottomTabTapSingleTopDoubleRefresh} ${strings.bottomTabTapDoubleTopOnly} bottom tab tap double top refresh 底栏 图标 单击 双击 返回 顶部 刷新',
-                            [_bottomTabTapSetting()]
-                          ),
-                          (
-                            '${strings.topTabDoubleTapSetting} top bar tab double tap scroll refresh 顶栏 顶部 导航栏 标签 tab 双击 返回 顶部 回顶 刷新',
-                            [_topTabDoubleTapSetting()]
-                          ),
-                          (
-                            '${strings.detailActionBarPosition} detail action bar side 详情 操作栏 左右 位置',
-                            [_detailActionBarSetting()]
-                          ),
-                          (
-                            '${strings.settingsHaptics} haptics vibration feedback 震动 触感 触觉 反馈',
-                            [_hapticsSetting()]
-                          ),
-                        ]
-                      ),
-                      (
-                        strings.settingsVideoMedia,
-                        [
-                          (
-                            '${strings.settingsAutoPlayVideo} video autoplay auto play start 点进 打开 视频 自动 播放 不自动播放 手动',
-                            [
-                              _deviceSwitch(
-                                  strings.settingsAutoPlayVideo,
-                                  VideoPlaybackSettings.autoPlayVideo,
-                                  VideoPlaybackSettings.setAutoPlayVideo)
-                            ]
-                          ),
-                          (
-                            '${strings.settingsMuteVideo} video mute silent 视频 静音 播放',
-                            [
-                              _deviceSwitch(
-                                  strings.settingsMuteVideo,
-                                  VideoPlaybackSettings.muteVideo,
-                                  VideoPlaybackSettings.setMuteVideo)
-                            ]
-                          ),
-                          (
-                            '${strings.settingsLoopVideo} video loop repeat 视频 循环 重复 播放',
-                            [
-                              _deviceSwitch(
-                                  strings.settingsLoopVideo,
-                                  VideoPlaybackSettings.loopVideo,
-                                  VideoPlaybackSettings.setLoopVideo)
-                            ]
-                          ),
-                          (
-                            '${strings.settingsMuteLivePhoto} live photo mute silent 实况 照片 动态图 静音',
-                            [
-                              _deviceSwitch(
-                                  strings.settingsMuteLivePhoto,
-                                  VideoPlaybackSettings.muteLivePhoto,
-                                  VideoPlaybackSettings.setMuteLivePhoto)
-                            ]
-                          ),
-                          (
-                            '${strings.settingsVideoGestures} video gesture brightness volume seek 视频 手势 亮度 音量 快进 倍速',
-                            [
-                              _deviceSwitch(
-                                  strings.settingsVideoGestures,
-                                  VideoPlaybackSettings.gesturesEnabled,
-                                  VideoPlaybackSettings.setGesturesEnabled)
-                            ]
-                          ),
-                          (
-                            '${strings.settingsVideoBackgroundExit} video background exit pip floating audio playback 视频 直播 退出 后台 悬浮窗 画中画 仅音频 播放 熄屏 锁屏',
-                            [
-                              ValueListenableBuilder<VideoExitBehavior>(
-                                valueListenable: VideoPlaybackSettings
-                                    .backgroundExitBehavior,
-                                builder: (context, mode, _) => AppRow(
-                                  icon: mode == VideoExitBehavior.audioOnly
-                                      ? Icons.headphones_rounded
-                                      : Icons.picture_in_picture_rounded,
-                                  title: strings.settingsVideoBackgroundExit,
-                                  value: videoExitBehaviorLabel(strings, mode),
-                                  haptic: false,
-                                  onTap: () async {
-                                    final picked = await pickVideoExitBehavior(
-                                      context,
-                                      title:
-                                          strings.settingsVideoBackgroundExit,
-                                      current: mode,
-                                    );
-                                    if (picked == null) return;
-                                    await VideoPlaybackSettings
-                                        .setBackgroundExitBehavior(picked);
-                                    await MediaSystemControl
-                                        .setBackgroundPlaybackEnabled(
-                                      picked == VideoExitBehavior.audioOnly,
-                                    );
-                                    if (context.mounted) update(() {});
-                                  },
-                                ),
-                              )
-                            ]
-                          ),
-                          (
-                            '${strings.settingsVideoPageExit} video page back exit floating mini audio 视频 直播 退出 前一页 返回 悬浮窗 小窗 仅音频',
-                            [
-                              ValueListenableBuilder<VideoExitBehavior>(
-                                valueListenable:
-                                    VideoPlaybackSettings.pageExitBehavior,
-                                builder: (context, mode, _) => AppRow(
-                                  icon: mode == VideoExitBehavior.audioOnly
-                                      ? Icons.headphones_rounded
-                                      : Icons.picture_in_picture_alt_rounded,
-                                  title: strings.settingsVideoPageExit,
-                                  value: videoExitBehaviorLabel(strings, mode),
-                                  haptic: false,
-                                  onTap: () async {
-                                    final picked = await pickVideoExitBehavior(
-                                      context,
-                                      title: strings.settingsVideoPageExit,
-                                      current: mode,
-                                    );
-                                    if (picked == null) return;
-                                    await VideoPlaybackSettings
-                                        .setPageExitBehavior(picked);
-                                    if (context.mounted) update(() {});
-                                  },
-                                ),
-                              )
-                            ]
-                          ),
-                        ]
-                      ),
-                      (
-                        strings.settingsReadingFeedBlocking,
+                        strings.settingsReadingFeed,
                         [
                           (
                             '${strings.homeDefaultBoard} default home board 默认 首页 板块 分组',
@@ -2337,11 +2166,6 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                               )
                             ]
                           ),
-                          if (imageSettings != null)
-                            (
-                              '${strings.settingsImageLoading} image loading wifi data 图片 加载 流量',
-                              [_timelineImageOptions(imageSettings)]
-                            ),
                           if (widget.timelinePageLimit case final limit?)
                             (
                               '${strings.settingsRefreshPages} refresh pages timeline 刷新 页数',
@@ -2364,6 +2188,193 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                                 )
                               ]
                             ),
+                        ]
+                      ),
+                      (
+                        strings.settingsVideoMedia,
+                        [
+                          if (imageSettings != null)
+                            (
+                              '${strings.settingsImageLoading} image loading wifi data 图片 加载 流量',
+                              [_timelineImageOptions(imageSettings)]
+                            ),
+                          (
+                            '${strings.settingsAutoPlayVideo} video autoplay auto play start 点进 打开 视频 自动 播放 不自动播放 手动',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsAutoPlayVideo,
+                                  VideoPlaybackSettings.autoPlayVideo,
+                                  VideoPlaybackSettings.setAutoPlayVideo)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsMuteVideo} video mute silent 视频 静音 播放',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsMuteVideo,
+                                  VideoPlaybackSettings.muteVideo,
+                                  VideoPlaybackSettings.setMuteVideo)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsLoopVideo} video loop repeat 视频 循环 重复 播放',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsLoopVideo,
+                                  VideoPlaybackSettings.loopVideo,
+                                  VideoPlaybackSettings.setLoopVideo)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsMuteLivePhoto} live photo mute silent 实况 照片 动态图 静音',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsMuteLivePhoto,
+                                  VideoPlaybackSettings.muteLivePhoto,
+                                  VideoPlaybackSettings.setMuteLivePhoto)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsVideoGestures} video gesture brightness volume seek 视频 手势 亮度 音量 快进 倍速',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsVideoGestures,
+                                  VideoPlaybackSettings.gesturesEnabled,
+                                  VideoPlaybackSettings.setGesturesEnabled)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsVideoBackgroundExit} video background exit pip floating audio playback 视频 直播 退出 后台 悬浮窗 画中画 仅音频 播放 熄屏 锁屏',
+                            [
+                              ValueListenableBuilder<VideoExitBehavior>(
+                                valueListenable: VideoPlaybackSettings
+                                    .backgroundExitBehavior,
+                                builder: (context, mode, _) => AppRow(
+                                  icon: mode == VideoExitBehavior.audioOnly
+                                      ? Icons.headphones_rounded
+                                      : Icons.picture_in_picture_rounded,
+                                  title: strings.settingsVideoBackgroundExit,
+                                  value: videoExitBehaviorLabel(strings, mode),
+                                  haptic: false,
+                                  onTap: () async {
+                                    final picked = await pickVideoExitBehavior(
+                                      context,
+                                      title:
+                                          strings.settingsVideoBackgroundExit,
+                                      current: mode,
+                                    );
+                                    if (picked == null) return;
+                                    await VideoPlaybackSettings
+                                        .setBackgroundExitBehavior(picked);
+                                    await MediaSystemControl
+                                        .setBackgroundPlaybackEnabled(
+                                      picked == VideoExitBehavior.audioOnly,
+                                    );
+                                    if (context.mounted) update(() {});
+                                  },
+                                ),
+                              )
+                            ]
+                          ),
+                          (
+                            '${strings.settingsVideoPageExit} video page back exit floating mini audio 视频 直播 退出 前一页 返回 悬浮窗 小窗 仅音频',
+                            [
+                              ValueListenableBuilder<VideoExitBehavior>(
+                                valueListenable:
+                                    VideoPlaybackSettings.pageExitBehavior,
+                                builder: (context, mode, _) => AppRow(
+                                  icon: mode == VideoExitBehavior.audioOnly
+                                      ? Icons.headphones_rounded
+                                      : Icons.picture_in_picture_alt_rounded,
+                                  title: strings.settingsVideoPageExit,
+                                  value: videoExitBehaviorLabel(strings, mode),
+                                  haptic: false,
+                                  onTap: () async {
+                                    final picked = await pickVideoExitBehavior(
+                                      context,
+                                      title: strings.settingsVideoPageExit,
+                                      current: mode,
+                                    );
+                                    if (picked == null) return;
+                                    await VideoPlaybackSettings
+                                        .setPageExitBehavior(picked);
+                                    if (context.mounted) update(() {});
+                                  },
+                                ),
+                              )
+                            ]
+                          ),
+                        ]
+                      ),
+                      (
+                        strings.settingsInteractionGestures,
+                        [
+                          (
+                            '${strings.longPressToCompose} long press compose 长按 发帖 发布',
+                            [
+                              _deviceSwitch(strings.longPressToCompose,
+                                  _longPressToCompose, _setLongPressToCompose)
+                            ]
+                          ),
+                          (
+                            '${strings.longPressToRepostAndComment} long press repost comment like feed 长按 转发 评论 点赞 转评赞 信息流 误触',
+                            [
+                              _deviceSwitch(
+                                strings.longPressToRepostAndComment,
+                                FeedActionsSettings.longPressActions,
+                                FeedActionsSettings.setLongPressActions,
+                              )
+                            ]
+                          ),
+                          (
+                            '${strings.tabHorizontalSwipe} home messages profile me search detail tab horizontal swipe 首页 消息 个人主页 我的 搜索 详情 标签 横滑 滑动切换',
+                            [
+                              _deviceSwitch(
+                                strings.tabHorizontalSwipe,
+                                TabSwipeSettings.enabled,
+                                TabSwipeSettings.setEnabled,
+                              )
+                            ]
+                          ),
+                          (
+                            '${strings.bottomTabCurrentIconTap} ${strings.bottomTabTapSingleTopDoubleRefresh} ${strings.bottomTabTapDoubleTopOnly} bottom tab tap double top refresh 底栏 图标 单击 双击 返回 顶部 刷新',
+                            [_bottomTabTapSetting()]
+                          ),
+                          (
+                            '${strings.topTabDoubleTapSetting} top bar tab double tap scroll refresh 顶栏 顶部 导航栏 标签 tab 双击 返回 顶部 回顶 刷新',
+                            [_topTabDoubleTapSetting()]
+                          ),
+                          (
+                            '${strings.detailActionBarPosition} detail action bar side 详情 操作栏 左右 位置',
+                            [_detailActionBarSetting()]
+                          ),
+                          (
+                            '${strings.settingsHaptics} haptics vibration feedback 震动 触感 触觉 反馈',
+                            [_hapticsSetting()]
+                          ),
+                        ]
+                      ),
+                      (
+                        strings.settingsPrivacySecurity,
+                        [
+                          (
+                            '${strings.settingsStripPhotoExif} exif 隐私 图片 元数据 定位 拍摄 抹去 清除 privacy photo metadata gps',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsStripPhotoExif,
+                                  PhotoExifSettings.enabled,
+                                  PhotoExifSettings.setEnabled)
+                            ]
+                          ),
+                          (
+                            '${strings.settingsBackgroundBlur} 后台 模糊 多任务 隐私 blur privacy switcher recents',
+                            [
+                              _deviceSwitch(
+                                  strings.settingsBackgroundBlur,
+                                  BackgroundBlurSettings.enabled,
+                                  BackgroundBlurSettings.setEnabled)
+                            ]
+                          ),
                           (
                             '${strings.settingsBlocking} filter block keyword mute 屏蔽 过滤 关键词',
                             [
@@ -2383,6 +2394,16 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                               )
                             ]
                           ),
+                          if (widget.authenticated)
+                            (
+                              '${strings.settingsPrivacyWatermark} privacy watermark official 隐私 水印 官方',
+                              [
+                                AppRow(
+                                    icon: Icons.shield_outlined,
+                                    title: strings.settingsPrivacyWatermark,
+                                    onTap: widget.onOfficialSettings)
+                              ]
+                            ),
                         ]
                       ),
                       (
@@ -2565,6 +2586,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       child: TextField(
         controller: controller,
         onChanged: onChanged,
+        textAlignVertical: TextAlignVertical.center,
         textInputAction: TextInputAction.search,
         decoration: InputDecoration(
           isDense: true,
@@ -2576,6 +2598,8 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
               ? null
               : IconButton(
                   icon: const Icon(Icons.close, size: 18),
+                  style: IconButton.styleFrom(
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                   tooltip: MaterialLocalizations.of(context).clearButtonTooltip,
                   onPressed: () {
                     controller.clear();

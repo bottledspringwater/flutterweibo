@@ -891,6 +891,26 @@ class _PostCardState extends State<PostCard> {
       }
       ownMedia.add(item);
     }
+    var ownArticle = post.article;
+    var quotedArticle = post.retweet?.article;
+    if (ownArticle != null &&
+        quotedArticle != null &&
+        ownArticle.matches(quotedArticle)) {
+      quotedArticle = quotedArticle.withFallback(ownArticle);
+      ownArticle = null;
+    }
+    var ownPoll = post.poll;
+    var quotedPoll = post.retweet?.poll;
+    if (ownPoll != null && quotedPoll != null && ownPoll.matches(quotedPoll)) {
+      quotedPoll = quotedPoll.withFallback(ownPoll);
+      ownPoll = null;
+    }
+    var ownLive = post.live;
+    var quotedLive = post.retweet?.live;
+    if (ownLive != null && quotedLive != null && ownLive.matches(quotedLive)) {
+      quotedLive = quotedLive.withFallback(ownLive);
+      ownLive = null;
+    }
     final fallback = widget.metadataFallback;
     final pinned = post.pinned ?? fallback?.pinned ?? false;
     final visibility = post.visibilityType ?? fallback?.visibilityType;
@@ -1059,11 +1079,11 @@ class _PostCardState extends State<PostCard> {
                                           fontSize: 16, height: 1.5),
                                       onOpen,
                                     )),
-                              if (post.article case final article?)
+                              if (ownArticle case final article?)
                                 PostArticleCard(article: article),
-                              if (post.poll case final poll?)
+                              if (ownPoll case final poll?)
                                 PostPollCard(poll: poll),
-                              if (post.live case final live?)
+                              if (ownLive case final live?)
                                 PostLiveCard(live: live),
                               if (ownMedia.isNotEmpty)
                                 _postMedia(post, ownMedia, top: 12),
@@ -1111,12 +1131,12 @@ class _PostCardState extends State<PostCard> {
                                                   : () =>
                                                       onOpenRetweet!(retweet),
                                             ),
-                                            if (retweet.article
+                                            if (quotedArticle
                                                 case final article?)
                                               PostArticleCard(article: article),
-                                            if (retweet.poll case final poll?)
+                                            if (quotedPoll case final poll?)
                                               PostPollCard(poll: poll),
-                                            if (retweet.live case final live?)
+                                            if (quotedLive case final live?)
                                               PostLiveCard(live: live),
                                             if (quotedMedia.isNotEmpty)
                                               _postMedia(retweet, quotedMedia,

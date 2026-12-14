@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 /// Connects iOS's native status-bar event to a page's active custom controller.
@@ -49,13 +51,14 @@ class _StatusBarScrollToTopState extends State<StatusBarScrollToTop>
   Widget build(BuildContext context) => widget.child;
 }
 
-final _scrollToTopHandlers = Expando<VoidCallback>('scrollToTopHandler');
+final _scrollToTopHandlers =
+    Expando<FutureOr<void> Function()>('scrollToTopHandler');
 
 /// Registers a custom scroll-to-top handler for [scroll] (such as a centered
 /// timeline that re-anchors to its newest post without overscroll frames).
 void registerScrollToTopHandler(
   ScrollController scroll,
-  VoidCallback handler,
+  FutureOr<void> Function() handler,
 ) {
   _scrollToTopHandlers[scroll] = handler;
 }
@@ -63,7 +66,7 @@ void registerScrollToTopHandler(
 /// Unregisters [handler] for [scroll] if it is still the active handler.
 void unregisterScrollToTopHandler(
   ScrollController scroll,
-  VoidCallback handler,
+  FutureOr<void> Function() handler,
 ) {
   if (identical(_scrollToTopHandlers[scroll], handler)) {
     _scrollToTopHandlers[scroll] = null;
@@ -71,10 +74,14 @@ void unregisterScrollToTopHandler(
 }
 
 void scrollControllerToTop(ScrollController? scroll) {
+  unawaited(scrollControllerToTopAsync(scroll));
+}
+
+Future<void> scrollControllerToTopAsync(ScrollController? scroll) async {
   if (scroll == null) return;
   final handler = _scrollToTopHandlers[scroll];
   if (handler != null) {
-    handler();
+    await handler();
     return;
   }
   if (!scroll.hasClients || scroll.positions.length != 1) {
@@ -88,20 +95,15 @@ void scrollControllerToTop(ScrollController? scroll) {
   scroll.jumpTo(position.minScrollExtent);
   // Dynamic headers or lazy top slivers can adjust minScrollExtent right after
   // jumping; settle without any pull-down animation unless the user drags.
-  void settle(int remaining) {
-    if (remaining <= 0) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!scroll.hasClients || scroll.positions.length != 1) return;
-      final current = scroll.position;
-      if (!current.hasContentDimensions || current.isScrollingNotifier.value) {
-        return;
-      }
-      if ((current.pixels - current.minScrollExtent).abs() >= 1) {
-        scroll.jumpTo(current.minScrollExtent);
-        settle(remaining - 1);
-      }
-    });
+  for (var remaining = 4; remaining > 0; remaining--) {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!scroll.hasClients || scroll.positions.length != 1) return;
+    final current = scroll.position;
+    if (!current.hasContentDimensions ||
+        current.isScrollingNotifier.value ||
+        (current.pixels - current.minScrollExtent).abs() < 1) {
+      return;
+    }
+    scroll.jumpTo(current.minScrollExtent);
   }
-
-  settle(4);
 }

@@ -4,6 +4,7 @@ import '../../diagnostics/diagnostic_log.dart';
 import '../../feed/feed_data.dart';
 import '../../l10n/copy.dart';
 import '../unread_counts.dart';
+import 'adaptive_polling_policy.dart';
 import 'background_backoff.dart';
 import 'background_check_record.dart';
 import 'notification_cleanup.dart';
@@ -37,6 +38,9 @@ class NotificationBackgroundRunner {
       this.onCancel,
       this.backoff,
       this.stopSchedule,
+      this.ignoreQuietHours = false,
+      this.ignoreForeground = false,
+      this.ignoreBackoff = false,
       this.deadline = const Duration(seconds: 20),
       this.version = 'unknown',
       this.build = 'unknown',
@@ -58,6 +62,7 @@ class NotificationBackgroundRunner {
   /// (session expired, signed out, or notifications disabled). The app's
   /// scheduler re-registers the periodic job from `reconcile`.
   final Future<void> Function()? stopSchedule;
+  final bool ignoreQuietHours, ignoreForeground, ignoreBackoff;
   final DiagnosticLog diagnostics;
   final Duration deadline;
   final String version, build;
@@ -72,7 +77,10 @@ class NotificationBackgroundRunner {
   BackgroundCheckState? _terminal;
   BackgroundCheckReason _reason = BackgroundCheckReason.none;
   BackgroundBackoffState _backoffState = BackgroundBackoffState.none;
+  BackgroundBackoffState? _nextBackoffState;
   bool _backoffClamped = false;
+  bool _networkFailed = false;
+  bool _rateLimitFailed = false;
   String? _epoch;
   final _leases = NotificationLeaseTracker();
   late final int _startedAtMs;
@@ -114,6 +122,13 @@ class NotificationBackgroundRunner {
   }
 
   Future<bool> run() => _running ??= _run();
+
+  BackgroundCheckState? get terminalState => _terminal;
+  BackgroundCheckReason get terminalReason => _reason;
+  int get notificationsSubmitted => _progress.notificationsSubmitted;
+  BackgroundBackoffState get nextBackoffState =>
+      _nextBackoffState ?? _backoffState;
+  String? get checkRecordId => _handle?.id;
 
   Future<void> _record(Future<void> Function() work) {
     final next = _recordQueue.then((_) async {
@@ -201,13 +216,21 @@ class NotificationBackgroundRunner {
       skip = BackgroundCheckReason.signedOut;
     } else if (prefs.kinds.isEmpty) {
       skip = BackgroundCheckReason.noCategories;
-    } else if (prefs.foregroundUntil > _now().millisecondsSinceEpoch) {
+    } else if (!ignoreForeground &&
+        prefs.foregroundUntil > _now().millisecondsSinceEpoch) {
       skip = BackgroundCheckReason.foreground;
+    } else if (!ignoreQuietHours &&
+        prefs.quietHours &&
+        AdaptivePollingPolicy.isInQuietHours(_now().toLocal())) {
+      skip = BackgroundCheckReason.quietHours;
     } else if (prefs.wifiOnly && !await wifiAvailable()) {
       skip = BackgroundCheckReason.wifiRequired;
-    } else if (_backoffState.waiting(_now().millisecondsSinceEpoch)) {
+    } else if (!ignoreBackoff &&
+        _backoffState.waiting(_now().millisecondsSinceEpoch)) {
       // Network has been failing: stay quiet until the backoff expires.
-      skip = BackgroundCheckReason.network;
+      skip = _backoffState.rateLimited
+          ? BackgroundCheckReason.rateLimited
+          : BackgroundCheckReason.network;
     }
     if (!_active) return;
     if (skip != null) {
@@ -225,13 +248,12 @@ class NotificationBackgroundRunner {
     _reason = result.reason;
   }
 
-  bool _networkFailed = false;
-
   Future<void> _updateBackoff() async {
-    final backoffStore = backoff;
-    if (backoffStore == null) return;
     final BackgroundBackoffState next;
-    if (_networkFailed) {
+    if (_rateLimitFailed) {
+      next = _backoffState.rateLimitFailed(_now().millisecondsSinceEpoch,
+          epoch: _epoch ?? _handle?.epoch);
+    } else if (_networkFailed) {
       next = _backoffState.failed(_now().millisecondsSinceEpoch,
           epoch: _epoch ?? _handle?.epoch);
     } else if (_terminal == BackgroundCheckState.checked &&
@@ -242,6 +264,9 @@ class NotificationBackgroundRunner {
     } else {
       return;
     }
+    _nextBackoffState = next;
+    final backoffStore = backoff;
+    if (backoffStore == null) return;
     try {
       await backoffStore.write(next).timeout(const Duration(milliseconds: 500));
     } catch (_) {}
@@ -293,13 +318,18 @@ class NotificationBackgroundRunner {
       span.finish(DiagnosticOutcome.timedOut);
       completed = false;
     } on FeedException catch (error) {
-      if (isAccountChange(error)) {
+      if (error.rateLimited) {
+        _terminal = BackgroundCheckState.failed;
+        _reason = BackgroundCheckReason.rateLimited;
+        _rateLimitFailed = true;
+        span.finish(DiagnosticOutcome.failed);
+      } else if (isAccountChange(error)) {
         // Another account is signed in now: its schedule is not ours to stop.
         _terminal = BackgroundCheckState.skipped;
         _reason = BackgroundCheckReason.sessionChanged;
         span.finish(DiagnosticOutcome.empty);
       } else {
-        final expired = error.needsSession && !error.rateLimited;
+        final expired = error.needsSession;
         _terminal = BackgroundCheckState.failed;
         _reason = expired
             ? BackgroundCheckReason.sessionExpired

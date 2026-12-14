@@ -27,6 +27,7 @@ class ReadingCollectionFilters extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: controller,
+              textAlignVertical: TextAlignVertical.center,
               decoration: InputDecoration(
                 hintText: searchHint ?? s.readingLocalSearch,
                 prefixIcon: const Icon(Icons.search),
@@ -34,10 +35,11 @@ class ReadingCollectionFilters extends StatelessWidget {
                     ? null
                     : IconButton(
                         tooltip: s.clear,
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 36,
-                          height: 36,
+                        style: IconButton.styleFrom(
+                          minimumSize: const Size(36, 36),
+                          maximumSize: const Size(36, 36),
+                          padding: EdgeInsets.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
                         icon: const Icon(Icons.close),
                         onPressed: () {

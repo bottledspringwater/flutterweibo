@@ -292,6 +292,16 @@ class NotificationStore {
             await _write(tx, (await _read(tx)).copy(wifiOnly: value));
           }));
 
+  Future<void> setKeepAlive(bool value) async =>
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            await _write(tx, (await _read(tx)).copy(keepAlive: value));
+          }));
+
+  Future<void> setQuietHours(bool value) async =>
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            await _write(tx, (await _read(tx)).copy(quietHours: value));
+          }));
+
   /// Foreground presence window. The runtime refreshes it every
   /// [foregroundRefreshInterval], so SQLite writes stay rare while background
   /// workers still yield for the whole time the app is visible.

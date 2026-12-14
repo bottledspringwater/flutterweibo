@@ -45,6 +45,7 @@ class _ChatComposerState extends State<ChatComposer> {
             Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
     final available = widget.enabled && !widget.sending;
     const target = Size(44, 44);
+    const emojiTarget = Size(42, 42);
     return Padding(
         padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -57,6 +58,7 @@ class _ChatComposerState extends State<ChatComposer> {
                     minimumSize: target,
                     maximumSize: target,
                     padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     backgroundColor: colors.surfaceContainerLow,
                     foregroundColor: colors.onSurfaceVariant,
                     shape: const CircleBorder()),
@@ -100,6 +102,7 @@ class _ChatComposerState extends State<ChatComposer> {
                   },
                   child: Container(
                       key: const Key('chat-input-shell'),
+                      constraints: const BoxConstraints(minHeight: 44),
                       decoration: BoxDecoration(
                           color: colors.surfaceContainerLow,
                           borderRadius: BorderRadius.circular(22),
@@ -111,33 +114,46 @@ class _ChatComposerState extends State<ChatComposer> {
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
                             Expanded(
-                                child: TextField(
-                                    controller: widget.controller,
-                                    focusNode: widget.focusNode,
-                                    enabled: available,
-                                    minLines: 1,
-                                    maxLines: 4,
-                                    textInputAction: TextInputAction.newline,
-                                    style:
-                                        Theme.of(context).textTheme.bodyLarge,
-                                    decoration: InputDecoration(
-                                        hintText: ui(context, Copy.message),
-                                        isDense: true,
-                                        filled: false,
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                        disabledBorder: InputBorder.none,
-                                        contentPadding:
-                                            const EdgeInsetsDirectional
-                                                .fromSTEB(14, 11, 4, 11)),
-                                    onChanged: widget.onChanged)),
+                              child: ConstrainedBox(
+                                constraints:
+                                    const BoxConstraints(minHeight: 42),
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  heightFactor: 1,
+                                  child: TextField(
+                                      controller: widget.controller,
+                                      focusNode: widget.focusNode,
+                                      enabled: available,
+                                      minLines: 1,
+                                      maxLines: 4,
+                                      textAlignVertical:
+                                          TextAlignVertical.center,
+                                      textInputAction: TextInputAction.newline,
+                                      style:
+                                          Theme.of(context).textTheme.bodyLarge,
+                                      decoration: InputDecoration(
+                                          hintText: ui(context, Copy.message),
+                                          isDense: true,
+                                          filled: false,
+                                          border: InputBorder.none,
+                                          enabledBorder: InputBorder.none,
+                                          focusedBorder: InputBorder.none,
+                                          disabledBorder: InputBorder.none,
+                                          contentPadding:
+                                              const EdgeInsetsDirectional
+                                                  .fromSTEB(14, 9, 4, 9)),
+                                      onChanged: widget.onChanged),
+                                ),
+                              ),
+                            ),
                             IconButtonTheme(
                                 data: IconButtonThemeData(
                                     style: IconButton.styleFrom(
-                                        minimumSize: target,
-                                        maximumSize: target,
-                                        padding: const EdgeInsets.all(10),
+                                        minimumSize: emojiTarget,
+                                        maximumSize: emojiTarget,
+                                        padding: EdgeInsets.zero,
+                                        tapTargetSize:
+                                            MaterialTapTargetSize.shrinkWrap,
                                         foregroundColor:
                                             colors.onSurfaceVariant)),
                                 child: EmojiPickerButton(
@@ -152,6 +168,7 @@ class _ChatComposerState extends State<ChatComposer> {
                 minimumSize: target,
                 maximumSize: target,
                 padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 foregroundColor: colors.onSurfaceVariant,
               ),
               onPressed: !available
@@ -183,6 +200,7 @@ class _ChatComposerState extends State<ChatComposer> {
                   minimumSize: target,
                   maximumSize: target,
                   padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   shape: const CircleBorder()),
               onPressed: available && widget.canSend ? widget.onSend : null,
               icon: widget.sending

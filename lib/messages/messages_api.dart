@@ -1,7 +1,11 @@
 import '../identity/user_identity.dart';
 import '../text/mention_links.dart';
 import 'package:crypto/crypto.dart';
-import '../detail/post_detail_api.dart' show parseCommentImages;
+import '../detail/post_detail_api.dart'
+    show
+        hasOwnCommentPhotoTextSignal,
+        parseCommentImages,
+        stripInheritedCommentImages;
 import '../feed/post_snapshot.dart';
 import '../l10n/copy.dart';
 import 'dart:async';
@@ -1390,6 +1394,16 @@ class MessagesApi {
               numericId.hasMatch,
               orElse: () => '',
             );
+        var images = targetsComment
+            ? parseCommentImages(row, subComment: replyTarget.isNotEmpty)
+            : const <PostImage>[];
+        if (images.isNotEmpty && !hasOwnCommentPhotoTextSignal(row)) {
+          images = stripInheritedCommentImages(images, [
+            if (replyTarget.isNotEmpty) parseCommentImages(replyTarget),
+            if (replyTarget.isEmpty && target.isNotEmpty)
+              parsePostImages(target),
+          ]);
+        }
         entries.add(MessageEntry(
           id: key,
           targetEntryId:
@@ -1419,9 +1433,7 @@ class MessagesApi {
           replyAuthorAvatar: imageUrl(replyUser['profile_image_url']) ??
               imageUrl(replyUser['avatar_hd']),
           imageDataKnown: row.containsKey('pic') || row.containsKey('pics'),
-          images: kind == MessageKind.comments || commentMention
-              ? parseCommentImages(row)
-              : const [],
+          images: images,
           emojiImages: Map.unmodifiable(emojiImages),
           mentionLinks: parseMentionLinks('${row['text'] ?? ''}'),
           replyMentionLinks: parseMentionLinks('${replyTarget['text'] ?? ''}'),

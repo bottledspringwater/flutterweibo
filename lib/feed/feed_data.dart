@@ -702,7 +702,7 @@ class WeiboPost {
   final PostNegativeFeedback? negativeFeedback;
 
   factory WeiboPost.fromJson(Map<String, dynamic> json,
-      {bool includeRetweet = true}) {
+      {bool includeRetweet = true, Object? fallbackUrlEntities}) {
     final user = asMap(json['user']);
     final page = asMap(json['page_info']);
     final media = _parsePostMedia(json);
@@ -722,6 +722,8 @@ class WeiboPost {
         parsed: parsed,
         imageAnchors: imageAnchors,
         webAnchors: webAnchors,
+        fallbackEntities: fallbackUrlEntities,
+        pageInfo: page,
         standaloneVideo:
             media.items.length == 1 && media.items.single is PostMediaVideo);
     final superTopicLinks = <String, String>{...parseSuperTopicLinks(body)};
@@ -738,6 +740,39 @@ class WeiboPost {
       }
     }
     final retweet = asMap(json['retweeted_status']);
+    var parsedRetweet = includeRetweet && retweet.isNotEmpty
+        ? WeiboPost.fromJson(retweet,
+            includeRetweet: false, fallbackUrlEntities: json['url_struct'])
+        : null;
+    var article = PostArticle.fromPage(page, status: json);
+    var poll =
+        PostPoll.fromPage(page, postId: '${json['idstr'] ?? json['id'] ?? ''}');
+    var live = PostLive.fromPage(page, status: json);
+    if (parsedRetweet != null) {
+      var quotedArticle = parsedRetweet.article;
+      var quotedPoll = parsedRetweet.poll;
+      var quotedLive = parsedRetweet.live;
+      if (article != null &&
+          quotedArticle != null &&
+          article.matches(quotedArticle)) {
+        quotedArticle = quotedArticle.withFallback(article);
+        article = null;
+      }
+      if (poll != null && quotedPoll != null && poll.matches(quotedPoll)) {
+        quotedPoll = quotedPoll.withFallback(poll);
+        poll = null;
+      }
+      if (live != null && quotedLive != null && live.matches(quotedLive)) {
+        quotedLive = quotedLive.withFallback(live);
+        live = null;
+      }
+      if (quotedArticle != parsedRetweet.article ||
+          quotedPoll != parsedRetweet.poll ||
+          quotedLive != parsedRetweet.live) {
+        parsedRetweet =
+            parsedRetweet._withEmbeds(quotedArticle, quotedPoll, quotedLive);
+      }
+    }
     final time = '${json['created_at'] ?? ''}';
     final visible = asMap(json['visible']);
     final visibilityLabel =
@@ -764,13 +799,10 @@ class WeiboPost {
           json['region_name'] ?? json['ip_location'] ?? json['region']),
       mediaItems: media.items,
       hasStructuredMedia: media.structured,
-      article: PostArticle.fromPage(page, status: json),
-      poll: PostPoll.fromPage(page,
-          postId: '${json['idstr'] ?? json['id'] ?? ''}'),
-      live: PostLive.fromPage(page, status: json),
-      retweet: includeRetweet && retweet.isNotEmpty
-          ? WeiboPost.fromJson(retweet, includeRetweet: false)
-          : null,
+      article: article,
+      poll: poll,
+      live: live,
+      retweet: parsedRetweet,
       comments: integer(json['comments_count']) ?? 0,
       reposts: integer(json['reposts_count']) ?? 0,
       likes: integer(json['attitudes_count']) ?? 0,
@@ -793,6 +825,47 @@ class WeiboPost {
           : weiboFlag(json['can_repost']),
     );
   }
+  WeiboPost _withEmbeds(PostArticle? article, PostPoll? poll, PostLive? live) =>
+      WeiboPost(
+        id: id,
+        author: author,
+        identity: identity,
+        text: text,
+        emojiImages: emojiImages,
+        superTopicLinks: superTopicLinks,
+        mentionLinks: mentionLinks,
+        avatarUrl: avatarUrl,
+        authorUid: authorUid,
+        createdAt: createdAt,
+        rawTime: rawTime,
+        source: source,
+        region: region,
+        images: _images,
+        videos: _videos,
+        mediaItems: _mediaItems,
+        hasStructuredMedia: hasStructuredMedia,
+        shortLinks: shortLinks,
+        article: article,
+        poll: poll,
+        live: live,
+        retweet: retweet,
+        comments: comments,
+        reposts: reposts,
+        likes: likes,
+        liked: liked,
+        favorited: favorited,
+        favoritedObservedAt: favoritedObservedAt,
+        favoriteTags: favoriteTags,
+        canRepost: canRepost,
+        isLongText: isLongText,
+        editCount: editCount,
+        negativeFeedback: negativeFeedback,
+        pinned: pinned,
+        pinnedObservedAt: pinnedObservedAt,
+        visibilityType: visibilityType,
+        visibilityLabel: visibilityLabel,
+        visibilityObservedAt: visibilityObservedAt,
+      );
 }
 
 int _parseEditCount(Map<String, dynamic> json) {
@@ -1328,19 +1401,19 @@ String? _resolveEntityInlineImageUrl(
     {required String parsed,
     required Map<(int, int), String> imageAnchors,
     required Map<(int, int), String> webAnchors,
-    required bool standaloneVideo}) {
+    required bool standaloneVideo,
+    Object? fallbackEntities,
+    Map<String, dynamic> pageInfo = const {}}) {
   const shortPattern = r'https?://t\.cn/[A-Za-z0-9_-]+';
   final shortLink = RegExp(shortPattern, caseSensitive: false);
-  final entities = json['url_struct'];
-  String linkKey(String url) {
-    final uri = Uri.parse(url);
-    return uri.host == 't.cn' ? uri.path : url;
-  }
+  bool isShort(String url) => Uri.parse(url).host == 't.cn';
+  String linkKey(String url) => isShort(url) ? Uri.parse(url).path : url;
 
   final targets = <String, ({String label, String url, bool video})>{};
   final directImages = <String>{};
   final entityImages = <String>{};
-  if (entities is List) {
+  void registerEntities(Object? entities, {bool fallback = false}) {
+    if (entities is! List) return;
     for (final entity in entities.map(asMap)) {
       final short = webUrl(entity['short_url']);
       final long = webUrl(entity['long_url']);
@@ -1352,7 +1425,8 @@ String? _resolveEntityInlineImageUrl(
         final sources = [long, h5, short].whereType<String>().toList();
         final url = _resolveEntityInlineImageUrl(entity, sources);
         if (url == null) continue;
-        entityImages.add(url);
+        if (!fallback) entityImages.add(url);
+        final target = (label: label, url: url, video: false);
         for (final source in sources) {
           final parsedSource = Uri.tryParse(source);
           if (parsedSource != null &&
@@ -1360,11 +1434,13 @@ String? _resolveEntityInlineImageUrl(
               isPostImageLink(parsedSource)) {
             directImages.add(source);
           }
-          targets[linkKey(source)] = (label: label, url: url, video: false);
-          final unwrapped = unwrapWeiboInlineRedirectUrl(source);
-          if (unwrapped != null && unwrapped != source) {
-            targets[linkKey(unwrapped)] =
-                (label: label, url: url, video: false);
+          for (final alias in {source, unwrapWeiboInlineRedirectUrl(source)}
+              .whereType<String>()) {
+            if (fallback) {
+              targets.putIfAbsent(linkKey(alias), () => target);
+            } else {
+              targets[linkKey(alias)] = target;
+            }
           }
         }
       } else {
@@ -1383,32 +1459,52 @@ String? _resolveEntityInlineImageUrl(
       }
     }
   }
+
+  registerEntities(json['url_struct']);
+  registerEntities(fallbackEntities, fallback: true);
   for (final anchor in html.parseFragment(markup).querySelectorAll('a')) {
     final hrefAttr = anchor.attributes['href'];
     final dataUrlAttr = anchor.attributes['data-url'];
-    final url = webUrl(hrefAttr) ?? webUrl(dataUrlAttr);
-    if (url == null) continue;
-    final image = _postImageAnchor(anchor);
-    if (image == null &&
-        (isMentionAnchorHref(hrefAttr) ||
-            isMentionAnchorHref(dataUrlAttr) ||
-            superTopicContainerId(hrefAttr) != null ||
-            superTopicContainerId(dataUrlAttr) != null ||
-            superTopicContainerId(url) != null)) {
+    final hrefUrl = webUrl(hrefAttr);
+    final dataUrl = webUrl(dataUrlAttr);
+    final unwrappedHref = unwrapWeiboInlineRedirectUrl(hrefUrl);
+    final unwrappedData = unwrapWeiboInlineRedirectUrl(dataUrl);
+    final sources =
+        {hrefUrl, dataUrl, unwrappedHref, unwrappedData}.whereType<String>();
+    if ([hrefAttr, dataUrlAttr, ...sources].any((value) =>
+        isMentionAnchorHref(value) || superTopicContainerId(value) != null)) {
       continue;
     }
+    final image = _postImageAnchor(anchor);
+    final nonShort = [unwrappedHref, unwrappedData]
+        .whereType<String>()
+        .where((url) => !isShort(url))
+        .firstOrNull;
+    final resolvedUrl = image ?? nonShort ?? hrefUrl ?? dataUrl;
+    if (resolvedUrl == null) continue;
     final label =
         image == null ? plainText(anchor.innerHtml).trim() : postImageLinkLabel;
-    final resolvedUrl = image ?? url;
-    if (image != null && Uri.parse(url).host != 't.cn') {
-      directImages.add(url);
+    if (image != null) {
+      directImages.addAll(sources.where((url) => !isShort(url)));
     }
     if (label.isEmpty || shortLink.hasMatch(label)) continue;
-    targets.putIfAbsent(linkKey(url),
-        () => (label: label, url: resolvedUrl, video: label.contains('微博视频')));
-    if (resolvedUrl != url) {
-      targets.putIfAbsent(linkKey(resolvedUrl),
-          () => (label: label, url: resolvedUrl, video: label.contains('微博视频')));
+    final target =
+        (label: label, url: resolvedUrl, video: label.contains('微博视频'));
+    for (final source in {...sources, resolvedUrl}) {
+      targets.putIfAbsent(linkKey(source), () => target);
+    }
+  }
+  final pageTitle =
+      _embedText(pageInfo['content1']) ?? _embedText(pageInfo['page_title']);
+  if (pageTitle != null &&
+      !const {'微博视频', '查看视频', postImageLinkLabel}.contains(pageTitle)) {
+    for (final url in [
+      webUrl(pageInfo['page_url']),
+      webUrl(pageInfo['short_url']),
+      webUrl(asMap(pageInfo['media_info'])['h5_url']),
+    ].whereType<String>().where(isShort)) {
+      targets.putIfAbsent(
+          linkKey(url), () => (label: pageTitle, url: url, video: false));
     }
   }
   final output = StringBuffer();
@@ -2017,6 +2113,18 @@ Object formatWeiboTime(String raw, {DateTime? parsed}) {
   return '${date.year == now.year ? '' : '${date.year}-'}${two(date.month)}-${two(date.day)} $clock';
 }
 
+String? _nonEmptyEmbedValue(String? value) =>
+    value == null || value.trim().isEmpty ? null : value;
+
+String? _normalizedEmbedUrl(String? url) {
+  final value = _nonEmptyEmbedValue(url)?.trim();
+  if (value == null) return null;
+  return (webUrl(value) ?? value)
+      .replaceFirst(RegExp(r'^https?://', caseSensitive: false), '')
+      .replaceFirstMapped(RegExp(r'^([^?#]*?)/+([?#].*)?$'),
+          (match) => '${match[1]}${match[2] ?? ''}');
+}
+
 class PostArticle {
   const PostArticle({
     required this.title,
@@ -2032,6 +2140,32 @@ class PostArticle {
   final String? summary, author, coverUrl, id, url;
 
   final bool webOnly;
+
+  bool matches(PostArticle other) {
+    final ownId = _nonEmptyEmbedValue(id);
+    final otherId = _nonEmptyEmbedValue(other.id);
+    final ownUrl = _normalizedEmbedUrl(url);
+    final otherUrl = _normalizedEmbedUrl(other.url);
+    if (ownId != null && ownId == otherId ||
+        ownUrl != null && ownUrl == otherUrl) {
+      return true;
+    }
+    if (ownId != null && otherId != null ||
+        ownUrl != null && otherUrl != null) {
+      return false;
+    }
+    return title.trim().toLowerCase() == other.title.trim().toLowerCase();
+  }
+
+  PostArticle withFallback(PostArticle other) => PostArticle(
+        title: _nonEmptyEmbedValue(title) ?? other.title,
+        summary: _nonEmptyEmbedValue(summary) ?? other.summary,
+        author: _nonEmptyEmbedValue(author) ?? other.author,
+        coverUrl: _nonEmptyEmbedValue(coverUrl) ?? other.coverUrl,
+        id: _nonEmptyEmbedValue(id) ?? other.id,
+        url: _nonEmptyEmbedValue(url) ?? other.url,
+        webOnly: webOnly,
+      );
 
   static PostArticle? fromPage(Map<String, dynamic> page,
       {Map<String, dynamic> status = const {}}) {
@@ -2183,6 +2317,23 @@ class PostPoll {
   final bool? multiple, ended;
   final DateTime? expiresAt;
   final String? remaining, url;
+
+  bool matches(PostPoll other) {
+    final ownUrl = _normalizedEmbedUrl(url);
+    return ownUrl != null && ownUrl == _normalizedEmbedUrl(other.url) ||
+        title.trim().toLowerCase() == other.title.trim().toLowerCase();
+  }
+
+  PostPoll withFallback(PostPoll other) => PostPoll(
+        title: _nonEmptyEmbedValue(title) ?? other.title,
+        options: options.isNotEmpty ? options : other.options,
+        participants: participants ?? other.participants,
+        multiple: multiple ?? other.multiple,
+        ended: ended ?? other.ended,
+        expiresAt: expiresAt ?? other.expiresAt,
+        remaining: _nonEmptyEmbedValue(remaining) ?? other.remaining,
+        url: _nonEmptyEmbedValue(url) ?? other.url,
+      );
 
   static PostPoll? fromPage(Map<String, dynamic> page, {String? postId}) {
     const kinds = {'vote', 'hudongvote'};
@@ -2411,6 +2562,27 @@ class PostLive {
   final String? pageUrl;
   final int? status;
   final bool? isLive;
+
+  bool matches(PostLive other) => liveId == other.liveId;
+
+  PostLive withFallback(PostLive other) {
+    final ownTitle = _nonEmptyEmbedValue(title);
+    final fallbackTitle = _nonEmptyEmbedValue(other.title);
+    final preferFallbackTitle = ownTitle?.trim() == '微博直播' &&
+        fallbackTitle != null &&
+        fallbackTitle.trim() != '微博直播';
+    return PostLive(
+      liveId: liveId,
+      title: preferFallbackTitle
+          ? fallbackTitle
+          : ownTitle ?? fallbackTitle ?? title,
+      author: _nonEmptyEmbedValue(author) ?? other.author,
+      coverUrl: _nonEmptyEmbedValue(coverUrl) ?? other.coverUrl,
+      pageUrl: _nonEmptyEmbedValue(pageUrl) ?? other.pageUrl,
+      status: status ?? other.status,
+      isLive: isLive ?? other.isLive,
+    );
+  }
 
   static PostLive? fromPage(
     Map<String, dynamic> page, {

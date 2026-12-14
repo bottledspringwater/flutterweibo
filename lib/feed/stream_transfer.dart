@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../diagnostics/diagnostic_log.dart';
 import '../reading/media_cache.dart';
 import '../session/weibo_site.dart';
 import 'stream_downloader.dart';
@@ -131,6 +132,13 @@ class StreamTransfer {
             continue;
           }
           if (response.statusCode != (range == null ? 200 : 206)) {
+            DiagnosticLog.app.record(
+              DiagnosticEvent.http,
+              DiagnosticOutcome.failed,
+              stage: DiagnosticStage.response,
+              path: sanitizedMediaDiagnosticPath(current),
+              http: response.statusCode,
+            );
             throw const HttpException('Media unavailable');
           }
           final contentRange =

@@ -3,8 +3,42 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_card.dart';
+import 'package:flutterweibo/feed/post_embed_cards.dart';
 
 void main() {
+  testWidgets('duplicate cached embeds render once with quoted metadata',
+      (tester) async {
+    const post = WeiboPost(
+      id: '1',
+      author: 'Reposter',
+      text: 'Repost',
+      article: PostArticle(title: 'Story', summary: 'Full summary'),
+      poll: PostPoll(title: 'Poll', options: [PostPollOption(text: 'Option')]),
+      live: PostLive(liveId: '1:12345', title: 'Channel live'),
+      retweet: WeiboPost(
+        id: '2',
+        author: 'Original',
+        text: 'Original post',
+        article: PostArticle(title: 'Story'),
+        poll: PostPoll(title: 'poll'),
+        live: PostLive(liveId: '1:12345', title: '微博直播'),
+      ),
+    );
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(child: PostCard(post: post)),
+      ),
+    ));
+    final article =
+        tester.widget<PostArticleCard>(find.byType(PostArticleCard));
+    final poll = tester.widget<PostPollCard>(find.byType(PostPollCard));
+    final live = tester.widget<PostLiveCard>(find.byType(PostLiveCard));
+    expect(article.article.summary, 'Full summary');
+    expect(poll.poll.title, 'poll');
+    expect(poll.poll.options.single.text, 'Option');
+    expect(live.live.title, 'Channel live');
+  });
+
   for (final quoted in [false, true]) {
     testWidgets(
         'dragging ${quoted ? "quoted" : "main"} text moves the whole card without selecting text',

@@ -1059,6 +1059,10 @@
   "notificationTestTitle": "Test notification",
   "notificationTestSent": "Test notification sent",
   "notificationTestFailed": "Couldn't send the test notification. Try again.",
+  "notificationKeepAlive": "Background keep-alive",
+  "notificationKeepAliveSubtitle": "Shows a low-priority status bar notification and checks every 2-10 minutes as needed.",
+  "notificationQuietHours": "Quiet hours (01:00-08:00)",
+  "notificationAutoStart": "Auto-start management",
   "notificationBackgroundNote": "Background checks may be delayed.",
   "notificationUnreadCount": "{count, plural, =1{1 unread message} other{{count} unread messages}}",
   "notificationFollowerCount": "{count, plural, =1{1 new follower} other{{count} new followers}}",
@@ -1181,6 +1185,67 @@
   "backgroundCheckServiceUnavailable": "Service unavailable",
   "backgroundCheckPermissionOff": "System notifications off",
   "backgroundCheckDeliveryFailed": "Couldn't submit notifications",
+  "backgroundCheckQuietHours": "Quiet hours",
+  "backgroundCheckRateLimited": "Too many requests",
+  "backgroundCheckSkippedQuietHours": "Skipped during quiet hours",
+  "backgroundCheckSkippedRateLimited": "Skipped due to rate limits",
+  "backgroundCheckDiagnostics": "Background check diagnostics",
+  "backgroundCheckKeepAliveRunning": "Running",
+  "backgroundCheckNextAt": "Next check: {time}",
+  "@backgroundCheckNextAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckLastAt": "Last check: {time}",
+  "@backgroundCheckLastAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckLastTrigger": "Last trigger: {trigger}",
+  "@backgroundCheckLastTrigger": {
+    "placeholders": {
+      "trigger": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckTriggerAlarm": "Scheduled check",
+  "backgroundCheckTriggerUnlock": "Screen unlock",
+  "backgroundCheckTriggerNetwork": "Network reconnect",
+  "backgroundCheckRateLimitUntil": "Rate limit cooldown. Checks resume at {time}.",
+  "@backgroundCheckRateLimitUntil": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckNetworkRetryAt": "Network error. Checks resume at {time}.",
+  "@backgroundCheckNetworkRetryAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "backgroundCheckNotificationTip": "You can collapse or hide the background check notification using its channel settings.",
+  "backgroundCheckNow": "Check now",
+  "backgroundCheckManualFailed": "Couldn't complete the check. Try again.",
+  "backgroundCheckRecentHistory": "Recent checks",
+  "backgroundCheckSubmitted": "{count, plural, =1{1 notification submitted} other{{count} notifications submitted}}",
+  "@backgroundCheckSubmitted": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "backgroundCheckReport": "Background checks ({count}):",
   "@backgroundCheckReport": {
     "placeholders": {
@@ -1517,7 +1582,8 @@
   "settingsHaptics": "Haptic feedback",
   "settingsBodyTextSize": "Post text size",
   "settingsInterfaceLanguage": "App language",
-  "settingsReadingFeedBlocking": "Reading & blocking",
+  "settingsReadingFeed": "Reading & feed",
+  "settingsPrivacySecurity": "Privacy & security",
   "settingsShowFeedActions": "Show feed action buttons",
   "settingsShowIpLocation": "Show IP location",
   "profileIpLocation": "IP location: {region}",
@@ -1547,7 +1613,7 @@
   "settingsBackgroundNotifications": "Background alerts & preferences",
   "settingsEnabled": "On",
   "settingsDisabled": "Off",
-  "settingsStorageDiagnosticsAbout": "Storage, diagnostics & about",
+  "settingsStorageDiagnosticsAbout": "Storage, backup & about",
   "settingsStorageCache": "Storage & cache",
   "settingsRuntimeDiagnostics": "Diagnostics & logs",
   "settingsAboutLicenses": "About & open-source licenses",
@@ -1792,7 +1858,7 @@
   "welcomeStart": "Get started",
   "settingsSetupWizard": "Setup wizard",
   "settingsSetupWizardSubtitle": "Reopen onboarding to configure sign-in, notifications, and permissions",
-  "settingsVideoMedia": "Video & media playback",
+  "settingsVideoMedia": "Photos & video",
   "settingsAutoPlayVideo": "Auto-play videos on open",
   "settingsMuteVideo": "Mute videos by default",
   "settingsMuteLivePhoto": "Mute Live Photos",

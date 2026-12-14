@@ -5,8 +5,11 @@ import 'package:flutterweibo/diagnostics/diagnostic_log.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/messages/unread_counts.dart';
+import 'package:flutterweibo/messages/notifications/background_backoff.dart';
 import 'package:flutterweibo/messages/notifications/background_check_record.dart';
+import 'package:flutterweibo/messages/notifications/notification_background.dart';
 import 'package:flutterweibo/messages/notifications/notification_background_runner.dart';
+import 'package:flutterweibo/messages/notifications/notification_keepalive_bridge.dart';
 import 'package:flutterweibo/messages/notifications/notification_store.dart';
 import 'package:flutterweibo/messages/notifications/notification_sync.dart';
 import 'package:flutterweibo/messages/notifications/notification_types.dart';
@@ -51,6 +54,7 @@ void main() {
     await store.bind(const NotificationIdentity(
         uid: '1', fingerprint: 'secret', userAgent: 'agent'));
     await store.setEnabled(true);
+    await store.setQuietHours(false);
   });
   tearDown(() async {
     await store.close();
@@ -60,12 +64,22 @@ void main() {
           {Future<UnreadCounts> Function(NotificationIdentity)? load,
           Future<bool> Function()? wifi,
           Future<void> Function()? prepare,
-          Duration? deadline}) =>
+          Duration? deadline,
+          DateTime Function()? now,
+          BackgroundBackoffStore? backoff,
+          bool ignoreQuietHours = false,
+          bool ignoreForeground = false,
+          bool ignoreBackoff = false}) =>
       NotificationBackgroundRunner(
           store: store,
           delivery: delivery,
           diagnostics: log,
           prepare: prepare,
+          now: now,
+          backoff: backoff,
+          ignoreQuietHours: ignoreQuietHours,
+          ignoreForeground: ignoreForeground,
+          ignoreBackoff: ignoreBackoff,
           load: load ??
               (_) async {
                 reads++;
@@ -81,7 +95,10 @@ void main() {
       () async {
     await NotificationSync(store: store, delivery: delivery)
         .run(observed: const UnreadCounts(comments: 0));
-    expect(await runner().run(), isTrue);
+    final check = runner();
+    expect(await check.run(), isTrue);
+    expect(check.terminalState, BackgroundCheckState.checked);
+    expect(check.notificationsSubmitted, 1);
     final record = (await store.backgroundChecks()).single;
     expect(reads, 1);
     expect(record.state, BackgroundCheckState.checked);
@@ -89,6 +106,75 @@ void main() {
     expect(record.notificationsSubmitted, 1);
     expect(record.version, '1.2.0');
     expect(log.snapshot().last['outcome'], 'succeeded');
+  });
+
+  test('quiet hours skip checks until disabled or explicitly bypassed',
+      () async {
+    await store.setQuietHours(true);
+    final today = DateTime.now();
+    DateTime now() => DateTime(today.year, today.month, today.day - 1, 4);
+    final skipped = runner(now: now);
+    await skipped.run();
+    expect(skipped.terminalReason, BackgroundCheckReason.quietHours);
+    expect(skipped.terminalState, BackgroundCheckState.skipped);
+    expect(reads, 0);
+    final tick = buildKeepAliveTickResult(
+        runner: skipped,
+        prefs: (await store.read()).copy(keepAlive: true),
+        consecutiveEmpty: 1,
+        localNow: now());
+    expect(tick.nextDelayMs, const Duration(hours: 4).inMilliseconds);
+    expect(tick.stopService, isFalse);
+
+    await runner(now: now, ignoreQuietHours: true).run();
+    expect(reads, 1);
+    await store.setQuietHours(false);
+    await runner(now: now).run();
+    expect(reads, 2);
+  });
+
+  test('keepalive exports server rate limits only for the checked epoch',
+      () async {
+    final check = runner(
+        load: (_) async => throw const FeedException('rate limit',
+            rateLimited: true, needsSession: true));
+    await check.run();
+    final prefs = (await store.read()).copy(keepAlive: true);
+    final now = DateTime.now();
+    KeepAliveTickResult outcome(NotificationPreferences prefs) =>
+        buildKeepAliveTickResult(
+            runner: check, prefs: prefs, localNow: now, consecutiveEmpty: 0);
+    expect(check.terminalReason, BackgroundCheckReason.rateLimited);
+    expect(log.snapshot().last['outcome'], 'failed');
+    final current = outcome(prefs);
+    expect(current.rateLimitedUntilMs, check.nextBackoffState.retryAtMs);
+    expect(current.cooldownUntilMs, 0);
+    expect(current.stopService, isFalse);
+    expect(outcome(prefs.copy(epoch: 'replacement')).rateLimitedUntilMs, 0);
+    expect(outcome(prefs.copy(keepAlive: false)).stopService, isTrue);
+  });
+
+  test('foreground and backoff can be bypassed independently', () async {
+    await store.foreground(true);
+    final prefs = await store.read();
+    final backoff = MemoryBackgroundBackoffStore(BackgroundBackoffState.none
+        .rateLimitFailed(DateTime.now().millisecondsSinceEpoch,
+            epoch: prefs.epoch));
+    final foreground = runner(backoff: backoff, ignoreBackoff: true);
+    await foreground.run();
+    expect(foreground.terminalReason, BackgroundCheckReason.foreground);
+
+    final waiting = runner(backoff: backoff, ignoreForeground: true);
+    await waiting.run();
+    expect(waiting.terminalReason, BackgroundCheckReason.rateLimited);
+    expect(reads, 0);
+
+    final manual =
+        runner(backoff: backoff, ignoreForeground: true, ignoreBackoff: true);
+    await manual.run();
+    expect(reads, 1);
+    expect(manual.terminalState, BackgroundCheckState.checked);
+    expect(manual.nextBackoffState.isIdle, isTrue);
   });
 
   test(

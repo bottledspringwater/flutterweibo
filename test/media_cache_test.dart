@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
+import 'package:flutterweibo/diagnostics/diagnostic_log.dart';
 import 'package:flutterweibo/feed/stream_transfer.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/reading/media_cache.dart';
@@ -19,6 +20,56 @@ void main() {
     await dir.delete(recursive: true);
   });
   const url = 'https://wx1.sinaimg.cn/large/test.jpg?signature=one';
+  const privateUrl =
+      'https://wx4.sinaimg.cn/orj360/123456789/006privatePid.JPG?token=secret';
+
+  test('media diagnostic paths only contain allowlisted buckets', () {
+    expect(sanitizedMediaDiagnosticPath(Uri.parse('$privateUrl#private')),
+        '/media/wx4/orj360/jpg');
+    expect(
+        sanitizedMediaDiagnosticPath(Uri.parse(
+            'https://abcdefabcdefabcd.sinaimg.cn/123456789/private.token')),
+        '/media/other/other/none');
+    expect(
+        sanitizedMediaDiagnosticPath(Uri.parse(
+            'https://uid123456789.weibocdn.com/private/large/pid.mp4')),
+        '/media/other/other/mp4');
+    expect(sanitizedMediaDiagnosticPath(Uri.parse('https://ss16.sinaimg.cn')),
+        '/media/ss16/other/none');
+  });
+
+  test('a media HTTP 404 records only the sanitized path', () async {
+    final transfer = StreamTransfer(client: _MissingMediaClient.new);
+    await expectLater(transfer.fetch(Uri.parse(privateUrl)),
+        throwsA(isA<HttpException>()));
+    final event = Map.of(DiagnosticLog.app.snapshot().last)..remove('atMs');
+    expect(event, {
+      'event': 'http',
+      'outcome': 'failed',
+      'stage': 'response',
+      'path': '/media/wx4/orj360/jpg',
+      'http': 404,
+    });
+  });
+
+  test('an invalid MIME type records only the sanitized effective path',
+      () async {
+    final cache = MediaCache(store,
+        fetch: (_) async => MediaResponse(
+            bytes: const Stream.empty(),
+            contentType: 'text/html',
+            uri: Uri.parse(privateUrl)));
+    await expectLater(cache.obtain('1', url), throwsFormatException);
+    final event = Map.of(DiagnosticLog.app.snapshot().last)..remove('atMs');
+    expect(event, {
+      'event': 'http',
+      'outcome': 'invalidResponse',
+      'stage': 'response',
+      'reason': 'invalidResponse',
+      'path': '/media/wx4/orj360/jpg',
+    });
+  });
+
   test('chat files use the shared quota and cannot reuse HTML error pages',
       () async {
     const fileUrl = 'https://attachment.api.weibo.com/2/mss/msget?fid=file';
@@ -276,4 +327,46 @@ void main() {
         isNull);
     expect(store.usage.value.usedBytes, lessThan(32 * ReadingStore.bytesPerMb));
   });
+}
+
+class _MissingMediaClient extends Fake implements HttpClient {
+  @override
+  Duration? connectionTimeout;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri uri) async => _MissingMediaRequest();
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _MissingMediaRequest extends Fake implements HttpClientRequest {
+  @override
+  bool followRedirects = true;
+
+  @override
+  final HttpHeaders headers = _MediaRequestHeaders();
+
+  @override
+  Future<HttpClientResponse> close() async => _MissingMediaResponse();
+}
+
+class _MediaRequestHeaders extends Fake implements HttpHeaders {
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+}
+
+class _MissingMediaResponse extends Stream<List<int>>
+    implements HttpClientResponse {
+  @override
+  int get statusCode => 404;
+
+  @override
+  StreamSubscription<List<int>> listen(void Function(List<int>)? onData,
+          {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
+      const Stream<List<int>>.empty().listen(onData,
+          onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

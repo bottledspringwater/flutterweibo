@@ -27,12 +27,14 @@ void main() {
   late NotificationStore store;
   late MemoryBackgroundBackoffStore backoff;
   var stops = 0, reads = 0;
-  var nowMs = DateTime.now().millisecondsSinceEpoch -
-      const Duration(days: 1).inMilliseconds;
+  late int nowMs;
   setUp(() async {
     dir = await Directory.systemTemp.createTemp('background-backoff-');
     store = NotificationStore(path: '${dir.path}/state.db');
     backoff = MemoryBackgroundBackoffStore();
+    final today = DateTime.now();
+    nowMs = DateTime(today.year, today.month, today.day - 1, 12)
+        .millisecondsSinceEpoch;
     stops = 0;
     reads = 0;
     await store.bind(const NotificationIdentity(
@@ -103,8 +105,18 @@ void main() {
     await runner((_) async => throw const FeedException('challenge',
         needsSession: true, rateLimited: true)).run();
     final record = (await store.backgroundChecks()).first;
-    expect(record.reason, BackgroundCheckReason.network);
+    expect(record.reason, BackgroundCheckReason.rateLimited);
+    expect(record.state, BackgroundCheckState.failed);
     expect((await backoff.read()).failures, 1);
+    expect((await backoff.read()).rateLimited, isTrue);
+    expect((await backoff.read()).retryAtMs,
+        nowMs + const Duration(minutes: 30).inMilliseconds);
+    final skipped = runner(null);
+    await skipped.run();
+    expect(reads, 0);
+    expect(skipped.terminalState, BackgroundCheckState.skipped);
+    expect(skipped.terminalReason, BackgroundCheckReason.rateLimited);
+    expect(skipped.nextBackoffState.rateLimited, isTrue);
     expect(stops, 0);
   });
 
@@ -136,6 +148,20 @@ void main() {
     expect(stops, 0);
   });
 
+  test('rate limits double to two hours and retain their epoch on clamp', () {
+    var state = BackgroundBackoffState.none;
+    const now = 1000;
+    for (final minutes in [30, 60, 120, 120]) {
+      state = state.rateLimitFailed(now, epoch: 'owned');
+      expect(state.retryAtMs, now + Duration(minutes: minutes).inMilliseconds);
+      expect(state.rateLimited, isTrue);
+    }
+    expect(state.clamped(0).rateLimited, isTrue);
+    expect(state.forEpoch('owned'), same(state));
+    expect(state.forEpoch('other'), BackgroundBackoffState.none);
+    expect(state.failed(now).rateLimited, isFalse);
+  });
+
   test('file backed backoff round-trips and ignores corrupt data', () async {
     final file = File('${dir.path}/backoff.json');
     final files = FileBackgroundBackoffStore(() => file);
@@ -143,6 +169,12 @@ void main() {
     await files.write(const BackgroundBackoffState(failures: 3, retryAtMs: 42));
     final read = await files.read();
     expect((read.failures, read.retryAtMs), (3, 42));
+    await files.write(read.rateLimitFailed(42, epoch: 'current'));
+    final limited = await files.read();
+    expect(limited.rateLimited, isTrue);
+    expect(limited.epoch, 'current');
+    await file.writeAsString('{"failures":1,"retryAtMs":42,"epoch":"legacy"}');
+    expect((await files.read()).rateLimited, isFalse);
     await file.writeAsString('{nope');
     expect((await files.read()).isIdle, isTrue);
     await files.write(BackgroundBackoffState.none);

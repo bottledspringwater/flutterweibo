@@ -39,14 +39,16 @@ void main() {
               'user': {'idstr': '42'},
             }
           };
-        case '/comments/hotFlowChild':
-          replyRequests++;
-          expect(uri.queryParameters['cid'], '1');
-          return {
-            'ok': 1,
-            'data': [comment('4', '子回复内容')]
-          };
         case '/ajax/statuses/buildComments':
+          if (uri.queryParameters['fetch_level'] == '1') {
+            replyRequests++;
+            expect(uri.queryParameters['id'], '1');
+            expect(uri.queryParameters['uid'], '42');
+            return {
+              'ok': 1,
+              'data': [comment('4', '子回复内容')],
+            };
+          }
           final flow = uri.queryParameters['flow'];
           commentRequests.add('${uri.path}?flow=$flow');
           if (flow == '0') {

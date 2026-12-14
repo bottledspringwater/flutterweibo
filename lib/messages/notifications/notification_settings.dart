@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'background_backoff.dart';
+import 'background_check_record.dart';
 import 'notification_types.dart';
 import 'notification_store.dart';
 import 'notification_cleanup.dart';
@@ -12,11 +14,15 @@ class NotificationSettings extends ChangeNotifier {
       {required this.store,
       required this.delivery,
       this.onChanged,
-      this.onBaselineNeeded});
+      this.onBaselineNeeded,
+      this.onManualCheck,
+      this.onReadBackoff});
   final NotificationStore store;
   final NotificationDelivery delivery;
   final Future<void> Function()? onChanged;
   final Future<void> Function()? onBaselineNeeded;
+  final Future<BackgroundCheckRecord?> Function()? onManualCheck;
+  final Future<BackgroundBackoffState> Function()? onReadBackoff;
   NotificationPreferences? preferences;
   bool permission = false, _disposed = false;
   Future<void> refresh() async {
@@ -69,6 +75,22 @@ class NotificationSettings extends ChangeNotifier {
     await store.setWifiOnly(value);
     await _changed([]);
   }
+
+  Future<void> setKeepAlive(bool value) async {
+    await store.setKeepAlive(value);
+    await _changed([]);
+  }
+
+  Future<void> setQuietHours(bool value) async {
+    await store.setQuietHours(value);
+    await _changed([]);
+  }
+
+  Future<BackgroundCheckRecord?> runManualCheck() async =>
+      await onManualCheck?.call();
+
+  Future<BackgroundBackoffState> readBackoff() async =>
+      await onReadBackoff?.call() ?? BackgroundBackoffState.none;
 
   @override
   void dispose() {

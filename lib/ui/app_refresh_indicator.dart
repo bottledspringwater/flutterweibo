@@ -186,7 +186,10 @@ class _RefreshIndicatorWithStatus extends RefreshIndicator {
     required super.edgeOffset,
     required super.child,
     required this.onStatusChange,
-  }) : super(displacement: 40);
+  }) : super(
+          displacement: 40,
+          triggerMode: RefreshIndicatorTriggerMode.anywhere,
+        );
 
   @override
   final ValueChanged<RefreshIndicatorStatus?>? onStatusChange;

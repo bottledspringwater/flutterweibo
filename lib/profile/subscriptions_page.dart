@@ -83,6 +83,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
   List<String> _feedUserIds = const [];
   bool? _feedIncludesSpecial;
   bool _initializing = true, _managing = false, _feedStale = true;
+  Future<void>? _activeFeedRefresh;
+  bool _indicatorRefreshing = false;
   bool _accountsLoading = false,
       _accountsAttempted = false,
       _accountsMore = true,
@@ -100,7 +102,21 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       scroll: () => _activeScroll);
 
   Future<void> _runFeedRefresh() async {
-    if (!_isCurrent || _feed.loading) return;
+    if (!_isCurrent) return;
+    if (_activeFeedRefresh case final active?) return active;
+    if (_feed.loading) return;
+    final completion = Completer<void>();
+    final refresh = completion.future;
+    _activeFeedRefresh = refresh;
+    completion.complete(_refreshFeed());
+    try {
+      await refresh;
+    } finally {
+      if (identical(_activeFeedRefresh, refresh)) _activeFeedRefresh = null;
+    }
+  }
+
+  Future<void> _refreshFeed() async {
     final users = _feedUserIds;
     final uid = widget.api.uid;
     final startedAt = clock.now();
@@ -170,6 +186,15 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     }
   }
 
+  Future<void> _refreshFromIndicator() async {
+    setState(() => _indicatorRefreshing = true);
+    try {
+      await _refreshTimeline();
+    } finally {
+      if (mounted) setState(() => _indicatorRefreshing = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -218,6 +243,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         listEquals(userIds, _feedUserIds)) return false;
     _feedUserIds = userIds;
     _feedIncludesSpecial = includeSpecial;
+    _activeFeedRefresh = null;
     _feed.configure(userIds, includeSpecial: includeSpecial);
     _feedStale = true;
     return true;
@@ -539,9 +565,10 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
 
   Widget _timeline({Widget? header}) => AppRefreshIndicator(
       key: ValueKey(('subscription-feed', widget.api.uid)),
-      onRefresh: _refreshTimeline,
+      onRefresh: _refreshFromIndicator,
       edgeOffset: widget.topContentInset,
-      child: AutoPagination(
+      child: Stack(children: [
+        AutoPagination(
           enabled: !_initializing &&
               !_feed.loading &&
               _feed.attempted &&
@@ -615,35 +642,53 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                     endLabel: _feed.posts.isEmpty
                         ? Copy.noPostsAvailable
                         : Copy.youReAllCaughtUp);
-              })));
+              })),
+        if (_feed.loading && _feed.posts.isNotEmpty && !_indicatorRefreshing)
+          Positioned(
+            top: widget.topContentInset,
+            left: 0,
+            right: 0,
+            child: const IgnorePointer(
+              child: LinearProgressIndicator(
+                key: ValueKey('subscriptions-top-refresh-bar'),
+                minHeight: 2,
+              ),
+            ),
+          ),
+      ]));
 
-  Widget _searchField(AppLocalizations strings) => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-        child: TextField(
-            controller: _search,
-            focusNode: _searchFocus,
-            textInputAction: TextInputAction.search,
-            onChanged: _queryChanged,
-            onSubmitted: (_) => _submitQuery(),
-            decoration: InputDecoration(
-                hintText: strings.subscriptionSearchHint,
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(24),
-                    borderSide: BorderSide.none),
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: ui(context, Copy.clear),
-                        onPressed: () {
-                          _search.clear();
-                          _queryChanged('');
-                        },
-                        icon: const Icon(Icons.clear)))),
-      );
+  Widget _searchField(AppLocalizations strings) {
+    final pillBorder = OutlineInputBorder(
+        borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      child: TextField(
+          controller: _search,
+          focusNode: _searchFocus,
+          textAlignVertical: TextAlignVertical.center,
+          textInputAction: TextInputAction.search,
+          onChanged: _queryChanged,
+          onSubmitted: (_) => _submitQuery(),
+          decoration: InputDecoration(
+              hintText: strings.subscriptionSearchHint,
+              prefixIcon: const Icon(Icons.search),
+              filled: true,
+              border: pillBorder,
+              enabledBorder: pillBorder,
+              focusedBorder: pillBorder,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              suffixIcon: _query.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: ui(context, Copy.clear),
+                      onPressed: () {
+                        _search.clear();
+                        _queryChanged('');
+                      },
+                      icon: const Icon(Icons.clear)))),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -2235,6 +2235,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notificationTestFailed => '测试通知发送失败，请重试';
 
   @override
+  String get notificationKeepAlive => '后台常驻检查';
+
+  @override
+  String get notificationKeepAliveSubtitle => '显示低优先级状态栏通知，按活动情况每 2–10 分钟检查一次';
+
+  @override
+  String get notificationQuietHours => '夜间免打扰（01:00–08:00）';
+
+  @override
+  String get notificationAutoStart => '自启动管理';
+
+  @override
   String get notificationBackgroundNote => '后台检查可能延迟';
 
   @override
@@ -2504,6 +2516,75 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get backgroundCheckDeliveryFailed => '通知提交失败';
+
+  @override
+  String get backgroundCheckQuietHours => '夜间免打扰';
+
+  @override
+  String get backgroundCheckRateLimited => '请求过于频繁';
+
+  @override
+  String get backgroundCheckSkippedQuietHours => '夜间免打扰，已跳过';
+
+  @override
+  String get backgroundCheckSkippedRateLimited => '限流冷却中，已跳过';
+
+  @override
+  String get backgroundCheckDiagnostics => '后台检查诊断';
+
+  @override
+  String get backgroundCheckKeepAliveRunning => '运行中';
+
+  @override
+  String backgroundCheckNextAt(String time) {
+    return '下次检查：$time';
+  }
+
+  @override
+  String backgroundCheckLastAt(String time) {
+    return '上次检查：$time';
+  }
+
+  @override
+  String backgroundCheckLastTrigger(String trigger) {
+    return '上次触发：$trigger';
+  }
+
+  @override
+  String get backgroundCheckTriggerAlarm => '定时检查';
+
+  @override
+  String get backgroundCheckTriggerUnlock => '屏幕解锁';
+
+  @override
+  String get backgroundCheckTriggerNetwork => '网络重连';
+
+  @override
+  String backgroundCheckRateLimitUntil(String time) {
+    return '限流冷却，$time 恢复检查。';
+  }
+
+  @override
+  String backgroundCheckNetworkRetryAt(String time) {
+    return '网络异常，$time 恢复检查。';
+  }
+
+  @override
+  String get backgroundCheckNotificationTip => '可将「后台通知检查」通知渠道设为折叠或静默隐藏';
+
+  @override
+  String get backgroundCheckNow => '立即检查一次';
+
+  @override
+  String get backgroundCheckManualFailed => '检查未完成，请重试';
+
+  @override
+  String get backgroundCheckRecentHistory => '最近记录';
+
+  @override
+  String backgroundCheckSubmitted(int count) {
+    return '已提交 $count 条通知';
+  }
 
   @override
   String backgroundCheckReport(int count) {
@@ -3197,7 +3278,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsInterfaceLanguage => '界面语言';
 
   @override
-  String get settingsReadingFeedBlocking => '阅读与屏蔽';
+  String get settingsReadingFeed => '阅读与信息流';
+
+  @override
+  String get settingsPrivacySecurity => '隐私与安全';
 
   @override
   String get settingsShowFeedActions => '信息流显示转评赞按钮';
@@ -3268,7 +3352,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsDisabled => '已关闭';
 
   @override
-  String get settingsStorageDiagnosticsAbout => '存储、诊断与关于';
+  String get settingsStorageDiagnosticsAbout => '存储、备份与关于';
 
   @override
   String get settingsStorageCache => '存储与缓存';
@@ -3851,7 +3935,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsSetupWizardSubtitle => '重新打开启动引导，配置登录、通知与后台权限';
 
   @override
-  String get settingsVideoMedia => '视频与媒体播放';
+  String get settingsVideoMedia => '图片与视频';
 
   @override
   String get settingsAutoPlayVideo => '点进视频自动播放';

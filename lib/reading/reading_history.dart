@@ -193,7 +193,7 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
         children: [
           Expanded(
             child: Container(
-              height: 36,
+              constraints: const BoxConstraints(minHeight: 36),
               decoration: BoxDecoration(
                 color: colors.surfaceContainerHigh,
                 borderRadius: BorderRadius.circular(18),
@@ -207,13 +207,14 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
                     child: TextField(
                       controller: _search,
                       style: theme.textTheme.bodyMedium,
+                      textAlignVertical: TextAlignVertical.center,
                       textInputAction: TextInputAction.search,
                       decoration: InputDecoration(
                         hintText: s.readingLocalSearch,
                         hintStyle: theme.textTheme.bodyMedium
                             ?.copyWith(color: colors.onSurfaceVariant),
                         isDense: true,
-                        contentPadding: EdgeInsets.zero,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 7),
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
@@ -225,9 +226,12 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
                   if (_search.text.isNotEmpty)
                     IconButton(
                       tooltip: s.clear,
-                      padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints.tightFor(width: 28, height: 28),
+                      style: IconButton.styleFrom(
+                        minimumSize: const Size(28, 28),
+                        maximumSize: const Size(28, 28),
+                        padding: EdgeInsets.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                       iconSize: 16,
                       icon: const Icon(Icons.close),
                       onPressed: () {

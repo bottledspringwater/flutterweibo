@@ -283,6 +283,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
         child: TextField(
           controller: _search,
+          textAlignVertical: TextAlignVertical.center,
           textInputAction: TextInputAction.search,
           onChanged: _filter,
           onSubmitted: (_) => FocusScope.of(context).unfocus(),
@@ -2216,10 +2217,17 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           title: _searching
               ? TextField(
                   autofocus: true,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                  textAlignVertical: TextAlignVertical.center,
                   textInputAction: TextInputAction.search,
                   decoration: InputDecoration(
                     hintText: strings.chatThreadSearch,
+                    isDense: true,
+                    filled: false,
                     border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.zero,
                   ),
                   onChanged: (value) =>
                       setState(() => _query = value.trim().toLowerCase()),

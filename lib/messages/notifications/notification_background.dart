@@ -15,7 +15,10 @@ import 'notification_platform.dart';
 import 'notification_scheduler.dart' show notificationWorkName;
 import 'notification_unread_reader.dart';
 import 'notification_background_runner.dart';
+import 'adaptive_polling_policy.dart';
 import 'background_backoff.dart';
+import 'notification_keepalive_bridge.dart';
+import 'notification_types.dart';
 export 'notification_background_runner.dart' show runNotificationWithinBudget;
 
 const _notificationSettingsChannel =
@@ -35,6 +38,12 @@ Future<void> cancelNotificationSchedule(
                   'setBackgroundRefreshEnabled', enabled))(false)
           .timeout(const Duration(seconds: 2));
     } catch (_) {/* Channel unavailable in this engine. */}
+  } else {
+    try {
+      await NotificationKeepAliveBridge.instance
+          .stop()
+          .timeout(const Duration(seconds: 2));
+    } catch (_) {/* Channel unavailable in this engine. */}
   }
   try {
     await (cancelWork ??
@@ -48,6 +57,152 @@ Future<AppLocalizations> notificationLocalizations(
   return lookupAppLocalizations(selection == 'system'
       ? resolveAppLocale(PlatformDispatcher.instance.locale)
       : Locale(selection));
+}
+
+Future<NotificationBackgroundRunner> runSingleBackgroundNotificationCheck({
+  required NotificationStore store,
+  NotificationDelivery? delivery,
+  BackgroundBackoffStore? backoff,
+  Future<void> Function()? stopSchedule,
+  Future<bool> Function()? wifiAvailable,
+  bool ignoreQuietHours = false,
+  bool ignoreForeground = false,
+  bool ignoreBackoff = false,
+  Future<void> Function()? flushDiagnostics,
+}) async {
+  try {
+    final check = await _runSingleCheck(
+        store: store,
+        delivery: delivery,
+        backoff: backoff,
+        stopSchedule: stopSchedule,
+        wifiAvailable: wifiAvailable,
+        ignoreQuietHours: ignoreQuietHours,
+        ignoreForeground: ignoreForeground,
+        ignoreBackoff: ignoreBackoff);
+    return check.runner;
+  } finally {
+    if (flushDiagnostics != null) await _flushDiagnostics(flushDiagnostics);
+  }
+}
+
+Future<({NotificationBackgroundRunner runner, bool completed})>
+    _runSingleCheck({
+  required NotificationStore store,
+  NotificationDelivery? delivery,
+  BackgroundBackoffStore? backoff,
+  Future<void> Function()? stopSchedule,
+  Future<bool> Function()? wifiAvailable,
+  bool ignoreQuietHours = false,
+  bool ignoreForeground = false,
+  bool ignoreBackoff = false,
+  void Function(NotificationBackgroundRunner)? onRunner,
+}) async {
+  final reader = NotificationUnreadReader();
+  try {
+    final runner = NotificationBackgroundRunner(
+        store: store,
+        delivery: delivery ??
+            NotificationPlatform(
+                localizations: () => notificationLocalizations(store)),
+        load: (identity) async {
+          final prefs = await store.read();
+          return reader.read(identity, enabledKinds: prefs.kinds);
+        },
+        diagnostics: DiagnosticLog.app,
+        onCancel: reader.close,
+        backoff: backoff ??
+            FileBackgroundBackoffStore.standard(
+                fallback: () => Directory.systemTemp),
+        stopSchedule: stopSchedule,
+        wifiAvailable: wifiAvailable ??
+            () async => (await Connectivity().checkConnectivity())
+                .contains(ConnectivityResult.wifi),
+        ignoreQuietHours: ignoreQuietHours,
+        ignoreForeground: ignoreForeground,
+        ignoreBackoff: ignoreBackoff,
+        versionInfo: () async {
+          final info = await PackageInfo.fromPlatform();
+          return (info.version, info.buildNumber);
+        },
+        prepare: delivery == null
+            ? () async {
+                final cache = await getApplicationCacheDirectory();
+                await DiagnosticLog.app.attach(
+                    File('${cache.path}/weibo-diagnostics-background.json'));
+              }
+            : null);
+    onRunner?.call(runner);
+    return (runner: runner, completed: await runner.run());
+  } finally {
+    reader.close();
+  }
+}
+
+Future<void> _flushDiagnostics([Future<void> Function()? flush]) async {
+  try {
+    await (flush ?? DiagnosticLog.app.flush)()
+        .timeout(const Duration(seconds: 2));
+  } catch (_) {}
+}
+
+KeepAliveTickResult buildKeepAliveTickResult({
+  required NotificationBackgroundRunner runner,
+  required NotificationPreferences prefs,
+  required int consecutiveEmpty,
+  required DateTime localNow,
+}) {
+  final backoff = runner.nextBackoffState
+      .forEpoch(prefs.epoch)
+      .clamped(localNow.millisecondsSinceEpoch);
+  final retryAt =
+      backoff.waiting(localNow.millisecondsSinceEpoch) ? backoff.retryAtMs : 0;
+  final stopService = !prefs.keepAlive ||
+      !prefs.enabled ||
+      prefs.identity == null ||
+      prefs.kinds.isEmpty ||
+      (NotificationBackgroundRunner.stopsSchedule(runner.terminalReason) &&
+          NotificationBackgroundRunner.shouldStopSchedule(
+              prefs, runner.checkedEpoch));
+  return KeepAliveTickResult(
+      nextDelayMs: AdaptivePollingPolicy.nextDelay(
+              localNow: localNow,
+              quietHoursEnabled: prefs.quietHours,
+              consecutiveEmpty: consecutiveEmpty,
+              backoff: backoff)
+          .inMilliseconds,
+      stopService: stopService,
+      cooldownUntilMs: backoff.rateLimited ? 0 : retryAt,
+      rateLimitedUntilMs: backoff.rateLimited ? retryAt : 0);
+}
+
+@pragma('vm:entry-point')
+Future<void> notificationKeepAliveEntrypoint(
+    [List<String> args = const []]) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  DartPluginRegistrant.ensureInitialized();
+  final store = NotificationStore();
+  final KeepAliveTickResult outcome;
+  try {
+    final runner = await runSingleBackgroundNotificationCheck(store: store);
+    outcome = buildKeepAliveTickResult(
+        runner: runner,
+        prefs: await store.read(),
+        consecutiveEmpty: runner.notificationsSubmitted > 0 ? 0 : 1,
+        localNow: DateTime.now());
+  } finally {
+    try {
+      await store.close().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    await _flushDiagnostics();
+  }
+  // The native service may destroy this engine as soon as it receives the result.
+  try {
+    await const MethodChannel('weibo/notification_keepalive_headless')
+        .invokeMethod<void>('reportOutcome', outcome.toMap());
+  } on MissingPluginException {
+    // The service already stopped.
+  }
 }
 
 @pragma('vm:entry-point')
@@ -76,57 +231,28 @@ void bindNotificationDispatcher(
   executeTask((task, input) async {
     final done = activeDone = Completer<void>();
     NotificationStore? store;
-    NotificationUnreadReader? reader;
     NotificationBackgroundRunner? runner;
     var stopSchedule = false;
     try {
       final activeStore = store = (createStore ?? NotificationStore.new)();
+      Future<void> requestStop() async => stopSchedule = true;
       if (createRunner != null) {
-        runner = activeRunner =
-            createRunner(activeStore, () async => stopSchedule = true);
-      } else {
-        final delivery = NotificationPlatform(
-            localizations: () => notificationLocalizations(activeStore));
-        final unreadReader = reader = NotificationUnreadReader();
-        runner = activeRunner = NotificationBackgroundRunner(
-            store: activeStore,
-            delivery: delivery,
-            load: (identity) async {
-              final prefs = await activeStore.read();
-              return unreadReader.read(identity, enabledKinds: prefs.kinds);
-            },
-            diagnostics: DiagnosticLog.app,
-            onCancel: unreadReader.close,
-            backoff: FileBackgroundBackoffStore.standard(
-                fallback: () => Directory.systemTemp),
-            // Cancelling here would tear down this very task before diagnostics
-            // are flushed, so the cancel happens in `finally`.
-            stopSchedule: () async => stopSchedule = true,
-            wifiAvailable: () async => (await Connectivity().checkConnectivity())
-                .contains(ConnectivityResult.wifi),
-            versionInfo: () async {
-              final info = await PackageInfo.fromPlatform();
-              return (info.version, info.buildNumber);
-            },
-            prepare: () async {
-              final cache = await getApplicationCacheDirectory();
-              await DiagnosticLog.app.attach(
-                  File('${cache.path}/weibo-diagnostics-background.json'));
-            });
+        final created =
+            runner = activeRunner = createRunner(activeStore, requestStop);
+        return await created.run();
       }
-      return await runner.run();
+      final check = await _runSingleCheck(
+          store: activeStore,
+          onRunner: (created) => runner = activeRunner = created,
+          ignoreQuietHours: Platform.isIOS,
+          // Cancelling here would stop this task before diagnostics are flushed.
+          stopSchedule: requestStop);
+      return check.completed;
     } finally {
-      reader?.close();
       if (runner != null && identical(activeRunner, runner)) {
         activeRunner = null;
       }
-      try {
-        await (flushDiagnostics ??
-                () => DiagnosticLog.app
-                    .flush()
-                    .timeout(const Duration(seconds: 2)))
-            ();
-      } catch (_) {}
+      await _flushDiagnostics(flushDiagnostics);
       if (stopSchedule && store != null) {
         // Re-read right before cancelling: if the app re-bound another
         // account or re-enabled notifications (new epoch) meanwhile, the

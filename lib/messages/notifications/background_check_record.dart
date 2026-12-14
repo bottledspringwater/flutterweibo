@@ -24,6 +24,8 @@ enum BackgroundCheckReason {
   unavailable,
   permissionOff,
   deliveryFailed,
+  quietHours,
+  rateLimited,
 }
 
 class BackgroundCheckProgress {

@@ -105,6 +105,7 @@ class FeedController extends ChangeNotifier {
   FeedException? error;
   bool loading = false;
   bool refreshing = false;
+  Completer<void>? _activeRefreshCompleter;
   bool attempted = false;
   int loadedPages = 0;
   DateTime? lastRefreshedAt;
@@ -129,6 +130,14 @@ class FeedController extends ChangeNotifier {
           snapToNewestIfAtTop: snapToNewestIfAtTop);
   Future<void> loadMore() => _fetch(refresh: false);
   Future<void> retry() => _fetch(refresh: _lastWasRefresh, gap: _lastGap);
+  Future<void> waitForRefresh() =>
+      _activeRefreshCompleter?.future ?? Future<void>.value();
+
+  void _completeActiveRefresh() {
+    final completer = _activeRefreshCompleter;
+    _activeRefreshCompleter = null;
+    completer?.complete();
+  }
 
   void restoreCachedPage(FeedPage page) {
     if (_disposed || loading || attempted) return;
@@ -142,6 +151,7 @@ class FeedController extends ChangeNotifier {
   void resumeReadingPage(FeedPage page) {
     if (_disposed || _owner != null) return;
     _generation++;
+    _completeActiveRefresh();
     final posts = {for (final post in _posts) post.id: post};
     for (final post in page.posts) posts.putIfAbsent(post.id, () => post);
     _posts = List.unmodifiable(posts.values);
@@ -162,6 +172,8 @@ class FeedController extends ChangeNotifier {
         (!refresh && (gap == null ? _next : _timeline.gaps[gap]) == null))
       return;
     final generation = ++_generation;
+    final refreshCompleter =
+        refresh ? (_activeRefreshCompleter ??= Completer<void>()) : null;
     if (refresh && _pendingRestoreOwner != null) {
       // Keep the account's timeline active when the network supersedes disk.
       _owner = _pendingRestoreOwner;
@@ -293,6 +305,10 @@ class FeedController extends ChangeNotifier {
       if (!_disposed && generation == _generation) {
         loading = false;
         refreshing = false;
+        if (refreshCompleter != null &&
+            identical(refreshCompleter, _activeRefreshCompleter)) {
+          _completeActiveRefresh();
+        }
         notifyListeners();
       }
     }
@@ -319,6 +335,7 @@ class FeedController extends ChangeNotifier {
   void reset() {
     if (_disposed) return;
     _generation++;
+    _completeActiveRefresh();
     _restoreRevision++;
     _standardRefreshRevision++;
     _owner = null;
@@ -341,6 +358,7 @@ class FeedController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation++;
+    _completeActiveRefresh();
     super.dispose();
   }
 }

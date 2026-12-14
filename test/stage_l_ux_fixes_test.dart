@@ -12,6 +12,130 @@ import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 
 void main() {
+  testWidgets('cached feed shows top progress until a background refresh ends',
+      (tester) async {
+    const inset = 88.0;
+    const posts = FeedPage(
+        posts: [WeiboPost(id: '1', author: 'Author', text: 'Cached post')]);
+    final response = Completer<FeedPage>();
+    final feed = FeedController(load: (_) => response.future)
+      ..restoreCachedPage(posts);
+    addTearDown(feed.dispose);
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: Scaffold(
+        body: FeedList(
+          controller: feed,
+          storageKey: 'background-refresh',
+          hasSession: true,
+          onOpenSession: () {},
+          topContentInset: inset,
+        ),
+      ),
+    ));
+
+    final bar = find.byKey(const ValueKey('feed-top-refresh-bar'));
+    expect(bar, findsNothing);
+    final refresh = feed.refresh();
+    await tester.pump();
+    expect(bar, findsOneWidget);
+    expect(tester.widget<LinearProgressIndicator>(bar).minHeight, 2);
+    expect(tester.getTopLeft(bar).dy,
+        tester.getTopLeft(find.byType(FeedList)).dy + inset);
+    response.complete(posts);
+    await refresh;
+    await tester.pumpAndSettle();
+    expect(bar, findsNothing);
+  });
+
+  testWidgets('manual indicator stays visible while joining a feed refresh',
+      (tester) async {
+    const posts = FeedPage(
+        posts: [WeiboPost(id: '1', author: 'Author', text: 'Cached post')]);
+    final response = Completer<FeedPage>();
+    var calls = 0;
+    final feed = FeedController(load: (_) {
+      calls++;
+      return response.future;
+    })..restoreCachedPage(posts);
+    addTearDown(feed.dispose);
+    final indicatorController = AppRefreshController();
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: Scaffold(
+        body: AppRefreshSlot(
+          controller: indicatorController,
+          child: FeedList(
+            controller: feed,
+            storageKey: 'joined-refresh',
+            hasSession: true,
+            onOpenSession: () {},
+          ),
+        ),
+      ),
+    ));
+
+    final background = feed.refresh();
+    final manual = indicatorController.trigger();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump(const Duration(milliseconds: 500));
+    final spinner = find.byType(RefreshProgressIndicator);
+    expect(spinner, findsOneWidget);
+    expect(tester.widget<RefreshProgressIndicator>(spinner).value, isNull);
+    expect(indicatorController.isRefreshing, isTrue);
+    expect(find.byKey(const ValueKey('feed-top-refresh-bar')), findsNothing);
+    expect(calls, 1);
+
+    response.complete(posts);
+    await tester.pumpAndSettle();
+    await Future.wait([background, manual]);
+    expect(spinner, findsNothing);
+    expect(calls, 1);
+  });
+
+  testWidgets('refresh indicator arms in one drag starting at offset 80',
+      (tester) async {
+    final scroll = ScrollController(initialScrollOffset: 80);
+    addTearDown(scroll.dispose);
+    final response = Completer<void>();
+    var calls = 0;
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(platform: TargetPlatform.android),
+      home: Scaffold(
+        body: AppRefreshIndicator(
+          onRefresh: () {
+            calls++;
+            return response.future;
+          },
+          child: ListView(
+            controller: scroll,
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: const [SizedBox(height: 2000)],
+          ),
+        ),
+      ),
+    ));
+
+    expect(scroll.offset, 80);
+    final gesture = await tester.startGesture(const Offset(400, 100));
+    await gesture.moveBy(const Offset(0, 30));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 100));
+    await tester.pump();
+    expect(scroll.offset, 0);
+    await gesture.moveBy(const Offset(0, 200));
+    await tester.pump();
+    expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+    expect(calls, 0);
+    await gesture.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(calls, 1);
+    response.complete();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('refresh indicator follows the drag below floating chrome',
       (tester) async {
     const chromeHeight = 88.0;
