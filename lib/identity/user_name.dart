@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import 'user_identity.dart';
 import 'identity_display_settings.dart';
@@ -34,7 +36,7 @@ class UserName extends StatelessWidget {
     final verification = identity.verification;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Flexible(
-          child: Text(name,
+          child: SafeEmojiText(name,
               style: style, maxLines: 1, overflow: TextOverflow.ellipsis)),
       if (verification != null) ...[
         const SizedBox(width: 4),

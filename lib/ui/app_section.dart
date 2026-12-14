@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import 'app_pressable.dart';
 import 'app_theme_data.dart';
 
@@ -21,7 +22,7 @@ class AppSection extends StatelessWidget {
             padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 14, 8),
             child: Semantics(
               header: true,
-              child: Text(
+              child: SafeEmojiText(
                 title!,
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -114,13 +115,13 @@ class AppRow extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title,
+                  SafeEmojiText(title,
                       style: theme.textTheme.bodyLarge
                           ?.copyWith(color: destructive ? colors.error : null)),
                   if (subtitle != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: Text(subtitle!, style: secondaryStyle),
+                      child: SafeEmojiText(subtitle!, style: secondaryStyle),
                     ),
                 ],
               ),
@@ -129,7 +130,7 @@ class AppRow extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 flex: 2,
-                child: Text(
+                child: SafeEmojiText(
                   value!,
                   textAlign: TextAlign.end,
                   style: secondaryStyle,
@@ -213,8 +214,8 @@ class AppCheckboxRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CheckboxListTile(
         contentPadding: EdgeInsets.zero,
-        title: Text(title),
-        subtitle: subtitle == null ? null : Text(subtitle!),
+        title: SafeEmojiText(title),
+        subtitle: subtitle == null ? null : SafeEmojiText(subtitle!),
         value: value,
         onChanged: onChanged == null
             ? null

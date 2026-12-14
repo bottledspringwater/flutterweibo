@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import 'app_theme_data.dart';
 
 enum AppToastTone { neutral, success, error }
@@ -48,14 +49,14 @@ void showAppToast(
         ),
         backgroundColor: background,
         content: icon == null
-            ? Text(message, style: TextStyle(color: foreground))
+            ? SafeEmojiText(message, style: TextStyle(color: foreground))
             : Row(
                 children: [
                   Icon(icon, size: 18, color: foreground),
                   const SizedBox(width: 8),
                   Expanded(
-                      child:
-                          Text(message, style: TextStyle(color: foreground))),
+                      child: SafeEmojiText(message,
+                          style: TextStyle(color: foreground))),
                 ],
               ),
         action: actionLabel != null && onAction != null

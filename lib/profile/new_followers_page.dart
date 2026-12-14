@@ -2,6 +2,7 @@ import '../ui/app_ui.dart';
 import '../reading/cached_image.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../identity/user_name.dart';
 import '../l10n/ui_text.dart';
@@ -144,7 +145,7 @@ class _NewFollowersPageState extends State<NewFollowersPage> {
                 title: UserName(name: user.name, identity: user.identity),
                 subtitle: user.description.isEmpty && user.source.isEmpty
                     ? null
-                    : Text([user.description, user.source]
+                    : SafeEmojiText([user.description, user.source]
                         .where((text) => text.isNotEmpty)
                         .join('\n')),
                 onTap: () => Navigator.of(context).push<void>(MaterialPageRoute(

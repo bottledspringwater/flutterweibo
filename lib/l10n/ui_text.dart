@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+
+import '../emoji/safe_emoji_text.dart';
 import 'app_localizations.dart';
 import 'copy.dart';
 import 'legacy_copy.dart';
@@ -46,7 +48,7 @@ class UiText extends StatelessWidget {
   final bool? softWrap;
   final TextScaler? textScaler;
   @override
-  Widget build(BuildContext context) => Text(ui(context, source, args),
+  Widget build(BuildContext context) => SafeEmojiText(ui(context, source, args),
       style: style,
       textAlign: textAlign,
       maxLines: maxLines,

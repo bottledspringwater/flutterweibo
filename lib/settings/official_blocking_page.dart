@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../ui/app_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../widgets/auto_pagination.dart';
 import 'official_blocking.dart';
@@ -134,10 +135,10 @@ class _OfficialBlockingPageState extends State<OfficialBlockingPage> {
                               'Showing the previous result. Refresh to check.'))),
                     for (final entry in state.entries)
                       ListTile(
-                        title: Text(entry.title.isNotEmpty
+                        title: SafeEmojiText(entry.title.isNotEmpty
                             ? entry.title
                             : _text('微博 ${entry.id}', 'Post ${entry.id}')),
-                        subtitle: Text(entry.description.isNotEmpty
+                        subtitle: SafeEmojiText(entry.description.isNotEmpty
                             ? entry.description
                             : _words
                                 ? _text('屏蔽范围未知', 'Scope unavailable')

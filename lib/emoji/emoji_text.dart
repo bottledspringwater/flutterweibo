@@ -3,14 +3,13 @@ import '../reading/reading_text_settings.dart';
 import '../supertopics/supertopic_link.dart';
 import '../text/mention_links.dart';
 import '../text/topic_links.dart';
-import '../ui/app_theme_data.dart' show appEmojiFontFamily;
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, listEquals, mapEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'emoji_catalog.dart';
 import 'emoji_catalog_store.dart';
+import 'safe_emoji_text.dart';
 import 'unicode_emoji_runs.dart';
 
 class EmojiScope extends InheritedNotifier<EmojiCatalogStore> {
@@ -365,52 +364,30 @@ class _EmojiTextState extends State<EmojiText> {
     _SegmentPlan plan,
     Color accent,
     double size, {
-    required bool hasEmoji,
+    required bool needsIsolation,
     required TextStyle? textStyle,
   }) {
     final linkStyle = TextStyle(color: accent);
     final actionStyle = TextStyle(color: accent, fontWeight: FontWeight.w500);
     final spans = <InlineSpan>[];
-    String? baseFontFamily;
-    TextStyle? emojiStyle;
-    if (hasEmoji) {
-      final theme = Theme.of(context);
-      final isApple = theme.platform == TargetPlatform.iOS ||
-          theme.platform == TargetPlatform.macOS;
-      final inheritedFontFamily = textStyle?.inherit == false
-          ? null
-          : DefaultTextStyle.of(context).style.fontFamily;
-      baseFontFamily = textStyle?.fontFamily ??
-          inheritedFontFamily ??
-          theme.textTheme.bodyMedium?.fontFamily ??
-          (isApple ? 'CupertinoSystemText' : 'Roboto');
-      emojiStyle = isApple
-          ? const TextStyle(fontFamily: 'Apple Color Emoji')
-          : const TextStyle(
-              fontFamily: appEmojiFontFamily,
-              fontFamilyFallback: ['Noto Color Emoji'],
-            );
-    }
+    final fontStyles = needsIsolation
+        ? resolveEmojiSafeFontStyles(context, textStyle: textStyle)
+        : null;
 
     void addStyledText(String text,
         {TextStyle? style, GestureRecognizer? recognizer}) {
-      if (!hasEmoji) {
+      if (fontStyles == null) {
         spans.add(TextSpan(text: text, style: style, recognizer: recognizer));
         return;
       }
 
-      // Separate font families keep SkParagraph's emoji fallback from being
-      // reused for ordinary characters such as spaces, digits and keycap bases.
-      final runStyle = style ?? const TextStyle();
-      final ordinaryStyle = runStyle.copyWith(fontFamily: baseFontFamily);
-      final colorEmojiStyle = runStyle.merge(emojiStyle);
-      for (final run in splitUnicodeEmojiRuns(text)) {
-        spans.add(TextSpan(
-          text: run.text,
-          style: run.isEmoji ? colorEmojiStyle : ordinaryStyle,
-          recognizer: recognizer,
-        ));
-      }
+      spans.addAll(buildEmojiSafeTextSpans(
+        context,
+        text,
+        styles: fontStyles,
+        style: style,
+        recognizer: recognizer,
+      ));
     }
 
     for (final segment in plan.segments) {
@@ -461,7 +438,7 @@ class _EmojiTextState extends State<EmojiText> {
 
   @override
   Widget build(BuildContext context) {
-    final hasEmoji = hasUnicodeEmoji(text);
+    final needsIsolation = needsEmojiFontIsolation(text);
     final settings = reading ? ReadingTextScope.of(context) : null;
     final scaler = settings?.value.scaler;
     final textStyle = settings == null
@@ -487,7 +464,7 @@ class _EmojiTextState extends State<EmojiText> {
     final bodyEnd = trailing?.start ?? text.length;
     final resolvedLinks = _resolveLinks(bodyEnd);
 
-    if (!hasEmoji &&
+    if (!needsIsolation &&
         !widget.highlightReferences &&
         trailing == null &&
         resolvedLinks.signatures.isEmpty &&
@@ -521,7 +498,7 @@ class _EmojiTextState extends State<EmojiText> {
       hasSuperTopicHandler: onOpenSuperTopic != null,
       signatures: resolvedLinks.signatures,
     );
-    if (!hasEmoji && !plan.hasRich) {
+    if (!needsIsolation && !plan.hasRich) {
       return Text(text,
           style: textStyle,
           strutStyle: widget.strutStyle,
@@ -537,7 +514,7 @@ class _EmojiTextState extends State<EmojiText> {
     return Text.rich(
       TextSpan(
         children: _buildSpans(context, plan, accent, size,
-            hasEmoji: hasEmoji, textStyle: textStyle),
+            needsIsolation: needsIsolation, textStyle: textStyle),
       ),
       style: textStyle,
       strutStyle: widget.strutStyle,

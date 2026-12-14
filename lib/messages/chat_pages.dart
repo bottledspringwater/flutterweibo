@@ -22,6 +22,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../emoji/emoji_text.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_embed_cards.dart';
 import '../sharing/share_menu.dart';
@@ -533,8 +534,8 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
           url: chat.avatar,
           child: Icon(chat.group ? Icons.group_outlined : Icons.person_outline),
         ),
-        title: Text(_localizeChatFallback(context, chat.title)),
-        body: Text(
+        title: SafeEmojiText(_localizeChatFallback(context, chat.title)),
+        body: SafeEmojiText(
           _localizeChatFallback(context, chat.preview),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -592,7 +593,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   late final Future<void> _cacheRestoration;
   bool _cacheRestored = false;
   late final _snapshot = widget.cache?.thread(widget.api.uid, widget.chat);
-  final _input = TextEditingController();
+  final _input = EmojiSafeTextEditingController();
   final _inputFocus = FocusNode();
   Timer? _draftTimer;
   AppLifecycleListener? _draftLifecycle;
@@ -1316,12 +1317,12 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                     child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(post.author,
+                    SafeEmojiText(post.author,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w600)),
                     if (post.text.isNotEmpty)
-                      Text(post.text,
+                      SafeEmojiText(post.text,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall),
@@ -1414,8 +1415,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(link.title.isEmpty ? ui(context, Copy.webLink) : link.title,
-                maxLines: 2, overflow: TextOverflow.ellipsis),
+            SafeEmojiText(
+                link.title.isEmpty ? ui(context, Copy.webLink) : link.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis),
             Text(link.url,
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
@@ -1549,7 +1552,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         ),
       ChatAttachmentKind.file => TextButton.icon(
           icon: const Icon(Icons.description_outlined),
-          label: Text(
+          label: SafeEmojiText(
             attachment.name.isEmpty
                 ? attachment.extension.toUpperCase()
                 : attachment.name,
@@ -1968,7 +1971,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: SizedBox(
           width: double.infinity,
-          child: Text(
+          child: SafeEmojiText(
             _localizeChatFallback(
               context,
               message.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
@@ -1997,7 +2000,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (widget.chat.group && !message.mine && message.sender.isNotEmpty)
-              Text(_localizeChatFallback(context, message.sender),
+              SafeEmojiText(_localizeChatFallback(context, message.sender),
                   style: Theme.of(context).textTheme.labelSmall),
             if (showText)
               EmojiText(_localizeChatFallback(context, message.text)),
@@ -2233,7 +2236,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                       setState(() => _query = value.trim().toLowerCase()),
                   onSubmitted: (_) => FocusScope.of(context).unfocus(),
                 )
-              : Text(_localizeChatFallback(context, widget.chat.title)),
+              : SafeEmojiText(
+                  _localizeChatFallback(context, widget.chat.title)),
           actions: [
             if (_searching)
               IconButton(
@@ -2317,7 +2321,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                     ListTile(
                         key: const Key('chat-file-preview'),
                         leading: const Icon(Icons.attach_file),
-                        title: Text(file.name,
+                        title: SafeEmojiText(file.name,
                             maxLines: 2, overflow: TextOverflow.ellipsis),
                         trailing: IconButton(
                             tooltip: strings.chatRemoveFile,

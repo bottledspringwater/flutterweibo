@@ -1,20 +1,26 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/action_composer.dart';
+import 'package:flutterweibo/detail/article_reader_page.dart';
 import 'package:flutterweibo/detail/original_post_draft.dart';
 import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
 import 'package:flutterweibo/emoji/emoji_picker.dart';
 import 'package:flutterweibo/emoji/emoji_text.dart';
+import 'package:flutterweibo/emoji/safe_emoji_text.dart';
 import 'package:flutterweibo/emoji/unicode_emoji_runs.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/post_embed_cards.dart';
+import 'package:flutterweibo/identity/user_name.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/copy.dart';
+import 'package:flutterweibo/sharing/post_share_poster.dart';
 import 'package:flutterweibo/supertopics/supertopic_link.dart';
 import 'package:flutterweibo/ui/app_theme_data.dart';
 
@@ -68,15 +74,403 @@ void main() {
 
   test('keeps ASCII, CJK, and text-presentation symbols in text runs', () {
     expect(hasUnicodeEmoji(''), isFalse);
+    expect(needsEmojiFontIsolation(''), isFalse);
     expect(splitUnicodeEmojiRuns(''), isEmpty);
-    for (final value in [
-      '0123456789 #*/: 上海',
-      '©®™→❤❤\uFE0E⌚\uFE0E📅\uFE0E〰〽㊗㊙',
-      '𠮷🏳\u{1FAC7}',
+    expect(splitUnicodeTextRuns(''), isEmpty);
+    const ordinary = UnicodeTextRunKind.ordinary;
+    const colorEmoji = UnicodeTextRunKind.colorEmoji;
+    const isolatedSymbol = UnicodeTextRunKind.isolatedSymbol;
+    for (final (value, kind) in const [
+      ('0123456789 #*/:', ordinary),
+      ('上海', ordinary),
+      ('©®™→', ordinary),
+      ('𠮷', ordinary),
+      ('2026/27 普通文本 ©®™→ 𠮷', ordinary),
+      ('🏳', colorEmoji),
+      ('\u{1FAC7}', isolatedSymbol),
+      ('❤\uFE0E', isolatedSymbol),
+      ('⌚\uFE0E', isolatedSymbol),
+      ('📅\uFE0E', isolatedSymbol),
     ]) {
-      expect(hasUnicodeEmoji(value), isFalse, reason: value);
-      expect(splitUnicodeEmojiRuns(value), [(text: value, isEmoji: false)]);
+      expect(needsEmojiFontIsolation(value), kind != ordinary, reason: value);
+      expect(hasUnicodeEmoji(value), kind == colorEmoji, reason: value);
+      expect(splitUnicodeTextRuns(value), [(text: value, kind: kind)],
+          reason: value);
+      expect(splitUnicodeEmojiRuns(value),
+          [(text: value, isEmoji: kind == colorEmoji)],
+          reason: value);
     }
+    for (final cluster in ['0', '#', '*', '上', '©', '®', '™', '→', '𠮷']) {
+      expect(classifyUnicodeCluster(cluster), ordinary, reason: cluster);
+    }
+  });
+
+  group('Unicode font runs', () {
+    const colorEmoji = UnicodeTextRunKind.colorEmoji;
+    const isolatedSymbol = UnicodeTextRunKind.isolatedSymbol;
+
+    test('color emoji and emoji sequences keep their graphemes', () {
+      for (final cluster in [
+        '📅',
+        '🆚',
+        '⏩',
+        '🩵',
+        '🩷',
+        '🫚',
+        '🐦‍🔥',
+        '👨‍👩‍👧‍👦',
+        '🫰🏻',
+        '🇨🇳',
+        '1️⃣',
+        '#️⃣',
+        '*\u20E3',
+      ]) {
+        _expectUnicodeRun(cluster, ' 2026/27 2.0x #0*', colorEmoji);
+      }
+    });
+
+    test('SMP text-default emoji use a color emoji run', () {
+      for (final (cluster, suffix) in [
+        ('🗓', ' 2026/12/17'),
+        ('🎙', ' 3:00'),
+        ('🌶', ' 2.0x'),
+        ('🍽', ' 12:30'),
+        ('🏳', ' 2026'),
+        ('🅰', ' 100'),
+      ]) {
+        _expectUnicodeRun(cluster, suffix, colorEmoji);
+      }
+    });
+
+    test('bare ZWJ sequences use a color emoji run', () {
+      for (final (cluster, suffix) in [
+        ('❤‍🔥', ' 2026'),
+        ('❤‍🩹', ' 100'),
+        ('⛓‍💥', ' 2026'),
+        ('🏳‍🌈', ' 2026'),
+        ('👁‍🗨', ' 100'),
+      ]) {
+        _expectUnicodeRun(cluster, suffix, colorEmoji);
+      }
+    });
+
+    test('BMP text-default emoji use an isolated symbol run', () {
+      for (final (cluster, suffix) in [
+        ('❤', ' 100'),
+        ('⚠', ' 2.0x'),
+        ('☀', ' 28'),
+        ('▶', ' 10:07'),
+        ('⏸', ' 1:00'),
+        ('▪', ' 2026'),
+        ('↔', ' 100'),
+        ('‼', ' 2026'),
+        ('〰', ' 2026'),
+        ('㊗', ' 2026'),
+      ]) {
+        _expectUnicodeRun(cluster, suffix, isolatedSymbol);
+      }
+    });
+
+    test('explicit text presentation and unassigned SMP code points isolate',
+        () {
+      for (final (cluster, suffix) in [
+        ('📅\uFE0E', ' 2026'),
+        ('❤\uFE0E', ' 100'),
+        ('⌚\uFE0E', ' 12:00'),
+        ('\u{1FAC7}', ' 2026'),
+      ]) {
+        _expectUnicodeRun(cluster, suffix, isolatedSymbol);
+      }
+    });
+  });
+
+  group('safe text widgets', () {
+    const plainText = '2026/27 普通文本 ©®™→';
+    const mixedText = '🗓 2026/27 ⚠ 2.0x ❤\uFE0E 100 🩵 2026';
+    const baseFontFamily = 'Custom';
+    const style = TextStyle(
+      fontFamily: baseFontFamily,
+      fontFamilyFallback: ['Caller fallback'],
+    );
+
+    for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      final isIOS = platform == TargetPlatform.iOS;
+      final emojiFont = isIOS ? 'Apple Color Emoji' : 'NotoColorEmojiNew';
+      final emojiFallback = isIOS ? const <String>[] : ['Noto Color Emoji'];
+      final symbolFallback = isIOS ? ['Apple Symbols'] : ['sans-serif'];
+
+      testWidgets('plain wrappers use direct text on $platform',
+          (tester) async {
+        await tester.pumpWidget(MaterialApp(
+          theme: ThemeData(platform: platform),
+          home: const Scaffold(
+            body: Column(
+              children: [
+                SafeEmojiText(plainText, style: style),
+                SafeEmojiSelectableText(plainText, style: style),
+              ],
+            ),
+          ),
+        ));
+
+        final text = tester.widget<Text>(find.descendant(
+            of: find.byType(SafeEmojiText), matching: find.byType(Text)));
+        final selectable = tester.widget<SelectableText>(find.descendant(
+          of: find.byType(SafeEmojiSelectableText),
+          matching: find.byType(SelectableText),
+        ));
+        expect(text.data, plainText);
+        expect(text.textSpan, isNull);
+        expect(selectable.data, plainText);
+        expect(selectable.textSpan, isNull);
+      });
+
+      testWidgets('mixed wrappers isolate all three font runs on $platform',
+          (tester) async {
+        await tester.pumpWidget(MaterialApp(
+          theme: ThemeData(platform: platform),
+          home: const Scaffold(
+            body: Column(
+              children: [
+                SafeEmojiText(mixedText, style: style),
+                SafeEmojiSelectableText(mixedText, style: style),
+              ],
+            ),
+          ),
+        ));
+
+        final text = tester.widget<Text>(find.descendant(
+            of: find.byType(SafeEmojiText), matching: find.byType(Text)));
+        final selectable = tester.widget<SelectableText>(find.descendant(
+          of: find.byType(SafeEmojiSelectableText),
+          matching: find.byType(SelectableText),
+        ));
+        for (final root in [text.textSpan as TextSpan, selectable.textSpan!]) {
+          _expectStyledSpans(root, mixedText, [
+            ('🗓', emojiFont, emojiFallback),
+            (' 2026/27 ', baseFontFamily, const []),
+            ('⚠', baseFontFamily, symbolFallback),
+            (' 2.0x ', baseFontFamily, const []),
+            ('❤\uFE0E', baseFontFamily, symbolFallback),
+            (' 100 ', baseFontFamily, const []),
+            ('🩵', emojiFont, emojiFallback),
+            (' 2026', baseFontFamily, const []),
+          ]);
+        }
+      });
+
+      testWidgets(
+          'editing controller preserves font runs and composition on '
+          '$platform', (tester) async {
+        final controller = EmojiSafeTextEditingController(text: plainText);
+        addTearDown(controller.dispose);
+        const anchor = Key('controller-context');
+        await tester.pumpWidget(MaterialApp(
+          theme: ThemeData(platform: platform),
+          home: const Scaffold(body: SizedBox(key: anchor)),
+        ));
+        final context = tester.element(find.byKey(anchor));
+        final plain = controller.buildTextSpan(
+            context: context, style: style, withComposing: false);
+        expect(plain.text, plainText);
+        expect(plain.children, isNull);
+
+        const input = '🗓 2026/27 ⚠ 2.0x';
+        controller.text = input;
+        final mixed = controller.buildTextSpan(
+            context: context, style: style, withComposing: false);
+        _expectStyledSpans(mixed, input, [
+          ('🗓', emojiFont, emojiFallback),
+          (' 2026/27 ', baseFontFamily, const []),
+          ('⚠', baseFontFamily, symbolFallback),
+          (' 2.0x', baseFontFamily, const []),
+        ]);
+
+        // The calendar occupies two UTF-16 code units, followed by a space.
+        for (final (range, composingText) in const [
+          (TextRange(start: 2, end: 9), ' 2026/2'),
+          (TextRange(start: 3, end: 10), '2026/27'),
+        ]) {
+          controller.value = controller.value.copyWith(composing: range);
+          expect(controller.value.isComposingRangeValid, isTrue);
+          expect(range.textInside(input), composingText);
+          final composing = controller.buildTextSpan(
+              context: context, style: style, withComposing: true);
+          expect(composing.toPlainText(), input);
+          expect(composing.toPlainText().length, input.length);
+          final underlined = composing.children!.cast<TextSpan>().where(
+              (span) => span.style?.decoration == TextDecoration.underline);
+          expect(underlined.map((span) => span.text), [composingText]);
+          expect(underlined.single.style?.fontFamily, baseFontFamily);
+          expect(
+              listEquals(underlined.single.style?.fontFamilyFallback, const []),
+              isTrue);
+        }
+      });
+    }
+  });
+
+  group('rendered user-content font runs', () {
+    void checkSurface(
+      String name,
+      Widget surface,
+      List<(String, String)> content, {
+      bool isPage = false,
+    }) {
+      testWidgets('$name isolates user content', (tester) async {
+        await tester.pumpWidget(MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          locale: const Locale('zh'),
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          home: isPage ? surface : Scaffold(body: Align(child: surface)),
+        ));
+
+        for (final (emoji, ordinary) in content) {
+          final value = '$emoji$ordinary';
+          final paragraph = find.byWidgetPredicate((widget) =>
+              widget is RichText && widget.text.toPlainText() == value);
+          expect(paragraph, findsOneWidget, reason: '$name: $value');
+          final root = tester.renderObject<RenderParagraph>(paragraph).text;
+          final spans = <TextSpan>[];
+          root.visitChildren((span) {
+            if (span is TextSpan && span.text?.isNotEmpty == true) {
+              spans.add(span);
+            }
+            return true;
+          });
+          expect(spans.map((span) => span.text), [emoji, ordinary],
+              reason: '$name: $value');
+          final style = spans.last.style;
+          expect(style?.fontFamily, isNotNull, reason: '$name: $value');
+          expect(style?.fontFamily,
+              isNot(isIn(['NotoColorEmojiNew', 'Apple Color Emoji'])),
+              reason: '$name: $value');
+          expect(listEquals(style?.fontFamilyFallback, const []), isTrue,
+              reason: '$name: $value');
+        }
+      });
+    }
+
+    checkSurface(
+      'UserName',
+      const UserName(name: '🗓 2026用户'),
+      const [('🗓', ' 2026用户')],
+    );
+    checkSurface(
+      'PostArticleCard',
+      const PostArticleCard(
+        article: PostArticle(title: '🗓 2026/27 标题', summary: '⚠ 2.0x 摘要'),
+      ),
+      const [('🗓', ' 2026/27 标题'), ('⚠', ' 2.0x 摘要')],
+    );
+    checkSurface(
+      'PostLiveCard',
+      const PostLiveCard(
+        live: PostLive(liveId: '1', title: '🎙 2026 直播', author: '⚠ 主播 01'),
+      ),
+      const [('🎙', ' 2026 直播'), ('⚠', ' 主播 01')],
+    );
+    checkSurface(
+      'PostPollCard',
+      const PostPollCard(
+        poll: PostPoll(
+          title: '🗓 2026 投票',
+          options: [PostPollOption(text: '⚠ 2.0x 选项1')],
+        ),
+      ),
+      const [('🗓', ' 2026 投票'), ('⚠', ' 2.0x 选项1')],
+    );
+    checkSurface(
+      'ArticleReaderPage',
+      const ArticleReaderPage(article: PostArticle(title: '🗓 2026/27 长文')),
+      const [('🗓', ' 2026/27 长文')],
+      isPage: true,
+    );
+    checkSurface(
+      'ActionComposer',
+      ActionComposer(
+        title: '转发',
+        quote: const ComposerQuote(author: '⚠ 作者01', text: '🗓 2026/27 引用'),
+        send: (_) async {},
+      ),
+      const [('⚠', ' 作者01'), ('🗓', ' 2026/27 引用')],
+      isPage: true,
+    );
+    checkSurface(
+      'PostSharePoster',
+      const PostSharePoster(
+        post: WeiboPost(id: '1', author: '⚠ 作者', text: '🗓 2026/27 正文'),
+        options: (
+          background: PosterBackground.paper,
+          stackImages: false,
+          showImages: false,
+          showCounts: false,
+          showQr: false,
+          includeHotComments: false,
+        ),
+      ),
+      const [('⚠', ' 作者'), ('🗓', ' 2026/27 正文')],
+    );
+  });
+
+  test(
+      'user-content Text/SelectableText surfaces route through SafeEmoji wrappers',
+      () {
+    const expressions = [
+      'article.title',
+      'poll.title',
+      'option.text',
+      'live.title',
+      'quote.text',
+      'quote.author',
+      'profile.description',
+      'user.description',
+      'user.name',
+      'member.bio',
+      'member.name',
+      'topic.name',
+      'topic.description',
+      'post.author',
+      'post.text',
+      '_video.title',
+      'session.video.title',
+      'chat.title',
+      'chat.preview',
+      'message.sender',
+      'entry.content.text',
+    ];
+    final arguments = expressions.map(RegExp.escape).join('|');
+    final rawCall =
+        RegExp(r'\b(?:Text|SelectableText)[\t ]*\([\t ]*(?:\n[\t ]*)?'
+            '(?:$arguments)'
+            r'\b');
+    final dartFiles = Directory('lib')
+        .listSync(recursive: true, followLinks: false)
+        .whereType<File>()
+        .where((file) => file.path.endsWith('.dart'));
+    final files = dartFiles.where((file) {
+      final path = file.path.replaceAll(Platform.pathSeparator, '/');
+      return !path.startsWith('lib/emoji/') && !path.startsWith('lib/l10n/');
+    }).toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    final violations = <String>[];
+    for (final file in files) {
+      final lines = file.readAsLinesSync();
+      for (var index = 0; index < lines.length; index++) {
+        final line = lines[index];
+        final nextLine = index + 1 < lines.length ? lines[index + 1] : '';
+        if (rawCall.allMatches('$line\n$nextLine').any(
+              (match) => match.start < line.length,
+            )) {
+          violations.add('${file.path}:${index + 1}: $line');
+        }
+      }
+    }
+    expect(violations, isEmpty, reason: violations.join('\n'));
   });
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
@@ -500,4 +894,40 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.byTooltip('[哇]'), findsOneWidget);
   });
+}
+
+void _expectUnicodeRun(
+  String cluster,
+  String suffix,
+  UnicodeTextRunKind kind,
+) {
+  final value = '$cluster$suffix';
+  expect(classifyUnicodeCluster(cluster), kind, reason: cluster);
+  expect(needsEmojiFontIsolation(cluster), isTrue, reason: cluster);
+  expect(needsEmojiFontIsolation(value), isTrue, reason: value);
+  expect(hasUnicodeEmoji(value), kind == UnicodeTextRunKind.colorEmoji,
+      reason: value);
+  expect(
+      splitUnicodeTextRuns(value),
+      [
+        (text: cluster, kind: kind),
+        (text: suffix, kind: UnicodeTextRunKind.ordinary),
+      ],
+      reason: value);
+}
+
+void _expectStyledSpans(
+  TextSpan root,
+  String value,
+  List<(String, String, List<String>)> expected,
+) {
+  expect(root.toPlainText(), value);
+  final spans = root.children!.cast<TextSpan>();
+  expect(spans.map((span) => span.text), expected.map((run) => run.$1));
+  for (final (index, span) in spans.indexed) {
+    final (text, font, fallback) = expected[index];
+    expect(span.style?.fontFamily, font, reason: text);
+    expect(listEquals(span.style?.fontFamilyFallback, fallback), isTrue,
+        reason: text);
+  }
 }

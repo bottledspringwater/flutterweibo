@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../identity/user_name.dart';
 import '../l10n/app_localizations.dart';
@@ -56,7 +57,7 @@ class _FollowGroupNameDialog extends StatefulWidget {
 
 class _FollowGroupNameDialogState extends State<_FollowGroupNameDialog> {
   late final _controller =
-      TextEditingController(text: widget.initialName ?? '');
+      EmojiSafeTextEditingController(text: widget.initialName ?? '');
   late bool _isPublic = widget.initialPublic;
   String? _errorText;
 
@@ -460,7 +461,7 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
                       title: Row(
                         children: [
                           Flexible(
-                            child: Text(
+                            child: SafeEmojiText(
                               group.name,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -803,7 +804,7 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
                     ),
                     subtitle: member.bio.isEmpty
                         ? null
-                        : Text(
+                        : SafeEmojiText(
                             member.bio,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

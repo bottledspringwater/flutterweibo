@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../messages/chat_api.dart';
@@ -68,9 +69,10 @@ class _ChatSharePageState extends State<ChatSharePage> {
                 ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: CachedAvatar(url: widget.chat.avatar),
-                    title: Text(strings.shareSendTo(widget.chat.title))),
+                    title:
+                        SafeEmojiText(strings.shareSendTo(widget.chat.title))),
                 const SizedBox(height: 12),
-                Text(widget.text),
+                SafeEmojiText(widget.text),
                 if (_error != null)
                   Padding(
                       padding: const EdgeInsets.only(top: 16),

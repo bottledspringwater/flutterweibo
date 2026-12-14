@@ -3882,7 +3882,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get videoSeekForward => '+10s';
 
   @override
-  String get videoSpeedBoost => '⏩ Playing at 2.0x';
+  String get videoSpeedBoost => 'Playing at 2.0x';
+
+  @override
+  String get videoSpeedBoostSlideUpToLock => 'Slide up to lock 2.0x';
+
+  @override
+  String get videoSpeedBoostReleaseToLock => 'Release to lock 2.0x';
+
+  @override
+  String get videoSpeedBoostLocked => 'Locked at 2.0x';
 
   @override
   String videoSpeedValue(String speed) {

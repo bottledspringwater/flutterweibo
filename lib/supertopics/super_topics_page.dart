@@ -13,6 +13,7 @@ import '../detail/action_composer.dart';
 import '../detail/original_post_draft.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/image_viewer.dart';
 import '../feed/post_card.dart';
@@ -409,8 +410,8 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
                   url: topic.avatar,
                   child: const Icon(Icons.tag),
                 ),
-                title: Text(topic.name),
-                subtitle: Text(
+                title: SafeEmojiText(topic.name),
+                subtitle: SafeEmojiText(
                   [topic.description, ...topic.stats]
                       .where((s) => s.isNotEmpty)
                       .join(' · '),
@@ -932,7 +933,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
               appBar: AppBar(title: UiText(title)),
               body: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                child: SelectableText(body),
+                child: SafeEmojiSelectableText(body),
               ),
             )));
   }
@@ -970,7 +971,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
           leading: GlassCircleButton.maybeLeadingOf(context),
           title: topic == null || topic.name.isEmpty
               ? const UiText(Copy.superTopics)
-              : Text(topic.name)),
+              : SafeEmojiText(topic.name)),
       body: Column(children: [
         if (topic != null)
           ListTile(
@@ -978,8 +979,8 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
               url: topic.avatar,
               child: const Icon(Icons.tag),
             ),
-            title: Text(topic.name),
-            subtitle: Text(
+            title: SafeEmojiText(topic.name),
+            subtitle: SafeEmojiText(
               [topic.description, ...topic.stats]
                   .where((s) => s.isNotEmpty)
                   .join(' · '),
@@ -1030,7 +1031,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
                     key: selectedChannel == channel.containerId
                         ? _activeChannelPill
                         : null,
-                    label: Text(channel.name),
+                    label: SafeEmojiText(channel.name),
                     selected: selectedChannel == channel.containerId,
                     onPressed: () => _select(channel.containerId),
                   ),

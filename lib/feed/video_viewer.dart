@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../diagnostics/diagnostic_log.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
@@ -439,6 +440,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   Timer? _recoveryTimer;
 
   static const _speeds = [.75, 1.0, 1.25, 1.5, 2.0];
+  static const _boostLockDistance = 56.0;
+  static const _boostLockReleaseDistance = 36.0;
+  static const _boostLockedHudDuration = Duration(milliseconds: 1400);
   late double _baseSpeed = widget.initialSession?.speed ?? 1;
   late bool _muted =
       widget.initialSession?.muted ?? VideoPlaybackSettings.muteVideo.value;
@@ -447,10 +451,13 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   double _volume = 0.5;
   bool _brightnessAdjusted = false;
   bool _boosting = false;
+  bool _boostLockArmed = false;
+  bool _boostLockedHud = false;
   bool _speedSheetOpen = false;
   _VideoEdge? _dragEdge, _levelHud, _seekHud;
   double _dragLevel = 0.5;
   Timer? _hudTimer;
+  Timer? _boostLockedHudTimer;
   StreamSubscription<MediaRemoteCommand>? _remoteSub;
   DateTime _lastNowPlayingSync = DateTime.fromMillisecondsSinceEpoch(0);
   bool _lastSyncedPlaying = false;
@@ -463,6 +470,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   bool get _gesturesEnabled => VideoPlaybackSettings.gesturesEnabled.value;
   bool get _isLive => _video.isLive;
+  bool get _canLockBoost => _boosting && _baseSpeed != 2.0;
   bool get _effectiveBackgroundAudio =>
       VideoPlaybackSettings.backgroundExitBehavior.value ==
       VideoExitBehavior.audioOnly;
@@ -481,7 +489,11 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   void _clearGestureState() {
     _hudTimer?.cancel();
+    _boostLockedHudTimer?.cancel();
+    _boostLockedHudTimer = null;
     _boosting = false;
+    _boostLockArmed = false;
+    _boostLockedHud = false;
     _dragEdge = _levelHud = _seekHud = null;
   }
 
@@ -518,14 +530,55 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (!_gesturesEnabled || _isLive) return;
     final player = _controller;
     if (player == null || !_canPlay || _chrome.isMultitouchSequence) return;
-    setState(() => _boosting = true);
+    _boostLockedHudTimer?.cancel();
+    _boostLockedHudTimer = null;
+    setState(() {
+      _boosting = true;
+      _boostLockArmed = false;
+      _boostLockedHud = false;
+    });
     unawaited(AppHaptics.medium(context));
     unawaited(_applyVideoChange(() => player.setPlaybackSpeed(2)));
   }
 
-  void _endBoost() {
+  void _updateBoostLock(LongPressMoveUpdateDetails details) {
+    if (!_canLockBoost || !_gesturesEnabled || _chrome.isMultitouchSequence) {
+      return;
+    }
+    final upward = -details.offsetFromOrigin.dy;
+    final horizontal = details.offsetFromOrigin.dx.abs();
+    if (!_boostLockArmed &&
+        upward >= _boostLockDistance &&
+        upward >= horizontal * .75) {
+      setState(() => _boostLockArmed = true);
+      unawaited(AppHaptics.selection(context));
+    } else if (_boostLockArmed &&
+        (upward < _boostLockReleaseDistance || upward < horizontal * .5)) {
+      setState(() => _boostLockArmed = false);
+    }
+  }
+
+  void _endBoost({bool allowLock = false}) {
     if (!_boosting) return;
-    setState(() => _boosting = false);
+    if (allowLock && _boostLockArmed && _baseSpeed != 2.0) {
+      _boostLockedHudTimer?.cancel();
+      setState(() {
+        _boosting = false;
+        _boostLockArmed = false;
+        _baseSpeed = 2.0;
+        _boostLockedHud = true;
+      });
+      unawaited(AppHaptics.light(context));
+      _syncNowPlaying(force: true);
+      _boostLockedHudTimer = Timer(_boostLockedHudDuration, () {
+        if (mounted) setState(() => _boostLockedHud = false);
+      });
+      return;
+    }
+    setState(() {
+      _boosting = false;
+      _boostLockArmed = false;
+    });
     if (_controller case final player?) {
       unawaited(_applyVideoChange(() => player.setPlaybackSpeed(_baseSpeed)));
     }
@@ -553,7 +606,12 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           player != _controller ||
           selected == null ||
           selected == _baseSpeed) return;
-      setState(() => _baseSpeed = selected);
+      _boostLockedHudTimer?.cancel();
+      _boostLockedHudTimer = null;
+      setState(() {
+        _baseSpeed = selected;
+        _boostLockedHud = false;
+      });
       if (!_boosting) {
         await _applyVideoChange(() => player.setPlaybackSpeed(selected));
       }
@@ -1728,7 +1786,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           }
           return MediaViewerScaffold(
               controller: _chrome,
-              title: Text(_video.title,
+              title: SafeEmojiText(_video.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 16)),
@@ -1810,8 +1868,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                 onDoubleTap:
                     gesturesOn ? () => _seek(_edge(_seekStart, width)) : null,
                 onLongPressStart: gesturesOn ? (_) => _boostSpeed() : null,
-                onLongPressEnd: gesturesOn ? (_) => _endBoost() : null,
-                onLongPressCancel: gesturesOn ? _endBoost : null,
+                onLongPressMoveUpdate: gesturesOn ? _updateBoostLock : null,
+                onLongPressEnd:
+                    gesturesOn ? (_) => _endBoost(allowLock: true) : null,
+                onLongPressCancel: gesturesOn ? () => _endBoost() : null,
                 dragStartBehavior: DragStartBehavior.down,
                 onVerticalDragStart: gesturesOn
                     ? (event) =>
@@ -1842,6 +1902,50 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   double _seekStart = 0;
 
+  Widget _boostLockHintPill() {
+    final armed = _boostLockArmed;
+    final disableAnimations =
+        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return AnimatedContainer(
+      key: const ValueKey('video-boost-lock-hint'),
+      duration:
+          disableAnimations ? Duration.zero : const Duration(milliseconds: 140),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: armed
+            ? Theme.of(context).colorScheme.primary
+            : Colors.black.withValues(alpha: .56),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: armed ? Colors.transparent : Colors.white24,
+          width: 1,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            armed ? Icons.lock_rounded : Icons.keyboard_arrow_up_rounded,
+            color: armed ? Colors.white : Colors.white70,
+            size: armed ? 15 : 16,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            armed
+                ? _strings.videoSpeedBoostReleaseToLock
+                : _strings.videoSpeedBoostSlideUpToLock,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: armed ? Colors.white : Colors.white70,
+              fontSize: 12,
+              fontWeight: armed ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _gestureHud() => Stack(children: [
         if (_boosting)
           Positioned(
@@ -1849,9 +1953,56 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
             left: 12,
             right: 12,
             child: Center(
-                child: _hudPill(Text(_strings.videoSpeedBoost,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white)))),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  KeyedSubtree(
+                    key: const ValueKey('video-boost-hud'),
+                    child: _hudPill(Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.fast_forward_rounded,
+                            color: Colors.white, size: 18),
+                        const SizedBox(width: 6),
+                        Text(
+                          _strings.videoSpeedBoost,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                      ],
+                    )),
+                  ),
+                  if (_canLockBoost) ...[
+                    const SizedBox(height: 8),
+                    _boostLockHintPill(),
+                  ],
+                ],
+              ),
+            ),
+          )
+        else if (_boostLockedHud)
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + kToolbarHeight + 12,
+            left: 12,
+            right: 12,
+            child: Center(
+              child: KeyedSubtree(
+                key: const ValueKey('video-boost-locked-hud'),
+                child: _hudPill(Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.lock_rounded,
+                        color: Colors.white, size: 16),
+                    const SizedBox(width: 6),
+                    Text(
+                      _strings.videoSpeedBoostLocked,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.white),
+                    ),
+                  ],
+                )),
+              ),
+            ),
           ),
         if (_seekHud case final edge?)
           Align(
@@ -2075,8 +2226,16 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                             const BoxConstraints(minWidth: 48, minHeight: 36),
                         padding: const EdgeInsets.symmetric(horizontal: 10),
                         decoration: BoxDecoration(
-                          color: Colors.white12,
+                          color: _baseSpeed != 1.0
+                              ? Theme.of(context)
+                                  .colorScheme
+                                  .primary
+                                  .withValues(alpha: .35)
+                              : Colors.white12,
                           borderRadius: BorderRadius.circular(8),
+                          border: _baseSpeed != 1.0
+                              ? Border.all(color: Colors.white24, width: 1)
+                              : null,
                         ),
                         alignment: Alignment.center,
                         child: Text(

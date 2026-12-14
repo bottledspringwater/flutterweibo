@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/floating_video_overlay.dart';
 import '../feed/video_playback_settings.dart';
 import '../l10n/app_localizations.dart';
@@ -206,7 +207,7 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
     final player = _player;
     return Scaffold(
       appBar: AppBar(
-          title: Text(attachment.name.isNotEmpty
+          title: SafeEmojiText(attachment.name.isNotEmpty
               ? attachment.name
               : strings.chatAttachment)),
       body: Stack(children: [

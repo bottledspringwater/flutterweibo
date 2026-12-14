@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../detail/article_reader_page.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/cached_image.dart';
 import '../ui/app_theme_data.dart' show appInputRadius, appDividerThickness;
@@ -93,13 +94,13 @@ class PostArticleCard extends StatelessWidget {
                     style: theme.textTheme.labelSmall
                         ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 const SizedBox(height: 3),
-                Text(article.title,
+                SafeEmojiText(article.title,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.titleSmall
                         ?.copyWith(fontWeight: FontWeight.w700)),
                 if (article.summary case final summary?)
-                  Text(summary,
+                  SafeEmojiText(summary,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall),
@@ -199,7 +200,7 @@ class PostLiveCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 5),
-                Text(
+                SafeEmojiText(
                   live.title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
@@ -210,7 +211,7 @@ class PostLiveCard extends StatelessWidget {
                     when author.isNotEmpty && !live.title.contains(author))
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text(
+                    child: SafeEmojiText(
                       author,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -273,7 +274,7 @@ class PostPollCard extends StatelessWidget {
         children: [
           Text(strings.pollCardLabel, style: statusStyle),
           const SizedBox(height: 3),
-          Text(poll.title,
+          SafeEmojiText(poll.title,
               style: theme.textTheme.titleSmall
                   ?.copyWith(fontWeight: FontWeight.w700)),
           for (final option in poll.options)
@@ -367,8 +368,8 @@ class _PollOptionRow extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                      child:
-                          Text(option.text, style: theme.textTheme.bodyMedium)),
+                      child: SafeEmojiText(option.text,
+                          style: theme.textTheme.bodyMedium)),
                   if (metrics.isNotEmpty) ...[
                     const SizedBox(width: 8),
                     Flexible(

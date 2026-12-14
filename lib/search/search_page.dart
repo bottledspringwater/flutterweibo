@@ -18,6 +18,7 @@ import '../ui/app_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_card.dart';
 import '../identity/user_name.dart';
@@ -77,7 +78,7 @@ class _HotSearchRefreshController extends AppRefreshController {
 }
 
 class _SearchPageState extends State<SearchPage> {
-  final _text = TextEditingController();
+  final _text = EmojiSafeTextEditingController();
   final _selectedTab = GlobalKey();
   final _scrolls = <SearchKind, ScrollController>{};
   final _tabPageProgress = ValueNotifier<double?>(null);
@@ -973,7 +974,7 @@ class _SearchPageState extends State<SearchPage> {
                       children: [
                         Flexible(
                           child: AppPillButton(
-                            label: Text(term,
+                            label: SafeEmojiText(term,
                                 maxLines: 1, overflow: TextOverflow.ellipsis),
                             onPressed: () => _submitKeyword(term),
                           ),
@@ -1117,7 +1118,7 @@ class _SearchPageState extends State<SearchPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   UserName(name: user.name, identity: user.identity),
-                  Text(
+                  SafeEmojiText(
                     user.description.isEmpty
                         ? 'UID ${user.uid}'
                         : user.description,
@@ -1164,7 +1165,7 @@ class _SearchPageState extends State<SearchPage> {
                     spacing: 4,
                     children: [
                       CachedAvatar(url: user.avatar, radius: 22),
-                      Text(user.name,
+                      SafeEmojiText(user.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelMedium),

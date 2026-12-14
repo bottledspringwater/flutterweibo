@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import '../l10n/ui_text.dart';
 import '../l10n/app_localizations.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../detail/post_detail_api.dart';
 import '../reading/reading_history.dart';
 import '../reading/reading_store.dart';
@@ -459,8 +460,8 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
             Flexible(
               child: AppPillButton(
                 key: const ValueKey('account-library-tag-filter'),
-                label:
-                    Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                label: SafeEmojiText(label,
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
                 icon: Icons.arrow_drop_down,
                 onPressed: () => unawaited(_favoritesTap()),
               ),
@@ -502,7 +503,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     Flexible(
-                                        child: Text(label,
+                                        child: SafeEmojiText(label,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis)),
                                     const Icon(Icons.arrow_drop_down, size: 20),

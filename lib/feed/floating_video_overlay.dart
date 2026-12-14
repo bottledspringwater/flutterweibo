@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 import '../diagnostics/diagnostic_log.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/media_cache.dart';
@@ -979,7 +980,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
                   ),
                   const SizedBox(width: 6),
                   Expanded(
-                    child: Text(
+                    child: SafeEmojiText(
                       session.video.title.isNotEmpty
                           ? session.video.title
                           : strings.videoAudioOnly,

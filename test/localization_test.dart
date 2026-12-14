@@ -283,6 +283,79 @@ void main() {
     expect(violations, isEmpty,
         reason: 'East-Asian-ambiguous or full-width punctuation found in app_en.arb');
   });
+  test('UI copy and ARB files contain no Unicode emoji characters', () {
+    bool isForbiddenUiEmoji(int cp) =>
+        (cp >= 0x1F000 && cp <= 0x1FAFF) ||
+        (cp >= 0x2300 && cp <= 0x27BF) ||
+        (cp >= 0x2900 && cp <= 0x2BFF) ||
+        cp == 0xFE0F ||
+        cp == 0x20E3 ||
+        cp == 0x200D ||
+        cp == 0x203C ||
+        cp == 0x2049 ||
+        cp == 0x2122 ||
+        cp == 0x2139 ||
+        cp == 0x3030 ||
+        cp == 0x303D ||
+        cp == 0x3297 ||
+        cp == 0x3299;
+
+    final violations = <String>[];
+    for (final path in ['lib/l10n/app_zh.arb', 'lib/l10n/app_en.arb']) {
+      final arb = jsonDecode(File(path).readAsStringSync())
+          as Map<String, dynamic>;
+      for (final entry in arb.entries) {
+        if (entry.key.startsWith('@') || entry.value is! String) continue;
+        final text = entry.value as String;
+        for (final rune in text.runes) {
+          if (isForbiddenUiEmoji(rune)) {
+            violations.add(
+                '$path:${entry.key}: U+${rune.toRadixString(16).toUpperCase()}');
+          }
+        }
+      }
+    }
+
+    final escapePattern = RegExp(r'\\u(?:\{([0-9a-fA-F]+)\}|([0-9a-fA-F]{4}))');
+    final libFiles = Directory('lib')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((file) => file.path.endsWith('.dart'))
+        .toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    for (final file in libFiles) {
+      final rel = file.path.replaceAll('\\', '/');
+      if (rel.startsWith('lib/emoji/') ||
+          rel.startsWith('lib/l10n/app_localizations')) {
+        continue;
+      }
+      final lines = file.readAsLinesSync();
+      for (var i = 0; i < lines.length; i++) {
+        final trimmed = lines[i].trimLeft();
+        if (trimmed.startsWith('//') ||
+            trimmed.startsWith('/*') ||
+            trimmed.startsWith('*')) {
+          continue;
+        }
+        for (final rune in lines[i].runes) {
+          if (isForbiddenUiEmoji(rune)) {
+            violations.add(
+                '$rel:${i + 1}: U+${rune.toRadixString(16).toUpperCase()}');
+          }
+        }
+        for (final match in escapePattern.allMatches(lines[i])) {
+          final hex = match.group(1) ?? match.group(2)!;
+          final cp = int.parse(hex, radix: 16);
+          if (cp != 0x200D && isForbiddenUiEmoji(cp)) {
+            violations.add('$rel:${i + 1}: \\u$hex');
+          }
+        }
+      }
+    }
+
+    expect(violations, isEmpty,
+        reason: 'UI copy should use Material/Cupertino icons instead of emoji');
+  });
 }
 
 // The glass renderer paints two label layers but exposes one semantic tab.

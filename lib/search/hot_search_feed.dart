@@ -1,6 +1,7 @@
 import '../navigation/tab_page_controller.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/copy.dart';
@@ -235,7 +236,7 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
                           color: item.rank <= 3
                               ? theme.colorScheme.primary
                               : null)),
-                  title: Text(item.title),
+                  title: SafeEmojiText(item.title),
                   trailing: item.badge == null ? null : Text(item.badge!),
                   onTap: () => widget.onSearch(item.query),
                 );

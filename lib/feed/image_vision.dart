@@ -9,6 +9,7 @@ import '../detail/post_actions.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
 import '../detail/text_translation.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../messages/chat_links.dart';
@@ -154,7 +155,7 @@ Future<void> _showText(BuildContext context, String text,
                 }),
             Padding(
               padding: const EdgeInsets.all(14),
-              child: SelectableText(text),
+              child: SafeEmojiSelectableText(text),
             ),
           ]),
         ],

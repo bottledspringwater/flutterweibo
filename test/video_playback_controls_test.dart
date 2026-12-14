@@ -294,7 +294,8 @@ void main() {
     // Long press should NOT trigger 2x speed boost.
     final press = await tester.startGesture(rect.center);
     await tester.pump(const Duration(milliseconds: 650));
-    expect(find.text('⏩ 2.0x 倍速播放中'), findsNothing);
+    expect(find.text('2.0x 倍速播放中'), findsNothing);
+    expect(find.byIcon(Icons.fast_forward_rounded), findsNothing);
     await press.cancel();
     await tester.pump();
 
@@ -748,6 +749,177 @@ void main() {
     await tester.pump();
     expect(nativeVideo.disposeCount, greaterThan(disposedBeforeClose));
     expect(tester.takeException(), isNull);
+  });
+
+  group('Long-press 2.0x slide-up lock', () {
+    List<String> recordHaptics() {
+      final haptics = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'HapticFeedback.vibrate') {
+          haptics.add(call.arguments as String);
+        }
+        return null;
+      });
+      addTearDown(() => TestDefaultBinaryMessengerBinding
+          .instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null));
+      return haptics;
+    }
+
+    testWidgets('sliding up past threshold and releasing locks 2.0x playback',
+        (tester) async {
+      final haptics = recordHaptics();
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+      expect(find.text('1.0x'), findsOneWidget);
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      final press = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('2.0x 倍速播放中'), findsOneWidget);
+      expect(find.text('上滑锁定倍速'), findsOneWidget);
+      expect(find.byIcon(Icons.keyboard_arrow_up_rounded), findsOneWidget);
+      expect(nativeVideo.speeds.last, 2.0);
+      expect(haptics.last, 'HapticFeedbackType.mediumImpact');
+
+      // Drag upward past _boostLockDistance (56px) to arm the lock.
+      await press.moveBy(const Offset(0, -70));
+      await tester.pump();
+      expect(find.text('松手锁定 2.0x 倍速'), findsOneWidget);
+      expect(find.byIcon(Icons.lock_rounded), findsOneWidget);
+      expect(haptics.last, 'HapticFeedbackType.selectionClick');
+
+      // Releasing while armed locks 2.0x and shows transient locked HUD.
+      await press.up();
+      await tester.pump();
+      expect(nativeVideo.speeds.last, 2.0);
+      expect(find.text('2.0x 倍速播放中'), findsNothing);
+      expect(find.text('已锁定 2.0x 倍速'), findsOneWidget);
+      expect(find.byKey(const ValueKey('video-boost-locked-hud')), findsOneWidget);
+      expect(find.text('2.0x'), findsOneWidget);
+      expect(haptics.last, 'HapticFeedbackType.lightImpact');
+
+      // Locked HUD auto-dismisses after 1.4s while playback remains locked at 2.0x.
+      await tester.pump(const Duration(milliseconds: 1450));
+      expect(find.text('已锁定 2.0x 倍速'), findsNothing);
+      expect(find.text('2.0x'), findsOneWidget);
+      expect(nativeVideo.speeds.last, 2.0);
+
+      // Selecting 1.0x from speed sheet unlocks back to 1.0x.
+      await tester.tap(find.text('2.0x'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1.0x').last);
+      await tester.pumpAndSettle();
+      expect(nativeVideo.speeds.last, 1.0);
+      expect(find.text('1.0x'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'sliding up then sliding back down disarms lock and restores base speed',
+        (tester) async {
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      // Switch base speed to 1.25x first.
+      await tester.tap(find.text('1.0x'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1.25x'));
+      await tester.pumpAndSettle();
+      expect(nativeVideo.speeds.last, 1.25);
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      final press = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 600));
+      await press.moveBy(const Offset(0, -70));
+      await tester.pump();
+      expect(find.text('松手锁定 2.0x 倍速'), findsOneWidget);
+
+      // Slide back down below _boostLockReleaseDistance (36px).
+      await press.moveBy(const Offset(0, 50));
+      await tester.pump();
+      expect(find.text('上滑锁定倍速'), findsOneWidget);
+      expect(find.text('松手锁定 2.0x 倍速'), findsNothing);
+
+      await press.up();
+      await tester.pump();
+      expect(nativeVideo.speeds.last, 1.25);
+      expect(find.text('1.25x'), findsOneWidget);
+      expect(find.text('已锁定 2.0x 倍速'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('cancelling a long-press while armed does not lock 2.0x speed',
+        (tester) async {
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      final press = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 600));
+      await press.moveBy(const Offset(0, -70));
+      await tester.pump();
+      expect(find.text('松手锁定 2.0x 倍速'), findsOneWidget);
+
+      await press.cancel();
+      await tester.pump();
+      expect(nativeVideo.speeds.last, 1.0);
+      expect(find.text('1.0x'), findsOneWidget);
+      expect(find.text('已锁定 2.0x 倍速'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('hides slide-up lock hint when base speed is already 2.0x',
+        (tester) async {
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('1.0x'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2.0x'));
+      await tester.pumpAndSettle();
+      expect(nativeVideo.speeds.last, 2.0);
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      final press = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('2.0x 倍速播放中'), findsOneWidget);
+      expect(find.text('上滑锁定倍速'), findsNothing);
+      expect(find.byKey(const ValueKey('video-boost-lock-hint')), findsNothing);
+
+      await press.moveBy(const Offset(0, -70));
+      await tester.pump();
+      expect(find.text('松手锁定 2.0x 倍速'), findsNothing);
+
+      await press.up();
+      await tester.pump();
+      expect(nativeVideo.speeds.last, 2.0);
+      expect(find.text('已锁定 2.0x 倍速'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'largely horizontal drag while holding does not falsely arm 2.0x lock',
+        (tester) async {
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      final press = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 600));
+      await press.moveBy(const Offset(140, -60));
+      await tester.pump();
+      expect(find.text('上滑锁定倍速'), findsOneWidget);
+      expect(find.text('松手锁定 2.0x 倍速'), findsNothing);
+
+      await press.up();
+      await tester.pump();
+      expect(nativeVideo.speeds.last, 1.0);
+      expect(find.text('1.0x'), findsOneWidget);
+      expect(find.text('已锁定 2.0x 倍速'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

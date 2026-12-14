@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../detail/post_detail_api.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_controller.dart';
 import '../feed/home_boards.dart';
 import '../feed/feed_list.dart';
@@ -420,7 +421,7 @@ class _FollowGroupsListState extends State<_FollowGroupsList> {
                           child: Row(
                             children: [
                               Expanded(
-                                child: Text(
+                                child: SafeEmojiText(
                                   item.name,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -603,7 +604,7 @@ class _GroupAccountViewState extends State<_GroupAccountView> {
       return widget.builder(owner);
     }
     return Scaffold(
-      appBar: AppBar(title: Text(widget.title)),
+      appBar: AppBar(title: SafeEmojiText(widget.title)),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -707,7 +708,8 @@ class _TimelineBodyState extends State<_TimelineBody> {
   Widget build(BuildContext context) => StatusBarScrollToTop(
         controller: () => _scroll,
         child: Scaffold(
-          appBar: AppBar(title: Text(_groupLabel(context, widget.group))),
+          appBar:
+              AppBar(title: SafeEmojiText(_groupLabel(context, widget.group))),
           body: FeedList(
             scrollController: _scroll,
             controller: _feed,
@@ -996,7 +998,7 @@ class _MembersListState extends State<_MembersList> {
     final members = _members.values.toList();
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.title),
+        title: SafeEmojiText(widget.title),
         actions: [
           if (_canEditGroup)
             IconButton(
@@ -1045,7 +1047,7 @@ class _MembersListState extends State<_MembersList> {
                 title: UserName(name: member.name, identity: member.identity),
                 subtitle: member.bio.isEmpty
                     ? null
-                    : Text(member.bio,
+                    : SafeEmojiText(member.bio,
                         maxLines: 2, overflow: TextOverflow.ellipsis),
                 trailing: _canEditGroup
                     ? IconButton(
