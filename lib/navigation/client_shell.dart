@@ -1522,12 +1522,13 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
       ValueListenableBuilder<Set<_NavigationOption>>(
         valueListenable: _navigationOptions,
         builder: (context, options, _) {
+          final strings = _strings(context);
           final doubleTapTopOnly =
               options.contains(_NavigationOption.bottomDoubleTapTopOnly);
-          const title = '底栏当前图标点击';
-          const choices = {
-            false: '单击回顶，双击刷新',
-            true: '仅双击回顶',
+          final title = strings.bottomTabCurrentIconTap;
+          final choices = {
+            false: strings.bottomTabTapSingleTopDoubleRefresh,
+            true: strings.bottomTabTapDoubleTopOnly,
           };
           return AppRow(
             title: title,
@@ -2050,7 +2051,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                             ]
                           ),
                           (
-                            'bottom tab tap double top refresh 底栏 图标 单击 双击 返回 顶部 刷新',
+                            '${strings.bottomTabCurrentIconTap} ${strings.bottomTabTapSingleTopDoubleRefresh} ${strings.bottomTabTapDoubleTopOnly} bottom tab tap double top refresh 底栏 图标 单击 双击 返回 顶部 刷新',
                             [_bottomTabTapSetting()]
                           ),
                           (
@@ -2058,7 +2059,7 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                             [_topTabDoubleTapSetting()]
                           ),
                           (
-                            'detail action bar side 详情 操作栏 左右 位置',
+                            '${strings.detailActionBarPosition} detail action bar side 详情 操作栏 左右 位置',
                             [_detailActionBarSetting()]
                           ),
                           (
@@ -2461,18 +2462,22 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                           (
                             '${strings.settingsAboutLicenses} about licenses version 关于 许可 版本 开源',
                             [
-                              FutureBuilder<String>(
+                              FutureBuilder<String?>(
                                 future: version,
                                 builder: (context, snapshot) {
-                                  final current = snapshot.data ?? '1.6';
+                                  final current = snapshot.data;
+                                  final versionLabel =
+                                      current != null && current.isNotEmpty
+                                          ? 'v$current'
+                                          : null;
                                   return AppRow(
                                     icon: Icons.info_outline,
                                     title: strings.settingsAboutLicenses,
-                                    value: 'v$current',
+                                    value: versionLabel,
                                     onTap: () => showLicensePage(
                                       context: context,
                                       applicationName: 'flutterweibo',
-                                      applicationVersion: 'v$current',
+                                      applicationVersion: versionLabel,
                                     ),
                                   );
                                 },
@@ -2586,14 +2591,14 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
     return result;
   }
 
-  Future<String> _appVersion() async {
+  Future<String?> _appVersion() async {
     try {
       final info = await PackageInfo.fromPlatform();
       if (info.version.isNotEmpty) return _formatShortVersion(info.version);
     } catch (_) {
       // The app can be used without platform package metadata.
     }
-    return '1.6';
+    return null;
   }
 
   static String _formatShortVersion(String raw) {

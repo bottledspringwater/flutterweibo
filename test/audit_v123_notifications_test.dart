@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart' as web;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/diagnostics/diagnostic_log.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
@@ -15,6 +16,9 @@ import 'package:flutterweibo/messages/notifications/notification_store.dart';
 import 'package:flutterweibo/messages/notifications/notification_sync.dart';
 import 'package:flutterweibo/messages/notifications/notification_types.dart';
 import 'package:flutterweibo/messages/notifications/notification_unread_reader.dart';
+import 'package:flutterweibo/session/cookie_backup.dart';
+import 'package:flutterweibo/session/web_session.dart';
+import 'package:workmanager/workmanager.dart';
 
 class _Delivery implements NotificationDelivery {
   final shown = <NotificationNotice>[];
@@ -87,6 +91,59 @@ class _ForegroundStore extends NotificationStore {
     } finally {
       inFlight--;
     }
+  }
+}
+
+class _SlowBeginStore extends NotificationStore {
+  _SlowBeginStore(String path) : super(path: path);
+  final entered = Completer<void>();
+  final gate = Completer<void>();
+  @override
+  Future<BackgroundCheckHandle> beginBackgroundCheck(
+      {String version = 'unknown',
+      String build = 'unknown',
+      int? startedAtMs}) async {
+    if (!entered.isCompleted) entered.complete();
+    await gate.future;
+    return super.beginBackgroundCheck(
+        version: version, build: build, startedAtMs: startedAtMs);
+  }
+}
+
+class _MemoryBackup implements CookieBackup {
+  List<web.Cookie> cookies = [];
+  @override
+  Future<List<web.Cookie>> read() async => cookies;
+  @override
+  Future<void> write(List<web.Cookie> cookies) async =>
+      this.cookies = List.of(cookies);
+  @override
+  Future<void> clear() async => cookies = [];
+}
+
+class _MemoryCookies extends SessionCookieStore {
+  _MemoryCookies(String sub) {
+    values['SUB'] = web.Cookie(name: 'SUB', value: sub);
+  }
+  final values = <String, web.Cookie>{};
+  @override
+  Future<List<web.Cookie>> read(web.InAppWebViewController? controller) async =>
+      values.values.toList();
+  @override
+  Future<String> userAgent() async => 'agent';
+  @override
+  Future<void> write(Cookie cookie) async {
+    values[cookie.name] = web.Cookie(
+        name: cookie.name,
+        value: cookie.value,
+        domain: cookie.domain,
+        path: cookie.path ?? '/');
+  }
+
+  @override
+  Future<bool> clear() async {
+    values.clear();
+    return true;
   }
 }
 
@@ -475,6 +532,197 @@ void main() {
       expect(shared.state.isIdle, isTrue);
       await runtime.dispose();
       store = NotificationStore(path: '${dir.path}/state.db');
+    });
+  });
+
+  group('P1-10, P2-02 & P1-09 background lifecycle & SUB rotation', () {
+    test('onTaskStopped cancels runner and waits for finally cleanup before returning',
+        () async {
+      late BackgroundTaskHandler execute;
+      BackgroundTaskStoppedHandler? onStopped;
+      final loadStarted = Completer<void>();
+      final loadGate = Completer<UnreadCounts>();
+      final flushEntered = Completer<void>();
+      final flushGate = Completer<void>();
+      var dispatcherStoreClosed = false;
+
+      bindNotificationDispatcher(
+        (handler, {onTaskStopped}) {
+          execute = handler;
+          onStopped = onTaskStopped;
+        },
+        createStore: () => NotificationStore(path: '${dir.path}/state.db'),
+        createRunner: (bgStore, stop) => NotificationBackgroundRunner(
+            store: bgStore,
+            delivery: _Delivery(),
+            diagnostics: DiagnosticLog(),
+            backoff: backoff,
+            stopSchedule: stop,
+            load: (_) {
+              if (!loadStarted.isCompleted) loadStarted.complete();
+              return loadGate.future;
+            },
+            wifiAvailable: () async => true),
+        flushDiagnostics: () async {
+          if (!flushEntered.isCompleted) flushEntered.complete();
+          await flushGate.future;
+          dispatcherStoreClosed = true;
+        },
+        cancelSchedule: () async {},
+      );
+
+      final taskFuture = execute('check', null);
+      await loadStarted.future;
+      // Wait until the sync has acquired the lease and is awaiting load.
+      for (var i = 0; i < 40 && (await store.acquire()) != null; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+
+      var stoppedDone = false;
+      final stoppedFuture =
+          onStopped!('check', StopReason.unknown).then((_) => stoppedDone = true);
+      await flushEntered.future;
+      await pumpEventQueue();
+      expect(stoppedDone, isFalse);
+
+      flushGate.complete();
+      await stoppedFuture;
+      expect(stoppedDone, isTrue);
+      expect(dispatcherStoreClosed, isTrue);
+      expect(await taskFuture, isFalse);
+
+      final lease = await store.acquire();
+      expect(lease, isNotNull);
+      await store.release(lease!);
+      expect((await store.backgroundChecks()).first.state,
+          BackgroundCheckState.cancelled);
+    });
+
+    test('onTaskStopped honors stopTimeout when finally cleanup hangs',
+        () async {
+      late BackgroundTaskHandler execute;
+      BackgroundTaskStoppedHandler? onStopped;
+      final loadStarted = Completer<void>();
+      final flushHung = Completer<void>();
+
+      bindNotificationDispatcher(
+        (handler, {onTaskStopped}) {
+          execute = handler;
+          onStopped = onTaskStopped;
+        },
+        createStore: () => NotificationStore(path: '${dir.path}/state.db'),
+        createRunner: (bgStore, stop) => NotificationBackgroundRunner(
+            store: bgStore,
+            delivery: _Delivery(),
+            diagnostics: DiagnosticLog(),
+            backoff: backoff,
+            stopSchedule: stop,
+            load: (_) {
+              if (!loadStarted.isCompleted) loadStarted.complete();
+              return Completer<UnreadCounts>().future;
+            },
+            wifiAvailable: () async => true),
+        flushDiagnostics: () => flushHung.future,
+        cancelSchedule: () async {},
+        stopTimeout: const Duration(milliseconds: 60),
+      );
+
+      final taskFuture = execute('check', null);
+      await loadStarted.future;
+      await onStopped!('check', StopReason.unknown)
+          .timeout(const Duration(seconds: 1));
+      flushHung.complete();
+      await taskFuture;
+    });
+
+    test(
+        'cancel during beginBackgroundCheck finishes record without _recordQueue deadlock',
+        () async {
+      await store.close();
+      final slow = _SlowBeginStore('${dir.path}/state.db');
+      store = slow;
+      final work = NotificationBackgroundRunner(
+          store: slow,
+          delivery: _Delivery(),
+          diagnostics: DiagnosticLog(),
+          backoff: backoff,
+          load: (_) async => const UnreadCounts(comments: 1),
+          wifiAvailable: () async => true);
+
+      final running = work.run();
+      await slow.entered.future;
+      work.cancel();
+      await pumpEventQueue();
+      slow.gate.complete();
+      expect(await running.timeout(const Duration(seconds: 1)), isFalse);
+      expect((await slow.backgroundChecks()).first.state,
+          BackgroundCheckState.cancelled);
+    });
+
+    test(
+        'deadline timeout during beginBackgroundCheck finishes record without _recordQueue deadlock',
+        () async {
+      await store.close();
+      final slow = _SlowBeginStore('${dir.path}/state.db');
+      store = slow;
+      final work = NotificationBackgroundRunner(
+          store: slow,
+          delivery: _Delivery(),
+          diagnostics: DiagnosticLog(),
+          backoff: backoff,
+          deadline: const Duration(milliseconds: 50),
+          load: (_) async => const UnreadCounts(comments: 1),
+          wifiAvailable: () async => true);
+
+      final running = work.run();
+      await slow.entered.future;
+      await Future<void>.delayed(const Duration(milliseconds: 90));
+      slow.gate.complete();
+      expect(await running.timeout(const Duration(seconds: 1)), isFalse);
+      expect((await slow.backgroundChecks()).first.state,
+          BackgroundCheckState.timedOut);
+    });
+
+    test(
+        'WebSession.acceptResponseCookies notifies on SUB rotation without bumping generation',
+        () async {
+      final jar = _MemoryCookies('sub-initial');
+      final backup = _MemoryBackup();
+      final session = WebSession(store: jar, backup: backup);
+      addTearDown(session.dispose);
+      await session.restore();
+      final initialGeneration = session.generation;
+      final initialFingerprint = session.loginFingerprint;
+      expect(initialFingerprint, isNotNull);
+      var notifications = 0;
+      session.addListener(() => notifications++);
+
+      await session.acceptResponseCookies(
+          [Cookie('OTHER', '1')], initialGeneration);
+      expect(notifications, 0);
+      expect(session.generation, initialGeneration);
+      expect(session.loginFingerprint, initialFingerprint);
+
+      await session.acceptResponseCookies(
+          [Cookie('SUB', 'sub-rotated')], initialGeneration);
+      expect(session.loginFingerprint, isNot(initialFingerprint));
+      expect(notifications, 1);
+      expect(session.generation, initialGeneration);
+      final rotatedFingerprint = session.loginFingerprint;
+      expect(rotatedFingerprint, isNotNull);
+      expect(rotatedFingerprint, isNot(initialFingerprint));
+      expect(WebSession.fingerprint(backup.cookies), rotatedFingerprint);
+
+      await store.bind(NotificationIdentity(
+          uid: '1', fingerprint: rotatedFingerprint!, userAgent: 'agent'));
+      final reader = NotificationUnreadReader(
+          backup: backup,
+          request: (_, __) async => {
+                'ok': 1,
+                'data': {'uid': '1', 'cmt': 2}
+              });
+      final counts = await reader.read((await store.read()).identity!);
+      expect(counts.comments, 2);
     });
   });
 }

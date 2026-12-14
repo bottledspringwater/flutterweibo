@@ -1,0 +1,50 @@
+Flutter analyze --no-pub
+Analyzing weibo-client...                                       
+No issues found! (ran in 3.0s)
+
+Flutter test --no-pub -r compact with host FFmpeg/FFprobe enabled
+Full test start 2026-12-03 05:14:36 +0800
+Full test end 2026-12-03 05:18:20 +0800
+03:42 +1457: All tests passed!
+Passed: 1457, failed: 0, skipped: 0
+
+Focused notification, follower and fault-injection tests
+00:08 +41: All tests passed!
+
+Node --test test/login_diagnostics_js_test.cjs test/login_status_js_test.cjs
+✔ XHR instrumentation passes request bytes unchanged and reports numeric results only (5.480291ms)
+✔ fetch instrumentation returns the same response and ignores unrelated endpoints (3.4085ms)
+✔ instrumentation is confined to the passport page and can be removed (1.180208ms)
+✔ desktop live scalar UID verifies without a bootstrap config object (2.778583ms)
+✔ guest, malformed and unsuccessful desktop identity cannot log in (4.912917ms)
+✔ wrong desktop account stays open until the expected account logs in (1.048416ms)
+✔ mobile identity still requires both login flag and valid UID (2.015459ms)
+ℹ tests 7
+ℹ suites 0
+ℹ pass 7
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 85.3835
+
+Android native diagnostics (Kotlin via Android Studio JBR)
+PASS safe frames exclude messages paths and malformed symbols
+PASS safe frames bound count length and unknown lines
+PASS store retains newest 32 unique incidents and expires old evidence
+PASS invalid events and corrupt oversized stores recover without leaking content
+PASS historical process summary preserves original build or remains unknown
+PASS OS exit mapper accepts only confirmed crash and ANR with historical metadata
+PASS watchdogs wait five seconds report once and reset after background
+PASS debugger excludes pending pauses and Dart watchdog arms only after a heartbeat
+PASS OS background sampling clears pending work without disabling the next foreground probe
+PASS whole-process scheduling gaps do not become suspected stalls
+PASS metadata bounds match the shared channel contract
+PASS ANR parser exports only safe main frames and obeys byte and frame bounds
+PASS uncaught capture failures preserve previous handler and termination
+
+iOS native diagnostics (Swift Foundation fixtures)
+iOS native diagnostics fixtures passed
+
+ARB audit: 1015 keys per locale, 0 unreferenced, locale keys equal
+Legacy Material controls outside lib/ui: 0

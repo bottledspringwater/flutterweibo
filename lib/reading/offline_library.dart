@@ -277,6 +277,7 @@ class OfflineLibrary extends ChangeNotifier {
         protect: true,
         category: 'saved',
         generation: generation,
+        enforceQuota: false,
       );
       revision++;
       _notify();
@@ -290,7 +291,7 @@ class OfflineLibrary extends ChangeNotifier {
 
   Future<void> _edit(
       String uid, String id, OfflineEntry? Function(OfflineEntry?) change,
-      {int? generation}) {
+      {int? generation, bool? enforceQuota = true}) {
     final expectedGeneration = generation ?? store.generation;
     final next = _pending.then((_) async {
       if (_disposed || !store.isCurrent(uid, expectedGeneration))
@@ -301,6 +302,8 @@ class OfflineLibrary extends ChangeNotifier {
       if (_disposed || !store.isCurrent(uid, expectedGeneration))
         throw const MediaCacheCancelled();
       final changed = change(old);
+      final shouldEnforceQuota =
+          enforceQuota ?? (changed != null && changed.readLater && old?.readLater != true);
       rows.removeWhere((r) => r['id'] == id);
       if (changed != null)
         rows.insert(0, {
@@ -325,7 +328,8 @@ class OfflineLibrary extends ChangeNotifier {
           },
           protect: true,
           category: 'saved',
-          generation: expectedGeneration);
+          generation: expectedGeneration,
+          enforceQuota: shouldEnforceQuota);
       revision++;
       _notify();
     });
@@ -333,22 +337,29 @@ class OfflineLibrary extends ChangeNotifier {
     return next;
   }
 
-  Future<void> setReadLater(String uid, WeiboPost post, bool enabled) =>
-      _edit(uid, post.id, (entry) {
+  Future<void> setReadLater(String uid, WeiboPost post, bool enabled) => _edit(
+      uid,
+      post.id,
+      (entry) {
         final old = entry ?? OfflineEntry(post: post);
         return !enabled && old.state == OfflineDownloadState.none
             ? null
             : old.copy(post: post, readLater: enabled);
-      });
+      },
+      enforceQuota: enabled);
   Future<bool> toggleReadLater(String uid, WeiboPost post) async {
     var enabled = false;
-    await _edit(uid, post.id, (entry) {
-      final old = entry ?? OfflineEntry(post: post);
-      enabled = !old.readLater;
-      return !enabled && old.state == OfflineDownloadState.none
-          ? null
-          : old.copy(post: post, readLater: enabled);
-    });
+    await _edit(
+        uid,
+        post.id,
+        (entry) {
+          final old = entry ?? OfflineEntry(post: post);
+          enabled = !old.readLater;
+          return !enabled && old.state == OfflineDownloadState.none
+              ? null
+              : old.copy(post: post, readLater: enabled);
+        },
+        enforceQuota: null);
     return enabled;
   }
 
@@ -483,7 +494,8 @@ class OfflineLibrary extends ChangeNotifier {
                     ? 'space'
                     : error is FormatException
                         ? 'format'
-                        : 'network'));
+                        : 'network'),
+            enforceQuota: false);
     } finally {
       _release();
     }
@@ -497,13 +509,18 @@ class OfflineLibrary extends ChangeNotifier {
     _revisions[key] = revision;
     _running.remove(key);
     final tags = <String>{};
-    await _edit(uid, id, (entry) {
-      if (_revisions[key] != revision) return entry;
-      tags.addAll({entry?.tag, entry?.pendingTag}.whereType<String>());
-      return entry?.readLater == true
-          ? OfflineEntry(post: entry!.post, readLater: true)
-          : null;
-    }, generation: generation);
+    await _edit(
+        uid,
+        id,
+        (entry) {
+          if (_revisions[key] != revision) return entry;
+          tags.addAll({entry?.tag, entry?.pendingTag}.whereType<String>());
+          return entry?.readLater == true
+              ? OfflineEntry(post: entry!.post, readLater: true)
+              : null;
+        },
+        generation: generation,
+        enforceQuota: false);
     for (final tag in tags) await store.removeDownloadMedia(uid, tag);
   }
 

@@ -25,10 +25,26 @@ class NotificationPlatform implements NotificationDelivery {
         .invokeMethod<void>('openBatteryOptimizationSettings');
   }
 
-  static Future<void> openAutoStartSettings() async {
-    if (!supportsBatteryOptimizationSettings) return;
-    await _settingsChannel.invokeMethod<void>('openAutoStartSettings');
+  static Future<bool> hasAutoStartSettings() async {
+    if (!supportsBatteryOptimizationSettings) return false;
+    try {
+      return await _settingsChannel
+              .invokeMethod<bool>('hasAutoStartSettings') ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
+
+  static Future<bool> openAutoStartSettings() async {
+    if (!supportsBatteryOptimizationSettings) return false;
+    final outcome =
+        await _settingsChannel.invokeMethod<Object?>('openAutoStartSettings');
+    return outcome == 'oem' || outcome == true;
+  }
+
+  static Future<void> openAppSettings() =>
+      _settingsChannel.invokeMethod<void>('open');
 
   final Future<AppLocalizations> Function() localizations;
   final FlutterLocalNotificationsPlugin _plugin;
@@ -180,7 +196,5 @@ class NotificationPlatform implements NotificationDelivery {
     await _plugin.cancel(id: id);
   }
 
-  Future<void> openSettings() async {
-    await _settingsChannel.invokeMethod<void>('open');
-  }
+  Future<void> openSettings() => openAppSettings();
 }

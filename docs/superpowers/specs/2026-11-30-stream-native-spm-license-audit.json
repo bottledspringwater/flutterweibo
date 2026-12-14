@@ -1,0 +1,18 @@
+{
+  "ffmpegkit/ffmpegkit.xcframework/ios-arm64/ffmpegkit.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "ffmpegkit/ffmpegkit.xcframework/ios-arm64_x86_64-simulator/ffmpegkit.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavcodec/libavcodec.xcframework/ios-arm64/libavcodec.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavcodec/libavcodec.xcframework/ios-arm64_x86_64-simulator/libavcodec.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavdevice/libavdevice.xcframework/ios-arm64/libavdevice.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavdevice/libavdevice.xcframework/ios-arm64_x86_64-simulator/libavdevice.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavfilter/libavfilter.xcframework/ios-arm64/libavfilter.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavfilter/libavfilter.xcframework/ios-arm64_x86_64-simulator/libavfilter.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavformat/libavformat.xcframework/ios-arm64/libavformat.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavformat/libavformat.xcframework/ios-arm64_x86_64-simulator/libavformat.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavutil/libavutil.xcframework/ios-arm64/libavutil.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libavutil/libavutil.xcframework/ios-arm64_x86_64-simulator/libavutil.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libswresample/libswresample.xcframework/ios-arm64/libswresample.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libswresample/libswresample.xcframework/ios-arm64_x86_64-simulator/libswresample.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libswscale/libswscale.xcframework/ios-arm64/libswscale.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "libswscale/libswscale.xcframework/ios-arm64_x86_64-simulator/libswscale.framework/LICENSE": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768"
+}

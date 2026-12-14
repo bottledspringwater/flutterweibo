@@ -186,7 +186,7 @@ class _AppPressableState extends State<AppPressable>
       scale: _scale ?? kAlwaysCompleteAnimation,
       child: FadeTransition(
         opacity: _opacity ?? kAlwaysCompleteAnimation,
-        child: RepaintBoundary(child: widget.child),
+        child: widget.child,
       ),
     );
     if (widget.onLongPress != null && widget.longPressDuration == null) {

@@ -27,7 +27,7 @@ for test_path in "$@"; do
 done
 
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-flutter=${FLUTTER:-flutter}
+flutter=${FLUTTER:-/Users/yu/Documents/Codex/flutter-sdk/bin/flutter}
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}
 adb="$sdk/platform-tools/adb"

@@ -1,0 +1,15 @@
+Started 2026-12-03 05:03:51 +0800
+Device: emulator-5554
+Normal: com.example.weibo_session_probe
+Synthetic: com.example.weibo_session_probe.syntheticl1
+android/app/build.gradle.kts: OK
+ios/Runner.xcodeproj/project.pbxproj: OK
+Terminated: 15
+Temporary app absent: com.example.weibo_session_probe.syntheticl1
+android/app/build.gradle.kts: OK
+ios/Runner.xcodeproj/project.pbxproj: OK
+android/app/build.gradle.kts: OK
+ios/Runner.xcodeproj/project.pbxproj: OK
+Normal app package and data container identity unchanged: com.example.weibo_session_probe
+Finished 2026-12-03 05:03:53 +0800
+Result: 143

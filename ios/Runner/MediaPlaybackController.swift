@@ -14,6 +14,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
 
   private var channel: FlutterMethodChannel?
   private var volumeView: MPVolumeView?
+  private var keepScreenOn = false
   private var savedBrightness: CGFloat?
   private var remoteCommandsRegistered = false
   private var backgroundPlaybackAllowed = false
@@ -39,10 +40,15 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private var isPipActive: Bool {
     pipController?.isPictureInPictureActive == true ||
       pipAutoStartPending ||
+      pipStarting ||
       autoPipController?.isPictureInPictureActive == true
   }
 
   deinit {
+    pipStartTimeoutWork?.cancel()
+    if keepScreenOn {
+      DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
+    }
     NotificationCenter.default.removeObserver(self)
   }
 
@@ -53,6 +59,12 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private var pipController: AVPictureInPictureController?
   private var pipPossibleObservation: NSKeyValueObservation?
   private var pipAutoStartPending = false
+  private var pipStarting = false
+  private var pipDidStart = false
+  private var pipDesiredMuted = false
+  private var pipDesiredPlaying = true
+  private var pipDesiredSpeed: Float = 1.0
+  private var pipDesiredLive = false
   private var pipStartTimeoutWork: DispatchWorkItem?
   private var pipStartCompletion: ((Bool) -> Void)?
 
@@ -271,11 +283,11 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       let mix = (call.arguments as? Bool) ?? false
       let wasExclusive = !mixWithOthers
       mixWithOthers = mix
-      if mix && wasExclusive && !lastIsPlaying {
+      if mix && wasExclusive && !lastIsPlaying && !isPipActive && !autoPipEnabled {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         audioSessionActive = false
       }
-      configureAudioSession(active: (!mix && backgroundPlaybackAllowed) || autoPipEnabled)
+      configureAudioSession(active: (!mix && backgroundPlaybackAllowed) || autoPipEnabled || isPipActive)
       result(nil)
 
     case "updateNowPlaying":
@@ -303,9 +315,11 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
             self?.syncAutoPipController()
           }
         }
-        let center = MPRemoteCommandCenter.shared()
-        center.skipForwardCommand.isEnabled = !isLive
-        center.skipBackwardCommand.isEnabled = !isLive
+        if remoteCommandsRegistered {
+          let center = MPRemoteCommandCenter.shared()
+          center.skipForwardCommand.isEnabled = !isLive
+          center.skipBackwardCommand.isEnabled = !isLive
+        }
         updateNowPlayingInfo(
           title: title,
           subtitle: subtitle,
@@ -315,6 +329,13 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
           speed: speed,
           isLive: isLive
         )
+      }
+      result(nil)
+
+    case "setKeepScreenOn":
+      let enabled = (call.arguments as? Bool) ?? false
+      DispatchQueue.main.async { [weak self] in
+        self?.applyKeepScreenOn(enabled)
       }
       result(nil)
 
@@ -374,6 +395,13 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     }
   }
 
+  private func applyKeepScreenOn(_ enabled: Bool) {
+    keepScreenOn = enabled
+    if UIApplication.shared.isIdleTimerDisabled != enabled {
+      UIApplication.shared.isIdleTimerDisabled = enabled
+    }
+  }
+
   private func activeKeyWindow() -> UIWindow? {
     UIApplication.shared.connectedScenes
       .compactMap { $0 as? UIWindowScene }
@@ -405,18 +433,24 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     return true
   }
 
-  private func configureAudioSession(active: Bool, forceActive: Bool = false) {
+  private func configureAudioSession(
+    active: Bool,
+    forceActive: Bool = false,
+    forPip: Bool = false
+  ) {
     let session = AVAudioSession.sharedInstance()
     let desiredCategory: AVAudioSession.Category
     let desiredMode: AVAudioSession.Mode
     let desiredOptions: AVAudioSession.CategoryOptions
-    if mixWithOthers && !autoPipEnabled {
-      desiredCategory = .ambient
-      desiredMode = .default
-      desiredOptions = [.mixWithOthers]
-    } else if mixWithOthers {
+    if forPip || isPipActive || autoPipEnabled {
+      // Never set `.mixWithOthers` when PiP or Auto-PiP is active; AVKit
+      // refuses to start Picture-in-Picture if `.mixWithOthers` is enabled.
       desiredCategory = .playback
       desiredMode = .moviePlayback
+      desiredOptions = []
+    } else if mixWithOthers {
+      desiredCategory = .ambient
+      desiredMode = .default
       desiredOptions = [.mixWithOthers]
     } else {
       desiredCategory = .playback
@@ -491,6 +525,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   }
 
   private func cleanupAutoPip() {
+    autoPipPlayer?.preventsDisplaySleepDuringVideoPlayback = false
     autoPipPlayerLayer?.player = nil
     autoPipPlayerLayer?.removeFromSuperlayer()
     autoPipPlayerLayer = nil
@@ -507,10 +542,13 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
           AVPictureInPictureController.isPictureInPictureSupported() else {
       if autoPipController?.isPictureInPictureActive != true {
         cleanupAutoPip()
+        if mixWithOthers && !isPipActive && !autoPipEnabled {
+          configureAudioSession(active: false)
+        }
       }
       return
     }
-    configureAudioSession(active: true)
+    configureAudioSession(active: true, forPip: true)
     guard let activePlayer = findActiveFlutterPlayer() else {
       if autoPipController?.isPictureInPictureActive != true {
         cleanupAutoPip()
@@ -532,6 +570,8 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       host.layer.addSublayer(layer)
       window.insertSubview(host, at: 0)
       guard let controller = AVPictureInPictureController(playerLayer: layer) else {
+        layer.player = nil
+        layer.removeFromSuperlayer()
         host.removeFromSuperview()
         return
       }
@@ -575,7 +615,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       self?.sendRemoteCommand("togglePlayPause")
       return .success
     }
-    center.skipForwardCommand.isEnabled = true
+    center.skipForwardCommand.isEnabled = !lastIsLive
     center.skipForwardCommand.preferredIntervals = [10]
     center.skipForwardCommand.addTarget { [weak self] _ in
       self?.sendRemoteCommand("seekForward")
@@ -599,11 +639,17 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     remoteCommandsRegistered = false
     let center = MPRemoteCommandCenter.shared()
     center.playCommand.removeTarget(nil)
+    center.playCommand.isEnabled = false
     center.pauseCommand.removeTarget(nil)
+    center.pauseCommand.isEnabled = false
     center.togglePlayPauseCommand.removeTarget(nil)
+    center.togglePlayPauseCommand.isEnabled = false
     center.skipForwardCommand.removeTarget(nil)
+    center.skipForwardCommand.isEnabled = false
     center.skipBackwardCommand.removeTarget(nil)
+    center.skipBackwardCommand.isEnabled = false
     center.stopCommand.removeTarget(nil)
+    center.stopCommand.isEnabled = false
   }
 
   private func updateNowPlayingInfo(
@@ -637,9 +683,6 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       return
     }
 
-    cleanupPip(notifyFlutter: false)
-    configureAudioSession(active: true)
-
     let asset: AVURLAsset
     if let filePath = args["filePath"] as? String, !filePath.isEmpty {
       asset = AVURLAsset(url: URL(fileURLWithPath: filePath))
@@ -651,6 +694,9 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       return
     }
 
+    cleanupPip(notifyFlutter: false)
+    configureAudioSession(active: true, forPip: true)
+
     let positionMs = (args["positionMs"] as? NSNumber)?.doubleValue ?? 0
     let speed = (args["speed"] as? NSNumber)?.floatValue ?? 1.0
     let muted = (args["muted"] as? Bool) ?? false
@@ -659,7 +705,10 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
 
     let item = AVPlayerItem(asset: asset)
     let player = AVPlayer(playerItem: item)
-    player.isMuted = muted
+    player.preventsDisplaySleepDuringVideoPlayback = true
+    // Keep muted and paused until `isPictureInPicturePossible` / handoff so we
+    // never produce audible dual playback alongside Flutter's inline player.
+    player.isMuted = true
     if !isLive && positionMs > 0 {
       let time = CMTime(seconds: positionMs / 1000.0, preferredTimescale: 600)
       player.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
@@ -672,10 +721,15 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     layer.frame = host.bounds
     layer.videoGravity = .resizeAspect
     host.layer.addSublayer(layer)
-    window.addSubview(host)
+    window.insertSubview(host, at: 0)
 
     guard let controller = AVPictureInPictureController(playerLayer: layer) else {
+      layer.player = nil
+      layer.removeFromSuperlayer()
       host.removeFromSuperview()
+      if mixWithOthers && !isPipActive && !autoPipEnabled {
+        configureAudioSession(active: false)
+      }
       result(false)
       return
     }
@@ -686,10 +740,12 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     pipPlayerLayer = layer
     pipController = controller
     pipAutoStartPending = true
-
-    if isPlaying {
-      player.playImmediately(atRate: max(0.5, speed))
-    }
+    pipStarting = false
+    pipDidStart = false
+    pipDesiredMuted = muted
+    pipDesiredPlaying = isPlaying
+    pipDesiredSpeed = speed
+    pipDesiredLive = isLive
 
     var completed = false
     let finish: (Bool) -> Void = { [weak self] ok in
@@ -698,34 +754,53 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       self?.pipStartCompletion = nil
       result(ok)
     }
-    // Retained on self so cleanupPip(...) can resolve it if PiP is torn down
-    // before it starts (otherwise the Dart future would never complete).
+    // Retained on self so didStart / failedToStart / cleanupPip resolves the
+    // Dart future exactly once.
     pipStartCompletion = finish
 
     let timeout = DispatchWorkItem { [weak self] in
-      guard let self = self, self.pipAutoStartPending else { return }
-      self.pipAutoStartPending = false
+      guard let self = self, self.pipAutoStartPending, !self.pipDidStart else { return }
       self.cleanupPip(notifyFlutter: false)
-      finish(false)
     }
     pipStartTimeoutWork = timeout
     DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: timeout)
 
+    let triggerStart: () -> Void = { [weak self] in
+      guard let self = self,
+            self.pipAutoStartPending,
+            let ctrl = self.pipController,
+            let activePlayer = self.pipPlayer else { return }
+      self.pipAutoStartPending = false
+      self.pipStarting = true
+      self.pipPossibleObservation?.invalidate()
+      self.pipPossibleObservation = nil
+      self.pipStartTimeoutWork?.cancel()
+      let startTimeout = DispatchWorkItem { [weak self] in
+        guard let self = self, self.pipStarting, !self.pipDidStart else { return }
+        self.cleanupPip(notifyFlutter: false)
+      }
+      self.pipStartTimeoutWork = startTimeout
+      DispatchQueue.main.asyncAfter(deadline: .now() + 4.0, execute: startTimeout)
+      if self.pipDesiredPlaying {
+        activePlayer.isMuted = true
+        if self.pipDesiredLive {
+          activePlayer.play()
+        } else {
+          activePlayer.playImmediately(atRate: max(0.5, self.pipDesiredSpeed))
+        }
+      }
+      ctrl.startPictureInPicture()
+    }
+
     if controller.isPictureInPicturePossible {
-      pipAutoStartPending = false
-      timeout.cancel()
-      controller.startPictureInPicture()
-      finish(true)
+      triggerStart()
     } else {
       pipPossibleObservation = controller.observe(\.isPictureInPicturePossible, options: [.new]) {
         [weak self] ctrl, change in
         guard let self = self, self.pipAutoStartPending, change.newValue == true else { return }
         DispatchQueue.main.async {
           guard self.pipAutoStartPending, ctrl === self.pipController else { return }
-          self.pipAutoStartPending = false
-          self.pipStartTimeoutWork?.cancel()
-          ctrl.startPictureInPicture()
-          finish(true)
+          triggerStart()
         }
       }
     }
@@ -735,6 +810,8 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     pipStartTimeoutWork?.cancel()
     pipStartTimeoutWork = nil
     pipAutoStartPending = false
+    pipStarting = false
+    pipDidStart = false
     pipPossibleObservation?.invalidate()
     pipPossibleObservation = nil
 
@@ -742,6 +819,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     let playing = (pipPlayer?.rate ?? 0) > 0.01
 
     pipPlayer?.pause()
+    pipPlayerLayer?.player = nil
     pipPlayer = nil
     pipPlayerLayer?.removeFromSuperlayer()
     pipPlayerLayer = nil
@@ -755,6 +833,10 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       pending(false)
     }
 
+    if mixWithOthers && !isPipActive && !autoPipEnabled {
+      configureAudioSession(active: false)
+    }
+
     if notifyFlutter {
       channel?.invokeMethod("onPipChanged", arguments: false)
       sendRemoteCommand("pipRestored", extra: [
@@ -764,11 +846,46 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     }
   }
 
+  func pictureInPictureControllerWillStartPictureInPicture(
+    _ pictureInPictureController: AVPictureInPictureController
+  ) {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      if pictureInPictureController === self.autoPipController {
+        self.autoPipPlayer?.preventsDisplaySleepDuringVideoPlayback = true
+      }
+    }
+  }
+
   func pictureInPictureControllerDidStartPictureInPicture(
     _ pictureInPictureController: AVPictureInPictureController
   ) {
     DispatchQueue.main.async { [weak self] in
-      self?.channel?.invokeMethod("onPipChanged", arguments: true)
+      guard let self = self else { return }
+      if pictureInPictureController === self.autoPipController {
+        self.autoPipPlayer?.preventsDisplaySleepDuringVideoPlayback = true
+        self.channel?.invokeMethod("onPipChanged", arguments: true)
+        return
+      }
+      guard pictureInPictureController === self.pipController else { return }
+      self.pipAutoStartPending = false
+      self.pipStarting = false
+      self.pipDidStart = true
+      self.pipStartTimeoutWork?.cancel()
+      self.pipStartTimeoutWork = nil
+      self.pipPlayer?.isMuted = self.pipDesiredMuted
+      if self.pipDesiredPlaying, let player = self.pipPlayer, player.rate == 0 {
+        if self.pipDesiredLive {
+          player.play()
+        } else {
+          player.playImmediately(atRate: max(0.5, self.pipDesiredSpeed))
+        }
+      }
+      if let completion = self.pipStartCompletion {
+        self.pipStartCompletion = nil
+        completion(true)
+      }
+      self.channel?.invokeMethod("onPipChanged", arguments: true)
     }
   }
 
@@ -778,12 +895,17 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
       if pictureInPictureController === self.autoPipController {
+        self.autoPipPlayer?.preventsDisplaySleepDuringVideoPlayback = false
         self.channel?.invokeMethod("onPipChanged", arguments: false)
         if !self.autoPipEnabled {
           self.cleanupAutoPip()
         }
+        if self.mixWithOthers && !self.isPipActive && !self.autoPipEnabled {
+          self.configureAudioSession(active: false)
+        }
         return
       }
+      guard pictureInPictureController === self.pipController else { return }
       self.cleanupPip(notifyFlutter: true)
     }
   }
@@ -795,11 +917,13 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     DispatchQueue.main.async { [weak self] in
       guard let self = self else { return }
       if pictureInPictureController === self.autoPipController {
+        self.autoPipPlayer?.preventsDisplaySleepDuringVideoPlayback = false
         self.channel?.invokeMethod("onPipChanged", arguments: false)
         return
       }
       guard pictureInPictureController === self.pipController else { return }
-      self.cleanupPip(notifyFlutter: true)
+      let hadStarted = self.pipDidStart
+      self.cleanupPip(notifyFlutter: hadStarted)
     }
   }
 

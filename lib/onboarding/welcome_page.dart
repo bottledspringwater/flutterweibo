@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
 import '../messages/notifications/notification_platform.dart';
+import '../messages/notifications/notification_settings.dart';
 import '../settings/app_preferences_store.dart';
 import '../ui/app_ui.dart';
 
@@ -12,22 +15,53 @@ class WelcomeOnboarding {
     iOptions: IOSOptions(accountName: 'weibo_ui'),
   );
   static const _prefKey = 'weibo.onboarding.welcome_seen_v1';
+  static const _inProgressKey = 'weibo.onboarding.in_progress_v1';
+  static const _autoStartOpenedKey = 'weibo.onboarding.auto_start_opened_v1';
 
-  static Future<bool> shouldShow({required bool isLoggedIn}) async {
+  static Future<({bool seen, bool inProgress})?> readFlags() async {
+    try {
+      final values = await Future.wait([
+        AppPreferencesStore.instance.read(_prefKey, legacy: _storage),
+        AppPreferencesStore.instance.read(_inProgressKey, legacy: _storage),
+      ]);
+      return (seen: values[0] == 'true', inProgress: values[1] == 'true');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> shouldShow({
+    required bool isLoggedIn,
+    bool hasLocalCredentials = false,
+  }) async {
+    try {
+      final flags = await readFlags();
+      if (flags == null) return false;
+      if (flags.seen) return false;
+      if (flags.inProgress) return true;
+      if (isLoggedIn || hasLocalCredentials) {
+        await AppPreferencesStore.instance
+            .write(_prefKey, 'true', legacy: _storage);
+        return false;
+      }
+      await AppPreferencesStore.instance
+          .write(_inProgressKey, 'true', legacy: _storage);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> markInProgress() async {
     try {
       final seen =
           await AppPreferencesStore.instance.read(_prefKey, legacy: _storage) ==
               'true';
-      if (isLoggedIn) {
-        if (!seen) {
-          await AppPreferencesStore.instance
-              .write(_prefKey, 'true', legacy: _storage);
-        }
-        return false;
-      }
-      return !seen;
+      if (seen) return;
+      await AppPreferencesStore.instance
+          .write(_inProgressKey, 'true', legacy: _storage);
     } catch (_) {
-      return false;
+      // Ignore storage write errors so onboarding never blocks startup.
     }
   }
 
@@ -35,6 +69,27 @@ class WelcomeOnboarding {
     try {
       await AppPreferencesStore.instance
           .write(_prefKey, 'true', legacy: _storage);
+      await AppPreferencesStore.instance
+          .delete(_inProgressKey, legacy: _storage);
+    } catch (_) {
+      // Ignore storage write errors so the user is never blocked.
+    }
+  }
+
+  static Future<bool> isAutoStartOpened() async {
+    try {
+      return await AppPreferencesStore.instance
+              .read(_autoStartOpenedKey, legacy: _storage) ==
+          'true';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> markAutoStartOpened() async {
+    try {
+      await AppPreferencesStore.instance
+          .write(_autoStartOpenedKey, 'true', legacy: _storage);
     } catch (_) {
       // Ignore storage write errors so the user is never blocked.
     }
@@ -48,12 +103,24 @@ class WelcomePage extends StatefulWidget {
     required this.onLogin,
     this.checkNotificationPermission,
     this.requestNotificationPermission,
+    this.checkNotificationEnabled,
+    this.enableNotifications,
+    this.openNotificationSettings,
+    this.hasAutoStartSettings,
+    this.openAutoStartSettings,
+    this.fromSettings = false,
   });
 
   final bool Function() isLoggedIn;
   final Future<void> Function() onLogin;
   final Future<bool> Function()? checkNotificationPermission;
   final Future<bool> Function()? requestNotificationPermission;
+  final Future<bool> Function()? checkNotificationEnabled;
+  final Future<void> Function()? enableNotifications;
+  final Future<void> Function()? openNotificationSettings;
+  final Future<bool> Function()? hasAutoStartSettings;
+  final Future<bool> Function()? openAutoStartSettings;
+  final bool fromSettings;
 
   @override
   State<WelcomePage> createState() => _WelcomePageState();
@@ -61,10 +128,15 @@ class WelcomePage extends StatefulWidget {
 
 class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
   bool? _notificationsGranted;
+  bool? _notificationsEnabled;
   bool? _batteryUnrestricted;
+  bool _hasAutoStart = false;
   bool _autoStartOpened = false;
+  bool _pendingAutoStartReturn = false;
+  bool _pendingNotificationSettingsReturn = false;
   bool _openingLogin = false;
   bool _requestingNotifications = false;
+  bool _openingAutoStart = false;
 
   bool get _supportsBattery =>
       NotificationPlatform.supportsBatteryOptimizationSettings;
@@ -73,7 +145,10 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _refreshStatuses();
+    if (!widget.fromSettings) {
+      unawaited(WelcomeOnboarding.markInProgress());
+    }
+    unawaited(_refreshStatuses());
   }
 
   @override
@@ -85,27 +160,79 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      _refreshStatuses();
+      unawaited(_handleAppResumed());
     }
   }
 
-  Future<void> _refreshStatuses() async {
+  Future<void> _handleAppResumed() async {
+    if (_pendingAutoStartReturn) {
+      _pendingAutoStartReturn = false;
+      await WelcomeOnboarding.markAutoStartOpened();
+      if (mounted) {
+        setState(() => _autoStartOpened = true);
+      }
+    }
+    await _refreshStatuses(resumed: true);
+  }
+
+  Future<void> _refreshStatuses({bool resumed = false}) async {
     await Future.wait([
-      _refreshNotificationStatus(),
+      _refreshNotificationStatus(resumed: resumed),
       _refreshBatteryStatus(),
+      _refreshAutoStartStatus(),
     ]);
   }
 
-  Future<void> _refreshNotificationStatus() async {
-    final check = widget.checkNotificationPermission;
-    if (check == null) return;
-    try {
-      final granted = await check();
-      if (mounted) {
-        setState(() => _notificationsGranted = granted);
+  Future<void> _refreshNotificationStatus({bool resumed = false}) async {
+    final checkPermission = widget.checkNotificationPermission;
+    final checkEnabled = widget.checkNotificationEnabled;
+    bool? granted = _notificationsGranted;
+    bool? enabled = checkEnabled == null ? _notificationsEnabled : null;
+    if (checkPermission != null) {
+      try {
+        granted = await checkPermission();
+      } catch (_) {
+        // Ignore platform errors on unsupported environments.
       }
-    } catch (_) {
-      // Ignore platform errors on unsupported environments.
+    }
+    if (resumed &&
+        _pendingNotificationSettingsReturn &&
+        granted == true &&
+        widget.enableNotifications != null) {
+      _pendingNotificationSettingsReturn = false;
+      var alreadyEnabled = false;
+      if (checkEnabled != null) {
+        try {
+          alreadyEnabled = await checkEnabled();
+        } catch (_) {}
+      }
+      if (!alreadyEnabled) {
+        try {
+          await widget.enableNotifications!();
+          if (checkEnabled == null) {
+            enabled = true;
+          }
+        } catch (_) {
+          // Leave status for the next read if enabling failed.
+        }
+      }
+    } else if (resumed) {
+      _pendingNotificationSettingsReturn = false;
+    }
+    if (checkEnabled != null) {
+      try {
+        enabled = await checkEnabled();
+      } catch (_) {
+        // Ignore storage errors on unsupported environments.
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _notificationsGranted = granted;
+        if (checkEnabled != null || enabled != null) {
+          _notificationsEnabled = enabled;
+        }
+      });
     }
   }
 
@@ -122,8 +249,26 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _refreshAutoStartStatus() async {
+    var hasAutoStart = false;
+    try {
+      hasAutoStart = await (widget.hasAutoStartSettings ??
+          NotificationPlatform.hasAutoStartSettings)();
+    } catch (_) {
+      hasAutoStart = false;
+    }
+    final opened =
+        hasAutoStart ? await WelcomeOnboarding.isAutoStartOpened() : false;
+    if (mounted) {
+      setState(() {
+        _hasAutoStart = hasAutoStart;
+        _autoStartOpened = opened;
+      });
+    }
+  }
+
   Future<void> _handleLogin() async {
-    if (_openingLogin) return;
+    if (_openingLogin || widget.isLoggedIn()) return;
     setState(() => _openingLogin = true);
     try {
       await widget.onLogin();
@@ -136,12 +281,41 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
 
   Future<void> _handleNotifications() async {
     final request = widget.requestNotificationPermission;
-    if (request == null || _requestingNotifications) return;
+    final enable = widget.enableNotifications;
+    if ((request == null && enable == null) || _requestingNotifications) return;
     setState(() => _requestingNotifications = true);
     try {
-      final granted = await request();
+      var granted = _notificationsGranted == true;
+      if (request != null) {
+        granted = await request();
+      }
+      if (granted && enable != null) {
+        try {
+          await enable();
+        } on NotificationPermissionDenied {
+          granted = false;
+        }
+      }
+      var enabled = widget.checkNotificationEnabled == null
+          ? (granted && enable != null ? true : _notificationsEnabled)
+          : _notificationsEnabled;
+      if (granted && widget.checkNotificationEnabled != null) {
+        enabled = await widget.checkNotificationEnabled!();
+      }
       if (mounted) {
-        setState(() => _notificationsGranted = granted);
+        setState(() {
+          _notificationsGranted = granted;
+          _notificationsEnabled = enabled;
+        });
+      }
+      if (!granted) {
+        _pendingNotificationSettingsReturn = true;
+        try {
+          await (widget.openNotificationSettings ??
+              NotificationPlatform.openAppSettings)();
+        } catch (_) {
+          _pendingNotificationSettingsReturn = false;
+        }
       }
     } catch (_) {
       // Ignore platform errors.
@@ -162,11 +336,18 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _handleAutoStartSettings() async {
+    if (_openingAutoStart) return;
+    _openingAutoStart = true;
     try {
-      await NotificationPlatform.openAutoStartSettings();
-      if (mounted) setState(() => _autoStartOpened = true);
+      final launchedOem = await (widget.openAutoStartSettings ??
+          NotificationPlatform.openAutoStartSettings)();
+      if (launchedOem) {
+        _pendingAutoStartReturn = true;
+      }
     } catch (_) {
       // Ignore unavailable OEM settings activities.
+    } finally {
+      _openingAutoStart = false;
     }
   }
 
@@ -175,10 +356,12 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
   Future<void> _finish() async {
     if (_finishing) return;
     _finishing = true;
-    try {
-      await WelcomeOnboarding.markSeen();
-    } catch (_) {
-      // Failing to persist the flag must not trap the user on this page.
+    if (!widget.fromSettings) {
+      try {
+        await WelcomeOnboarding.markSeen();
+      } catch (_) {
+        // Failing to persist the flag must not trap the user on this page.
+      }
     }
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
       _finishing = false;
@@ -195,13 +378,16 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final loggedIn = widget.isLoggedIn();
-    final notificationsDone = _notificationsGranted == true;
+    final notificationsDone = _notificationsGranted == true &&
+        (widget.checkNotificationEnabled == null
+            ? _notificationsEnabled != false
+            : _notificationsEnabled == true);
     final batteryDone = _batteryUnrestricted == true;
 
     return PopScope(
-      canPop: false,
+      canPop: widget.fromSettings,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _finish();
+        if (!didPop && !widget.fromSettings) _finish();
       },
       child: Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
@@ -281,12 +467,14 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
                                 ? strings.welcomeLoginDoneSubtitle
                                 : strings.welcomeLoginSubtitle,
                             done: loggedIn,
+                            loading: _openingLogin,
                             actionLabel: loggedIn
                                 ? strings.welcomeLoginDone
                                 : strings.welcomeLoginAction,
-                            onTap: _handleLogin,
+                            onTap: loggedIn ? null : _handleLogin,
                           ),
-                          if (widget.requestNotificationPermission != null)
+                          if (widget.requestNotificationPermission != null ||
+                              widget.enableNotifications != null)
                             _OnboardingRow(
                               icon: Icons.notifications_outlined,
                               title: strings.welcomeNotificationTitle,
@@ -294,10 +482,13 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
                                   ? strings.welcomeNotificationDoneSubtitle
                                   : strings.welcomeNotificationSubtitle,
                               done: notificationsDone,
+                              loading: _requestingNotifications,
                               actionLabel: notificationsDone
                                   ? strings.welcomeActionEnabled
                                   : strings.welcomeActionGoSettings,
-                              onTap: _handleNotifications,
+                              onTap: notificationsDone
+                                  ? null
+                                  : _handleNotifications,
                             ),
                           if (_supportsBattery)
                             _OnboardingRow(
@@ -312,7 +503,7 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
                                   : strings.welcomeActionGoSettings,
                               onTap: _handleBatterySettings,
                             ),
-                          if (_supportsBattery)
+                          if (_hasAutoStart)
                             _OnboardingRow(
                               icon: Icons.rocket_launch_outlined,
                               title: strings.welcomeAutoStartTitle,
@@ -354,6 +545,7 @@ class _OnboardingRow extends StatelessWidget {
     required this.done,
     required this.actionLabel,
     required this.onTap,
+    this.loading = false,
   });
 
   final IconData icon;
@@ -361,7 +553,8 @@ class _OnboardingRow extends StatelessWidget {
   final String subtitle;
   final bool done;
   final String actionLabel;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -372,7 +565,7 @@ class _OnboardingRow extends StatelessWidget {
         : const Color(0xFF2E7D32);
 
     return AppPressable(
-      onPressed: onTap,
+      onPressed: loading ? null : onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
@@ -413,26 +606,36 @@ class _OnboardingRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 10),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  actionLabel,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: done ? doneColor : colors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
+            if (loading)
+              SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: colors.primary,
                 ),
-                if (!done) ...[
-                  const SizedBox(width: 2),
-                  Icon(
-                    Icons.chevron_right_rounded,
-                    size: 18,
-                    color: colors.primary,
+              )
+            else
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    actionLabel,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: done ? doneColor : colors.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
+                  if (!done) ...[
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: colors.primary,
+                    ),
+                  ],
                 ],
-              ],
-            ),
+              ),
           ],
         ),
       ),

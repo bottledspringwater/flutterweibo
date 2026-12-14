@@ -746,14 +746,16 @@ class _MessagesPageState extends State<MessagesPage>
       color: colors.onSurfaceVariant,
       height: 1.4,
     );
+    final isZh = Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
+    final colonSep = isZh ? '：' : ': ';
     late final Widget content;
     if (hasReply) {
       final quotedAuthor = entry.replyAuthor?.trim() ?? '';
       late final String quotedLabel;
       late final int quotedOffset;
       if (quotedAuthor.isNotEmpty) {
-        quotedLabel = '$quotedAuthor：${entry.reply}';
-        quotedOffset = quotedAuthor.length + 1;
+        quotedLabel = '$quotedAuthor$colonSep${entry.reply}';
+        quotedOffset = quotedAuthor.length + colonSep.length;
       } else if (widget.kind == MessageKind.likes) {
         quotedLabel = entry.reply;
         quotedOffset = 0;
@@ -774,8 +776,9 @@ class _MessagesPageState extends State<MessagesPage>
       final target = post!;
       final embed =
           target.shortLinks.isEmpty ? null : PostEmbedScope.of(context);
+      final postOffset = target.author.length + colonSep.length;
       final postText = EmojiText(
-        '${target.author}：${target.text}',
+        '${target.author}$colonSep${target.text}',
         observed: target.emojiImages,
         mentions: target.mentionLinks,
         webLinks: target.shortLinks,
@@ -786,8 +789,8 @@ class _MessagesPageState extends State<MessagesPage>
             label == postImageLinkLabel && isPostImageLink(uri)
                 ? () => unawaited(openInlineImageLink(context, uri))
                 : null,
-        mentionOffset: target.author.length + 1,
-        linkOffset: target.author.length + 1,
+        mentionOffset: postOffset,
+        linkOffset: postOffset,
         style: bodyStyle,
         maxLines: 3,
         overflow: TextOverflow.ellipsis,

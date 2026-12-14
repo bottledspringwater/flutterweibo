@@ -3,6 +3,8 @@ import 'package:flutterweibo/messages/messages_api.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/l10n/app_language.dart';
@@ -21,7 +23,7 @@ void main() {
         translateUi(
             const FeedException(Copy.unableToRestoreLogin).displayMessage,
             const Locale('en')),
-        'Couldn’t restore your login.');
+        "Couldn't restore your login.");
 
     expect(
         translateUi(Copy.replyTo, const Locale('en'), ['设置']), 'Reply to 设置');
@@ -197,6 +199,89 @@ void main() {
     expect(MessageEntry.fromCache(user.toCache()).systemText, isFalse);
     final oldCache = system.toCache()..remove('systemText');
     expect(MessageEntry.fromCache(oldCache).systemText, isFalse);
+  });
+
+  testWidgets(
+      'English settings localize bottom tab tap row, support search, and drop stale 1.6 fallback',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: ClientShell(
+        feedBuilder: (id, scroll) => ListView(controller: scroll),
+        onFeedSelected: (_) {},
+        accountStatus: 'Signed in',
+        authenticated: true,
+        accountName: 'Alice',
+        onLogin: () {},
+        onSearch: (_, __) {},
+        onProfile: () {},
+        onClearSession: () async {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tapAt(tester.getCenter(_bottomTab('Me')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+
+    final searchField = find.byType(TextField);
+    expect(searchField, findsOneWidget);
+
+    // Search for the localized bottom tab tap setting in English.
+    await tester.enterText(searchField, 'Current bottom tab');
+    await tester.pumpAndSettle();
+    expect(find.text('Current bottom tab tap'), findsOneWidget);
+    expect(find.text('Single tap to top, double tap to refresh'), findsOneWidget);
+    expect(find.text('底栏当前图标点击'), findsNothing);
+    expect(find.text('单击回顶，双击刷新'), findsNothing);
+    expect(find.text('仅双击回顶'), findsNothing);
+
+    // Open chooser sheet and switch to double-tap only.
+    await tester.tap(find.text('Current bottom tab tap'));
+    await tester.pumpAndSettle();
+    expect(find.text('Double tap to top only'), findsOneWidget);
+    await tester.tap(find.text('Double tap to top only'));
+    await tester.pumpAndSettle();
+    expect(find.text('Double tap to top only'), findsOneWidget);
+
+    // Search for Detail action bar position using its localized English label.
+    await tester.enterText(searchField, 'Post detail action');
+    await tester.pumpAndSettle();
+    expect(find.text('Post detail action bar'), findsOneWidget);
+
+    // Search for About & open-source licenses and verify no stale hardcoded 'v1.6' fallback.
+    await tester.enterText(searchField, 'About');
+    await tester.pumpAndSettle();
+    expect(find.text('About & open-source licenses'), findsOneWidget);
+    expect(find.text('v1.6'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  test('English ARB copy uses ASCII half-width punctuation only', () {
+    final arb = jsonDecode(File('lib/l10n/app_en.arb').readAsStringSync())
+        as Map<String, dynamic>;
+    final disallowed =
+        RegExp(r'[\u2018\u2019\u201C\u201D\u2026\u2013\u2014\u2212\uFF00-\uFFEF\u3000-\u303F]');
+    final violations = <String>[];
+    for (final entry in arb.entries) {
+      if (entry.key.startsWith('@') || entry.value is! String) continue;
+      if (disallowed.hasMatch(entry.value as String)) {
+        violations.add('${entry.key}: ${entry.value}');
+      }
+    }
+    expect(violations, isEmpty,
+        reason: 'East-Asian-ambiguous or full-width punctuation found in app_en.arb');
   });
 }
 

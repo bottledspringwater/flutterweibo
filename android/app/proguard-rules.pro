@@ -3,6 +3,8 @@
 
 # Keep app-owned Android entrypoints, channels, services, and diagnostics.
 -keep class com.flutterweibo.app.** { *; }
+-keepattributes SourceFile,LineNumberTable
+-keeppackagenames com.flutterweibo.app
 
 # Defensive keep rules for critical plugins relied on at cold startup.
 -keep class com.it_nomads.fluttersecurestorage.** { *; }

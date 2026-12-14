@@ -69,7 +69,7 @@ class ReadingStore {
     _knownImages.clear();
     _imageFiles.clear();
     _imageCacheKey = Object();
-    _cacheRevision.value++;
+    if (!_disposed) _cacheRevision.value++;
   }
 
   /// Only the current account's recently resolved image files are kept here.
@@ -397,31 +397,40 @@ class ReadingStore {
   }
 
   Future<void> _indexFiles() async {
+    if (_disposed) return;
     await _loadStorageLimit();
-    if (_indexed) return;
+    if (_disposed || _indexed) return;
     final roots = [
       await _root(),
       Directory('${(await _directory()).path}/message-cache-v1')
     ];
+    if (_disposed) return;
     _files.clear();
     _usedBytes = 0;
     for (final root in roots) {
+      if (_disposed) return;
       if (!await root.exists()) continue;
       await for (final entity
           in root.list(recursive: true, followLinks: false)) {
+        if (_disposed) return;
         if (entity is! File) continue;
         if (entity.path.endsWith('.tmp')) {
           if (!_temporary.contains(entity.path)) await entity.delete();
         } else {
           final stat = await entity.stat();
+          if (_disposed) return;
           _files[entity.path] = stat;
           _usedBytes += stat.size;
         }
       }
     }
+    if (_disposed) return;
     final existing = File('${(await _directory()).path}/offline-v2/content.db');
+    if (_disposed) return;
     if (_db != null || await existing.exists()) {
+      if (_disposed) return;
       final accesses = await (await _database).mediaAccessTimes();
+      if (_disposed) return;
       for (final MapEntry(:key, :value) in accesses.entries) {
         if (_files.containsKey(key)) {
           _mediaAccessTimes.putIfAbsent(key, () => value);
@@ -432,7 +441,7 @@ class ReadingStore {
         }
       }
     }
-    _indexed = true;
+    if (!_disposed) _indexed = true;
   }
 
   bool _isThumbnail(String path) => path.endsWith('.img');
@@ -443,6 +452,8 @@ class ReadingStore {
       !path.endsWith('/anchor.json');
 
   Future<void> _trim() async {
+    if (!_indexed || !_loadedStorageLimit) await _indexFiles();
+    if (_disposed) return;
     final budget = _limitMb * bytesPerMb -
         _reservations.values.fold<int>(0, (a, b) => a + b);
     if (_db != null) _protectedFiles = await _db!.protectedMedia();
@@ -686,15 +697,25 @@ class ReadingStore {
           String uid, Map<String, Map<String, dynamic>?> documents,
           {bool protect = false,
           String category = 'reading',
-          int? generation}) =>
+          int? generation,
+          bool enforceQuota = true}) =>
       _enqueue(() async {
         if (_disposed || owner.value != uid) throw const MediaCacheCancelled();
+        if (!_indexed || !_loadedStorageLimit) await _indexFiles();
+        if (_disposed ||
+            owner.value != uid ||
+            (generation != null && !isCurrent(uid, generation))) {
+          throw const MediaCacheCancelled();
+        }
         final db = await _database;
         final previous = <String, Map<String, dynamic>?>{};
-        if (protect)
+        var protectedBefore = 0;
+        if (protect) {
+          protectedBefore = await db.protectedDocumentBytes();
           for (final key in documents.keys) {
             previous[key] = await db.read(uid, key);
           }
+        }
         if (generation != null && !isCurrent(uid, generation)) {
           throw const MediaCacheCancelled();
         }
@@ -702,10 +723,18 @@ class ReadingStore {
             protect: protect, category: category);
         await _trim();
         if (protect && _usage.value.usedBytes > _limitMb * bytesPerMb) {
-          await db.writeBatch(uid, previous, protect: true, category: category);
-          await db.compact();
-          await _publishUsage();
-          throw const OfflineStorageFull();
+          final protectedAfter = await db.protectedDocumentBytes();
+          if (enforceQuota && protectedAfter > protectedBefore) {
+            await db.writeBatch(uid, previous,
+                protect: true, category: category);
+            await db.compact();
+            await _publishUsage();
+            throw const OfflineStorageFull();
+          }
+          if (protectedAfter < protectedBefore) {
+            await db.compact();
+            await _publishUsage();
+          }
         }
       });
 
@@ -828,6 +857,8 @@ class ReadingStore {
     _publishPins(uid, safe, observedAt);
     return _enqueue(() async {
       if (!isCurrent(uid, generation) || observedAt <= 0) return;
+      if (!_indexed || !_loadedStorageLimit) await _indexFiles();
+      if (!isCurrent(uid, generation)) return;
       await (await _database).patchPins(uid, safe, observedAt: observedAt);
       if (isCurrent(uid, generation)) await _trim();
     });
@@ -844,6 +875,8 @@ class ReadingStore {
     _publishPins(uid, values, observedAt);
     return _enqueue(() async {
       if (!isCurrent(uid, generation) || observedAt <= 0) return;
+      if (!_indexed || !_loadedStorageLimit) await _indexFiles();
+      if (!isCurrent(uid, generation)) return;
       final changes = await (await _database).patchPins(uid, values,
           observedAt: observedAt, completeOwnProfile: true);
       if (!isCurrent(uid, generation)) return;
@@ -1181,52 +1214,73 @@ class ReadingStore {
     if (!RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
       throw ArgumentError.value(uid, 'uid');
     }
+    if (_disposed) return Future.value();
     if (owner.value == uid) _invalidateImageCache();
     return _enqueue(() async {
+      if (_disposed) return;
       final db = await _database;
       final folder = Directory('${(await _root()).path}/$uid');
+      if (_disposed) return;
       final mediaPrefix = '${folder.path}/';
       await db.clearOwner(uid, mediaPrefix: mediaPrefix);
       _mediaAccessTimes.removeWhere((path, _) => path.startsWith(mediaPrefix));
       _dirtyMediaAccess.removeWhere((path) => path.startsWith(mediaPrefix));
+      if (_disposed) return;
       _protectedFiles = await db.protectedMedia();
+      if (_disposed) return;
       if (await folder.exists()) {
         await for (final entry
             in folder.list(recursive: true, followLinks: false)) {
+          if (_disposed) return;
           if (entry is File && !_temporary.contains(entry.path)) {
             await _deleteFile(entry);
           }
         }
       }
+      if (_disposed) return;
       _indexed = false;
       await _indexFiles();
+      if (_disposed) return;
       await _publishUsage();
       _notifyHistoryChanged();
     });
   }
 
   Future<void> clearAll({bool includeSaved = false}) {
+    if (_disposed) return Future.value();
     _invalidateImageCache();
     return _enqueue(() async {
+      if (_disposed) return;
       await _database;
+      if (_disposed) return;
       _protectedFiles = await _db!.protectedMedia();
+      if (_disposed) return;
       final folder = await _root();
+      if (_disposed) return;
       if (await folder.exists()) {
         await for (final entry in folder.list(recursive: true)) {
+          if (_disposed) return;
           if (entry is File &&
               (includeSaved || !_protectedFiles.contains(entry.path)) &&
               !_temporary.contains(entry.path)) await _deleteFile(entry);
         }
       }
+      if (_disposed) return;
       final legacyMessages =
           Directory('${(await _directory()).path}/message-cache-v1');
+      if (_disposed) return;
       if (await legacyMessages.exists())
         await legacyMessages.delete(recursive: true);
+      if (_disposed) return;
       await _flushMediaAccess().catchError((Object _) {});
+      if (_disposed) return;
       await _db?.clear(includeProtected: includeSaved);
+      if (_disposed) return;
       if (includeSaved) _protectedFiles.clear();
       await _db?.compact();
+      if (_disposed) return;
       if (await _db?.isEmpty == true) {
+        if (_disposed) return;
         final path = _db!.path;
         await _db!.close();
         _db = null;
@@ -1235,8 +1289,10 @@ class ReadingStore {
           if (await file.exists()) await file.delete();
         }
       }
+      if (_disposed) return;
       _indexed = false;
       await _indexFiles();
+      if (_disposed) return;
       await _publishUsage();
     });
   }

@@ -68,7 +68,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, visibleForTesting;
 
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -152,8 +153,24 @@ Future<void> _loadSecondaryPreferences() => Future.wait([
       VideoPlaybackSettings.load(),
     ]);
 
+@visibleForTesting
+void configureStartupImageCache() {
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 80 << 20;
+    PaintingBinding.instance.imageCache.maximumSize = 400;
+  }
+}
+
+@visibleForTesting
+Duration startupPostFrameDelay(TargetPlatform platform) => switch (platform) {
+      TargetPlatform.iOS => const Duration(milliseconds: 420),
+      TargetPlatform.android => const Duration(milliseconds: 250),
+      _ => Duration.zero,
+    };
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  configureStartupImageCache();
   registerStreamMuxerLicenses();
   await AppPreferencesStore.instance.preload();
   final loadedSecondaryEarly = AppPreferencesStore.instance.hasPersistedFile;
@@ -170,9 +187,7 @@ Future<void> main() async {
       notifications: notifications, shellPreferences: await shellPreferences));
   WidgetsBinding.instance.addPostFrameCallback((_) {
     scheduleStartupTask(
-      defaultTargetPlatform == TargetPlatform.iOS
-          ? const Duration(milliseconds: 420)
-          : Duration.zero,
+      startupPostFrameDelay(defaultTargetPlatform),
       () {
         unawaited(RuntimeDiagnostics.app.start());
         // WebView callback URLs can contain session tokens, even in debug builds.
@@ -872,6 +887,7 @@ class _FeedProbePageState extends State<FeedProbePage>
         !_landingReady ||
         _restoring ||
         _changingSession ||
+        _welcomeOpen ||
         !_account.isLoggedIn ||
         uid == null ||
         fingerprint == null) return;
@@ -1123,7 +1139,10 @@ class _FeedProbePageState extends State<FeedProbePage>
         }
       },
       unread: () {
-        if (current() && !_startupServicesPending && _account.isLoggedIn) {
+        if (current() &&
+            !_startupServicesPending &&
+            !_welcomeOpen &&
+            _account.isLoggedIn) {
           _resumeUnread();
         }
       },
@@ -1133,7 +1152,7 @@ class _FeedProbePageState extends State<FeedProbePage>
         }
       },
       discoverBoards: () {
-        if (current() && !_restoring) {
+        if (current() && !_restoring && !_welcomeOpen) {
           final previous = _lastBoardDiscovery;
           if (previous != null &&
               DateTime.now().difference(previous) >= const Duration(hours: 6)) {
@@ -1706,7 +1725,30 @@ class _FeedProbePageState extends State<FeedProbePage>
 
   Future<SavedAccount?> _saveHandoffAccount() async {
     try {
-      return await _saveCurrentAccount(duringHandoff: true);
+      final saved = await _saveCurrentAccount(duringHandoff: true);
+      if (saved != null) return saved;
+      final fingerprint = _session.loginFingerprint;
+      final uid = _offlineMessageFingerprint != null &&
+              _offlineMessageFingerprint == fingerprint
+          ? _offlineMessageUid
+          : null;
+      if (uid != null && fingerprint != null && _session.hasCookies) {
+        final accounts = await _savedAccounts.load();
+        final existing = accounts
+            .where((a) => a.uid == uid && a.loginFingerprint == fingerprint)
+            .firstOrNull;
+        if (existing != null) return existing;
+        return SavedAccount(
+          uid: uid,
+          screenName: _account.name ?? '',
+          avatarUrl: _account.profile?.avatar,
+          mobileCookies: _session.exportCookies(),
+          desktopCookies: _desktopSession.exportCookies(),
+          loginFingerprint: fingerprint,
+          updatedAt: DateTime.now(),
+        );
+      }
+      return null;
     } catch (_) {
       // A missing or unserializable backup must not interrupt authentication.
       return null;
@@ -1738,10 +1780,44 @@ class _FeedProbePageState extends State<FeedProbePage>
       canReadDesktopMedia: () =>
           _account.isLoggedIn && _desktopSession.hasCookies);
   late final _api = WeiboApi(getJson: _getJson);
+  ({int generation, String? serverUid, bool needsSession})? _lastAccountConfig;
   late final _account = AccountSession(
       session: _session,
-      getJson: (uri) =>
-          _transport.getJson(uri, restoreSession: false, bypassCache: true),
+      getJson: (uri) async {
+        final generation = _session.generation;
+        try {
+          final json = await _transport.getJson(uri,
+              restoreSession: false, bypassCache: true);
+          if (_session.generation == generation) {
+            final ok = json['ok'];
+            final data = asMap(json['data']);
+            final login = data['login'];
+            final serverUid = (ok == 1 || ok == true) &&
+                    (login == true || login == 1 || login == '1')
+                ? '${data['uid'] ?? ''}'
+                : null;
+            _lastAccountConfig = (
+              generation: generation,
+              serverUid: RegExp(r'^[1-9]\d*$').hasMatch(serverUid ?? '')
+                  ? serverUid
+                  : null,
+              needsSession: ok == -100 || ok == '-100',
+            );
+          }
+          return json;
+        } on FeedException catch (error) {
+          if (_session.generation == generation &&
+              error.needsSession &&
+              !error.rateLimited) {
+            _lastAccountConfig = (
+              generation: generation,
+              serverUid: null,
+              needsSession: true,
+            );
+          }
+          rethrow;
+        }
+      },
       diagnostics: DiagnosticLog.app,
       fetchProfile: _loadAccountProfile);
 
@@ -2173,6 +2249,7 @@ class _FeedProbePageState extends State<FeedProbePage>
 
   int _sessionGeneration = 0;
   int _desktopGeneration = 0;
+  String? _sessionFingerprint;
   String? _desktopCredentialsFingerprint;
   bool _restoring = true;
   Future<void>? _restoreFuture;
@@ -2180,6 +2257,11 @@ class _FeedProbePageState extends State<FeedProbePage>
   final _startupTimers = <Timer>[];
   final _resumeWork = ForegroundResumeWork();
   bool _foregroundRecheck = false;
+  bool _welcomeOpen = false;
+  bool _welcomeChecked = false;
+  bool _pendingWelcomeOnStartup = false;
+  bool _pendingWelcomeCheck = false;
+  bool _deferredLandingServices = false;
 
   @override
   void initState() {
@@ -2192,6 +2274,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     WidgetsBinding.instance.addObserver(this);
     widget.notifications?.pendingTap.addListener(_notificationTapChanged);
     widget.notifications?.loadForegroundBaseline = _loadNotificationBaseline;
+    _sessionFingerprint = _session.loginFingerprint;
     _session.addListener(_onSessionChanged);
     _desktopSession.addListener(_onDesktopSessionChanged);
     _account.addListener(_onAccountChanged);
@@ -2202,6 +2285,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       }
     };
     _desktopSession.onAuthenticationRejected = () {
+      _desktopAccountCheck = null;
       _verifiedTimelineSession = null;
       DiagnosticLog.app.record(
           DiagnosticEvent.sessionCheck, DiagnosticOutcome.needsSession,
@@ -2214,7 +2298,11 @@ class _FeedProbePageState extends State<FeedProbePage>
       Future<void> startRestore() async {
         if (widget.reading != null) await _restoreTimelineLimit();
         if (mounted) await _restore();
-        if (mounted) unawaited(_maybeShowWelcome());
+        if (mounted &&
+            (!_welcomeChecked || _pendingWelcomeCheck) &&
+            !_changingSession) {
+          unawaited(_maybeShowWelcome());
+        }
       }
 
       if (defaultTargetPlatform == TargetPlatform.iOS && useBackgroundWork) {
@@ -2227,31 +2315,119 @@ class _FeedProbePageState extends State<FeedProbePage>
     });
   }
 
-  Future<void> _maybeShowWelcome() async {
-    final shouldShow =
-        await WelcomeOnboarding.shouldShow(isLoggedIn: _account.isLoggedIn);
-    if (!shouldShow || !mounted) return;
+  Future<bool> _hasLocalCredentials() async {
+    if (_session.loginFingerprint != null || _offlineMessageUid != null) {
+      return true;
+    }
+    try {
+      final saved = await _savedAccounts.load();
+      if (saved.isNotEmpty) return true;
+    } catch (_) {
+      // Ignore storage errors when checking saved accounts.
+    }
+    return false;
+  }
+
+  Future<void> _maybeShowWelcome({bool alreadyConfirmed = false}) async {
+    if (_welcomeOpen) return;
+    if (_changingSession || ModalRoute.of(context)?.isCurrent != true) {
+      _pendingWelcomeCheck = true;
+      return;
+    }
+    var shouldShow = alreadyConfirmed;
+    if (!shouldShow) {
+      final hasCredentials = await _hasLocalCredentials();
+      if (!mounted || _welcomeOpen) return;
+      if (_changingSession || ModalRoute.of(context)?.isCurrent != true) {
+        _pendingWelcomeCheck = true;
+        return;
+      }
+      shouldShow = await WelcomeOnboarding.shouldShow(
+        isLoggedIn: _account.isLoggedIn,
+        hasLocalCredentials: hasCredentials,
+      );
+      _welcomeChecked = true;
+    }
+    if (!shouldShow || !mounted || _welcomeOpen) return;
+    if (_changingSession || ModalRoute.of(context)?.isCurrent != true) {
+      _pendingWelcomeCheck = true;
+      return;
+    }
     await _openWelcomeWizard();
   }
 
-  Future<void> _openWelcomeWizard() async {
-    if (!mounted) return;
+  Future<void> _openWelcomeWizard({bool fromSettings = false}) async {
+    if (!mounted || _welcomeOpen) return;
+    if (!fromSettings &&
+        (_changingSession || ModalRoute.of(context)?.isCurrent != true)) {
+      _pendingWelcomeCheck = true;
+      return;
+    }
+    _welcomeOpen = true;
+    _pendingWelcomeOnStartup = false;
+    _pendingWelcomeCheck = false;
     final notifications = widget.notifications;
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        fullscreenDialog: true,
-        builder: (_) => WelcomePage(
-          isLoggedIn: () => _account.isLoggedIn,
-          onLogin: _openSession,
-          checkNotificationPermission: notifications == null
-              ? null
-              : () => notifications.delivery.granted(),
-          requestNotificationPermission: notifications == null
-              ? null
-              : () => notifications.delivery.requestPermission(),
+    try {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => WelcomePage(
+            isLoggedIn: () => _account.isLoggedIn,
+            onLogin: _openSession,
+            fromSettings: fromSettings,
+            checkNotificationPermission: notifications == null
+                ? null
+                : () => notifications.delivery.granted(),
+            requestNotificationPermission: notifications == null
+                ? null
+                : () => notifications.delivery.requestPermission(),
+            checkNotificationEnabled: notifications == null
+                ? null
+                : () async {
+                    final prefs = notifications.settings.preferences ??
+                        await notifications.store.read();
+                    return prefs.enabled;
+                  },
+            enableNotifications: notifications == null
+                ? null
+                : () => notifications.settings.setEnabled(true),
+            openNotificationSettings:
+                notifications?.delivery is NotificationPlatform
+                    ? (notifications!.delivery as NotificationPlatform)
+                        .openSettings
+                    : null,
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _welcomeOpen = false;
+      _pendingWelcomeOnStartup = false;
+    }
+    if (!mounted) return;
+    final landing = switch (_account.status) {
+      AccountStatus.authenticated => 3,
+      AccountStatus.guest => 1,
+      _ => _messageUid == null ? _defaultHomeFeed : 3,
+    };
+    final shouldShowShell = !_landingReady;
+    final shouldStartServices = _deferredLandingServices;
+    _deferredLandingServices = false;
+    if (shouldShowShell || landing != _defaultHomeFeed) {
+      setState(() {
+        _defaultHomeFeed = landing;
+        if (shouldShowShell) {
+          _landingReady = true;
+          _homeFeedSessionRevision++;
+        }
+      });
+    }
+    if (shouldStartServices && !_restoring && !_changingSession) {
+      _startLandingServices(_restoreAttempt);
+    }
+    _bindNotificationIdentity();
+    if (notifications != null && !_account.isLoggedIn && !_changingSession) {
+      unawaited(notifications.reconcile().catchError((Object _) {}));
+    }
   }
 
   Future<void> _restore(
@@ -2275,6 +2451,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     final identity = _offlineMessageUid == null
         ? _readMessageOwner(attempt)
         : Future<void>.value();
+    final welcomeFlags =
+        _welcomeChecked ? null : WelcomeOnboarding.readFlags();
     if (reuseAccount) {
       await identity;
     } else {
@@ -2284,7 +2462,8 @@ class _FeedProbePageState extends State<FeedProbePage>
               : returnToHome
                   ? DiagnosticTarget.loginCompleted
                   : DiagnosticTarget.manualCheck,
-          onLocalRestored: () => _prepareOfflineLanding(attempt, identity),
+          onLocalRestored: () =>
+              _prepareOfflineLanding(attempt, identity, welcomeFlags),
           matchesSavedAccount: () =>
               _offlineMessageFingerprint != null &&
               _offlineMessageFingerprint == _session.loginFingerprint);
@@ -2314,9 +2493,13 @@ class _FeedProbePageState extends State<FeedProbePage>
         },
         target: landing == 3 ? DiagnosticTarget.latest : DiagnosticTarget.hot);
     setState(() {
-      if (returnToHome && _account.isLoggedIn) _homeNavigationRequest++;
+      if (returnToHome && _account.isLoggedIn && !_welcomeOpen) {
+        _homeNavigationRequest++;
+      }
       _defaultHomeFeed = landing;
-      _landingReady = true;
+      if (!_welcomeOpen && !_pendingWelcomeOnStartup) {
+        _landingReady = true;
+      }
       _restoring = false;
       _homeFeedSessionRevision++;
     });
@@ -2330,7 +2513,11 @@ class _FeedProbePageState extends State<FeedProbePage>
     _bindNotificationIdentity();
     _refreshSavedAccount();
     _syncEmojiDesktopLoader();
-    _startLandingServices(attempt);
+    if (!_welcomeOpen && !_pendingWelcomeOnStartup) {
+      _startLandingServices(attempt);
+    } else {
+      _deferredLandingServices = true;
+    }
   }
 
   void _startLandingServices(int attempt) {
@@ -2416,7 +2603,9 @@ class _FeedProbePageState extends State<FeedProbePage>
   }
 
   Future<void> _prepareOfflineLanding(
-      int attempt, Future<void> identity) async {
+      int attempt,
+      Future<void> identity,
+      Future<({bool seen, bool inProgress})?>? welcomeFlags) async {
     await identity;
     if (!mounted ||
         attempt != _restoreAttempt ||
@@ -2427,6 +2616,41 @@ class _FeedProbePageState extends State<FeedProbePage>
     // does not prove login: visitors can have cookies too. This only chooses a
     // landing page and cache owner; requests still require server verification.
     if (uid != null) widget.reading?.owner.value = uid;
+    if (!_welcomeChecked) {
+      final flags = welcomeFlags == null ? null : await welcomeFlags;
+      if (!mounted ||
+          attempt != _restoreAttempt ||
+          _changingSession ||
+          _account.status != AccountStatus.restoring) return;
+      var shouldShow = false;
+      if (flags != null && !flags.seen) {
+        if (flags.inProgress) {
+          shouldShow = true;
+        } else {
+          final hasCredentials = _account.isLoggedIn ||
+              _session.loginFingerprint != null ||
+              _offlineMessageUid != null ||
+              await _hasLocalCredentials();
+          if (!mounted ||
+              attempt != _restoreAttempt ||
+              _changingSession ||
+              _account.status != AccountStatus.restoring) return;
+          if (hasCredentials) {
+            unawaited(WelcomeOnboarding.markSeen());
+          } else {
+            shouldShow = true;
+            unawaited(WelcomeOnboarding.markInProgress());
+          }
+        }
+      }
+      _welcomeChecked = true;
+      if (shouldShow) {
+        _pendingWelcomeOnStartup = true;
+        unawaited(_maybeShowWelcome(alreadyConfirmed: true));
+        return;
+      }
+    }
+    if (_welcomeOpen || _pendingWelcomeOnStartup) return;
     if (uid != null || (!_session.hasCookies && !_session.restoreFailed)) {
       setState(() {
         if (!_landingReady || uid != null) {
@@ -2570,6 +2794,18 @@ class _FeedProbePageState extends State<FeedProbePage>
       }
       _api.clearChannels();
     }
+    final fingerprint = _session.loginFingerprint;
+    if (_sessionFingerprint != fingerprint) {
+      _sessionFingerprint = fingerprint;
+      if (_account.isLoggedIn &&
+          !_restoring &&
+          !_changingSession &&
+          fingerprint != null) {
+        _bindNotificationIdentity();
+        unawaited(_saveMessageOwner(_account.uid));
+        _refreshSavedAccount();
+      }
+    }
     if (mounted) setState(() {});
   }
 
@@ -2665,7 +2901,7 @@ class _FeedProbePageState extends State<FeedProbePage>
   }
 
   void _showAccountSwitchError() {
-    if (mounted) {
+    if (mounted && !_welcomeOpen) {
       final strings = AppLocalizations.of(context) ??
           lookupAppLocalizations(Localizations.localeOf(context));
       showAppToast(context, strings.accountSwitchFailed,
@@ -2724,11 +2960,22 @@ class _FeedProbePageState extends State<FeedProbePage>
 
   Future<void> _pairSelectedDesktop(String uid) async {
     if (_desktopSession.loginFingerprint == null) return;
-    if (await _verifyDesktopOwner(uid).catchError((Object _) => false)) return;
+    final bool verified;
+    try {
+      verified = await _verifyDesktopOwner(uid);
+    } catch (_) {
+      // Preserve existing desktop credentials across transient network/HTTP
+      // failures; only wipe them on a confirmed UID mismatch.
+      return;
+    }
+    if (verified) return;
     // Keep the verified mobile login when the desktop credential cannot be
     // associated with the selected user.
     await _loginSessions.activate([_session.exportCookies(), []]);
-    await _account.restore(expectedUid: uid);
+    await Future.wait([
+      _account.restore(expectedUid: uid),
+      _desktopSession.restore(),
+    ]);
     if (!_account.isLoggedIn) {
       throw const FeedException(Copy.loginIdentityNotVerified);
     }
@@ -2756,14 +3003,51 @@ class _FeedProbePageState extends State<FeedProbePage>
     if (mounted && handoffStarted) {
       await _restore(returnToHome: switched, reuseAccount: _account.isLoggedIn);
     }
+    if (mounted && _pendingWelcomeCheck && !_changingSession) {
+      unawaited(_maybeShowWelcome());
+    }
   }
 
   Future<void> _recoverAccountHandoff(SavedAccount? outgoing) async {
     if (!mounted) return;
     if (outgoing != null) {
       try {
-        await _activateSavedAccount(outgoing);
-        return;
+        await _loginSessions.activate(
+          [outgoing.mobileCookies, outgoing.desktopCookies],
+        );
+        if (!mounted) return;
+        final restored = await Future.wait([
+          _session.restore(),
+          _desktopSession.restore(),
+        ]);
+        if (!mounted) return;
+        final mobileRestored = restored[0] &&
+            !_session.restoreFailed &&
+            _session.loginFingerprint != null;
+        final desktopRestored = !_desktopSession.restoreFailed &&
+            (outgoing.desktopCookies.isEmpty || restored[1]);
+        if (mobileRestored && desktopRestored) {
+          _lastAccountConfig = null;
+          await _account.restore(expectedUid: outgoing.uid);
+          if (!mounted) return;
+          if (_account.isLoggedIn &&
+              _account.uid == outgoing.uid &&
+              _session.loginFingerprint != null) {
+            await _pairSelectedDesktop(outgoing.uid);
+            return;
+          }
+          final probe = _lastAccountConfig;
+          final rejected = probe != null &&
+              probe.generation == _session.generation &&
+              (probe.needsSession ||
+                  (probe.serverUid != null && probe.serverUid != outgoing.uid));
+          if (_account.status == AccountStatus.unavailable && !rejected) {
+            if (outgoing.loginFingerprint == _session.loginFingerprint) {
+              await _saveMessageOwner(outgoing.uid);
+            }
+            return;
+          }
+        }
       } catch (_) {
         // The secure snapshot remains available in the switcher.
       }
@@ -2824,6 +3108,9 @@ class _FeedProbePageState extends State<FeedProbePage>
       _api.clearChannels();
       await _restore(
           returnToHome: completedLogin, reuseAccount: _account.isLoggedIn);
+    }
+    if (mounted && _pendingWelcomeCheck && !_changingSession) {
+      unawaited(_maybeShowWelcome());
     }
   }
 
@@ -2932,7 +3219,9 @@ class _FeedProbePageState extends State<FeedProbePage>
   static const _draftStorage = secure.FlutterSecureStorage(
     aOptions: secure.AndroidOptions(
         resetOnError: false, storageNamespace: 'weibo_drafts'),
-    iOptions: secure.IOSOptions(accountName: 'weibo_drafts'),
+    iOptions: secure.IOSOptions(
+        accountName: 'weibo_drafts',
+        accessibility: secure.KeychainAccessibility.first_unlock_this_device),
   );
   bool _composerOpen = false;
 
@@ -3910,6 +4199,9 @@ class _FeedProbePageState extends State<FeedProbePage>
       _changingSession = false;
     }
     if (mounted && handoffStarted) await _restore();
+    if (mounted && _pendingWelcomeCheck && !_changingSession) {
+      unawaited(_maybeShowWelcome());
+    }
   }
 
   Future<void> _suspendNotificationsForLogout() async {
@@ -4021,7 +4313,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           onClearSearchHistory: _searchHistory.clearAll,
           onNotificationSettings:
               widget.notifications == null ? null : _openNotificationSettings,
-          onOpenSetupWizard: _openWelcomeWizard,
+          onOpenSetupWizard: () => unawaited(_openWelcomeWizard(fromSettings: true)),
           notificationFeedBuilder: _buildNotificationFeed,
           chatsBuilder: _buildChats,
           onMentions: () => _openShellMessages(MessageKind.reposts),

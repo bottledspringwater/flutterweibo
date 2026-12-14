@@ -64,7 +64,7 @@ Future<void> _settleSettings(WidgetTester tester) async {
   for (var i = 0; i < 100; i++) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
     await tester.pump();
-    if (find.text('Loading…').evaluate().isEmpty &&
+    if (find.text('Loading...').evaluate().isEmpty &&
         find.text('正在读取…').evaluate().isEmpty) break;
   }
   await tester.pumpAndSettle();

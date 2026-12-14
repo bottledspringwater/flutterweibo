@@ -350,4 +350,130 @@ void main() {
     expect(count('2'), findsOneWidget);
     expect(pillColor(), unselectedColor);
   });
+
+  testWidgets(
+      'unsupported text-only message renders localized fallback in English instead of blank bubble',
+      (tester) async {
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (uri) async {
+        final older = uri.queryParameters.containsKey('max_mid') ||
+            uri.queryParameters.containsKey('max_id');
+        return {
+          'ok': 1,
+          'data': {
+            'msgs': older
+                ? []
+                : [
+                    {
+                      'id': '601',
+                      'sender_id': '2',
+                      'sender_screen_name': '微博用户',
+                      'text': '此消息类型暂不支持显示',
+                    },
+                    {
+                      'id': '602',
+                      'sender_id': '2',
+                      'sender_screen_name': 'Alice',
+                      'text': '此消息类型暂不支持显示',
+                      'url_struct': [
+                        {'url_long': _postUrl, 'title': 'Shared post'},
+                      ],
+                    },
+                  ],
+          },
+        };
+      },
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: ChatThread(
+        api: api,
+        chat: (
+          id: '90',
+          group: true,
+          request: false,
+          title: '群聊',
+          preview: '此消息类型暂不支持显示',
+          unread: 0,
+          avatar: null,
+          ext: null,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // AppBar title, group sender fallback, and text-only unsupported bubble are localized.
+    expect(find.text('Group chat'), findsOneWidget);
+    expect(find.text('Weibo user'), findsOneWidget);
+    expect(find.text('This message type is not supported yet'), findsOneWidget);
+    expect(find.text('此消息类型暂不支持显示'), findsNothing);
+    expect(find.text('群聊'), findsNothing);
+    expect(find.text('微博用户'), findsNothing);
+
+    // The message WITH a shared link still suppresses the redundant placeholder text.
+    final bubble602 = find.byKey(const ValueKey('chat-bubble-602'));
+    expect(
+      find.descendant(
+        of: bubble602,
+        matching: find.text('This message type is not supported yet'),
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('ChatInbox localizes fallback title and preview sentinels in English',
+      (tester) async {
+    final api = ChatApi(
+      uid: '1',
+      sendText: (_, __) async {},
+      getJson: (uri) async {
+        if (uri.path == '/message/msglist') {
+          return {
+            'ok': 1,
+            'data': [
+              {
+                'scheme': '/message/chat?uid=2',
+                'user': {'id': '2', 'screen_name': ''},
+                'text': '此消息类型暂不支持显示',
+                'unread': 0,
+              },
+              {
+                'scheme': '/message/chat?gid=99',
+                'title': '',
+                'text': 'Hello group',
+                'unread': 0,
+              },
+            ],
+          };
+        }
+        return {'ok': 1, 'data': []};
+      },
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: ChatInbox(api: api)),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Weibo user'), findsOneWidget);
+    expect(find.text('Group chat'), findsOneWidget);
+    expect(find.text('This message type is not supported yet'), findsOneWidget);
+    expect(find.text('微博用户'), findsNothing);
+    expect(find.text('群聊'), findsNothing);
+    expect(find.text('此消息类型暂不支持显示'), findsNothing);
+  });
 }

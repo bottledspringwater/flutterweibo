@@ -196,7 +196,7 @@ void main() {
           nativeError: error == 'download' ? null : error);
       await select(tester);
       await waitFor(tester,
-          () => find.text('Couldn’t share Live Photo').evaluate().isNotEmpty);
+          () => find.text("Couldn't share Live Photo").evaluate().isNotEmpty);
       expect(shares, isEmpty);
       expect(nativeCalls, error == 'download' ? 0 : 1);
       expect(exports.every((dir) => !dir.existsSync()), isTrue);
@@ -207,7 +207,7 @@ void main() {
     await mount(tester, names: ['Live Photo.JPG']);
     await select(tester);
     await waitFor(tester,
-        () => find.text('Couldn’t share Live Photo').evaluate().isNotEmpty);
+        () => find.text("Couldn't share Live Photo").evaluate().isNotEmpty);
     expect(shares, isEmpty);
     expect(exports.single.existsSync(), isFalse);
   });

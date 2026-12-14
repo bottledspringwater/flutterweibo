@@ -1,0 +1,7640 @@
+[
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/2/direct_messages/messageboxsearch.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 90,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 87,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/2/direct_messages/new.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "main.dart",
+        "line": 3185,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 103,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 558,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "main.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/fileplatform/init.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "webim_transport.dart",
+        "line": 602,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/add_admin.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 404,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 101,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/create.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 139,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 97,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 543,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/delete_admin.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 405,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 102,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/exit.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 356,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 99,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/is_members.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 92,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 93,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/join.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 164,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 98,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 546,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/kick.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 379,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 100,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/query.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 90,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/query_message.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 487,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 91,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/query_nick.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 92,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/send_message.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "main.dart",
+        "line": 3184,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 104,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 559,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "main.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/groupchat/update.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 345,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 96,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/query_bilateral_friends.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 95,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 89,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "webimBilateralFriends",
+        "probe_source": "webim",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "webimBilateralFriends",
+        "group": "messages",
+        "source": "webim",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 800,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/query_group.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_remote_api.dart",
+        "line": 91,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 88,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_remote_api.dart",
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/query_primary_info.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "webim_transport.dart",
+        "line": 83,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "api.weibo.com",
+    "path": "/webim/uploadx.json",
+    "category": "私信与 WebIM 群聊",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [
+      "is_chunk",
+      "source"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "webim_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "webim_transport.dart",
+        "line": 622,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "webim_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/attitudes/create",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 776,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1124,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/attitudes/destroy",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 776,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1125,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/attitudes/show",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_detail_api.dart",
+        "line": 295,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "detailLikes",
+        "probe_source": "mobile",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "detailLikes",
+        "group": "detail",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 50,
+        "ms": 469,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "post_detail_api.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/chat/list",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_api.dart",
+        "line": 222,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_api.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/chat/send",
+    "category": "消息通知",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 385,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 417,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 890,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1120,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/chat/upload",
+    "category": "消息通知",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "weibo_transport.dart",
+        "line": 1017,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1066,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1155,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/comments/create",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 477,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1116,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/comments/reply",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 486,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1117,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/comments/show",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_detail_api.dart",
+        "line": 294,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_detail_api.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/config",
+    "category": "会话与身份",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 223,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 864,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_detail_page.dart",
+        "line": 207,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_visibility_actions.dart",
+        "line": 173,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "account_session.dart",
+        "line": 134,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "session_page.dart",
+        "line": 276,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 116,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 255,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "official_blocking.dart",
+        "line": 121,
+        "host_inferred": false
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobileConfig",
+        "probe_source": "mobile",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "mobileConfig",
+        "group": "identity",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 1423,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "account_session.dart",
+      "official_blocking.dart",
+      "post_actions.dart",
+      "post_detail_page.dart",
+      "post_visibility_actions.dart",
+      "session_page.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/config/list",
+    "category": "会话与身份",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "home_boards.dart",
+        "line": 71,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "weibo_api.dart",
+        "line": 13,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 117,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobileConfigChannels",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobileFollowGroups",
+        "probe_source": "mobile",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "mobileConfigChannels",
+        "group": "feed",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 3,
+        "ms": 260,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "mobileFollowGroups",
+        "group": "feed",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 3,
+        "ms": 260,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "home_boards.dart",
+      "weibo_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/container/getIndex",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "containerid",
+      "openApp",
+      "page",
+      "page_type",
+      "type",
+      "value"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "weibo_api.dart",
+        "line": 52,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "profile_api.dart",
+        "line": 176,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "profile_api.dart",
+        "line": 303,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "profile_api.dart",
+        "line": 336,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "profile_api.dart",
+        "line": 351,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "profile_api.dart",
+        "line": 658,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 89,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "search_api.dart",
+        "line": 297,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 121,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "supertopic_api.dart",
+        "line": 103,
+        "host_inferred": false
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobileRecommendedFeed",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobileSelfProfile",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobileUserProfile",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobileCommonFollows",
+        "probe_source": "mobile",
+        "status": "empty"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "profileSectionPage",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "searchPosts",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "searchRealtime",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "searchImages",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "searchVideos",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "searchUsers",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "searchSuperTopics",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "superTopicFeed",
+        "probe_source": "mobile",
+        "status": "skipped"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "mobileRecommendedFeed",
+        "group": "feed",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 11,
+        "ms": 840,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "mobileSelfProfile",
+        "group": "profile",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 3,
+        "ms": 504,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "mobileUserProfile",
+        "group": "profile",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 4,
+        "ms": 331,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "mobileCommonFollows",
+        "group": "profile",
+        "source": "mobile",
+        "status": "empty",
+        "http": 200,
+        "count": 0,
+        "ms": 852,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "profileSectionPage",
+        "group": "profile",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 16,
+        "ms": 793,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "searchPosts",
+        "group": "search",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 15,
+        "ms": 1187,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "searchRealtime",
+        "group": "search",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 10,
+        "ms": 771,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "searchImages",
+        "group": "search",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 51,
+        "ms": 1405,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "searchVideos",
+        "group": "search",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 15,
+        "ms": 1286,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "searchUsers",
+        "group": "search",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 20,
+        "ms": 485,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "searchSuperTopics",
+        "group": "search",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 10,
+        "ms": 402,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "superTopicFeed",
+        "group": "supertopics",
+        "source": "mobile",
+        "status": "skipped",
+        "reason": "no_followed_supertopic",
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "profile_api.dart",
+      "profile_sections.dart",
+      "search_api.dart",
+      "supertopic_api.dart",
+      "weibo_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/feed/trendtop",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "weibo_api.dart",
+        "line": 52,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 120,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobileHotFeed",
+        "probe_source": "mobile",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "mobileHotFeed",
+        "group": "feed",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 20,
+        "ms": 913,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "weibo_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/friendships/create",
+    "category": "个人主页与关系",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 195,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1114,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/friendships/destory",
+    "category": "个人主页与关系",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 195,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1115,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/groupchat/list",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_api.dart",
+        "line": 222,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "chat_api.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/groupchat/send",
+    "category": "消息通知",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 385,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 417,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 890,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1121,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/likes/destroy",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 504,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1113,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/likes/update",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 504,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1112,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/remind/unread",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "t"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "notification_unread_reader.dart",
+        "line": 64,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "unread_counts.dart",
+        "line": 81,
+        "host_inferred": false
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "remindUnread",
+        "probe_source": "mobile",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "remindUnread",
+        "group": "messages",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 296,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "notification_unread_reader.dart",
+      "unread_counts.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/search/atusers",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "composer_entity_picker.dart",
+        "line": 35,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "composer_entity_picker.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/search/suggest",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "keyword"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "search_api.dart",
+        "line": 148,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "search_api.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/statuses/createfav",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 771,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1122,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/statuses/destroyfav",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 771,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1123,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/statuses/repost",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 496,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1118,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/statuses/repostTimeline",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_detail_api.dart",
+        "line": 293,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "reposts",
+        "probe_source": "mobile",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "emptyRepostsControl",
+        "probe_source": "mobile",
+        "status": "fail"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "reposts",
+        "group": "detail",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 4,
+        "ms": 393,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "emptyRepostsControl",
+        "group": "detail",
+        "source": "mobile",
+        "status": "fail",
+        "weiboCode": 0,
+        "ms": 277,
+        "errorKind": "invalidResponse",
+        "diagnosticTag": "[mobile] code=0 · invalidResponse · /api/statuses/repostTimeline",
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "post_detail_api.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/statuses/update",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 463,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1119,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/statuses/uploadPic",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "weibo_transport.dart",
+        "line": 998,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1065,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/suggest/shotspot",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "composer_entity_picker.dart",
+        "line": 35,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "composer_entity_picker.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/api/users/show",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 731,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/comments/hotFlowChild",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_detail_api.dart",
+        "line": 396,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_detail_api.dart",
+        "line": 397,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 38,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_detail_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/comments/hotflow",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "id",
+      "max_id_type",
+      "mid"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_detail_api.dart",
+        "line": 279,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_detail_api.dart",
+        "line": 288,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 37,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_detail_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/feed/circle",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "home_boards.dart",
+        "line": 210,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 34,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "home_boards.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/feed/friends",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "max_id"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "weibo_api.dart",
+        "line": 23,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 32,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 122,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobileFollowingFeed",
+        "probe_source": "mobile",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "mobileFollowingFeed",
+        "group": "feed",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 20,
+        "ms": 466,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "weibo_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/feed/group",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "home_boards.dart",
+        "line": 208,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 33,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "home_boards.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/feed/private",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "home_boards.dart",
+        "line": 212,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 35,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "home_boards.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/message/attitude",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "page"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 665,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1177,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 44,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 138,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "inboxLikes",
+        "probe_source": "dual",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "inboxLikes",
+        "group": "messages",
+        "source": "dual",
+        "status": "pass",
+        "http": 200,
+        "count": 20,
+        "ms": 926,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/message/cmt",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "page"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 651,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1174,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 40,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 126,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "inboxCommentsReceived",
+        "probe_source": "dual",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "inboxCommentsReceived",
+        "group": "messages",
+        "source": "dual",
+        "status": "pass",
+        "http": 200,
+        "count": 3,
+        "ms": 520,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/message/mentionsAt",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "page"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 623,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1176,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 45,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 132,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "inboxMentionsPosts",
+        "probe_source": "dual",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "inboxMentionsPosts",
+        "group": "messages",
+        "source": "dual",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 438,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/message/mentionsCmt",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "page"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 637,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1176,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 46,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 135,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "inboxMentionsComments",
+        "probe_source": "dual",
+        "status": "empty"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "inboxMentionsComments",
+        "group": "messages",
+        "source": "dual",
+        "status": "empty",
+        "http": 200,
+        "count": 0,
+        "ms": 350,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/message/msglist",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "page"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "main.dart",
+        "line": 1242,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "chat_api.dart",
+        "line": 166,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "notification_unread_reader.dart",
+        "line": 73,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 41,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "chatMsgList",
+        "probe_source": "mobile",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "chatMsgList",
+        "group": "messages",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 4,
+        "ms": 415,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "chat_api.dart",
+      "main.dart",
+      "notification_unread_reader.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/message/myCmt",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1173,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 43,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 129,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "inboxCommentsSent",
+        "probe_source": "dual",
+        "status": "empty"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "inboxCommentsSent",
+        "group": "messages",
+        "source": "dual",
+        "status": "empty",
+        "http": 200,
+        "count": 0,
+        "ms": 240,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/message/notelist",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "chat_api.dart",
+        "line": 166,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 42,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "chatNoteList",
+        "probe_source": "mobile",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "chatNoteList",
+        "group": "messages",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 370,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "chat_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/profile/delMyblog",
+    "category": "个人主页与关系",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 528,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1109,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1111,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/statuses/extend",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "id"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_detail_api.dart",
+        "line": 242,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_detail_api.dart",
+        "line": 243,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 39,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_detail_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "m.weibo.cn",
+    "path": "/statuses/show",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "id"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 513,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_detail_api.dart",
+        "line": 148,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_detail_api.dart",
+        "line": 149,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_pin_actions.dart",
+        "line": 76,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_visibility_actions.dart",
+        "line": 48,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 693,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 36,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "mobilePostShow",
+        "probe_source": "mobile",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "mobilePostShow",
+        "group": "detail",
+        "source": "mobile",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 642,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "messages_api.dart",
+      "post_actions.dart",
+      "post_detail_api.dart",
+      "post_pin_actions.dart",
+      "post_visibility_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "s.weibo.com",
+    "path": "/pic",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": []
+  },
+  {
+    "host": "s.weibo.com",
+    "path": "/realtime",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": []
+  },
+  {
+    "host": "s.weibo.com",
+    "path": "/topic",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": []
+  },
+  {
+    "host": "s.weibo.com",
+    "path": "/video",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": []
+  },
+  {
+    "host": "s.weibo.com",
+    "path": "/weibo",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "search_api.dart",
+        "line": 263,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "searchHtmlSWeibo",
+        "probe_source": "search",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "searchHtmlSWeibo",
+        "group": "search",
+        "source": "search",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 1499,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "search_api.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/comments/mentions",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 643,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1167,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 104,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 136,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/config/get_config",
+    "category": "会话与身份",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 110,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 118,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/favorites/all_fav",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "account_library_api.dart",
+        "line": 24,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 67,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "account_library_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/favorites/tags",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "is_show_total",
+      "page"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "account_library_api.dart",
+        "line": 147,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 68,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "account_library_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/favorites/tags/destroy_batch",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 21,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/favorites/tags/update",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 19,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/favorites/tags/update_batch",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 20,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/feed/allGroups",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "fetch_hot",
+      "is_new_segment"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "home_boards.dart",
+        "line": 153,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 51,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "desktopFollowGroups",
+        "probe_source": "desktop",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "desktopFollowGroups",
+        "group": "feed",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 12,
+        "ms": 316,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "home_boards.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/feed/friendstimeline",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "desktop_feed_api.dart",
+        "line": 29,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "home_boards.dart",
+        "line": 255,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 49,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 125,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "desktopLatestFeed",
+        "probe_source": "desktop",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "desktopLatestFeed",
+        "group": "feed",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 25,
+        "ms": 636,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "desktop_feed_api.dart",
+      "home_boards.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/feed/groupstimeline",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "home_boards.dart",
+        "line": 256,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 50,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "home_boards.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/feed/menuback",
+    "category": "首页与关注流",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 138,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1045,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1086,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/feed/throwbatch",
+    "category": "首页与关注流",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 121,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 132,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1044,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1085,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/feed/unreadfriendstimeline",
+    "category": "首页与关注流",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "desktop_feed_api.dart",
+        "line": 30,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "home_boards.dart",
+        "line": 253,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 52,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 123,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "desktopUnreadFollowingFeed",
+        "probe_source": "desktop",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "desktopUnreadFollowingFeed",
+        "group": "feed",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 17,
+        "ms": 1043,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "desktop_feed_api.dart",
+      "home_boards.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/friendships/friends",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "all",
+      "count",
+      "newFollowerCount",
+      "page",
+      "relate",
+      "type",
+      "uid"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "follow_groups.dart",
+        "line": 303,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "new_followers_api.dart",
+        "line": 73,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "profile_people_page.dart",
+        "line": 311,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 101,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "follow_groups.dart",
+      "new_followers_api.dart",
+      "profile_people_page.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/friendships/specialAdd",
+    "category": "个人主页与关系",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "subscriptions_api.dart",
+        "line": 141,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1099,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "subscriptions_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/friendships/specialDestory",
+    "category": "个人主页与关系",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "subscriptions_api.dart",
+        "line": 142,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1100,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "subscriptions_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/message/attitudes",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 671,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1169,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 72,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 139,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/message/cmt",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 657,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1165,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 70,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 127,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/message/myCmt",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1164,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 71,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 130,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/message/remind",
+    "category": "消息通知",
+    "methods": [
+      "GET",
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 527,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1039,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1077,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1134,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "notificationPreferences",
+        "probe_source": "desktop",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "notificationPreferences",
+        "group": "settings",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 267,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/detail",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "uid"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "profile_api.dart",
+        "line": 274,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 74,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "desktopProfileDetail",
+        "probe_source": "desktop",
+        "status": "empty"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "desktopProfileDetail",
+        "group": "profile",
+        "source": "desktop",
+        "status": "empty",
+        "http": 200,
+        "count": 0,
+        "ms": 557,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "profile_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/featuredetail",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 116,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 87,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/followContent",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "next_cursor",
+      "page",
+      "sortType"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "subscriptions_api.dart",
+        "line": 46,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 100,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "subscriptions_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getAlbumDetail",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "containerid"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_section_view.dart",
+        "line": 142,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "profile_sections.dart",
+        "line": 225,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 187,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 91,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_section_view.dart",
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getAudioList",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 163,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 89,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getCollectionList",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 198,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 96,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getGroupMembers",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "list_id",
+      "page"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "follow_groups.dart",
+        "line": 307,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 75,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "follow_groups.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getGroups",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "showBilateral"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "follow_groups.dart",
+        "line": 260,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 76,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "follow_groups.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getImageWall",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 209,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 90,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getLikeList",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 165,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 95,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getSuperTopicInfo",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 239,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 92,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getVideoTab",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "uid"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "profile_api.dart",
+        "line": 592,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 94,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getWaterFallContent",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 164,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 93,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/getprofilevideolist",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 167,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 97,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/gettinyvideo",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 166,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 98,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/info",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "uid"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 251,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "profile_api.dart",
+        "line": 231,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "subscriptions_api.dart",
+        "line": 118,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 73,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "desktopUserProfile",
+        "probe_source": "desktop",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "desktopUserProfile",
+        "group": "profile",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 6,
+        "ms": 263,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "post_actions.dart",
+      "profile_api.dart",
+      "subscriptions_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/myhot",
+    "category": "个人主页与关系",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 131,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 88,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/searchblog",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "search_api.dart",
+        "line": 196,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 55,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/profile/topicContent",
+    "category": "超话社区",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "page",
+      "tabid"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 86,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "supertopic_api.dart",
+        "line": 388,
+        "host_inferred": false
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "followedSuperTopics",
+        "probe_source": "desktop",
+        "status": "empty"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "followedSuperTopics",
+        "group": "supertopics",
+        "source": "desktop",
+        "status": "empty",
+        "http": 200,
+        "count": 0,
+        "ms": 492,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "supertopic_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/checkNickNameVaild",
+    "category": "官方设置与过滤",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 85,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "official_profile_settings.dart",
+        "line": 145,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "official_profile_settings.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/deleteFilteredStatus",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1082,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/deleteFilteredUser",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 346,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1080,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/deleteFilteredWords",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1081,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/getBasicInfo",
+    "category": "官方设置与过滤",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "weibo_official_settings.dart",
+        "line": 356,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 84,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "official_profile_settings.dart",
+        "line": 88,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "official_profile_settings.dart",
+      "weibo_official_settings.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/getFilteredAssistant",
+    "category": "官方设置与过滤",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "weibo_official_filters.dart",
+        "line": 383,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 80,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "weibo_official_filters.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/getFilteredStatus",
+    "category": "官方设置与过滤",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "weibo_official_filters.dart",
+        "line": 355,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 79,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "weibo_official_filters.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/getFilteredUsers",
+    "category": "官方设置与过滤",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "page"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 275,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 77,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/getFilteredWords",
+    "category": "官方设置与过滤",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "weibo_official_filters.dart",
+        "line": 345,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 78,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "weibo_official_filters.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/getPrivacy",
+    "category": "官方设置与过滤",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "weibo_official_settings.dart",
+        "line": 354,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 82,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "official_preferences.dart",
+        "line": 212,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "official_preferences.dart",
+      "weibo_official_settings.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/getSettings",
+    "category": "官方设置与过滤",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "weibo_notification_preferences.dart",
+        "line": 68,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 81,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "officialPreferences",
+        "probe_source": "desktop",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "officialPreferences",
+        "group": "settings",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 347,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "weibo_notification_preferences.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/getWatermark",
+    "category": "官方设置与过滤",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "weibo_official_settings.dart",
+        "line": 355,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 83,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "official_preferences.dart",
+        "line": 216,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "official_preferences.dart",
+      "weibo_official_settings.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/updateBlockWords",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1040,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1083,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "official_blocking.dart",
+        "line": 308,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "official_blocking.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/updateNickNameVaild",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1043,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1090,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "official_profile_settings.dart",
+        "line": 172,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "official_profile_settings.dart",
+        "line": 193,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "official_profile_settings.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/updateProfileBasic",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1041,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1088,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "official_profile_settings.dart",
+        "line": 141,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "official_profile_settings.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/setting/updateProfileExtend",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1042,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1089,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "official_profile_settings.dart",
+        "line": 177,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "official_profile_settings.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/side/hotSearch",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "hot_search_api.dart",
+        "line": 5,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 57,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "desktopHotSearch",
+        "probe_source": "desktop",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "desktopHotSearch",
+        "group": "search",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 52,
+        "ms": 307,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "hot_search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/side/search",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "q"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "search_api.dart",
+        "line": 147,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 58,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/acg",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "hot_search_api.dart",
+        "line": 11,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 64,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "hot_search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/buildComments",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "count",
+      "fetch_level",
+      "id",
+      "is_mix",
+      "is_reload",
+      "is_show_bulletin",
+      "locale",
+      "uid"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_detail_api.dart",
+        "line": 313,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_detail_api.dart",
+        "line": 325,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 102,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "hotComments",
+        "probe_source": "desktop",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "timeComments",
+        "probe_source": "desktop",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "subReplies",
+        "probe_source": "desktop",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "emptyTimeCommentsControl",
+        "probe_source": "desktop",
+        "status": "empty"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "hotComments",
+        "group": "detail",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 14,
+        "ms": 773,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "timeComments",
+        "group": "detail",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 16,
+        "ms": 1228,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "subReplies",
+        "group": "detail",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 296,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "emptyTimeCommentsControl",
+        "group": "detail",
+        "source": "desktop",
+        "status": "empty",
+        "http": 200,
+        "count": 0,
+        "ms": 444,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "post_detail_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/cancelTopStatus",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_pin_actions.dart",
+        "line": 151,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1094,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_pin_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/checkCanEdit",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "mid"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 547,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 65,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/config",
+    "category": "会话与身份",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "loginUid",
+      "type"
+    ],
+    "body_fields": [],
+    "http_statuses": [
+      200
+    ],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 236,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 539,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_pin_actions.dart",
+        "line": 69,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_visibility_actions.dart",
+        "line": 35,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "account_library_api.dart",
+        "line": 67,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "desktop_feed_api.dart",
+        "line": 16,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "home_boards.dart",
+        "line": 95,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "main.dart",
+        "line": 932,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "main.dart",
+        "line": 1285,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "main.dart",
+        "line": 1488,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "main.dart",
+        "line": 1993,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "main.dart",
+        "line": 3014,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "chat_attachment_loader.dart",
+        "line": 55,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 1133,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1139,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1146,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1155,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "weibo_notification_preferences.dart",
+        "line": 62,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "new_followers_api.dart",
+        "line": 61,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "subscriptions_api.dart",
+        "line": 30,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_official_filters.dart",
+        "line": 338,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_official_settings.dart",
+        "line": 346,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "session_page.dart",
+        "line": 277,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 53,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 116,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 250,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "official_blocking.dart",
+        "line": 129,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "official_preferences.dart",
+        "line": 206,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "official_profile_settings.dart",
+        "line": 76,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "supertopic_actions.dart",
+        "line": 253,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "supertopic_api.dart",
+        "line": 377,
+        "host_inferred": false
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "desktopUidConfig",
+        "probe_source": "desktop",
+        "status": "pass"
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "desktopEmojiCatalog",
+        "probe_source": "desktop",
+        "status": "pass"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "desktopUidConfig",
+        "group": "identity",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 1,
+        "ms": 374,
+        "date": "2026-12-10"
+      },
+      {
+        "name": "desktopEmojiCatalog",
+        "group": "media_emoji",
+        "source": "desktop",
+        "status": "pass",
+        "http": 200,
+        "count": 7488,
+        "ms": 475,
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": true,
+    "sources": [
+      "account_library_api.dart",
+      "chat_attachment_loader.dart",
+      "desktop_feed_api.dart",
+      "home_boards.dart",
+      "main.dart",
+      "messages_api.dart",
+      "new_followers_api.dart",
+      "official_blocking.dart",
+      "official_preferences.dart",
+      "official_profile_settings.dart",
+      "post_actions.dart",
+      "post_pin_actions.dart",
+      "post_visibility_actions.dart",
+      "session_page.dart",
+      "subscriptions_api.dart",
+      "supertopic_actions.dart",
+      "supertopic_api.dart",
+      "weibo_notification_preferences.dart",
+      "weibo_official_filters.dart",
+      "weibo_official_settings.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/deleteFilters",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 345,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1079,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/editHistory",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "id"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_detail_api.dart",
+        "line": 249,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_card.dart",
+        "line": 295,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_card.dart",
+      "post_detail_api.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/entertainment",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "hot_search_api.dart",
+        "line": 6,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 59,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "hot_search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/filterUser",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_actions.dart",
+        "line": 343,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1078,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1273,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/filterWeibo",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1084,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "official_blocking.dart",
+        "line": 322,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "official_blocking.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/life",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "hot_search_api.dart",
+        "line": 9,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 62,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "hot_search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/likelist",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "account_library_api.dart",
+        "line": 25,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 69,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "account_library_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/mentions",
+    "category": "消息通知",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "messages_api.dart",
+        "line": 629,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "messages_api.dart",
+        "line": 1168,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 103,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 133,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "messages_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/modify",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 703,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1091,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1135,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/modifyVisible",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_visibility_actions.dart",
+        "line": 135,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1092,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1137,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_visibility_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/mymblog",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "feature",
+      "page",
+      "uid"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_pin_actions.dart",
+        "line": 35,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "profile_sections.dart",
+        "line": 137,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 99,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_pin_actions.dart",
+      "profile_sections.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/negativesUpdate",
+    "category": "官方设置与过滤",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_actions.dart",
+        "line": 148,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1046,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1087,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/search",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "main.dart",
+        "line": 2995,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "search_api.dart",
+        "line": 198,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 54,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "main.dart",
+      "search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/searchProfile",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "search_api.dart",
+        "line": 197,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 56,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/setTopStatus",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "post_pin_actions.dart",
+        "line": 150,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1093,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_pin_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/show",
+    "category": "微博正文与互动",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "id"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_detail_api.dart",
+        "line": 225,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "post_detail_api.dart",
+        "line": 227,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_pin_actions.dart",
+        "line": 81,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "post_visibility_actions.dart",
+        "line": 62,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 66,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_detail_api.dart",
+      "post_pin_actions.dart",
+      "post_visibility_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/social",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "hot_search_api.dart",
+        "line": 7,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 60,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "hot_search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/sport",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "hot_search_api.dart",
+        "line": 10,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 63,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "hot_search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/technology",
+    "category": "搜索与热搜",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "hot_search_api.dart",
+        "line": 8,
+        "host_inferred": true
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 61,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "hot_search_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/statuses/update",
+    "category": "微博正文与互动",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "post_visibility_actions.dart",
+        "line": 197,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1095,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1136,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "supertopic_actions.dart",
+        "line": 190,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "post_visibility_actions.dart",
+      "supertopic_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/stopic/cates",
+    "category": "超话社区",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 105,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "supertopic_api.dart",
+        "line": 444,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "supertopic_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax/stopic/list",
+    "category": "超话社区",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "keyword",
+      "page",
+      "sort_id"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 106,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "supertopic_api.dart",
+        "line": 461,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "supertopic_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax_proxy/chaohua/page",
+    "category": "超话社区",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "flowId",
+      "lcardid"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 107,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "supertopic_actions.dart",
+        "line": 266,
+        "host_inferred": false
+      },
+      {
+        "kind": "source_uri",
+        "source": "supertopic_api.dart",
+        "line": 242,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "supertopic_actions.dart",
+      "supertopic_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax_proxy/chaohua/page/checkin",
+    "category": "超话社区",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1098,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_literal",
+        "source": "supertopic_actions.dart",
+        "line": 142,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "supertopic_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax_proxy/chaohua/page/extend",
+    "category": "超话社区",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "page_id",
+      "show_recommend"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 108,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "supertopic_actions.dart",
+        "line": 282,
+        "host_inferred": false
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "supertopic_actions.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax_proxy/chaohua/page/follow",
+    "category": "超话社区",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1096,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax_proxy/chaohua/page/unfollow",
+    "category": "超话社区",
+    "methods": [
+      "POST"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 1097,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/ajax_proxy/chaohua/pcmain/objs",
+    "category": "超话社区",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 109,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": false,
+    "verified_usable": false,
+    "sources": [
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/l/!/2/wblive/room/show_pc_live.json",
+    "category": "直播与媒体",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "live_id"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_uri",
+        "source": "weibo_live_api.dart",
+        "line": 81,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 111,
+        "host_inferred": true
+      },
+      {
+        "kind": "live_probe",
+        "source": "2026-12-10-live-health-probe.jsonl",
+        "probe_name": "liveRoom",
+        "probe_source": "desktop",
+        "status": "skipped"
+      }
+    ],
+    "live_probes": [
+      {
+        "name": "liveRoom",
+        "group": "media_emoji",
+        "source": "desktop",
+        "status": "skipped",
+        "reason": "no_live_post_in_feed_sample",
+        "date": "2026-12-10"
+      }
+    ],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "weibo_live_api.dart",
+      "weibo_transport.dart"
+    ]
+  },
+  {
+    "host": "weibo.com",
+    "path": "/l/pc/anchor/live",
+    "category": "直播与媒体",
+    "methods": [
+      "GET"
+    ],
+    "query_parameters": [
+      "live_id"
+    ],
+    "body_fields": [],
+    "http_statuses": [],
+    "evidence": [
+      {
+        "kind": "source_literal",
+        "source": "feed_data.dart",
+        "line": 1873,
+        "host_inferred": true
+      },
+      {
+        "kind": "source_uri",
+        "source": "weibo_live_api.dart",
+        "line": 96,
+        "host_inferred": false
+      },
+      {
+        "kind": "transport_allowlist",
+        "source": "weibo_transport.dart",
+        "host_inferred": false
+      },
+      {
+        "kind": "source_literal",
+        "source": "weibo_transport.dart",
+        "line": 112,
+        "host_inferred": true
+      }
+    ],
+    "live_probes": [],
+    "allowlisted": true,
+    "called_in_source": true,
+    "verified_usable": false,
+    "sources": [
+      "feed_data.dart",
+      "weibo_live_api.dart",
+      "weibo_transport.dart"
+    ]
+  }
+]

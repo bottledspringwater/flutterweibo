@@ -6,7 +6,7 @@ set -euo pipefail
 
 [[ $# == 1 ]] || { printf 'Usage: %s NEW_LOG_DIRECTORY\n' "$0" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd -P)
-flutter=${FLUTTER:-flutter}
+flutter=${FLUTTER:-/Users/yu/Documents/Codex/flutter-sdk/bin/flutter}
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 mkdir "$1"
 logs=$(cd "$1" && pwd -P)

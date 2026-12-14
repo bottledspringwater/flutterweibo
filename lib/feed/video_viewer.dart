@@ -413,10 +413,16 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   VideoPlayerController? _controller;
   MediaFileLease? _localVideo;
   Object? _error;
-  bool _foreground = true;
+  bool _foreground =
+      (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+          AppLifecycleState.resumed;
+  bool _routeTicking = true;
+  bool _routeCurrent = true;
+  bool _webFallbackOpen = false;
   int _attempt = 0;
   bool _started = false;
   bool _mediaInvalidated = false;
+  late final String _keepScreenOnOwner = 'viewer:${identityHashCode(this)}';
   bool _handedOffToFloating = false;
   bool _pausedForNativePip = false;
   PostVideo? _resolved;
@@ -575,7 +581,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     await _applyVideoChange(() => player.setVolume(_muted ? 0.0 : 1.0));
     unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
     if (_muted) {
-      unawaited(MediaSystemControl.clearNowPlaying());
+      unawaited(MediaSystemControl.clearNowPlaying(owner: _keepScreenOnOwner));
+      if (_effectiveAutoPip) {
+        _syncAutoPip();
+      }
       final startedAt = _playbackStartedAt;
       if (startedAt != null &&
           clock.now().difference(startedAt) <= const Duration(seconds: 3)) {
@@ -675,6 +684,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         lastPosition: _lastPosition,
       ),
     );
+    _syncKeepScreenOn();
     return true;
   }
 
@@ -802,11 +812,35 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         setState(() {});
       } else {
         _controller?.pause();
+        _syncKeepScreenOn(force: false);
       }
     }
   }
 
+  void _syncKeepScreenOn({bool? force}) {
+    final player = _controller;
+    final value = player?.value;
+    final inPip = MediaSystemControl.isInPictureInPicture.value;
+    final visible = _routeTicking &&
+        !_webFallbackOpen &&
+        (_routeCurrent || inPip) &&
+        (_foreground || inPip);
+    final enabled = force ??
+        (mounted &&
+            _canPlay &&
+            visible &&
+            _error == null &&
+            !_handedOffToFloating &&
+            value != null &&
+            value.isInitialized &&
+            !value.hasError &&
+            value.isPlaying);
+    unawaited(
+        MediaSystemControl.setKeepScreenOnFor(_keepScreenOnOwner, enabled));
+  }
+
   void _onControllerTick() {
+    _syncKeepScreenOn();
     final player = _controller;
     if (player == null) return;
     final value = player.value;
@@ -918,6 +952,15 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       } else {
         _controller = null;
       }
+      _syncKeepScreenOn(force: false);
+      if (!_handedOffToFloating && !FloatingVideoManager.instance.isActive) {
+        unawaited(MediaSystemControl.setAutoPip(
+          enabled: false,
+          owner: _keepScreenOnOwner,
+        ));
+        unawaited(
+            MediaSystemControl.clearNowPlaying(owner: _keepScreenOnOwner));
+      }
       _disposeVideo(player, lease);
       return;
     }
@@ -947,7 +990,14 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   void _syncAutoPip() {
     final player = _controller;
-    if (player == null || !player.value.isInitialized || !_canPlay) return;
+    if (player == null ||
+        !player.value.isInitialized ||
+        player.value.hasError ||
+        !_canPlay ||
+        !_routeTicking ||
+        _webFallbackOpen) {
+      return;
+    }
     final size = player.value.size;
     unawaited(MediaSystemControl.setAutoPip(
       enabled: _effectiveAutoPip,
@@ -955,6 +1005,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       aspectHeight: size.height > 0 ? size.height.round() : 9,
       isLive: _isLive,
       isPlaying: player.value.isPlaying,
+      owner: _keepScreenOnOwner,
     ));
   }
 
@@ -962,6 +1013,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     final player = _controller;
     if (player == null ||
         !player.value.isInitialized ||
+        player.value.hasError ||
+        !_canPlay ||
+        !_routeTicking ||
+        _webFallbackOpen ||
         _handedOffToFloating ||
         _muted) {
       return;
@@ -977,12 +1032,19 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       speed: _isLive ? 1.0 : _baseSpeed,
       backgroundAllowed: _effectiveBackgroundAudio,
       isLive: _isLive,
+      owner: _keepScreenOnOwner,
     ));
   }
 
   void _onRemoteCommand(MediaRemoteCommand command) {
     final player = _controller;
-    if (player == null || !_canPlay || _handedOffToFloating) return;
+    if (player == null ||
+        !_canPlay ||
+        !_routeTicking ||
+        _webFallbackOpen ||
+        _handedOffToFloating) {
+      return;
+    }
     switch (command.action) {
       case MediaRemoteAction.play:
         unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
@@ -1009,7 +1071,12 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
             () => player.seekTo(Duration(microseconds: target))));
       case MediaRemoteAction.stop:
         unawaited(_applyVideoChange(() => player.pause()));
-        unawaited(MediaSystemControl.clearNowPlaying());
+        unawaited(MediaSystemControl.setAutoPip(
+          enabled: false,
+          owner: _keepScreenOnOwner,
+        ));
+        unawaited(
+            MediaSystemControl.clearNowPlaying(owner: _keepScreenOnOwner));
       case MediaRemoteAction.pipRestored:
         if (_pausedForNativePip) {
           _pausedForNativePip = false;
@@ -1051,7 +1118,38 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       unawaited(_controller!.pause());
     }
     _wasInPip = inPip;
+    _syncKeepScreenOn();
     if (mounted) setState(() {});
+  }
+
+  void _pauseForCoveredRoute() {
+    _endBoost();
+    _finishLevelDrag();
+    final player = _controller;
+    if (player != null && player.value.isPlaying) {
+      unawaited(_applyVideoChange(() => player.pause()));
+    }
+    _syncKeepScreenOn(force: false);
+    if (!_handedOffToFloating && !FloatingVideoManager.instance.isActive) {
+      unawaited(MediaSystemControl.setAutoPip(
+        enabled: false,
+        owner: _keepScreenOnOwner,
+      ));
+      unawaited(MediaSystemControl.clearNowPlaying(owner: _keepScreenOnOwner));
+    }
+  }
+
+  Future<void> _openWebFallback(BuildContext ctx) async {
+    final callback = widget.onOpenWebFallback;
+    if (callback == null) return;
+    _webFallbackOpen = true;
+    _pauseForCoveredRoute();
+    try {
+      await callback(ctx);
+    } finally {
+      _webFallbackOpen = false;
+      if (mounted) _syncKeepScreenOn();
+    }
   }
 
   @override
@@ -1074,8 +1172,22 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final mediaStore = ReadingScope.of(context);
+    final routeTicking = TickerMode.valuesOf(context).enabled;
+    final routeCurrent = ModalRoute.isCurrentOf(context) != false;
+    final wasTicking = _routeTicking;
+    final wasCurrent = _routeCurrent;
+    _routeTicking = routeTicking;
+    _routeCurrent = routeCurrent;
     if (_started) {
-      if (mediaStore != _mediaStore) _invalidateMedia();
+      if (mediaStore != _mediaStore) {
+        _invalidateMedia();
+        return;
+      }
+      if (wasTicking && !routeTicking) {
+        _pauseForCoveredRoute();
+      } else if (wasTicking != routeTicking || wasCurrent != routeCurrent) {
+        _syncKeepScreenOn();
+      }
       return;
     }
     _started = true;
@@ -1119,6 +1231,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     _playbackStartedAt =
         session.controller.value.isPlaying ? clock.now() : null;
     session.controller.addListener(_onControllerTick);
+    _syncKeepScreenOn();
     _syncAutoPip();
     _syncNowPlaying(force: true);
     setState(() {});
@@ -1196,6 +1309,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       _controller = null;
       _error = null;
     });
+    _syncKeepScreenOn();
     if (previous != null || previousLease != null) {
       _disposeVideo(previous, previousLease);
     }
@@ -1278,6 +1392,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       final options = VideoPlayerOptions(
         mixWithOthers: _muted,
         allowBackgroundPlayback: true,
+        preventsDisplaySleepDuringVideoPlayback: false,
       );
       final created = local != null
           ? VideoPlayerController.file(local.file, videoPlayerOptions: options)
@@ -1313,11 +1428,16 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         }
       }
       await created.setVolume(_muted ? 0.0 : 1.0);
-      if (_isCurrent(attempt) && _foreground && autoPlay) {
+      if (_isCurrent(attempt) &&
+          _foreground &&
+          _routeTicking &&
+          !_webFallbackOpen &&
+          autoPlay) {
         await created.play();
         _playbackStartedAt = clock.now();
         _clearedQuickMuteStreak = false;
       }
+      _syncKeepScreenOn();
       _syncAutoPip();
       if (created.value.isPlaying) {
         _syncNowPlaying(force: true);
@@ -1332,6 +1452,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           _localVideo = null;
         });
       }
+      _syncKeepScreenOn();
       if (!attached || stillAttached) {
         controller?.removeListener(_onControllerTick);
         _disposeVideo(controller, failedLease);
@@ -1393,11 +1514,21 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       }
       if (_isCurrent(attempt)) {
         setState(() => _error = Copy.unableToPlayThisVideoTryAgain);
+        _syncKeepScreenOn(force: false);
+        if (!_handedOffToFloating && !FloatingVideoManager.instance.isActive) {
+          unawaited(MediaSystemControl.setAutoPip(
+            enabled: false,
+            owner: _keepScreenOnOwner,
+          ));
+          unawaited(
+              MediaSystemControl.clearNowPlaying(owner: _keepScreenOnOwner));
+        }
       }
     }
   }
 
   void _stop() {
+    _syncKeepScreenOn(force: false);
     _attempt++;
     _recoveryTimer?.cancel();
     _recoveryTimer = null;
@@ -1413,8 +1544,11 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (controller != null) _pauseForDisposal(controller);
     _disposeVideo(controller, lease);
     if (!FloatingVideoManager.instance.isActive) {
-      unawaited(MediaSystemControl.setAutoPip(enabled: false));
-      unawaited(MediaSystemControl.clearNowPlaying());
+      unawaited(MediaSystemControl.setAutoPip(
+        enabled: false,
+        owner: _keepScreenOnOwner,
+      ));
+      unawaited(MediaSystemControl.clearNowPlaying(owner: _keepScreenOnOwner));
     }
   }
 
@@ -1452,6 +1586,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      unawaited(MediaSystemControl.resyncKeepScreenOn());
+    }
+    _syncKeepScreenOn();
     if (!_foreground) {
       _endBoost();
       _finishLevelDrag();
@@ -1493,12 +1631,22 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     } catch (_) {
       if (_isCurrent(attempt)) {
         setState(() => _error = Copy.unableToPlayThisVideoTryAgain);
+        if (!_handedOffToFloating && !FloatingVideoManager.instance.isActive) {
+          unawaited(MediaSystemControl.setAutoPip(
+            enabled: false,
+            owner: _keepScreenOnOwner,
+          ));
+          unawaited(
+              MediaSystemControl.clearNowPlaying(owner: _keepScreenOnOwner));
+        }
       }
     }
+    _syncKeepScreenOn();
   }
 
   @override
   void dispose() {
+    _syncKeepScreenOn(force: false);
     _checkUnmutedWatchStreak();
     _remoteSub?.cancel();
     MediaSystemControl.isInPictureInPicture.removeListener(_onPipChanged);
@@ -1590,7 +1738,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                     context,
                     _chrome,
                     _video,
-                    onOpenWebFallback: widget.onOpenWebFallback,
+                    onOpenWebFallback: widget.onOpenWebFallback != null
+                        ? _openWebFallback
+                        : null,
                   )
                 else ...[
                   if (widget.onSaveLocal case final save?
@@ -1973,7 +2123,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   controller: _chrome,
                   child: AppPillButton(
                       onPressed: widget.onOpenWebFallback != null
-                          ? () => unawaited(widget.onOpenWebFallback!(context))
+                          ? () => unawaited(_openWebFallback(context))
                           : () => _openOriginal(context, _video),
                       label: _isLive
                           ? Text(_strings.liveOpenWebRoom)

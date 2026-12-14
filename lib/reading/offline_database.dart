@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:sqflite/sqflite.dart';
@@ -68,7 +69,8 @@ class OfflineDatabase {
                     await db.query('posts', limit: 100, offset: offset);
                 if (rows.isEmpty) break;
                 for (final row in rows)
-                  for (final child in _references(_decodeRow(row['body']))) {
+                  for (final child in _references(
+                      await _decodeRowInBackground(row['body']))) {
                     await db.insert(
                         'post_edges',
                         {
@@ -123,6 +125,15 @@ class OfflineDatabase {
     } on FormatException {
       return null;
     }
+  }
+
+  static FutureOr<Map<String, dynamic>?> _decodeRowInBackground(Object? body) {
+    if (body is! String) return null;
+    return decodeInBackground(
+      body,
+      _decodeRow,
+      large: body.length >= largeJsonThreshold,
+    );
   }
 
   Future<Set<String>> documentKeys(String owner, String prefix) async {
@@ -297,7 +308,7 @@ class OfflineDatabase {
     return (body: body, posts: extracted);
   }
 
-  static Future<void> _mergeAndStagePosts(
+  static Future<bool> _mergeAndStagePosts(
     DatabaseExecutor tx,
     String owner,
     List<
@@ -311,7 +322,7 @@ class OfflineDatabase {
     required bool authoritative,
     required Batch batch,
   }) async {
-    if (extractedPosts.isEmpty) return;
+    if (extractedPosts.isEmpty) return false;
     final uniqueIds = <String>{for (final post in extractedPosts) post.id}
         .toList(growable: false);
     final currentById = <String, Map<String, dynamic>?>{};
@@ -326,12 +337,16 @@ class OfflineDatabase {
         whereArgs: [owner, ...chunk],
       );
       for (final row in rows) {
-        final decoded = _decodeRow(row['body']);
+        final decoded = await _decodeRowInBackground(row['body']);
         if (decoded?['text'] is String) {
           currentById[row['id'] as String] = decoded;
         }
       }
     }
+    final initialEdges = <String, Set<String>>{
+      for (final entry in currentById.entries)
+        if (entry.value != null) entry.key: _references(entry.value),
+    };
 
     const audienceFields = [
       'visibilityType',
@@ -431,9 +446,15 @@ class OfflineDatabase {
       finalRows[id] = row;
     }
 
+    var deletedEdges = false;
     for (final entry in finalRows.entries) {
       final id = entry.key;
       final row = entry.value;
+      final newEdges = _references(row);
+      final oldEdges = initialEdges[id];
+      if (oldEdges != null && oldEdges.difference(newEdges).isNotEmpty) {
+        deletedEdges = true;
+      }
       batch.insert(
         'posts',
         {'owner': owner, 'id': id, 'body': jsonEncode(row)},
@@ -444,7 +465,7 @@ class OfflineDatabase {
         where: 'owner=? AND parent=?',
         whereArgs: [owner, id],
       );
-      for (final child in _references(row)) {
+      for (final child in newEdges) {
         batch.insert(
           'post_edges',
           {'owner': owner, 'parent': id, 'child': child},
@@ -452,6 +473,7 @@ class OfflineDatabase {
         );
       }
     }
+    return deletedEdges;
   }
 
   Future<bool> recordHistoryPost(
@@ -474,7 +496,7 @@ class OfflineDatabase {
         whereArgs: [owner, 'history'],
       );
       if (rows.isEmpty) return false;
-      final doc = _decodeRow(rows.single['body']);
+      final doc = await _decodeRowInBackground(rows.single['body']);
       final existing = doc?['posts'];
       if (existing is! List) return false;
 
@@ -562,7 +584,7 @@ class OfflineDatabase {
         oldRefs = const {};
       }
       final batch = tx.batch();
-      await _mergeAndStagePosts(
+      final deletedEdges = await _mergeAndStagePosts(
         tx,
         owner,
         extracted.posts,
@@ -586,7 +608,8 @@ class OfflineDatabase {
             conflictAlgorithm: ConflictAlgorithm.ignore);
       }
       await batch.commit(noResult: true);
-      if (transaction == null && oldRefs.difference(newRefs).isNotEmpty) {
+      if (transaction == null &&
+          (deletedEdges || oldRefs.difference(newRefs).isNotEmpty)) {
         await _gc(tx);
       }
     }
@@ -637,7 +660,7 @@ class OfflineDatabase {
             where: 'owner=? AND body LIKE ?',
             whereArgs: [owner, '%"verifiedPinned":true%']);
         for (final row in old) {
-          final body = _decodeRow(row['body']);
+          final body = await _decodeRowInBackground(row['body']);
           if (body != null &&
               body['verifiedPinned'] == true &&
               body['uid'] == owner)
@@ -650,7 +673,7 @@ class OfflineDatabase {
             where: 'owner=? AND id=?',
             whereArgs: [owner, entry.key]);
         if (rows.isEmpty) continue;
-        final body = _decodeRow(rows.single['body']);
+        final body = await _decodeRowInBackground(rows.single['body']);
         if (body == null) continue;
         final before = body['verifiedPinObservedAt'];
         if (before is int && before > observedAt) continue;
@@ -763,6 +786,13 @@ class OfflineDatabase {
       await tx.delete('documents', where: 'owner=?', whereArgs: [owner]);
       await _gc(tx);
     });
+  }
+
+  Future<int> protectedDocumentBytes() async {
+    final db = await database;
+    return Sqflite.firstIntValue(await db.rawQuery(
+            'SELECT COALESCE(SUM(bytes), 0) FROM documents WHERE protected=1')) ??
+        0;
   }
 
   Future<Map<String, int>> usage() async {

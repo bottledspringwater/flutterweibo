@@ -1,0 +1,25 @@
+{"protocolVersion":"0.1.1","runnerVersion":null,"pid":30099,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"/private/tmp/weibo-synthetic-l1.R9ZDsP/project/integration_test/synthetic_l1_runner_test.dart"},"type":"suite","time":0}
+{"test":{"id":1,"name":"loading /private/tmp/weibo-synthetic-l1.R9ZDsP/project/integration_test/synthetic_l1_runner_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":1}
+{"count":1,"time":5,"type":"allSuites"}
+{"testID":1,"result":"success","skipped":false,"hidden":true,"type":"testDone","time":57431}
+{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","metadata":{"skip":false,"skipReason":null},"testCount":7,"line":null,"column":null,"url":null},"type":"group","time":57432}
+{"test":{"id":3,"name":"native Live Photo preparation retains both resources","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":174,"column":5,"url":"package:flutter_test/src/widget_tester.dart"},"type":"testStart","time":57433}
+{"testID":3,"messageType":"print","message":"Loading ffmpeg-kit-flutter.","type":"print","time":61263}
+{"testID":3,"messageType":"print","message":"Loaded ffmpeg-kit-flutter-ios-min-arm64-8.0.0.","type":"print","time":61273}
+{"testID":3,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":61649}
+{"test":{"id":4,"name":"native complete ts stream retains tracks and duration","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":174,"column":5,"url":"package:flutter_test/src/widget_tester.dart"},"type":"testStart","time":61651}
+{"testID":4,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":61789}
+{"test":{"id":5,"name":"native complete split stream retains tracks and duration","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":174,"column":5,"url":"package:flutter_test/src/widget_tester.dart"},"type":"testStart","time":61790}
+{"testID":5,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":61880}
+{"test":{"id":6,"name":"native complete silent stream retains tracks and duration","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":174,"column":5,"url":"package:flutter_test/src/widget_tester.dart"},"type":"testStart","time":61880}
+{"testID":6,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":61935}
+{"test":{"id":7,"name":"native complete dash stream retains tracks and duration","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":174,"column":5,"url":"package:flutter_test/src/widget_tester.dart"},"type":"testStart","time":61935}
+{"testID":7,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":62060}
+{"test":{"id":8,"name":"native complete aes stream retains tracks and duration","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":174,"column":5,"url":"package:flutter_test/src/widget_tester.dart"},"type":"testStart","time":62061}
+{"testID":8,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":62125}
+{"test":{"id":9,"name":"native complete dash-cut stream retains tracks and duration","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":174,"column":5,"url":"package:flutter_test/src/widget_tester.dart"},"type":"testStart","time":62125}
+{"testID":9,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":62220}
+{"test":{"id":10,"name":"(tearDownAll)","suiteID":0,"groupIDs":[2],"metadata":{"skip":false,"skipReason":null},"line":50,"column":5,"url":"package:integration_test/integration_test.dart"},"type":"testStart","time":62220}
+{"testID":10,"result":"success","skipped":false,"hidden":true,"type":"testDone","time":62222}
+{"success":true,"type":"done","time":62473}

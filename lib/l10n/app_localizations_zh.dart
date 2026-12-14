@@ -2064,7 +2064,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String unblockUserConfirm(String value) {
-    return '解除对「$value」的拉黑？';
+    return '解除对“$value”的拉黑？';
   }
 
   @override
@@ -3640,7 +3640,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backupCloudUnavailable => '云备份不可用';
 
   @override
-  String get backupCloudFiles => '导出或导入时，可在「文件」里选择 iCloud Drive。';
+  String get backupCloudFiles => '导出或导入时，可在“文件”里选择 iCloud Drive。';
 
   @override
   String get backupSaved => '备份已保存';
@@ -4017,7 +4017,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get weiboServerErrorTryAgainLater => '微博服务器暂时异常，请稍后再试';
 
   @override
-  String get unableToParseResponseTryAgain => '接口数据解析异常，请重试';
+  String get unableToParseResponseTryAgain => '暂时无法读取内容，请重试';
 
   @override
   String get copyErrorDetails => '复制诊断码';
@@ -4039,7 +4039,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String followGroupsDeleteConfirm(String name) {
-    return '确定删除分组「$name」吗？分组内的关注对象不会被取消关注。';
+    return '确定删除分组“$name”吗？分组内的关注对象不会被取消关注。';
   }
 
   @override
@@ -4106,7 +4106,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String followGroupsRemoveMemberConfirm(String name) {
-    return '确定将「$name」移出此分组吗？不会取消关注对方。';
+    return '确定将“$name”移出此分组吗？不会取消关注对方。';
   }
 
   @override
@@ -4317,4 +4317,13 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsStripPhotoExif => '发布图片时清除 EXIF 信息';
+
+  @override
+  String get bottomTabCurrentIconTap => '底栏当前图标点击';
+
+  @override
+  String get bottomTabTapSingleTopDoubleRefresh => '单击回顶，双击刷新';
+
+  @override
+  String get bottomTabTapDoubleTopOnly => '仅双击回顶';
 }

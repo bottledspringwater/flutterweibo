@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as web;
@@ -26,10 +28,16 @@ import 'package:flutterweibo/feed/video_viewer.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/main.dart';
+import 'package:flutterweibo/messages/notifications/notification_runtime.dart';
+import 'package:flutterweibo/messages/notifications/notification_scheduler.dart';
+import 'package:flutterweibo/messages/notifications/notification_store.dart';
+import 'package:flutterweibo/messages/notifications/notification_types.dart';
+import 'package:flutterweibo/messages/notifications/notification_unread_reader.dart';
 import 'package:flutterweibo/navigation/client_shell.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
 import 'package:flutterweibo/session/account_session.dart';
 import 'package:flutterweibo/session/account_switcher.dart';
+import 'package:flutterweibo/session/cookie_backup.dart';
 import 'package:flutterweibo/session/login_sessions.dart';
 import 'package:flutterweibo/session/saved_accounts_store.dart';
 import 'package:flutterweibo/session/session_page.dart';
@@ -370,7 +378,7 @@ void main() {
       expect(find.widgetWithText(TextField, 'Still editing'), findsOneWidget);
       expect(box.count('10'), 0);
       await _tap(tester, find.byTooltip('Close'));
-      await _tapText(tester, 'Don’t save');
+      await _tapText(tester, "Don't save");
       expect(find.byType(ActionComposer), findsNothing);
       expect(box.count('10'), 0);
 
@@ -861,6 +869,358 @@ void main() {
         await tester.pumpWidget(const SizedBox());
       }, createHttpClient: (_) => _Client(_AccountBackend()));
     });
+
+    test(
+        'startup applies Android ImageCache cap and 250ms post-frame delay while leaving iOS defaults',
+        () {
+      final cache = PaintingBinding.instance.imageCache;
+      final prevBytes = cache.maximumSizeBytes;
+      final prevCount = cache.maximumSize;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        cache.maximumSizeBytes = prevBytes;
+        cache.maximumSize = prevCount;
+      });
+
+      expect(startupPostFrameDelay(TargetPlatform.android),
+          const Duration(milliseconds: 250));
+      expect(startupPostFrameDelay(TargetPlatform.iOS),
+          const Duration(milliseconds: 420));
+
+      cache.maximumSizeBytes = 123456;
+      cache.maximumSize = 999;
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      configureStartupImageCache();
+      expect(cache.maximumSizeBytes, 123456);
+      expect(cache.maximumSize, 999);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      configureStartupImageCache();
+      expect(cache.maximumSizeBytes, 80 << 20);
+      expect(cache.maximumSize, 400);
+    });
+
+    testWidgets(
+        'desktop auth rejection invalidates cached desktop UID check for subsequent re-verification',
+        (tester) async {
+      final mobileCookies = _CookieJar('mobile-10');
+      final desktopCookies = _CookieJar('desktop-10');
+      final mobile = WebSession(store: mobileCookies);
+      final desktop =
+          WebSession(site: WeiboSite.desktop, store: desktopCookies);
+      final saved = SavedAccountsStore(storage: _SavedStorage());
+      final backend = _AccountBackend();
+      addTearDown(mobile.dispose);
+      addTearDown(desktop.dispose);
+
+      await HttpOverrides.runZoned(() async {
+        await tester.pumpWidget(_app(
+          FeedProbePage(
+              session: mobile, desktopSession: desktop, savedAccounts: saved),
+        ));
+        await _tick(tester, () => _shell(tester).authenticated);
+        await _tick(
+            tester,
+            () => backend.requests
+                .any((r) => r.$1.path == '/ajax/statuses/config'));
+        final initialChecks = backend.requests
+            .where((r) => r.$1.path == '/ajax/statuses/config')
+            .length;
+        // Cached _desktopAccountCheck reuses the verified result before rejection.
+        Future<void> runMarkRead() async {
+          var finished = false;
+          unawaited(_shell(tester)
+              .onMarkNotificationsRead!()
+              .whenComplete(() => finished = true));
+          await _tick(tester, () => finished, allowIo: true);
+        }
+
+        await runMarkRead();
+        expect(
+            backend.requests
+                .where((r) => r.$1.path == '/ajax/statuses/config')
+                .length,
+            initialChecks);
+
+        // Auth rejection (-100) via desktop transport invalidates both
+        // WeiboTransport._identityCache and _desktopAccountCheck, so the next
+        // verification with the same generation/fingerprint re-probes the server.
+        backend.overrideResult = (uri, _) {
+          if (uri.path == '/ajax/feed/unreadfriendstimeline') {
+            return {'ok': -100};
+          }
+          return null;
+        };
+        _shell(tester).onFeedSelected(2);
+        await tester.pump();
+        await _tick(
+            tester,
+            () => backend.requests
+                .any((r) => r.$1.path == '/ajax/feed/unreadfriendstimeline'));
+        backend.overrideResult = null;
+        await runMarkRead();
+        expect(
+            backend.requests
+                .where((r) => r.$1.path == '/ajax/statuses/config')
+                .length,
+            greaterThan(initialChecks));
+        await tester.pumpWidget(const SizedBox());
+      }, createHttpClient: (_) => _Client(backend));
+    });
+
+    testWidgets(
+        'desktop pairing keeps desktopCookies on transient errors and restores desktopSession after mismatch wipe',
+        (tester) async {
+      final mobileCookies = _CookieJar('mobile-10');
+      final desktopCookies = _CookieJar('desktop-10');
+      final mobile = WebSession(store: mobileCookies);
+      final desktop =
+          WebSession(site: WeiboSite.desktop, store: desktopCookies);
+      final saved = SavedAccountsStore(storage: _SavedStorage());
+      await saved.upsert(_saved('20', avatar: false, withDesktop: true));
+      final backend = _AccountBackend()
+        ..errorFor = (uri, cookies) {
+          if (uri.path == '/ajax/statuses/config' &&
+              (cookies?.contains('desktop-20') ?? false)) {
+            return const SocketException('transient desktop failure');
+          }
+          return null;
+        };
+      final nav = GlobalKey<NavigatorState>();
+      final previousWeb = web.InAppWebViewPlatform.instance;
+      web.InAppWebViewPlatform.instance = _LoginWebPlatform();
+      if (previousWeb != null) {
+        addTearDown(() => web.InAppWebViewPlatform.instance = previousWeb);
+      }
+      addTearDown(mobile.dispose);
+      addTearDown(desktop.dispose);
+
+      await HttpOverrides.runZoned(() async {
+        await tester.pumpWidget(_app(
+          FeedProbePage(
+              session: mobile, desktopSession: desktop, savedAccounts: saved),
+          navigatorKey: nav,
+        ));
+        await _tick(tester, () => _shell(tester).authenticated);
+
+        // Switching to saved account 20 while desktop verification fails
+        // transiently keeps desktopCookies instead of wiping them.
+        await _tap(tester, find.byTooltip('Me'));
+        await _tap(tester, find.byTooltip('Settings'));
+        await _tapText(tester, 'Switch account');
+        await _tapText(tester, 'Profile 20');
+        await _tick(
+            tester, () => _shell(tester, offstage: true).homeFeedOwner == '20');
+        expect(desktop.hasCookies, isTrue);
+        expect(desktop.snapshot.cookieHeader, 'SUB=desktop-20');
+        expect(
+            (await saved.load())
+                .firstWhere((a) => a.uid == '20')
+                .desktopCookies
+                .single
+                .value,
+            'desktop-20');
+
+        // Confirmed mismatch in _openSession wipes desktopCookies AND restores
+        // _desktopSession so it is no longer stuck in _needsRestore.
+        await _tap(tester, find.widgetWithText(AppRow, 'Switch account'));
+        await tester.tap(find.text('Add account'));
+        await _tick(
+            tester, () => find.byType(SessionPage).evaluate().isNotEmpty);
+        mobileCookies.setCredential('mobile-40');
+        desktopCookies.setCredential('desktop-90');
+        nav.currentState!.pop(true);
+        await _tick(
+            tester, () => _shell(tester, offstage: true).homeFeedOwner == '40');
+        expect(desktop.hasCookies, isFalse);
+        expect(desktop.restoreFailed, isFalse);
+        expect(desktop.status, '尚未保存会话，请先登录。');
+        await tester.pumpWidget(const SizedBox());
+      }, createHttpClient: (_) => _Client(backend));
+    });
+
+    testWidgets(
+        'offline rollback in _recoverAccountHandoff preserves restored cookies and clears expired ones',
+        (tester) async {
+      final mobileCookies = _CookieJar('mobile-10');
+      final desktopCookies = _CookieJar('desktop-10');
+      final mobile = WebSession(store: mobileCookies);
+      final desktop =
+          WebSession(site: WeiboSite.desktop, store: desktopCookies);
+      final saved = SavedAccountsStore(storage: _SavedStorage());
+      await saved.upsert(_saved('20', avatar: false, withDesktop: true));
+      var mobileConfigOffline = false;
+      var mobileConfigExpired = false;
+      final backend = _AccountBackend()
+        ..errorFor = (uri, _) {
+          if (uri.path == '/api/config' && mobileConfigOffline) {
+            return const SocketException('offline');
+          }
+          return null;
+        }
+        ..overrideResult = (uri, _) {
+          if (uri.path == '/api/config' && mobileConfigExpired) {
+            return {
+              'ok': 1,
+              'data': {'login': false}
+            };
+          }
+          return null;
+        };
+      final nav = GlobalKey<NavigatorState>();
+      final previousWeb = web.InAppWebViewPlatform.instance;
+      web.InAppWebViewPlatform.instance = _LoginWebPlatform();
+      if (previousWeb != null) {
+        addTearDown(() => web.InAppWebViewPlatform.instance = previousWeb);
+      }
+      addTearDown(mobile.dispose);
+      addTearDown(desktop.dispose);
+
+      await HttpOverrides.runZoned(() async {
+        await tester.pumpWidget(_app(
+          FeedProbePage(
+              session: mobile, desktopSession: desktop, savedAccounts: saved),
+          navigatorKey: nav,
+        ));
+        await _tick(tester, () => _shell(tester).authenticated);
+
+        // 1) Cancelling _openSession while offline preserves outgoing cookies.
+        await _tap(tester, find.byTooltip('Me'));
+        await _tap(tester, find.byTooltip('Settings'));
+        await _tapText(tester, 'Switch account');
+        await tester.tap(find.text('Add account'));
+        await _tick(
+            tester, () => find.byType(SessionPage).evaluate().isNotEmpty);
+        mobileConfigOffline = true;
+        nav.currentState!.pop(false);
+        await _tick(
+            tester,
+            () =>
+                mobile.hasCookies &&
+                desktop.hasCookies &&
+                find.byType(SessionPage).evaluate().isEmpty &&
+                _shell(tester, offstage: true).homeFeedOwner == '10',
+            allowIo: true);
+        expect(mobile.snapshot.cookieHeader, 'SUB=mobile-10');
+        expect(desktop.snapshot.cookieHeader, 'SUB=desktop-10');
+
+        // 2) Failed _switchAccount while offline also preserves outgoing cookies.
+        await _tap(tester, find.widgetWithText(AppRow, 'Switch account'));
+        await _tapText(tester, 'Profile 20');
+        await _tick(
+            tester,
+            () =>
+                find
+                    .text(
+                        'Could not switch accounts. Try again or sign in again.')
+                    .evaluate()
+                    .isNotEmpty,
+            allowIo: true);
+        expect(mobile.hasCookies, isTrue);
+        expect(desktop.hasCookies, isTrue);
+        expect(mobile.snapshot.cookieHeader, 'SUB=mobile-10');
+        expect(desktop.snapshot.cookieHeader, 'SUB=desktop-10');
+        nav.currentState!.pop();
+        await tester.pumpAndSettle();
+
+        // 3) Contrast: server-confirmed expired session during rollback clears cookies.
+        mobileConfigOffline = false;
+        await _tap(tester, find.widgetWithText(AppRow, 'Switch account'));
+        await tester.tap(find.text('Add account'));
+        await _tick(
+            tester, () => find.byType(SessionPage).evaluate().isNotEmpty);
+        mobileConfigExpired = true;
+        nav.currentState!.pop(false);
+        await _tick(
+            tester,
+            () =>
+                !mobile.hasCookies &&
+                !desktop.hasCookies &&
+                find.byType(SessionPage).evaluate().isEmpty,
+            allowIo: true);
+        await tester.pumpWidget(const SizedBox());
+      }, createHttpClient: (_) => _Client(backend));
+    });
+
+    testWidgets(
+        'SUB rotation in acceptResponseCookies rebinds NotificationStore without breaking generation or background checks',
+        (tester) async {
+      await tester.runAsync(() async {
+        final mobileCookies = _CookieJar('mobile-10');
+        final desktopCookies = _CookieJar('desktop-10');
+        final backup = _MemoryCookieBackup();
+        final mobile = WebSession(store: mobileCookies, backup: backup);
+        final desktop =
+            WebSession(site: WeiboSite.desktop, store: desktopCookies);
+        final notifStore =
+            NotificationStore(path: '${temp.path}/notif-s1f06.db');
+        await notifStore.read();
+        final runtime = NotificationRuntime(
+            store: notifStore,
+            delivery: _NoopNotificationDelivery(),
+            scheduler: _NoopNotificationScheduler());
+        final backend = _AccountBackend();
+
+        try {
+          await HttpOverrides.runZoned(() async {
+            await tester.pumpWidget(_app(
+              FeedProbePage(
+                session: mobile,
+                desktopSession: desktop,
+                notifications: runtime,
+              ),
+            ));
+            for (var i = 0; i < 120; i++) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+              await tester.pump();
+              final shell = _shell(tester);
+              if (shell.authenticated && mobile.loginFingerprint != null) {
+                final fp = (await notifStore.read()).identity?.fingerprint;
+                if (fp == mobile.loginFingerprint) break;
+              }
+            }
+            expect(_shell(tester).authenticated, isTrue);
+            final initialFp = mobile.loginFingerprint!;
+            final initialGeneration = mobile.generation;
+            expect((await notifStore.read()).identity?.fingerprint, initialFp);
+
+            await mobile.acceptResponseCookies(
+              [Cookie('SUB', 'mobile-10-rotated')],
+              initialGeneration,
+            );
+
+            final rotatedFp = WebSession.fingerprint(
+                [web.Cookie(name: 'SUB', value: 'mobile-10-rotated')]);
+            String? boundFp;
+            for (var i = 0; i < 120 && boundFp != rotatedFp; i++) {
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+              await tester.pump();
+              boundFp = (await notifStore.read()).identity?.fingerprint;
+            }
+            expect(mobile.generation, initialGeneration);
+            expect(boundFp, rotatedFp);
+            expect(_shell(tester).homeFeedOwner, '10');
+
+            final reader = NotificationUnreadReader(
+              backup: backup,
+              request: (_, __) async => {
+                'ok': 1,
+                'data': {'uid': '10', 'cmt': 4}
+              },
+            );
+            final identity = (await notifStore.read()).identity;
+            final counts = await reader.read(identity!);
+            expect(counts.comments, 4);
+          }, createHttpClient: (_) => _Client(backend));
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+          await tester.pump();
+          await runtime.dispose();
+          mobile.dispose();
+          desktop.dispose();
+        }
+      });
+    });
   });
 
   group('F09 fullscreen video', () {
@@ -963,7 +1323,7 @@ void main() {
       await controller.seekTo(const Duration(seconds: 4));
       await _doubleTap(tester, left);
       expect(native.seeks.last, Duration.zero);
-      expect(find.text('−10s'), findsOneWidget);
+      expect(find.text('-10s'), findsOneWidget);
       await _doubleTap(tester, rect.center);
       expect(controller.value.isPlaying, isFalse);
       await tester.pump(const Duration(milliseconds: 60));
@@ -1347,7 +1707,17 @@ class _ReadingOwners extends ReadingStore {
 }
 
 class _AccountBackend {
+  final requests = <(Uri, String?)>[];
+  Object? Function(Uri uri, String? cookies)? errorFor;
+  Map<String, dynamic>? Function(Uri uri, String? cookies)? overrideResult;
+  List<Cookie> Function(Uri uri, String? cookies)? responseCookiesFor;
+
   Map<String, dynamic> result(Uri uri, String? cookies) {
+    requests.add((uri, cookies));
+    final err = errorFor?.call(uri, cookies);
+    if (err != null) throw err;
+    final custom = overrideResult?.call(uri, cookies);
+    if (custom != null) return custom;
     final uid = RegExp(r'SUB=(?:mobile|desktop)-(\d+)')
         .firstMatch(cookies ?? '')
         ?.group(1);
@@ -1370,6 +1740,9 @@ class _AccountBackend {
       _ => {'ok': 1, 'data': []},
     };
   }
+
+  List<Cookie> cookiesFor(Uri uri, String? cookies) =>
+      responseCookiesFor?.call(uri, cookies) ?? const [];
 }
 
 class _Client implements HttpClient {
@@ -1381,6 +1754,9 @@ class _Client implements HttpClient {
 
   @override
   Future<HttpClientRequest> getUrl(Uri url) async => _Request(backend, url);
+
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) async => _Request(backend, url);
 
   @override
   void close({bool force = false}) {}
@@ -1401,8 +1777,21 @@ class _Request implements HttpClientRequest {
   final _Headers headers = _Headers();
 
   @override
-  Future<HttpClientResponse> close() async =>
-      _Response(backend.result(uri, headers.cookie));
+  int contentLength = -1;
+
+  @override
+  void add(List<int> data) {}
+
+  @override
+  Future<void> addStream(Stream<List<int>> stream) => stream.drain<void>();
+
+  @override
+  void abort([Object? exception, StackTrace? stackTrace]) {}
+
+  @override
+  Future<HttpClientResponse> close() async => _Response(
+      backend.result(uri, headers.cookie),
+      backend.cookiesFor(uri, headers.cookie));
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -1421,14 +1810,14 @@ class _Headers implements HttpHeaders {
 }
 
 class _Response extends Stream<List<int>> implements HttpClientResponse {
-  _Response(this.body);
+  _Response(this.body, [this.cookies = const []]);
   final Map<String, dynamic> body;
 
   @override
   int get statusCode => 200;
 
   @override
-  List<Cookie> get cookies => [];
+  final List<Cookie> cookies;
 
   @override
   StreamSubscription<List<int>> listen(void Function(List<int>)? onData,
@@ -1460,4 +1849,35 @@ class _LoginWebView extends web.PlatformInAppWebViewWidget {
 
   @override
   void dispose() {}
+}
+
+class _MemoryCookieBackup implements CookieBackup {
+  List<web.Cookie> cookies = [];
+  @override
+  Future<List<web.Cookie>> read() async => cookies;
+  @override
+  Future<void> write(List<web.Cookie> cookies) async =>
+      this.cookies = List.of(cookies);
+  @override
+  Future<void> clear() async => cookies = [];
+}
+
+class _NoopNotificationDelivery implements NotificationDelivery {
+  @override
+  Future<bool> granted() async => true;
+  @override
+  Future<bool> requestPermission() async => true;
+  @override
+  Future<void> cancel(int id) async {}
+  @override
+  Future<bool> sendTestNotification() async => false;
+  @override
+  Future<void> show(NotificationNotice notice) async {}
+}
+
+class _NoopNotificationScheduler implements NotificationScheduler {
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<void> reconcile(NotificationPreferences prefs) async {}
 }

@@ -45,7 +45,7 @@ class _OfficialBlockingPageState extends State<OfficialBlockingPage> {
         title: Text(AppLocalizations.of(context)!.unblockUser),
         content: Text(_words
             ? _text('解除“${entry.title}”的所有官方屏蔽？本地过滤会保留。',
-                'Remove all official blocks for “${entry.title}”? Local filters are kept.')
+                'Remove all official blocks for "${entry.title}"? Local filters are kept.')
             : _text('解除这条微博的官方屏蔽？', 'Unblock this post on Weibo?')),
         actions: [
           TextButton(

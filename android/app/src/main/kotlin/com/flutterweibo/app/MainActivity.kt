@@ -9,6 +9,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.IntentFilter
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -227,9 +229,18 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "open" -> {
-                        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-                        result.success(null)
+                        val primary = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                        val fallback = batterySettingsIntent(
+                            BatteryOptimizationNavigator.Target.AppDetails(packageName),
+                        )
+                        val opened = runCatching { startActivity(primary) }.isSuccess ||
+                            runCatching { startActivity(fallback) }.isSuccess
+                        if (opened) {
+                            result.success(null)
+                        } else {
+                            result.error("notification_settings_unavailable", null, null)
+                        }
                     }
                     "ignoringBatteryOptimizations" -> {
                         val powerManager = getSystemService(POWER_SERVICE) as PowerManager
@@ -248,15 +259,31 @@ class MainActivity : FlutterActivity() {
                             result.error("battery_settings_unavailable", null, null)
                         }
                     }
-                    "openAutoStartSettings" -> {
-                        val targets = BatteryOptimizationNavigator.autoStartTargets(
+                    "hasAutoStartSettings" -> {
+                        val targets = BatteryOptimizationNavigator.oemAutoStartTargets(
                             Build.MANUFACTURER, Build.BRAND, packageName,
                         )
-                        if (BatteryOptimizationNavigator.open(targets, ::launchBatterySettings)) {
-                            result.success(null)
-                        } else {
-                            result.error("autostart_settings_unavailable", null, null)
+                        val available = runCatching {
+                            targets.any { target ->
+                                val info = resolveActivityCompat(batterySettingsIntent(target))
+                                info != null && info.activityInfo?.exported == true
+                            }
+                        }.getOrDefault(false)
+                        result.success(available)
+                    }
+                    "openAutoStartSettings" -> {
+                        val oemTargets = BatteryOptimizationNavigator.oemAutoStartTargets(
+                            Build.MANUFACTURER, Build.BRAND, packageName,
+                        )
+                        val outcome = when {
+                            BatteryOptimizationNavigator.open(oemTargets, ::launchBatterySettings) -> "oem"
+                            BatteryOptimizationNavigator.open(
+                                listOf(BatteryOptimizationNavigator.Target.AppDetails(packageName)),
+                                ::launchBatterySettings,
+                            ) -> "app_details"
+                            else -> "none"
                         }
+                        result.success(outcome)
                     }
                     else -> result.notImplemented()
                 }
@@ -346,8 +373,8 @@ class MainActivity : FlutterActivity() {
         "video/mp4", "video/quicktime"
     )
 
-    private fun launchBatterySettings(target: BatteryOptimizationNavigator.Target) {
-        val intent = when (target) {
+    private fun batterySettingsIntent(target: BatteryOptimizationNavigator.Target): Intent =
+        when (target) {
             is BatteryOptimizationNavigator.Target.Activity -> Intent().apply {
                 component = ComponentName(target.packageName, target.className)
                 target.extras.forEach { (name, value) -> putExtra(name, value) }
@@ -359,8 +386,18 @@ class MainActivity : FlutterActivity() {
             BatteryOptimizationNavigator.Target.BatteryOptimizationSettings ->
                 Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
         }
+
+    private fun resolveActivityCompat(intent: Intent): ResolveInfo? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.resolveActivity(intent, 0)
+        }
+
+    private fun launchBatterySettings(target: BatteryOptimizationNavigator.Target) {
         // The navigator catches launch failures. Package visibility can hide otherwise launchable targets.
-        startActivity(intent)
+        startActivity(batterySettingsIntent(target))
     }
 
     private fun cachedMediaFile(path: String, video: Boolean): File {

@@ -75,8 +75,6 @@ class _LibraryRange {
       bus.recordSuccess(scope);
       if (bus.isDirty(domain, since: startedAt, ownerUid: uid)) {
         reloadOnOpen = true;
-      } else {
-        bus.clearDirty(domain, ownerUid: uid);
       }
     }
   }
@@ -273,7 +271,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         removed?.dispose();
       });
-      _loadSelected();
+      _loadSelected(allowStaleRefresh: true);
     }
   }
 
@@ -332,7 +330,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
       _selected = selected;
       _selectedName = name;
     });
-    _loadSelected();
+    _loadSelected(allowStaleRefresh: true);
   }
 
   Future<T?> _openTagSheet<T>(WidgetBuilder builder) async {

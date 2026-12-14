@@ -18,7 +18,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notificationsMarkReadFailed =>
-      'Couldn’t mark all as read. Try again.';
+      'Couldn\'t mark all as read. Try again.';
 
   @override
   String get profileAllPosts => 'All posts';
@@ -102,7 +102,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get composerPhotoPickFailed =>
-      'Couldn’t read photos. Choose them again.';
+      'Couldn\'t read photos. Choose them again.';
 
   @override
   String get composerPhotoMembersOnly =>
@@ -110,7 +110,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get composerPhotoAccessUnknown =>
-      'Can’t verify photo access. Retry or send text.';
+      'Can\'t verify photo access. Retry or send text.';
 
   @override
   String get composerRemovePhoto => 'Remove photo';
@@ -199,7 +199,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readingTextExtraLarge => 'Extra large';
 
   @override
-  String get readingTextSaveFailed => 'Couldn’t save the reading text size';
+  String get readingTextSaveFailed => 'Couldn\'t save the reading text size';
 
   @override
   String get filterSelectedText => 'Filter selected text';
@@ -208,7 +208,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get keywordFilterAdded => 'Keyword filter added';
 
   @override
-  String get keywordFilterFailed => 'Couldn’t save keyword filters';
+  String get keywordFilterFailed => 'Couldn\'t save keyword filters';
 
   @override
   String get removeKeywordFilter => 'Remove keyword';
@@ -226,7 +226,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get cannotBlockYourOwnAccount =>
-      'You can’t block your own Weibo account';
+      'You can\'t block your own Weibo account';
 
   @override
   String get weiboBlockNeedsMatchingDesktopLogin =>
@@ -234,14 +234,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get timelineImageLayoutSaveFailed =>
-      'Couldn’t save the image layout setting.';
+      'Couldn\'t save the image layout setting.';
 
   @override
   String get timelineImagePreferenceFailed =>
-      'Couldn’t save the image quality setting.';
+      'Couldn\'t save the image quality setting.';
 
   @override
-  String get unableToLoadPleaseTryAgainLater => 'Couldn’t load. Try again.';
+  String get unableToLoadPleaseTryAgainLater => 'Couldn\'t load. Try again.';
 
   @override
   String get messageRequests => 'Message requests';
@@ -491,7 +491,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToLoadTheNextPageOf =>
-      'Couldn’t load more likes. Refresh to retry.';
+      'Couldn\'t load more likes. Refresh to retry.';
 
   @override
   String get yourAccountHasChangedRefreshNotifications =>
@@ -503,7 +503,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToLoadTheNextPageRefresh =>
-      'Couldn’t load more notifications. Refresh to retry.';
+      'Couldn\'t load more notifications. Refresh to retry.';
 
   @override
   String get yourWebSessionHasExpiredPleaseLog =>
@@ -515,11 +515,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get noUsableNotificationDataWasReturned =>
-      'Couldn’t load notifications. Try again.';
+      'Couldn\'t load notifications. Try again.';
 
   @override
   String get unableToReadNotificationsPleaseTryAgain =>
-      'Couldn’t load notifications. Try again.';
+      'Couldn\'t load notifications. Try again.';
 
   @override
   String get unableToReadThisNotification =>
@@ -594,7 +594,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get couldNotSaveSettingsChangesApplyUntil =>
-      'Settings weren’t saved. Active until the app closes.';
+      'Settings weren\'t saved. Active until the app closes.';
 
   @override
   String get unableToRefreshTryAgain => 'Unable to refresh. Try again.';
@@ -736,7 +736,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get thisRemovesSavedLoginsForBothWeibo =>
-      'Signing out removes saved logins and offline messages from this device. You’ll need to sign in again.';
+      'Signing out removes saved logins and offline messages from this device. You\'ll need to sign in again.';
 
   @override
   String get cancel => 'Cancel';
@@ -844,14 +844,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get unableToOpenTheWeiboWebsite => 'Unable to open the Weibo website.';
 
   @override
-  String get restoringYourLoginPleaseWait => 'Restoring login…';
+  String get restoringYourLoginPleaseWait => 'Restoring login...';
 
   @override
-  String get updatingYourLoginPleaseWait => 'Updating login…';
+  String get updatingYourLoginPleaseWait => 'Updating login...';
 
   @override
   String get couldNotClearThePreviousSessionTry =>
-      'Couldn’t clear the previous login. Retry before logging in.';
+      'Couldn\'t clear the previous login. Retry before logging in.';
 
   @override
   String get noDraftsYet => 'No drafts yet';
@@ -901,10 +901,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Logged out. Saved logins and offline content cleared.';
 
   @override
-  String get unableToClearYourLoginPleaseTry => 'Couldn’t sign out. Try again.';
+  String get unableToClearYourLoginPleaseTry =>
+      'Couldn\'t sign out. Try again.';
 
   @override
-  String get restoringLogin => 'Restoring login…';
+  String get restoringLogin => 'Restoring login...';
 
   @override
   String get loggedIn => 'Logged in';
@@ -929,7 +930,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToReadSearchResultsTryAgain =>
-      'Couldn’t load results. Try again.';
+      'Couldn\'t load results. Try again.';
 
   @override
   String get searchWeibo => 'Search Weibo';
@@ -942,7 +943,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String searchResultsFor0(String value0) {
-    return 'Search results for “$value0”';
+    return 'Search results for \"$value0\"';
   }
 
   @override
@@ -1017,7 +1018,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get youReAllCaughtUp => 'You’re all caught up';
+  String get youReAllCaughtUp => 'You\'re all caught up';
 
   @override
   String get hideReplies => 'Hide replies';
@@ -1089,7 +1090,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToSortCommentsByTimeWithout =>
-      'Unable to sort comments by time without the author’s details.';
+      'Unable to sort comments by time without the author\'s details.';
 
   @override
   String get time => 'Time';
@@ -1099,7 +1100,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Time sorting is unavailable for this post.';
 
   @override
-  String get unableToReadTheListPleaseTry => 'Can’t read this list right now.';
+  String get unableToReadTheListPleaseTry => 'Can\'t read this list right now.';
 
   @override
   String get theResponseIsMissingRequiredInformationTry =>
@@ -1136,7 +1137,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Sending failed. Check the result before trying again.';
 
   @override
-  String get sending => 'Sending…';
+  String get sending => 'Sending...';
 
   @override
   String get send => 'Send';
@@ -1169,7 +1170,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToLoadThisProfileTryAgain =>
-      'Couldn’t load profile. Try again.';
+      'Couldn\'t load profile. Try again.';
 
   @override
   String get theReturnedProfileDoesNotMatchThis =>
@@ -1177,7 +1178,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get postsAreUnavailableForThisUser =>
-      'This user’s posts are unavailable.';
+      'This user\'s posts are unavailable.';
 
   @override
   String get unableToLoadThisProfileTryAgain2 =>
@@ -1185,7 +1186,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get postsAreUnavailableForThisUser2 =>
-      'This user’s posts are unavailable.';
+      'This user\'s posts are unavailable.';
 
   @override
   String get noPostsAvailable => 'No posts available';
@@ -1247,7 +1248,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToLoadChannelsCheckYourLogin =>
-      'Couldn’t load channels. Check login and retry.';
+      'Couldn\'t load channels. Check login and retry.';
 
   @override
   String get popular => 'Popular';
@@ -1261,7 +1262,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get thisChannelIsMissingTheInformationNeeded =>
-      'Can’t open this channel right now.';
+      'Can\'t open this channel right now.';
 
   @override
   String get unableToLoadCheckYourConnectionAnd =>
@@ -1305,7 +1306,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToLoadYourFollowingFeedCheck =>
-      'Couldn’t load your following feed. Try again.';
+      'Couldn\'t load your following feed. Try again.';
 
   @override
   String get playVideo => 'Play video';
@@ -1610,7 +1611,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get diagnosticsCouldNotLoadRestartTheApp =>
-      'Couldn’t load diagnostics. Restart the app.';
+      'Couldn\'t load diagnostics. Restart the app.';
 
   @override
   String get unableToConfirmDiagnosticSettingsCloseAnd =>
@@ -1618,7 +1619,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToEnableDiagnosticsCollectionHasBeen =>
-      'Couldn’t start diagnostics. Try again.';
+      'Couldn\'t start diagnostics. Try again.';
 
   @override
   String loginRequests0(String value0) {
@@ -1664,14 +1665,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'Log in on the website. This page closes automatically when login succeeds.';
 
   @override
-  String get verifyingLogin => 'Verifying login…';
+  String get verifyingLogin => 'Verifying login...';
 
   @override
-  String get loggedInSavingYourSession => 'Saving your login…';
+  String get loggedInSavingYourSession => 'Saving your login...';
 
   @override
   String get loginVerifiedButItCouldNotBe =>
-      'Login verified, but it could not be saved securely. Retrying…';
+      'Login verified, but it could not be saved securely. Retrying...';
 
   @override
   String get unableToVerifyLoginCheckYourConnection =>
@@ -1682,7 +1683,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToLoadTheLoginPageReturn =>
-      'Couldn’t load the sign-in page. Try again.';
+      'Couldn\'t load the sign-in page. Try again.';
 
   @override
   String unableToLoadTheLoginPageHttp(String statusCode) {
@@ -1759,17 +1760,17 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToRestoreWebviewCookiesYourSaved =>
-      'Couldn’t restore your login. Your login details are saved.';
+      'Couldn\'t restore your login. Your login details are saved.';
 
   @override
-  String get readingTheAppSSavedWebSession => 'Reading saved login…';
+  String get readingTheAppSSavedWebSession => 'Reading saved login...';
 
   @override
-  String get preparingWebSession => 'Opening sign-in…';
+  String get preparingWebSession => 'Opening sign-in...';
 
   @override
   String get sessionLoadedButCouldNotBeSaved =>
-      'Couldn’t save your login. Try again.';
+      'Couldn\'t save your login. Try again.';
 
   @override
   String get sessionSavedSecurelyLoginStillNeedsTo =>
@@ -1780,7 +1781,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToReadYourSavedLoginIt =>
-      'Couldn’t read saved login. It is retained. Retry.';
+      'Couldn\'t read saved login. It is retained. Retry.';
 
   @override
   String get updatingTheWebSessionReturnToThe =>
@@ -1792,11 +1793,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get clearingWebSession => 'Clearing login details…';
+  String get clearingWebSession => 'Clearing login details...';
 
   @override
   String get unableToClearWebSessionTryAgain =>
-      'Couldn’t clear your login. Try again.';
+      'Couldn\'t clear your login. Try again.';
 
   @override
   String get unableToFullyClearTheSessionTry =>
@@ -1808,18 +1809,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToClearWebSessionTryAgain2 =>
-      'Couldn’t clear your login. Try again.';
+      'Couldn\'t clear your login. Try again.';
 
   @override
   String get unableToStartAGuestSessionTry =>
       'Guest access is unavailable. Try again or sign in.';
 
   @override
-  String get thisAddressIsOutsideTheCurrentWeibo => 'Can’t open this link.';
+  String get thisAddressIsOutsideTheCurrentWeibo => 'Can\'t open this link.';
 
   @override
   String get unableToReadYourSavedLoginTry =>
-      'Couldn’t read your login. Try again.';
+      'Couldn\'t read your login. Try again.';
 
   @override
   String get requestTimedOutCheckYourConnectionAnd =>
@@ -1858,7 +1859,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unexpectedResponseFormatExpectedAJsonObject =>
-      'Couldn’t read the content. Try again.';
+      'Couldn\'t read the content. Try again.';
 
   @override
   String get aWebpageWasReturnedOpenTheLogin =>
@@ -1892,21 +1893,22 @@ class AppLocalizationsEn extends AppLocalizations {
       'Weibo requires additional verification. Login is not complete.';
 
   @override
-  String get redirectReceivedWaitingToReturnToWeibo => 'Verifying your login…';
+  String get redirectReceivedWaitingToReturnToWeibo =>
+      'Verifying your login...';
 
   @override
   String get loginIsNotCompleteCheckTheResponse =>
       'Sign-in incomplete. Try again.';
 
   @override
-  String get unableToRestoreLogin => 'Couldn’t restore your login.';
+  String get unableToRestoreLogin => 'Couldn\'t restore your login.';
 
   @override
   String get loginIdentityNotVerified => 'Login identity not verified.';
 
   @override
   String get unexpectedLoginResponseFormat =>
-      'Couldn’t verify your login. Try again.';
+      'Couldn\'t verify your login. Try again.';
 
   @override
   String get language => 'Language';
@@ -1963,7 +1965,7 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get writeSomething => 'Write something…';
+  String get writeSomething => 'Write something...';
 
   @override
   String yesterday0(String value0) {
@@ -2188,10 +2190,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get filterKeywordHint => 'Text to filter';
 
   @override
-  String get filterSaving => 'Saving…';
+  String get filterSaving => 'Saving...';
 
   @override
-  String get filterSaveFailed => 'Couldn’t save. Try again.';
+  String get filterSaveFailed => 'Couldn\'t save. Try again.';
 
   @override
   String get weiboBlockedUsers => 'Weibo blocked accounts';
@@ -2257,7 +2259,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get mediaPhotoPermission => 'Allow photo access to save';
 
   @override
-  String get mediaFormatUnsupported => 'This format can’t be saved yet';
+  String get mediaFormatUnsupported => 'This format can\'t be saved yet';
 
   @override
   String get mediaTooLarge => 'File is too large to save';
@@ -2275,7 +2277,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get subscriptionIncludeSpecial => 'Include Special Follows';
 
   @override
-  String get subscriptionSaveFailed => 'Couldn’t save. Try again.';
+  String get subscriptionSaveFailed => 'Couldn\'t save. Try again.';
 
   @override
   String get profileViewCover => 'View cover';
@@ -2299,7 +2301,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get offlineDownloadPaused => 'Paused';
 
   @override
-  String get offlineDownloadFailed => 'Couldn’t save offline';
+  String get offlineDownloadFailed => 'Couldn\'t save offline';
 
   @override
   String get offlineEmpty => 'No posts saved offline';
@@ -2312,7 +2314,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Remove some offline saves or raise the storage limit';
 
   @override
-  String get offlineUnsupported => 'This media can’t be saved offline';
+  String get offlineUnsupported => 'This media can\'t be saved offline';
 
   @override
   String get offlineClearCache => 'Clear cache';
@@ -2339,7 +2341,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get offlineRemoveDownload => 'Remove from offline saves';
 
   @override
-  String get offlineSaveFailed => 'Couldn’t save. Try again.';
+  String get offlineSaveFailed => 'Couldn\'t save. Try again.';
 
   @override
   String offlineSizeMb(String size) {
@@ -2383,7 +2385,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notificationOpenSettings => 'System settings';
 
   @override
-  String get notificationSaveFailed => 'Couldn’t save settings. Try again.';
+  String get notificationSaveFailed => 'Couldn\'t save settings. Try again.';
 
   @override
   String get notificationSendTest => 'Send test notification';
@@ -2396,7 +2398,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notificationTestFailed =>
-      'Couldn’t send the test notification. Try again.';
+      'Couldn\'t send the test notification. Try again.';
 
   @override
   String get notificationBackgroundNote => 'Background checks may be delayed.';
@@ -2451,7 +2453,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notificationRemoteCached => 'Saved settings · Refresh failed';
 
   @override
-  String get notificationRemoteFailed => 'Couldn’t load Weibo settings';
+  String get notificationRemoteFailed => 'Couldn\'t load Weibo settings';
 
   @override
   String get notificationRemoteRefresh => 'Refresh Weibo settings';
@@ -2552,7 +2554,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get shareCopied => 'Copied';
 
   @override
-  String get shareFailed => 'Couldn’t share. Try again.';
+  String get shareFailed => 'Couldn\'t share. Try again.';
 
   @override
   String get shareChooseChat => 'Choose conversation';
@@ -2615,7 +2617,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backgroundCheckLatest => 'Latest background check';
 
   @override
-  String get backgroundCheckLoading => 'Loading…';
+  String get backgroundCheckLoading => 'Loading...';
 
   @override
   String get backgroundCheckEmpty => 'No checks yet';
@@ -2681,7 +2683,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get backgroundCheckPermissionOff => 'System notifications off';
 
   @override
-  String get backgroundCheckDeliveryFailed => 'Couldn’t submit notifications';
+  String get backgroundCheckDeliveryFailed => 'Couldn\'t submit notifications';
 
   @override
   String backgroundCheckReport(int count) {
@@ -2731,11 +2733,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get favoriteTagLimit => 'Choose up to two tags per bookmark.';
 
   @override
-  String get favoriteTagWriteFailed => 'Couldn’t save tags. Try again.';
+  String get favoriteTagWriteFailed => 'Couldn\'t save tags. Try again.';
 
   @override
   String get favoriteTagAssignmentUnavailable =>
-      'Couldn’t load this post’s tags. Refresh and try again.';
+      'Couldn\'t load this post\'s tags. Refresh and try again.';
 
   @override
   String get favoriteTags => 'Bookmark tags';
@@ -2747,7 +2749,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get untaggedFavorites => 'Untagged';
 
   @override
-  String get favoriteTagsUnavailable => 'Couldn’t load tags';
+  String get favoriteTagsUnavailable => 'Couldn\'t load tags';
 
   @override
   String get emptyFavoriteTag => 'No bookmarks';
@@ -2765,7 +2767,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileShowReading => 'Show resume button';
 
   @override
-  String get readingPositionSaveFailed => 'Couldn’t save reading position';
+  String get readingPositionSaveFailed => 'Couldn\'t save reading position';
 
   @override
   String get mediaLivePhotoShareHint => 'Requires a compatible receiving app';
@@ -2841,7 +2843,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get posterHotCommentsEmpty => 'No top comments';
 
   @override
-  String get posterHotCommentsFailed => 'Couldn’t load top comments';
+  String get posterHotCommentsFailed => 'Couldn\'t load top comments';
 
   @override
   String get posterQr => 'Original post QR code';
@@ -2856,7 +2858,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get posterSaved => 'Saved';
 
   @override
-  String get posterShareFailed => 'Couldn’t share. Try again.';
+  String get posterShareFailed => 'Couldn\'t share. Try again.';
 
   @override
   String get posterClose => 'Close';
@@ -2868,10 +2870,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get shareStillImageOnly => 'Share still image only';
 
   @override
-  String get shareLivePhotoFailed => 'Couldn’t share Live Photo';
+  String get shareLivePhotoFailed => 'Couldn\'t share Live Photo';
 
   @override
-  String get postActionInProgress => 'Working…';
+  String get postActionInProgress => 'Working...';
 
   @override
   String get notificationBatteryRestrictions =>
@@ -2902,11 +2904,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get officialSettingsSignIn => 'Sign in to view these settings.';
 
   @override
-  String get officialSettingsUnavailable => 'Couldn’t sync. Try again.';
+  String get officialSettingsUnavailable => 'Couldn\'t sync. Try again.';
 
   @override
   String get officialSettingsCached =>
-      'Couldn’t refresh. Showing saved settings.';
+      'Couldn\'t refresh. Showing saved settings.';
 
   @override
   String get officialSettingsSaved => 'Saved settings';
@@ -3034,7 +3036,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get officialFilterRules => 'Weibo blocks · Read-only';
 
   @override
-  String get officialFiltersCached => 'Couldn’t refresh. Showing saved rules.';
+  String get officialFiltersCached => 'Couldn\'t refresh. Showing saved rules.';
 
   @override
   String get officialFilterUnknownExpiry => 'Posts · Expiry unknown';
@@ -3103,7 +3105,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get searchHistoryUpdateFailed =>
-      'Couldn’t update recent searches. Try again.';
+      'Couldn\'t update recent searches. Try again.';
 
   @override
   String get searchExpandRecent => 'Expand';
@@ -3273,7 +3275,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get readingRemoved => 'Removed';
 
   @override
-  String get readingRemoveFailed => 'Couldn’t remove posts. Try again.';
+  String get readingRemoveFailed => 'Couldn\'t remove posts. Try again.';
 
   @override
   String get readingRemoveDownloadImpact =>
@@ -3291,10 +3293,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Clear all browsing history on this device for this account.';
 
   @override
-  String get chatContactsLoadFailed => 'Couldn’t load friends. Try again.';
+  String get chatContactsLoadFailed => 'Couldn\'t load friends. Try again.';
 
   @override
-  String get chatInviteFailed => 'Couldn’t invite these friends.';
+  String get chatInviteFailed => 'Couldn\'t invite these friends.';
 
   @override
   String get chatChooseMutualFriends => 'Choose friends who follow you back.';
@@ -3303,21 +3305,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatRemoteSearchFailed => 'Search failed. Try again.';
 
   @override
-  String get chatGroupLoadFailed => 'Couldn’t load group info. Try again.';
+  String get chatGroupLoadFailed => 'Couldn\'t load group info. Try again.';
 
   @override
-  String get chatGroupNotMember => 'You’re no longer in this group.';
+  String get chatGroupNotMember => 'You\'re no longer in this group.';
 
   @override
   String get chatGroupLeaveUnconfirmed =>
-      'Couldn’t confirm you left. Check the group list first.';
+      'Couldn\'t confirm you left. Check the group list first.';
 
   @override
-  String get chatGroupRemoveFailed => 'Couldn’t remove this member.';
+  String get chatGroupRemoveFailed => 'Couldn\'t remove this member.';
 
   @override
   String get chatGroupAdminChangeFailed =>
-      'Couldn’t change this member’s permissions.';
+      'Couldn\'t change this member\'s permissions.';
 
   @override
   String get chatGroupActionUnconfirmed =>
@@ -3329,11 +3331,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatGroupManageDenied =>
-      'You don’t have permission to manage this group.';
+      'You don\'t have permission to manage this group.';
 
   @override
   String get chatGroupActionFailed =>
-      'Couldn’t complete the action. Try again.';
+      'Couldn\'t complete the action. Try again.';
 
   @override
   String get bottomCompose => 'Compose';
@@ -3526,7 +3528,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileLastSeenDismiss => 'Dismiss last seen prompt';
 
   @override
-  String get profileLastSeenMissing => 'Couldn’t find the last seen post.';
+  String get profileLastSeenMissing => 'Couldn\'t find the last seen post.';
 
   @override
   String get homeDefaultBoard => 'Default home board';
@@ -3661,7 +3663,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get addAccount => 'Add account';
 
   @override
-  String get closeComposerDiscard => 'Don’t save';
+  String get closeComposerDiscard => 'Don\'t save';
 
   @override
   String get closeComposerDraft => 'Save this draft?';
@@ -3749,7 +3751,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get logoutSavedAccountMessage =>
-      'This account’s web login and local cache will be cleared. You can sign in again later.';
+      'This account\'s web login and local cache will be cleared. You can sign in again later.';
 
   @override
   String get saveDraft => 'Save draft';
@@ -3781,7 +3783,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get videoPlaybackSpeed => 'Playback speed';
 
   @override
-  String get videoSeekBackward => '−10s';
+  String get videoSeekBackward => '-10s';
 
   @override
   String get videoSeekForward => '+10s';
@@ -3914,7 +3916,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get imageVisionCodes => 'Recognized codes';
 
   @override
-  String get imageVisionScanning => 'Recognizing…';
+  String get imageVisionScanning => 'Recognizing...';
 
   @override
   String get imageVisionNoCodes => 'No QR codes or barcodes found.';
@@ -4176,7 +4178,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get liveOpenWebRoom => 'Open live room';
 
   @override
-  String get liveLoading => 'Loading live stream…';
+  String get liveLoading => 'Loading live stream...';
 
   @override
   String get liveEndedTitle => 'Live stream ended';
@@ -4284,7 +4286,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get unableToParseResponseTryAgain =>
-      'Unable to parse response data. Try again.';
+      'Couldn\'t read the content. Try again.';
 
   @override
   String get copyErrorDetails => 'Copy diagnostic';
@@ -4313,7 +4315,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get followGroupsNameLabel => 'Group name';
 
   @override
-  String get followGroupsNameHint => 'Enter name (1–8 characters)';
+  String get followGroupsNameHint => 'Enter name (1-8 characters)';
 
   @override
   String get followGroupsNameEmpty => 'Enter a group name';
@@ -4463,7 +4465,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get detailLoadFoldedComments => 'Try loading folded comments';
 
   @override
-  String get detailLoadingFoldedComments => 'Loading folded comments…';
+  String get detailLoadingFoldedComments => 'Loading folded comments...';
 
   @override
   String get detailNoFoldedCommentsFound =>
@@ -4603,4 +4605,14 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsStripPhotoExif => 'Strip photo EXIF metadata on upload';
+
+  @override
+  String get bottomTabCurrentIconTap => 'Current bottom tab tap';
+
+  @override
+  String get bottomTabTapSingleTopDoubleRefresh =>
+      'Single tap to top, double tap to refresh';
+
+  @override
+  String get bottomTabTapDoubleTopOnly => 'Double tap to top only';
 }

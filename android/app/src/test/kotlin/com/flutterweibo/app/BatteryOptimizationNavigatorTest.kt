@@ -18,17 +18,23 @@ class BatteryOptimizationNavigatorTest {
         BatteryOptimizationNavigator.targets(manufacturer, brand, packageName, appLabel)
 
     @Test
-    fun xiaomiAliasesUsePowerKeeperWithAppExtrasThenAutostart() {
+    fun xiaomiAliasesUsePowerKeeperWithAppExtrasAndExcludeAutostart() {
         val expected = listOf(
             Activity(
                 "com.miui.powerkeeper",
                 "com.miui.powerkeeper.ui.HiddenAppsConfigActivity",
                 mapOf("package_name" to packageName, "package_label" to appLabel),
             ),
-            Activity("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
         ) + oemFallback
         for (alias in listOf(" Xiaomi ", "Redmi", "POCO", "BlackShark")) {
-            assertEquals(alias, expected, targets(manufacturer = alias, brand = "unknown"))
+            val resolved = targets(manufacturer = alias, brand = "unknown")
+            assertEquals(alias, expected, resolved)
+            assertFalse(
+                resolved.any {
+                    it is Activity &&
+                        it.className == "com.miui.permcenter.autostart.AutoStartManagementActivity"
+                },
+            )
             assertEquals(alias, expected, targets(manufacturer = "unknown", brand = alias))
         }
     }
@@ -89,15 +95,15 @@ class BatteryOptimizationNavigatorTest {
     }
 
     @Test
-    fun otherDevicesStartWithStandardBatterySettings() {
+    fun otherDevicesStartWithAppDetailsBeforeStandardBatterySettings() {
         for (manufacturer in listOf("Google", "AOSP", "Motorola", "Nothing", "other", "")) {
-            assertEquals(manufacturer, listOf(BatteryOptimizationSettings, appDetails), targets(manufacturer))
+            assertEquals(manufacturer, listOf(appDetails, BatteryOptimizationSettings), targets(manufacturer))
         }
     }
 
     @Test
     fun absentAndUnexportedActivitiesFallThroughToAppDetailsAndThenStandardSettings() {
-        val targets = targets(manufacturer = "Xiaomi")
+        val targets = targets(manufacturer = "Huawei")
         for (available in listOf(appDetails, BatteryOptimizationSettings)) {
             val attempted = mutableListOf<BatteryOptimizationNavigator.Target>()
             assertTrue(BatteryOptimizationNavigator.open(targets) { target ->
@@ -119,6 +125,37 @@ class BatteryOptimizationNavigatorTest {
         val attempted = mutableListOf<BatteryOptimizationNavigator.Target>()
         assertTrue(BatteryOptimizationNavigator.open(targets) { attempted.add(it) })
         assertEquals(listOf(targets.first()), attempted)
+    }
+
+    @Test
+    fun oemAutoStartTargetsExcludeFallbackAndReturnEmptyForGoogleAndSamsung() {
+        assertEquals(
+            listOf(
+                Activity("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            ),
+            BatteryOptimizationNavigator.oemAutoStartTargets("Xiaomi", "Redmi", packageName),
+        )
+        assertEquals(
+            listOf(
+                Activity("com.oplus.safecenter", "com.oplus.safecenter.startupapp.StartupAppListActivity"),
+                Activity("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            ),
+            BatteryOptimizationNavigator.oemAutoStartTargets("OPPO", "OnePlus", packageName),
+        )
+        for ((manufacturer, brand) in listOf(
+            "Google" to "Pixel",
+            "Google" to "google",
+            "samsung" to "samsung",
+            "SAMSUNG" to "SM-S918B",
+            "AOSP" to "generic",
+            null to null,
+        )) {
+            assertEquals(
+                "$manufacturer/$brand",
+                emptyList<BatteryOptimizationNavigator.Target>(),
+                BatteryOptimizationNavigator.oemAutoStartTargets(manufacturer, brand, packageName),
+            )
+        }
     }
 
     @Test

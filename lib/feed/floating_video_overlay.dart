@@ -83,6 +83,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
         s.controller.setLooping(VideoPlaybackSettings.loopVideo.value));
   }
 
+  static const _mediaOwnerId = 'floating';
   static final FloatingVideoManager instance = FloatingVideoManager._();
 
   FloatingVideoSession? _session;
@@ -90,7 +91,10 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   DateTime _lastNowPlayingSync = DateTime.fromMillisecondsSinceEpoch(0);
   bool _lastSyncedPlaying = false;
   bool _pausedForNativePip = false;
-  bool _foreground = true;
+  bool _foreground =
+      (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) ==
+          AppLifecycleState.resumed;
+  bool _collapsed = false;
   bool _wasInPip = false;
   bool _recoveringError = false;
   int _recoveryGeneration = 0;
@@ -106,16 +110,58 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     if (_hostCount > 0) _hostCount--;
   }
 
+  void setCollapsed(bool collapsed) {
+    if (_collapsed == collapsed) return;
+    _collapsed = collapsed;
+    _syncKeepScreenOn();
+  }
+
+  void _syncKeepScreenOn({bool? force}) {
+    final session = _session;
+    final value = session?.controller.value;
+    final inPip = MediaSystemControl.isInPictureInPicture.value;
+    final visible = session != null &&
+        !session.audioOnly &&
+        (inPip || (_foreground && !_collapsed));
+    final enabled = force ??
+        (visible &&
+            value != null &&
+            value.isInitialized &&
+            !value.hasError &&
+            value.isPlaying);
+    unawaited(MediaSystemControl.setKeepScreenOnFor(_mediaOwnerId, enabled));
+  }
+
+  void _onPermanentPlaybackError() {
+    _lastSyncedPlaying = false;
+    _syncKeepScreenOn(force: false);
+    unawaited(MediaSystemControl.setAutoPip(
+      enabled: false,
+      owner: _mediaOwnerId,
+    ));
+    unawaited(MediaSystemControl.clearNowPlaying(owner: _mediaOwnerId));
+  }
+
   void minimize(FloatingVideoSession next) {
     final prev = _session;
     _session = next;
+    if (!identical(prev, next)) _collapsed = false;
     _pausedForNativePip = false;
     _recoveringError = false;
     _recoveryGeneration++;
+    _lastNowPlayingSync = DateTime.fromMillisecondsSinceEpoch(0);
+    _lastSyncedPlaying = next.controller.value.isInitialized &&
+        !next.controller.value.hasError &&
+        next.controller.value.isPlaying;
     if (next.controller.value.isInitialized && !next.video.isLive) {
       next.lastPosition = next.controller.value.position;
     }
+    next.controller.removeListener(_onControllerTick);
     next.controller.addListener(_onControllerTick);
+    _syncKeepScreenOn();
+    if (next.muted) {
+      unawaited(MediaSystemControl.clearNowPlaying(owner: _mediaOwnerId));
+    }
     _syncAutoPip();
     _syncNowPlaying(force: true);
     notifyListeners();
@@ -130,6 +176,10 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final current = _session;
     if (current == null) return null;
     _session = null;
+    _collapsed = false;
+    _pausedForNativePip = false;
+    _lastSyncedPlaying = false;
+    _syncKeepScreenOn(force: false);
     _recoveringError = false;
     _recoveryGeneration++;
     current.controller.removeListener(_onControllerTick);
@@ -141,10 +191,17 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final current = _session;
     if (current == null) return;
     _session = null;
+    _collapsed = false;
+    _pausedForNativePip = false;
+    _lastSyncedPlaying = false;
+    _syncKeepScreenOn(force: false);
     _recoveringError = false;
     _recoveryGeneration++;
-    unawaited(MediaSystemControl.setAutoPip(enabled: false));
-    unawaited(MediaSystemControl.clearNowPlaying());
+    unawaited(MediaSystemControl.setAutoPip(
+      enabled: false,
+      owner: _mediaOwnerId,
+    ));
+    unawaited(MediaSystemControl.clearNowPlaying(owner: _mediaOwnerId));
     notifyListeners();
     _detachSession(current);
   }
@@ -201,6 +258,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
         await s.controller.play();
       }
     } catch (_) {}
+    _syncKeepScreenOn();
     _syncNowPlaying(force: true);
     notifyListeners();
   }
@@ -214,7 +272,11 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     } catch (_) {}
     unawaited(MediaSystemControl.setAudioMixWithOthers(s.muted));
     if (s.muted) {
-      unawaited(MediaSystemControl.clearNowPlaying());
+      unawaited(MediaSystemControl.clearNowPlaying(owner: _mediaOwnerId));
+      if (VideoPlaybackSettings.backgroundExitBehavior.value ==
+          VideoExitBehavior.floatingWindow) {
+        _syncAutoPip();
+      }
     } else {
       _syncNowPlaying(force: true);
     }
@@ -225,6 +287,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final s = _session;
     if (s == null) return;
     s.audioOnly = !s.audioOnly;
+    _syncKeepScreenOn();
     if (s.audioOnly && s.muted) {
       s.muted = false;
       try {
@@ -281,6 +344,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   void _onControllerTick() {
+    _syncKeepScreenOn();
     final s = _session;
     if (s == null) return;
     final value = s.controller.value;
@@ -317,6 +381,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
         unawaited(_recoverFloatingSession(s, _recoveryGeneration));
       } else {
         _recoveringError = false;
+        _onPermanentPlaybackError();
       }
       return;
     }
@@ -376,6 +441,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     }
     if (nextUrl == null) {
       _recoveringError = false;
+      _onPermanentPlaybackError();
       notifyListeners();
       return;
     }
@@ -383,6 +449,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final options = VideoPlayerOptions(
       mixWithOthers: s.muted,
       allowBackgroundPlayback: true,
+      preventsDisplaySleepDuringVideoPlayback: false,
     );
     final replacement = VideoPlayerController.networkUrl(
       Uri.parse(nextUrl),
@@ -425,6 +492,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
       s.controller = replacement;
       s.candidateIndex = nextIndex;
       replacement.addListener(_onControllerTick);
+      _syncKeepScreenOn();
       _recoveringError = false;
       _syncAutoPip();
       _syncNowPlaying(force: true);
@@ -450,6 +518,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
           http: classified.http,
           path: nextUrl,
         );
+        _onPermanentPlaybackError();
         notifyListeners();
       }
     }
@@ -459,6 +528,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final s = _session;
     if (s == null) return;
     final value = s.controller.value;
+    if (value.hasError) return;
     final size = value.size;
     unawaited(MediaSystemControl.setAutoPip(
       enabled: VideoPlaybackSettings.backgroundExitBehavior.value ==
@@ -467,6 +537,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
       aspectHeight: size.height > 0 ? size.height.round() : 9,
       isLive: s.video.isLive,
       isPlaying: value.isPlaying,
+      owner: _mediaOwnerId,
     ));
   }
 
@@ -474,7 +545,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     final s = _session;
     if (s == null || s.muted) return;
     final value = s.controller.value;
-    if (!value.isInitialized) return;
+    if (!value.isInitialized || value.hasError) return;
     _lastNowPlayingSync = DateTime.now();
     _lastSyncedPlaying = value.isPlaying;
     unawaited(MediaSystemControl.updateNowPlaying(
@@ -486,6 +557,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
       backgroundAllowed: VideoPlaybackSettings.backgroundExitBehavior.value ==
           VideoExitBehavior.audioOnly,
       isLive: s.video.isLive,
+      owner: _mediaOwnerId,
     ));
   }
 
@@ -502,6 +574,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
       unawaited(s.controller.pause());
     }
     _wasInPip = inPip;
+    _syncKeepScreenOn();
     notifyListeners();
   }
 
@@ -548,6 +621,10 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
+    if (_foreground) {
+      unawaited(MediaSystemControl.resyncKeepScreenOn());
+    }
+    _syncKeepScreenOn();
     final s = _session;
     if (s == null) return;
     if (!_foreground &&
@@ -559,6 +636,8 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    close();
+    _syncKeepScreenOn(force: false);
     _remoteSub?.cancel();
     MediaSystemControl.isInPictureInPicture.removeListener(_onPipStateChanged);
     VideoPlaybackSettings.loopVideo.removeListener(_syncLooping);
@@ -608,6 +687,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
     FloatingVideoManager.instance.registerHost();
     FloatingVideoManager.instance.addListener(_changed);
     _lastSession = FloatingVideoManager.instance.session;
+    FloatingVideoManager.instance.setCollapsed(false);
     MediaSystemControl.isInPictureInPicture.addListener(_changed);
     VideoPlaybackSettings.floatingPosition.addListener(_changed);
   }
@@ -667,6 +747,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
       if (!identical(session, _lastSession)) {
         _lastSession = session;
         _collapsed = false;
+        FloatingVideoManager.instance.setCollapsed(false);
         _dragOffset = null;
         _showControls = true;
         _hideTimer?.cancel();
@@ -683,10 +764,12 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
 
   void _collapse() {
     _hideTimer?.cancel();
+    FloatingVideoManager.instance.setCollapsed(true);
     setState(() => _collapsed = true);
   }
 
   void _unfold() {
+    FloatingVideoManager.instance.setCollapsed(false);
     setState(() {
       _collapsed = false;
       _showControls = true;

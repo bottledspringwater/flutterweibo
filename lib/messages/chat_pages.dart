@@ -41,6 +41,20 @@ import 'message_cache.dart';
 import 'message_sync.dart';
 import '../ui/app_ui.dart';
 
+const _chatFallbackSentinels = {
+  '群聊',
+  '微博用户',
+  '此消息类型暂不支持显示',
+};
+
+String _localizeChatFallback(BuildContext context, String text) {
+  final trimmed = text.trim();
+  if (_chatFallbackSentinels.contains(trimmed)) {
+    return ui(context, trimmed);
+  }
+  return text;
+}
+
 Object _errorText(Object error) => error is FeedException
     ? error.displayMessage
     : Copy.unableToLoadPleaseTryAgainLater;
@@ -441,6 +455,9 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         .where((chat) =>
             !searching ||
             chat.title.toLowerCase().contains(_query) ||
+            _localizeChatFallback(context, chat.title)
+                .toLowerCase()
+                .contains(_query) ||
             chat.id == _query)
         .toList();
     final visible = {for (final c in conversations) (c.group, c.id)};
@@ -515,8 +532,12 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
           url: chat.avatar,
           child: Icon(chat.group ? Icons.group_outlined : Icons.person_outline),
         ),
-        title: Text(chat.title),
-        body: Text(chat.preview, maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Text(_localizeChatFallback(context, chat.title)),
+        body: Text(
+          _localizeChatFallback(context, chat.preview),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         trailing: chat.unread > 0
             ? Badge(
                 label: Text(
@@ -1540,6 +1561,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   }
 
   bool _isRedundantCardText(String trimmed, List<ChatLink> links) {
+    if (links.isEmpty) return false;
     if (_strippedCardPlaceholders.contains(trimmed)) return true;
     final barePostId =
         trimmed.contains(RegExp(r'\s')) ? null : sharedWeiboPostId(trimmed);
@@ -1594,7 +1616,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     if (_sending) return;
     final link = links.firstOrNull;
     final snippet = (_showMessageText(message, links)
-            ? message.text
+            ? _localizeChatFallback(context, message.text)
             : (link == null
                 ? strings.chatQuoteAttachment
                 : (link.title.isEmpty ? link.url : link.title)))
@@ -1946,7 +1968,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         child: SizedBox(
           width: double.infinity,
           child: Text(
-            message.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+            _localizeChatFallback(
+              context,
+              message.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+            ),
             textAlign: TextAlign.center,
             maxLines: 1,
             softWrap: false,
@@ -1971,9 +1996,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (widget.chat.group && !message.mine && message.sender.isNotEmpty)
-              Text(message.sender,
+              Text(_localizeChatFallback(context, message.sender),
                   style: Theme.of(context).textTheme.labelSmall),
-            if (showText) EmojiText(message.text),
+            if (showText)
+              EmojiText(_localizeChatFallback(context, message.text)),
             if (message.attachment case final attachment? when !message.deleted)
               _attachmentBubble(message, attachment),
             if (!message.deleted && message.image != null)
@@ -2199,7 +2225,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                       setState(() => _query = value.trim().toLowerCase()),
                   onSubmitted: (_) => FocusScope.of(context).unfocus(),
                 )
-              : Text(widget.chat.title),
+              : Text(_localizeChatFallback(context, widget.chat.title)),
           actions: [
             if (_searching)
               IconButton(

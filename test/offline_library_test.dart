@@ -239,4 +239,66 @@ void main() {
     await store.clearAll();
     expect(await media.cached('1', url), isNotNull);
   });
+
+  test(
+      'removing downloads or read-later entries succeeds even when protected storage exceeds limit',
+      () async {
+    const mb = ReadingStore.bytesPerMb;
+    await store.setStorageLimit(32);
+    const firstUrl = 'https://wx1.sinaimg.cn/large/first-over-quota.jpg';
+    const secondUrl = 'https://wx1.sinaimg.cn/large/second-over-quota.jpg';
+    const firstPost = WeiboPost(
+        id: '101',
+        author: 'A',
+        text: 'first',
+        images: [PostImage(thumbnailUrl: firstUrl, fullUrl: firstUrl)]);
+    const secondPost = WeiboPost(
+        id: '102',
+        author: 'B',
+        text: 'second',
+        images: [PostImage(thumbnailUrl: secondUrl, fullUrl: secondUrl)]);
+
+    final media = MediaCache(store, fetch: (uri) async {
+      final size = uri.path.contains('first') ? 16 * mb : 2 * mb;
+      return MediaResponse(
+          bytes: Stream.value(List<int>.filled(size, 7)),
+          contentType: 'image/jpeg');
+    });
+    final library = OfflineLibrary(store, media: media);
+    addTearDown(library.dispose);
+
+    await library.setReadLater('1', firstPost, true);
+    await library.download('1', firstPost);
+    await library.setReadLater('1', secondPost, true);
+    await library.download('1', secondPost);
+
+    // Push total protected usage above the 32 MB limit with a protected anchor.
+    final anchor = File('${dir.path}/reading-v1/1/anchor.json');
+    await anchor.parent.create(recursive: true);
+    final handle = await anchor.open(mode: FileMode.write);
+    try {
+      await handle.truncate(31 * mb);
+    } finally {
+      await handle.close();
+    }
+    await store.refreshStorage();
+    expect(store.usage.value.usedBytes, greaterThan(32 * mb));
+
+    // Removing read-later while over quota (grows 'true' -> 'false') succeeds.
+    await library.removeSelected('1', {'101'},
+        downloads: false, generation: store.generation);
+    expect(await library.isReadLater('1', '101'), isFalse);
+
+    // Removing a download while over quota succeeds even though remaining protected
+    // usage (anchor + secondPost = 33 MB) is still over 32 MB.
+    await library.removeDownload('1', '101');
+    expect(await store.media.cached('1', firstUrl), isNull);
+    expect(await library.downloadState('1', '101'), OfflineDownloadState.none);
+
+    // removeSelected(downloads: true) also succeeds over quota and releases media.
+    await library.removeSelected('1', {'102'},
+        downloads: true, generation: store.generation);
+    expect(await store.media.cached('1', secondUrl), isNull);
+    expect(await library.downloadState('1', '102'), OfflineDownloadState.none);
+  });
 }

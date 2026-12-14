@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/widgets.dart';
@@ -53,47 +54,80 @@ Future<AppLocalizations> notificationLocalizations(
 void notificationCallbackDispatcher() {
   WidgetsFlutterBinding.ensureInitialized();
   DartPluginRegistrant.ensureInitialized();
+  bindNotificationDispatcher(Workmanager().executeTask);
+}
+
+@visibleForTesting
+void bindNotificationDispatcher(
+  void Function(
+    BackgroundTaskHandler backgroundTaskHandler, {
+    BackgroundTaskStoppedHandler? onTaskStopped,
+  }) executeTask, {
+  NotificationStore Function()? createStore,
+  NotificationBackgroundRunner Function(
+          NotificationStore store, Future<void> Function() stopSchedule)?
+      createRunner,
+  Future<void> Function()? flushDiagnostics,
+  Future<void> Function()? cancelSchedule,
+  Duration stopTimeout = const Duration(milliseconds: 1500),
+}) {
   NotificationBackgroundRunner? activeRunner;
-  Workmanager().executeTask((task, input) async {
-    final store = NotificationStore();
-    final delivery = NotificationPlatform(
-        localizations: () => notificationLocalizations(store));
-    final reader = NotificationUnreadReader();
+  Completer<void>? activeDone;
+  executeTask((task, input) async {
+    final done = activeDone = Completer<void>();
+    NotificationStore? store;
+    NotificationUnreadReader? reader;
+    NotificationBackgroundRunner? runner;
     var stopSchedule = false;
-    final runner = activeRunner = NotificationBackgroundRunner(
-        store: store,
-        delivery: delivery,
-        load: (identity) async {
-          final prefs = await store.read();
-          return reader.read(identity, enabledKinds: prefs.kinds);
-        },
-        diagnostics: DiagnosticLog.app,
-        onCancel: reader.close,
-        backoff: FileBackgroundBackoffStore.standard(
-            fallback: () => Directory.systemTemp),
-        // Cancelling here would tear down this very task before diagnostics
-        // are flushed, so the cancel happens in `finally`.
-        stopSchedule: () async => stopSchedule = true,
-        wifiAvailable: () async => (await Connectivity().checkConnectivity())
-            .contains(ConnectivityResult.wifi),
-        versionInfo: () async {
-          final info = await PackageInfo.fromPlatform();
-          return (info.version, info.buildNumber);
-        },
-        prepare: () async {
-          final cache = await getApplicationCacheDirectory();
-          await DiagnosticLog.app
-              .attach(File('${cache.path}/weibo-diagnostics-background.json'));
-        });
     try {
+      final activeStore = store = (createStore ?? NotificationStore.new)();
+      if (createRunner != null) {
+        runner = activeRunner =
+            createRunner(activeStore, () async => stopSchedule = true);
+      } else {
+        final delivery = NotificationPlatform(
+            localizations: () => notificationLocalizations(activeStore));
+        final unreadReader = reader = NotificationUnreadReader();
+        runner = activeRunner = NotificationBackgroundRunner(
+            store: activeStore,
+            delivery: delivery,
+            load: (identity) async {
+              final prefs = await activeStore.read();
+              return unreadReader.read(identity, enabledKinds: prefs.kinds);
+            },
+            diagnostics: DiagnosticLog.app,
+            onCancel: unreadReader.close,
+            backoff: FileBackgroundBackoffStore.standard(
+                fallback: () => Directory.systemTemp),
+            // Cancelling here would tear down this very task before diagnostics
+            // are flushed, so the cancel happens in `finally`.
+            stopSchedule: () async => stopSchedule = true,
+            wifiAvailable: () async => (await Connectivity().checkConnectivity())
+                .contains(ConnectivityResult.wifi),
+            versionInfo: () async {
+              final info = await PackageInfo.fromPlatform();
+              return (info.version, info.buildNumber);
+            },
+            prepare: () async {
+              final cache = await getApplicationCacheDirectory();
+              await DiagnosticLog.app.attach(
+                  File('${cache.path}/weibo-diagnostics-background.json'));
+            });
+      }
       return await runner.run();
     } finally {
-      reader.close();
-      if (identical(activeRunner, runner)) activeRunner = null;
+      reader?.close();
+      if (runner != null && identical(activeRunner, runner)) {
+        activeRunner = null;
+      }
       try {
-        await DiagnosticLog.app.flush().timeout(const Duration(seconds: 2));
+        await (flushDiagnostics ??
+                () => DiagnosticLog.app
+                    .flush()
+                    .timeout(const Duration(seconds: 2)))
+            ();
       } catch (_) {}
-      if (stopSchedule) {
+      if (stopSchedule && store != null) {
         // Re-read right before cancelling: if the app re-bound another
         // account or re-enabled notifications (new epoch) meanwhile, the
         // periodic job belongs to that session now.
@@ -101,21 +135,26 @@ void notificationCallbackDispatcher() {
           final current =
               await store.read().timeout(const Duration(seconds: 2));
           stopSchedule = NotificationBackgroundRunner.shouldStopSchedule(
-              current, runner.checkedEpoch);
+              current, runner?.checkedEpoch);
         } catch (_) {
           stopSchedule = false;
         }
       }
-      try {
-        await store.close().timeout(const Duration(seconds: 2));
-      } catch (_) {}
+      if (store != null) {
+        try {
+          await store.close().timeout(const Duration(seconds: 2));
+        } catch (_) {}
+      }
       if (stopSchedule) {
         // Nothing to check until the app is opened again; `reconcile`
         // re-registers the job then.
-        await cancelNotificationSchedule();
+        await (cancelSchedule ?? cancelNotificationSchedule)();
       }
+      if (!done.isCompleted) done.complete();
+      if (identical(activeDone, done)) activeDone = null;
     }
   }, onTaskStopped: (task, reason) async {
     activeRunner?.cancel();
+    await activeDone?.future.timeout(stopTimeout, onTimeout: () {});
   });
 }
