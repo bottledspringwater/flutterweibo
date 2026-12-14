@@ -1,3 +1,4 @@
+export 'app_binary_controls.dart';
 export 'app_dialog.dart';
 export 'app_haptics.dart';
 export 'app_pill_button.dart';

@@ -22,31 +22,44 @@ class ReadingCollectionFilters extends StatelessWidget {
     final s = AppLocalizations.of(context)!;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          TextField(
-            controller: controller,
-            decoration: InputDecoration(
-              hintText: searchHint ?? s.readingLocalSearch,
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: controller.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: s.clear,
-                      icon: const Icon(Icons.close),
-                      onPressed: () {
-                        controller.clear();
-                        onChanged('', mediaOnly);
-                      },
-                    ),
+          Expanded(
+            child: TextField(
+              controller: controller,
+              decoration: InputDecoration(
+                hintText: searchHint ?? s.readingLocalSearch,
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: controller.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: s.clear,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 36,
+                          height: 36,
+                        ),
+                        icon: const Icon(Icons.close),
+                        onPressed: () {
+                          controller.clear();
+                          onChanged('', mediaOnly);
+                        },
+                      ),
+              ),
+              onChanged: (text) => onChanged(text, mediaOnly),
             ),
-            onChanged: (text) => onChanged(text, mediaOnly),
           ),
-          const SizedBox(height: 8),
-          AppSegmentedControl<bool>(
+          const SizedBox(width: 8),
+          AppChoiceMenuButton<bool>(
+            key: const ValueKey('reading-media-filter'),
             value: mediaOnly,
-            segments: {false: s.readingFilterAll, true: s.readingFilterMedia},
+            highlighted: mediaOnly,
+            compact: false,
+            maxWidth: 140,
+            options: [
+              AppChoiceOption(value: false, label: s.readingFilterAll),
+              AppChoiceOption(value: true, label: s.readingFilterMedia),
+            ],
             onChanged: (value) => onChanged(controller.text, value),
           ),
         ],

@@ -1530,21 +1530,36 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
             false: strings.bottomTabTapSingleTopDoubleRefresh,
             true: strings.bottomTabTapDoubleTopOnly,
           };
-          return AppRow(
-            title: title,
-            value: choices[doubleTapTopOnly],
-            haptic: false,
-            onTap: () async {
-              final next = await _chooseSetting(
-                  context, title, choices, doubleTapTopOnly);
-              if (!context.mounted ||
-                  next == null ||
-                  next == doubleTapTopOnly) {
-                return;
-              }
-              _setNavigationOption(
-                  _NavigationOption.bottomDoubleTapTopOnly, next);
-            },
+          return Builder(
+            builder: (rowContext) => AppRow(
+              title: title,
+              value: choices[doubleTapTopOnly],
+              showChevron: false,
+              trailing: Icon(
+                Icons.arrow_drop_down_rounded,
+                size: 20,
+                color: Theme.of(rowContext).colorScheme.onSurfaceVariant,
+              ),
+              haptic: false,
+              onTap: () async {
+                final next = await showAppChoiceMenu<bool>(
+                  rowContext,
+                  value: doubleTapTopOnly,
+                  alignEnd: true,
+                  options: [
+                    for (final entry in choices.entries)
+                      AppChoiceOption(value: entry.key, label: entry.value),
+                  ],
+                );
+                if (!context.mounted ||
+                    next == null ||
+                    next == doubleTapTopOnly) {
+                  return;
+                }
+                _setNavigationOption(
+                    _NavigationOption.bottomDoubleTapTopOnly, next);
+              },
+            ),
           );
         },
       );
@@ -1590,19 +1605,35 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
             DetailActionBarSide.right: strings.detailActionBarBottomRight,
             DetailActionBarSide.left: strings.detailActionBarBottomLeft,
           };
-          return AppRow(
-            title: title,
-            value: choices[side],
-            haptic: false,
-            onTap: () async {
-              final next = await _chooseSetting(context, title, choices, side);
-              if (!context.mounted || next == null || next == side) return;
-              await _saveSettings(
-                context,
-                () => DetailActionBarSettings.setSide(next),
-                strings.settingsSaveFailed,
-              );
-            },
+          return Builder(
+            builder: (rowContext) => AppRow(
+              title: title,
+              value: choices[side],
+              showChevron: false,
+              trailing: Icon(
+                Icons.arrow_drop_down_rounded,
+                size: 20,
+                color: Theme.of(rowContext).colorScheme.onSurfaceVariant,
+              ),
+              haptic: false,
+              onTap: () async {
+                final next = await showAppChoiceMenu<DetailActionBarSide>(
+                  rowContext,
+                  value: side,
+                  alignEnd: true,
+                  options: [
+                    for (final entry in choices.entries)
+                      AppChoiceOption(value: entry.key, label: entry.value),
+                  ],
+                );
+                if (!context.mounted || next == null || next == side) return;
+                await _saveSettings(
+                  context,
+                  () => DetailActionBarSettings.setSide(next),
+                  strings.settingsSaveFailed,
+                );
+              },
+            ),
           );
         },
       );

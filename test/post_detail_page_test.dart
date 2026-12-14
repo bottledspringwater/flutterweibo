@@ -138,25 +138,27 @@ void main() {
     final thread = find.byKey(const ValueKey('inline-replies-1'));
     final orderPicker = find.descendant(
       of: find.byKey(const ValueKey('detail-tabs')),
-      matching: find.byType(AppSegmentedControl<DetailOrder>),
+      matching: find.byType(AppCycleToggle<DetailOrder>),
     );
+    expect(orderPicker, findsOneWidget);
     expect(
       find.descendant(of: thread, matching: find.text('按热度')),
       findsNothing,
     );
-    expect(tester.widget<AppSegmentedControl<DetailOrder>>(orderPicker).value,
+    expect(tester.widget<AppCycleToggle<DetailOrder>>(orderPicker).value,
         DetailOrder.hot);
+    expect(find.descendant(of: orderPicker, matching: find.text('按热度')),
+        findsOneWidget);
+    expect(find.text('按时间'), findsNothing);
     expect(find.text('默认排序'), findsNothing);
-    await tester.tap(
-      find.descendant(of: orderPicker, matching: find.text('按时间')),
-    );
+    await tester.tap(orderPicker);
     await tester.pumpAndSettle();
     expect(find.text('时间序评论'), findsOneWidget);
-    expect(tester.widget<AppSegmentedControl<DetailOrder>>(orderPicker).value,
+    expect(tester.widget<AppCycleToggle<DetailOrder>>(orderPicker).value,
         DetailOrder.time);
-    await tester.tap(
-      find.descendant(of: orderPicker, matching: find.text('按热度')),
-    );
+    expect(find.descendant(of: orderPicker, matching: find.text('按时间')),
+        findsOneWidget);
+    await tester.tap(orderPicker);
     await tester.pumpAndSettle();
     expect(commentRequests.last, '/ajax/statuses/buildComments?flow=0');
     expect(find.text('查看 1 条回复'), findsOneWidget);
@@ -230,14 +232,17 @@ void main() {
     await tester.pumpAndSettle();
 
     final thread = find.byKey(const ValueKey('inline-replies-7'));
+    final inlineOrder = find.byKey(const ValueKey('inline-reply-order-7'));
     Finder inThread(String text) =>
         find.descendant(of: thread, matching: find.text(text));
     double top(String text) => tester.getTopLeft(inThread(text)).dy;
     expect(top('旧回复'), lessThan(top('新回复')));
-    await tester.ensureVisible(inThread('按时间'));
+    expect(inThread('按热度'), findsOneWidget);
+    await tester.ensureVisible(inlineOrder);
     await tester.pumpAndSettle();
-    await tester.tap(inThread('按时间'));
+    await tester.tap(inlineOrder);
     await tester.pumpAndSettle();
+    expect(inThread('按时间'), findsOneWidget);
     expect(top('新回复'), lessThan(top('旧回复')));
 
     final more = inThread('继续加载更多回复');
@@ -249,11 +254,12 @@ void main() {
     expect(more, findsNothing);
     expect(requests, [('0', null), ('1', null), ('1', 'next')]);
 
-    await tester.ensureVisible(inThread('按热度'));
+    await tester.ensureVisible(inlineOrder);
     await tester.pumpAndSettle();
-    await tester.tap(inThread('按热度'));
+    await tester.tap(inlineOrder);
     await tester.pumpAndSettle();
     expect(requests.last, ('0', null));
+    expect(inThread('按热度'), findsOneWidget);
     expect(inThread('最新回复'), findsNothing);
     expect(top('旧回复'), lessThan(top('新回复')));
   });
@@ -806,10 +812,10 @@ void main() {
         .first);
     expect((cardBox.decoration as BoxDecoration).border, isNull);
 
-    // Sort segmented control sits inside detail-tabs when comments tab is active.
+    // Sort cycle toggle sits inside detail-tabs when comments tab is active.
     final tabs = find.byKey(const ValueKey('detail-tabs'));
     final sort = find.descendant(
-        of: tabs, matching: find.byType(AppSegmentedControl<DetailOrder>));
+        of: tabs, matching: find.byType(AppCycleToggle<DetailOrder>));
     expect(sort, findsOneWidget);
 
     // Switching to reposts hides the on-demand trailing sort control.

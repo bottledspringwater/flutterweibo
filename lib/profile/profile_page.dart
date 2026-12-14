@@ -2114,30 +2114,14 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   Widget _postFilter(BuildContext context, {bool compact = false}) {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('zh'));
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
     final count = _profile?.postsCount;
     final label = _originalOnly
         ? strings.profileOriginalPosts
         : count == null
             ? strings.profileAllPosts
             : '${strings.profileAllPosts} (${uiCount(context, count)})';
-    Future<void> choose() async {
-      final original = await showAppActionSheet<bool>(
-        context,
-        selectionFeedback: true,
-        actions: [
-          AppSheetAction(
-              value: false,
-              label: strings.profileAllPosts,
-              selected: !_originalOnly),
-          AppSheetAction(
-              value: true,
-              label: strings.profileOriginalPosts,
-              selected: _originalOnly),
-        ],
-      );
-      if (!mounted || original == null || original == _originalOnly) return;
+    void applyFilter(bool original) {
+      if (!mounted || original == _originalOnly) return;
       if (_hasBrowsed) {
         _captureReading();
         _commitReading();
@@ -2149,53 +2133,18 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       unawaited(_refreshFeed());
     }
 
-    if (compact) {
-      return ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 164),
-        child: AppPressable(
-          key: const ValueKey('profile-post-filter'),
-          onPressed: choose,
-          borderRadius: BorderRadius.circular(16),
-          child: Container(
-            height: 32,
-            padding: const EdgeInsetsDirectional.fromSTEB(10, 0, 6, 0),
-            decoration: BoxDecoration(
-              color: _originalOnly
-                  ? colors.primary.withValues(alpha: 0.14)
-                  : colors.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: _originalOnly ? colors.primary : colors.onSurface,
-                    ),
-                  ),
-                ),
-                Icon(
-                  Icons.arrow_drop_down_rounded,
-                  size: 18,
-                  color:
-                      _originalOnly ? colors.primary : colors.onSurfaceVariant,
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-    return AppPillButton(
+    return AppChoiceMenuButton<bool>(
       key: const ValueKey('profile-post-filter'),
-      label: Text(label),
-      icon: Icons.arrow_drop_down,
-      onPressed: choose,
+      value: _originalOnly,
+      displayLabel: label,
+      highlighted: _originalOnly,
+      compact: compact,
+      maxWidth: compact ? 164 : null,
+      options: [
+        AppChoiceOption(value: false, label: strings.profileAllPosts),
+        AppChoiceOption(value: true, label: strings.profileOriginalPosts),
+      ],
+      onChanged: applyFilter,
     );
   }
 

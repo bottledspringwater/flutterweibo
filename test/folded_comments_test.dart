@@ -390,8 +390,9 @@ void main() {
       expect(find.byKey(const ValueKey('folded-comments-empty')), findsOneWidget);
       expect(find.text('博主已开启评论精选'), findsOneWidget);
 
-      await tester.tap(find.text('按时间'));
+      await tester.tap(find.byKey(const ValueKey('detail-comment-order')));
       await tester.pumpAndSettle();
+      expect(find.text('按时间'), findsOneWidget);
       expect(find.byKey(const ValueKey('load-folded-comments')), findsOneWidget);
     });
   });

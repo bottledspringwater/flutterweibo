@@ -369,4 +369,118 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
   });
+
+  testWidgets('cycle toggle flips between options and respects disabled state',
+      (tester) async {
+    var order = 0;
+    var disabledCalls = 0;
+    await _mount(
+      tester,
+      (_) => StatefulBuilder(
+        builder: (context, setState) => Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppCycleToggle<int>(
+              key: const ValueKey('enabled-cycle'),
+              value: order,
+              options: const [(0, 'Top'), (1, 'Latest')],
+              onChanged: (next) => setState(() => order = next),
+            ),
+            AppCycleToggle<int>(
+              key: const ValueKey('disabled-cycle'),
+              value: 0,
+              options: const [(0, 'Top'), (1, 'Latest')],
+              onChanged: null,
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final enabled = find.byKey(const ValueKey('enabled-cycle'));
+    final disabled = find.byKey(const ValueKey('disabled-cycle'));
+    expect(find.descendant(of: enabled, matching: find.text('Top')),
+        findsOneWidget);
+    expect(find.byIcon(Icons.swap_vert_rounded), findsNWidgets(2));
+
+    await tester.tap(enabled);
+    await tester.pumpAndSettle();
+    expect(order, 1);
+    expect(find.descendant(of: enabled, matching: find.text('Latest')),
+        findsOneWidget);
+
+    await tester.tap(enabled);
+    await tester.pumpAndSettle();
+    expect(order, 0);
+    expect(find.descendant(of: enabled, matching: find.text('Top')),
+        findsOneWidget);
+
+    await tester.tap(disabled);
+    await tester.pumpAndSettle();
+    expect(disabledCalls, 0);
+    expect(find.descendant(of: disabled, matching: find.text('Top')),
+        findsOneWidget);
+  });
+
+  testWidgets(
+      'choice menu button opens anchored popover and only fires on change',
+      (tester) async {
+    var selected = false;
+    var calls = 0;
+    await _mount(
+      tester,
+      (_) => StatefulBuilder(
+        builder: (context, setState) => Center(
+          child: AppChoiceMenuButton<bool>(
+            key: const ValueKey('choice-menu-btn'),
+            value: selected,
+            displayLabel: selected ? 'Original' : 'All (42)',
+            highlighted: selected,
+            options: const [
+              AppChoiceOption(value: false, label: 'All'),
+              AppChoiceOption(value: true, label: 'Original'),
+            ],
+            onChanged: (next) {
+              calls++;
+              setState(() => selected = next);
+            },
+          ),
+        ),
+      ),
+    );
+
+    final btn = find.byKey(const ValueKey('choice-menu-btn'));
+    expect(find.descendant(of: btn, matching: find.text('All (42)')),
+        findsOneWidget);
+    expect(find.byIcon(Icons.arrow_drop_down_rounded), findsOneWidget);
+
+    // Selecting the alternate option invokes onChanged and updates the label.
+    await tester.tap(btn);
+    await tester.pumpAndSettle();
+    expect(find.text('All'), findsOneWidget);
+    expect(find.text('Original'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+
+    await tester.tap(find.text('Original'));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(selected, isTrue);
+    expect(find.descendant(of: btn, matching: find.text('Original')),
+        findsOneWidget);
+
+    // Re-selecting the current option does not fire onChanged.
+    await tester.tap(btn);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Original').last);
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+
+    // Dismissing outside does not change selection.
+    await tester.tap(btn);
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    expect(selected, isTrue);
+  });
 }

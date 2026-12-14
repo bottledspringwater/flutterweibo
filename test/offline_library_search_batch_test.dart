@@ -139,7 +139,9 @@ void main() {
       await _until(tester, () => find.text('没有匹配的微博').evaluate().isNotEmpty);
       await tester.tap(find.text('清除搜索和筛选'));
       await _until(tester, () => find.text('Text body').evaluate().isNotEmpty);
-      await tester.tap(find.text('含媒体'));
+      await tester.tap(find.byKey(const ValueKey('reading-media-filter')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('含媒体').last);
       await _until(
           tester, () => find.text('Clip body 19').evaluate().isNotEmpty);
       expect(find.text('Text body'), findsNothing);
@@ -257,8 +259,10 @@ void main() {
       await tester.pump();
       expect(find.text('Text history'), findsOneWidget);
       expect(find.text('Video history'), findsNothing);
-      await tester.tap(find.text('含媒体'));
-      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('reading-media-filter')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('含媒体').last);
+      await tester.pumpAndSettle();
       expect(find.text('没有匹配的微博'), findsOneWidget);
       await tester.tap(find.byTooltip('清除'));
       await tester.pump();
