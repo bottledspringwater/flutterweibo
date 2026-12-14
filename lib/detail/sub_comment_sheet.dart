@@ -149,28 +149,24 @@ DetailEntry _mergeReplyMedia(DetailEntry incoming, DetailEntry? preview) {
 }
 
 class ReplyOrderToggle extends StatelessWidget {
-  const ReplyOrderToggle({super.key, required this.order, required this.onChanged});
+  const ReplyOrderToggle({
+    super.key,
+    required this.order,
+    required this.onChanged,
+  });
+
   final DetailOrder order;
-  final ValueChanged<DetailOrder> onChanged;
+  final ValueChanged<DetailOrder>? onChanged;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    Widget option(DetailOrder value, Copy label) {
-      final selected = order == value;
-      return Semantics(button: true, selected: selected,
-        child: InkWell(onTap: () => onChanged(value),
-          child: Padding(padding: const EdgeInsets.symmetric(vertical: 6),
-            child: UiText(label, style: theme.textTheme.labelMedium?.copyWith(
-              fontWeight: selected ? FontWeight.w600 : null,
-              color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
-            )))));
-    }
-    return Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-      option(DetailOrder.hot, Copy.top), const Text(' | '),
-      option(DetailOrder.time, Copy.latest),
-    ]);
-  }
+  Widget build(BuildContext context) => AppCycleToggle<DetailOrder>(
+        value: order,
+        options: [
+          (DetailOrder.hot, ui(context, Copy.top)),
+          (DetailOrder.time, ui(context, Copy.latest)),
+        ],
+        onChanged: onChanged,
+      );
 }
 
 /// A fully expanded comment in either the inline thread or the drawer.
@@ -1008,7 +1004,7 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
                       SliverToBoxAdapter(child: _row(_root, root: true)),
                     SliverToBoxAdapter(child: Column(children: [
                       Container(height: 8, color: colors.surfaceContainerHighest.withValues(alpha: 0.45)),
-                      Padding(padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                      Padding(padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 8, 4),
                         child: Row(children: [
                           Expanded(child: Text(strings.repliesCountHeader(count), style: theme.textTheme.labelLarge)),
                           if (count > 2) ReplyOrderToggle(order: _pendingOrder ?? _cache.order,

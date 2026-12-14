@@ -768,6 +768,50 @@ void _selfProfileTests() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('profile post filter uses anchored choice menu and reloads feed',
+      (tester) async {
+    final uris = <Uri>[];
+    await tester.pumpWidget(_localized(ProfilePage(
+      uid: '12',
+      getJson: (uri) async {
+        uris.add(uri);
+        if (uri.queryParameters.containsKey('containerid') &&
+            uri.toString().contains('107603')) {
+          return {
+            'ok': 1,
+            'data': {
+              'cards': [
+                {
+                  'mblog': {'idstr': 'ori-1', 'text': '原创内容'},
+                },
+              ],
+            },
+          };
+        }
+        return _selfJson(uri);
+      },
+      newFollowers: 0,
+    )));
+    await tester.pumpAndSettle();
+
+    final filter = find.byKey(const ValueKey('profile-post-filter'));
+    expect(filter, findsOneWidget);
+    expect(find.descendant(of: filter, matching: find.text('全部微博')),
+        findsOneWidget);
+
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    expect(find.text('原创微博'), findsOneWidget);
+
+    final beforeCount = uris.length;
+    await tester.tap(find.text('原创微博'));
+    await tester.pumpAndSettle();
+    expect(uris.length, greaterThan(beforeCount));
+    expect(find.descendant(of: filter, matching: find.text('原创微博')),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('other profiles keep back, search and no self-only controls',
       (tester) async {
     await tester.pumpWidget(_localized(const ProfilePage(

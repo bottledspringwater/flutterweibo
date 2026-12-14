@@ -445,8 +445,14 @@ void main() {
     expect(find.text('热序回复1'), findsOneWidget);
 
     // Sort toggle keeps old list visible while loading new order (no blank flash).
-    await tester.tap(find.descendant(of: sheet, matching: find.text('按时间')));
+    final sheetOrderToggle =
+        find.descendant(of: sheet, matching: find.byType(ReplyOrderToggle));
+    expect(sheetOrderToggle, findsOneWidget);
+    await tester.tap(sheetOrderToggle);
     await tester.pump();
+    expect(
+        find.descendant(of: sheetOrderToggle, matching: find.text('按时间')),
+        findsOneWidget);
     expect(find.text('热序回复1'), findsOneWidget);
     expect(find.descendant(of: sheet, matching: find.byType(LinearProgressIndicator)),
         findsOneWidget);

@@ -1312,14 +1312,14 @@ class _PostDetailPageState extends State<PostDetailPage> {
           ),
           if (_selected == DetailTab.comments)
             Padding(
-              padding: const EdgeInsetsDirectional.only(start: 6, end: 12),
-              child: AppSegmentedControl<DetailOrder>(
-                compact: true,
+              padding: const EdgeInsetsDirectional.only(start: 4, end: 8),
+              child: AppCycleToggle<DetailOrder>(
+                key: const ValueKey('detail-comment-order'),
                 value: commentsState.order,
-                segments: {
-                  DetailOrder.hot: ui(context, Copy.top),
-                  DetailOrder.time: ui(context, Copy.latest),
-                },
+                options: [
+                  (DetailOrder.hot, ui(context, Copy.top)),
+                  (DetailOrder.time, ui(context, Copy.latest)),
+                ],
                 onChanged: _mutating ? null : _changeOrder,
               ),
             ),

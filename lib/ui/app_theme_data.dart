@@ -106,7 +106,11 @@ ThemeData buildAppTheme(Brightness brightness, {bool pureBlack = false}) {
     popupMenuTheme: PopupMenuThemeData(
       color: colors.surfaceContainerLow,
       surfaceTintColor: Colors.transparent,
-      shape: const RoundedRectangleBorder(borderRadius: inputRadius),
+      elevation: amoled ? 0 : 6,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.all(Radius.circular(14)),
+        side: surfaceBorder,
+      ),
     ),
     dividerTheme: DividerThemeData(
       color: colors.outlineVariant,
