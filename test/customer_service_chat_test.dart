@@ -31,6 +31,7 @@ const _cached = (
   links: <Never>[],
   image: null,
   attachment: null,
+  reply: null,
   reactions: <ChatMessageReaction>[],
   sentAt: null,
 );

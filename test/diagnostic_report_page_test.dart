@@ -108,7 +108,7 @@ void main() {
     expect(preview, isNot(contains('private signature')));
     expect(preview, isNot(contains('test.internal')));
 
-    await tester.tap(find.text('复制脱敏报告'));
+    await tester.tap(find.text('复制诊断报告'));
     await tester.pumpAndSettle();
     expect(copied, preview);
   });

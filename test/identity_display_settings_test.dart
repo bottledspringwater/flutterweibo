@@ -184,6 +184,9 @@ void main() {
     await tester.pumpWidget(localized(settings, shell(), language: 'zh'));
     await tester.pumpAndSettle();
     await openSettings(tester, '我的');
+    await tester.enterText(find.byType(TextField), '会员');
+    await tester.pumpAndSettle();
+
     final toggle = find.widgetWithText(AppSwitchRow, '显示会员标识');
     await tester.scrollUntilVisible(toggle, 230,
         scrollable: find.byType(Scrollable).first);
@@ -199,6 +202,9 @@ void main() {
     await tester.pumpWidget(localized(restarted, shell()));
     await tester.pumpAndSettle();
     await openSettings(tester, 'Me');
+    await tester.enterText(find.byType(TextField), 'membership');
+    await tester.pumpAndSettle();
+
     final restored =
         find.widgetWithText(AppSwitchRow, 'Show membership badges');
     await tester.scrollUntilVisible(restored, 230,
@@ -216,6 +222,9 @@ void main() {
     await tester.pumpWidget(localized(settings, shell(), language: 'zh'));
     await tester.pumpAndSettle();
     await openSettings(tester, '我的');
+    await tester.enterText(find.byType(TextField), '会员');
+    await tester.pumpAndSettle();
+
     final toggle = find.widgetWithText(AppSwitchRow, '显示会员标识');
     await tester.scrollUntilVisible(toggle, 230,
         scrollable: find.byType(Scrollable).first);

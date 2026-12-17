@@ -1,3 +1,4 @@
+import 'package:flutterweibo/ui/app_ui.dart' show AppRow;
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -122,7 +123,7 @@ void main() {
 
     Future<void> confirmRemoval() async {
       await tester.tap(find.descendant(
-        of: find.widgetWithText(ListTile, '成员'),
+        of: find.widgetWithText(AppRow, '成员'),
         matching: find.byTooltip(strings.moreOptions),
       ));
       await tester.pumpAndSettle();

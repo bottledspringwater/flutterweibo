@@ -240,16 +240,17 @@ void main() {
     expect(searchField, findsOneWidget);
 
     // Search for the localized bottom tab tap setting in English.
-    await tester.enterText(searchField, 'Current bottom tab');
+    await tester.enterText(searchField, 'active bottom');
     await tester.pumpAndSettle();
-    expect(find.text('Current bottom tab tap'), findsOneWidget);
-    expect(find.text('Single tap to top, double tap to refresh'), findsOneWidget);
-    expect(find.text('底栏当前图标点击'), findsNothing);
+    expect(find.text('Tapping active bottom tab'), findsOneWidget);
+    expect(
+        find.text('Single tap to top, double tap to refresh'), findsOneWidget);
+    expect(find.text('轻点当前底栏图标'), findsNothing);
     expect(find.text('单击回顶，双击刷新'), findsNothing);
     expect(find.text('仅双击回顶'), findsNothing);
 
     // Open chooser sheet and switch to double-tap only.
-    await tester.tap(find.text('Current bottom tab tap'));
+    await tester.tap(find.text('Tapping active bottom tab'));
     await tester.pumpAndSettle();
     expect(find.text('Double tap to top only'), findsOneWidget);
     await tester.tap(find.text('Double tap to top only'));
@@ -271,8 +272,8 @@ void main() {
   test('English ARB copy uses ASCII half-width punctuation only', () {
     final arb = jsonDecode(File('lib/l10n/app_en.arb').readAsStringSync())
         as Map<String, dynamic>;
-    final disallowed =
-        RegExp(r'[\u2018\u2019\u201C\u201D\u2026\u2013\u2014\u2212\uFF00-\uFFEF\u3000-\u303F]');
+    final disallowed = RegExp(
+        r'[\u2018\u2019\u201C\u201D\u2026\u2013\u2014\u2212\uFF00-\uFFEF\u3000-\u303F]');
     final violations = <String>[];
     for (final entry in arb.entries) {
       if (entry.key.startsWith('@') || entry.value is! String) continue;
@@ -281,7 +282,8 @@ void main() {
       }
     }
     expect(violations, isEmpty,
-        reason: 'East-Asian-ambiguous or full-width punctuation found in app_en.arb');
+        reason:
+            'East-Asian-ambiguous or full-width punctuation found in app_en.arb');
   });
   test('UI copy and ARB files contain no Unicode emoji characters', () {
     bool isForbiddenUiEmoji(int cp) =>
@@ -302,8 +304,8 @@ void main() {
 
     final violations = <String>[];
     for (final path in ['lib/l10n/app_zh.arb', 'lib/l10n/app_en.arb']) {
-      final arb = jsonDecode(File(path).readAsStringSync())
-          as Map<String, dynamic>;
+      final arb =
+          jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
       for (final entry in arb.entries) {
         if (entry.key.startsWith('@') || entry.value is! String) continue;
         final text = entry.value as String;

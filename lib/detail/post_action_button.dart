@@ -5,6 +5,33 @@ import '../ui/app_ui.dart';
 import '../ui/app_theme_data.dart' show appCapsuleRadius;
 import 'package:material_ui/material_ui.dart';
 
+Widget animatedLikeIcon(BuildContext context, Widget child) =>
+    !appReduceMotion(context)
+        ? AnimatedSwitcher(
+            duration: const Duration(milliseconds: 150),
+            transitionBuilder: (child, animation) => ScaleTransition(
+              scale: Tween(begin: .84, end: 1.0).animate(
+                CurvedAnimation(parent: animation, curve: Curves.easeOut),
+              ),
+              child: FadeTransition(opacity: animation, child: child),
+            ),
+            child: child,
+          )
+        : child;
+
+String formatInteractionCount(BuildContext context, int count) {
+  final isZh =
+      (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh';
+  if (!isZh) return uiCount(context, count);
+  if (count >= 100000000) {
+    return '${(count / 100000000).toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')}亿';
+  }
+  if (count >= 10000) {
+    return '${(count / 10000).toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')}万';
+  }
+  return uiCount(context, count);
+}
+
 enum PostAction {
   repost(Copy.repost, Icons.repeat_rounded),
   comment(Copy.comment, Icons.chat_bubble_outline_rounded),
@@ -38,22 +65,11 @@ class PostActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final text = ui(context, label ?? (liked ? Copy.liked : action.label));
     final count = this.count ?? 0;
-    final caption = count == 0
-        ? text
-        : (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') != 'zh'
-            ? uiCount(context, count)
-            : count >= 10000
-                ? '${(count / 10000).toStringAsFixed(1)}万'
-                : '$count';
+    final caption = count == 0 ? text : formatInteractionCount(context, count);
     final colors = Theme.of(context).colorScheme;
     final onPressed = this.onPressed;
     final isLike = action == PostAction.like;
-    final foreground = switch ((liked, iconOnly, colors.brightness)) {
-      (true, true, Brightness.light) => const Color(0xffc52543),
-      (true, true, Brightness.dark) => const Color(0xffff637b),
-      (true, _, _) => colors.primary,
-      _ => colors.onSurfaceVariant,
-    };
+    final foreground = liked ? appLikedColor(colors) : colors.onSurfaceVariant;
     final color = onPressed == null
         ? colors.onSurface.withValues(alpha: .38)
         : foreground;
@@ -63,7 +79,7 @@ class PostActionButton extends StatelessWidget {
         unawaited(AppHaptics.light(context));
       } else if (longPress) {
         unawaited(AppHaptics.medium(context));
-      } else if (iconOnly) {
+      } else {
         unawaited(AppHaptics.tap(context));
       }
       onPressed?.call();
@@ -76,29 +92,18 @@ class PostActionButton extends StatelessWidget {
       size: iconOnly ? 21 : 17,
       color: color,
     );
-    final icon = isLike &&
-            !MediaQuery.disableAnimationsOf(context) &&
-            !MediaQuery.accessibleNavigationOf(context)
-        ? AnimatedSwitcher(
-            duration: const Duration(milliseconds: 150),
-            transitionBuilder: (child, animation) => ScaleTransition(
-              scale: Tween(begin: .84, end: 1.0).animate(
-                CurvedAnimation(parent: animation, curve: Curves.easeOut),
-              ),
-              child: FadeTransition(opacity: animation, child: child),
-            ),
-            child: glyph,
-          )
-        : glyph;
+    final icon = isLike ? animatedLikeIcon(context, glyph) : glyph;
     final button = AppPressable(
       key: ValueKey('action-${action.name}'),
       borderRadius: const BorderRadius.all(Radius.circular(appCapsuleRadius)),
       enableFeedback: false,
       // Consume short taps in long-press mode so they do not open the post.
-      onPressed: !enabled ? null : (longPress ? (onShortTap ?? () {}) : activate),
+      onPressed:
+          !enabled ? null : (longPress ? (onShortTap ?? () {}) : activate),
       onLongPress: enabled && longPress ? activate : null,
       child: ConstrainedBox(
-        constraints: BoxConstraints(minWidth: 48, minHeight: iconOnly ? 48 : 34),
+        constraints:
+            BoxConstraints(minWidth: 48, minHeight: iconOnly ? 48 : 42),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6),
           child: Center(

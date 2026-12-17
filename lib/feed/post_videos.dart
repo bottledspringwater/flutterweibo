@@ -6,6 +6,7 @@ import '../reading/cached_image.dart';
 import 'feed_data.dart';
 import 'floating_video_overlay.dart';
 import 'media_viewer_surface.dart';
+import '../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import 'video_viewer.dart';
 
 PostVideo? _matchVideo(WeiboPost post, PostVideo target, bool standalone) {
@@ -26,8 +27,8 @@ Future<PostVideo?> refreshPostVideo(
 }) async {
   PostVideo? mobileMatch;
   try {
-    final detail =
-        await PostDetailApi(getJson: getJson).fetchPost(postId, skipDesktop: true);
+    final detail = await PostDetailApi(getJson: getJson)
+        .fetchPost(postId, skipDesktop: true);
     mobileMatch = _matchVideo(detail.post, video, standalone);
   } catch (_) {
     mobileMatch = null;
@@ -71,20 +72,25 @@ Future<PostVideo?> refreshPostVideo(
 
 class PostVideos extends StatelessWidget {
   const PostVideos(
-      {super.key, required this.videos, this.postId, this.getJson});
+      {super.key,
+      required this.videos,
+      this.postId,
+      this.getJson,
+      this.top = 12});
+  final double top;
   final List<PostVideo> videos;
   final String? postId;
   final Future<Map<String, dynamic>> Function(Uri)? getJson;
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.only(top: 12),
+        padding: EdgeInsets.only(top: top),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             for (final video in videos)
               ClipRRect(
-                borderRadius: BorderRadius.circular(10),
+                borderRadius: BorderRadius.circular(appInputRadius),
                 child: Material(
                   child: Tooltip(
                     message: ui(context, Copy.playVideo),
@@ -160,7 +166,8 @@ class PostVideoCover extends StatelessWidget {
               child: DecoratedBox(
                 decoration: const BoxDecoration(
                   color: Colors.black54,
-                  borderRadius: BorderRadius.all(Radius.circular(20)),
+                  borderRadius:
+                      BorderRadius.all(Radius.circular(appCapsuleRadius)),
                 ),
                 child: Padding(
                   padding:

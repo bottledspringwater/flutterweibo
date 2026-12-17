@@ -42,12 +42,12 @@ void main() {
           settings: settings, kind: OfficialBlockingKind.keywords),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add keyword'));
+    await tester.tap(find.text('Add Weibo muted keyword'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'hello');
-    await tester.tap(find.text('Posts'));
+    await tester.tap(find.text('Feed posts'));
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Block'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Hide'));
     await tester.pumpAndSettle();
     expect(sent, {'value': 'hello', 'status': 0, 'comment': 1});
     expect(find.text('hello'), findsOneWidget);
@@ -94,12 +94,12 @@ void main() {
           settings: settings, kind: OfficialBlockingKind.keywords),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Add keyword'));
+    await tester.tap(find.text('Add Weibo muted keyword'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'hello');
-    await tester.tap(find.text('Posts'));
+    await tester.tap(find.text('Feed posts'));
     await tester.pump();
-    await tester.tap(find.widgetWithText(FilledButton, 'Block'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Hide'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -110,7 +110,7 @@ void main() {
             .map((w) => w.value),
         [false, true]);
     expect(attempts, 1);
-    await tester.tap(find.widgetWithText(FilledButton, 'Block'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Hide'));
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(sent, [
@@ -182,7 +182,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(writes, 1);
     expect(find.text('Post 1'), findsOneWidget);
-    expect(find.text('Unable to confirm the change. Refresh to check.'),
+    expect(find.text("Couldn't confirm the change. Refresh to check."),
         findsOneWidget);
   });
 }

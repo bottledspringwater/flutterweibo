@@ -1,3 +1,4 @@
+import 'reading_return_scenarios.dart';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -17,7 +18,7 @@ import 'package:flutterweibo/widgets/status_bar_scroll_to_top.dart';
 Future<void> _until(WidgetTester tester, bool Function() ready) async {
   for (var i = 0; i < 120 && !ready(); i++) {
     await Future<void>.delayed(const Duration(milliseconds: 20));
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
   }
   expect(ready(), isTrue);
 }
@@ -73,6 +74,29 @@ MessagesApi _api() => MessagesApi(
     );
 
 void main() {
+  testWidgets('@我的 shares one-shot return and timeout behavior', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: MessagesPage(
+        kind: MessageKind.reposts,
+        mentionsOnly: true,
+        scroll: scroll,
+        onLogin: () async {},
+        sessionGeneration: () => 0,
+        api: _api(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await verifyReadingReturn(tester, find.byType(ListView).first, scroll);
+  });
+
   testWidgets(
       'MessagesPage keeps pure in-session 回到刚才 on @我的, never persists 继续浏览, and ignores 评论 & Likes',
       (tester) async {
@@ -123,13 +147,17 @@ void main() {
         of: msgListView,
         matching: find.byType(Scrollable),
       );
-      await tester.drag(msgListView, const Offset(0, -640));
+      await tester.drag(msgListView, const Offset(0, -1350));
+      await _until(
+        tester,
+        () => find.byType(CircularProgressIndicator).evaluate().isEmpty,
+      );
       await tester.pumpAndSettle();
       final postsAnchor =
           tester.state<ScrollableState>(msgScrollable).position.pixels;
-      expect(postsAnchor, greaterThan(350));
+      expect(postsAnchor, greaterThan(1050));
 
-      await tester.drag(msgListView, const Offset(0, 260));
+      await tester.drag(msgListView, const Offset(0, 1300));
       await tester.pumpAndSettle();
       expect(returnPill, findsOneWidget);
       await tester.tap(returnPill);
@@ -150,12 +178,16 @@ void main() {
       );
       expect(returnPill, findsNothing);
 
-      await tester.drag(msgListView, const Offset(0, -600));
+      await tester.drag(msgListView, const Offset(0, -1350));
+      await _until(
+        tester,
+        () => find.byType(CircularProgressIndicator).evaluate().isEmpty,
+      );
       await tester.pumpAndSettle();
       final cmtAnchor =
           tester.state<ScrollableState>(msgScrollable).position.pixels;
-      expect(cmtAnchor, greaterThan(300));
-      await tester.drag(msgListView, const Offset(0, 260));
+      expect(cmtAnchor, greaterThan(1050));
+      await tester.drag(msgListView, const Offset(0, 1300));
       await tester.pumpAndSettle();
       expect(returnPill, findsOneWidget);
       await tester.tap(returnPill);
@@ -178,7 +210,7 @@ void main() {
       expect(resumePill, findsNothing);
       expect(returnPill, findsNothing);
 
-      // 4. 评论 tab never shows 回到刚才 or 继续浏览.
+      // 4. 评论 tab never shows 回到刚才 or 继续浏览 (even on scroll-to-top).
       await tester.pumpWidget(buildPage(MessageKind.comments));
       await _until(
         tester,
@@ -190,6 +222,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(returnPill, findsNothing);
       expect(resumePill, findsNothing);
+      final comments = tester.widget<ListView>(msgListView).controller!;
+      scrollControllerToTop(comments);
+      await tester.pumpAndSettle();
+      expect(returnPill, findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -300,14 +336,18 @@ void main() {
         of: listView.first,
         matching: find.byType(Scrollable),
       );
-      await tester.drag(listView.first, const Offset(0, -640));
+      await tester.drag(listView.first, const Offset(0, -1600));
+      await _until(
+        tester,
+        () => find.byType(CircularProgressIndicator).evaluate().isEmpty,
+      );
       await tester.pumpAndSettle();
       final anchorPixels =
           tester.state<ScrollableState>(scrollable.first).position.pixels;
-      expect(anchorPixels, greaterThan(400));
+      expect(anchorPixels, greaterThan(1300));
 
       // Upward scroll triggers 回到刚才 cleanly above GlassBottomNavigation.
-      await tester.drag(listView.first, const Offset(0, 240));
+      await tester.drag(listView.first, const Offset(0, 1500));
       await tester.pumpAndSettle();
       final returnPill = find.byKey(const ValueKey('messages-return-pill'));
       expect(returnPill, findsOneWidget);
@@ -410,7 +450,7 @@ void main() {
         of: find.byType(MessagesPage),
         matching: find.byType(ListView),
       );
-      await tester.drag(listView.first, const Offset(0, -640));
+      await tester.drag(listView.first, const Offset(0, -1100));
       await tester.pumpAndSettle();
       await tester.drag(listView.first, const Offset(0, 260));
       await tester.pumpAndSettle();

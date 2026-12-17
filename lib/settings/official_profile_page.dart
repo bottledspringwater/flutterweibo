@@ -2,13 +2,16 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../emoji/safe_emoji_text.dart';
+import '../l10n/app_localizations.dart';
 import '../ui/app_ui.dart';
 import '../messages/notifications/weibo_notification_settings.dart';
 import 'official_profile.dart';
 import 'official_profile_settings.dart';
 
-String _text(BuildContext context, String zh, String en) =>
-    Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
+AppLocalizations _stringsOf(BuildContext context) =>
+    AppLocalizations.of(context) ??
+    lookupAppLocalizations(
+        Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
 
 class OfficialProfilePage extends StatefulWidget {
   const OfficialProfilePage(
@@ -71,13 +74,12 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
     final before = profile.text(key);
     final String? value;
     if (choices != null) {
-      value = await showAppDialog<String>(context,
-          builder: (_) => _ChoiceDialog(
-              settings: settings,
-              owner: owner,
-              title: title,
-              choices: choices,
-              initial: _drafts[key] ?? before));
+      value = await _chooseProfileValue(
+        context,
+        title,
+        choices,
+        _drafts[key] ?? before,
+      );
     } else {
       value = await showAppDialog<String>(context,
           builder: (_) => _TextDialog(
@@ -130,17 +132,15 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
     final saved = await settings.save(fields);
     if (!mounted || settings.owner() != expectedOwner) return false;
     if (saved) widget.onSaved?.call();
+    final strings = _stringsOf(context);
     showAppToast(
         context,
         saved
-            ? _text(context, '已保存', 'Saved')
+            ? strings.officialProfileSaved
             : settings.writeUnconfirmed
-                ? _text(context, '保存结果未确认，请先刷新再重试。',
-                    'Save result unconfirmed. Refresh before trying again.')
-                : settings.saveMessage ??
-                    _text(context, '未能保存，请检查后重试。',
-                        'Could not save. Check your entry and try again.'),
-        tone: AppToastTone.error);
+                ? strings.officialProfileSaveUnconfirmed
+                : settings.saveMessage ?? strings.officialProfileSaveFailed,
+        tone: saved ? AppToastTone.success : AppToastTone.error);
     return saved;
   }
 
@@ -148,12 +148,10 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
     try {
       await widget.onOpenOfficialEditor?.call();
     } catch (_) {
-      if (mounted)
-        showAppToast(
-            context,
-            _text(
-                context, '暂时无法打开，请重试。', 'Could not open the page. Try again.'),
+      if (mounted) {
+        showAppToast(context, _stringsOf(context).officialProfileOpenFailed,
             tone: AppToastTone.error);
+      }
     }
   }
 
@@ -161,10 +159,11 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
   Widget build(BuildContext context) => ListenableBuilder(
       listenable: widget.settings,
       builder: (context, _) {
+        final strings = _stringsOf(context);
         final settings = widget.settings;
         final profile = settings.profile;
-        final unknown = _text(context, '未知', 'Unknown');
-        final empty = _text(context, '未设置', 'Not set');
+        final unknown = strings.officialSettingsUnknown;
+        final empty = strings.officialProfileNotSet;
         String label(String key) {
           final value = profile?.text(key);
           return value == null
@@ -175,49 +174,54 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
         }
 
         Widget note(String text) => Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            padding: const EdgeInsets.symmetric(
+                horizontal: appCardInnerHorizontal, vertical: 8),
             child: Text(text, style: Theme.of(context).textTheme.bodySmall));
-        Widget row(String key, String zh, String en,
+        Widget row(String key, String title,
             {String? value, Map<String, String>? choices, VoidCallback? edit}) {
-          final title = _text(context, zh, en);
           final available = settings.canEdit && profile!.hasField(key);
-          return ListTile(
+          return AppRow(
               key: ValueKey('profile-edit-$key'),
-              title: Text(title),
-              subtitle: SafeEmojiText(value ?? label(key)),
-              trailing: available ? const Icon(Icons.chevron_right) : null,
+              title: title,
+              subtitle: value ?? label(key),
               onTap: available
                   ? edit ?? () => unawaited(_edit(key, title, choices: choices))
                   : null);
         }
 
         final genders = {
-          'm': _text(context, '男', 'Male'),
-          'f': _text(context, '女', 'Female')
+          'm': strings.officialProfileGenderMale,
+          'f': strings.officialProfileGenderFemale,
         };
         final birthdayVisibility = {
-          '2': _text(context, '仅显示星座', 'Constellation only'),
-          '3': _text(context, '显示生日', 'Show birthday')
+          '2': strings.officialProfileBirthdayZodiacOnly,
+          '3': strings.officialProfileBirthdayShow,
         };
         final relationships = <String, String>{
-          '0': _text(context, '不选', 'Not set'),
-          '1': _text(context, '单身', 'Single'),
-          '2': _text(context, '求交往', 'Looking for a relationship'),
-          '3': _text(context, '暗恋中', 'Have a crush'),
-          '4': _text(context, '暧昧中', "It's complicated"),
-          '5': _text(context, '恋爱中', 'In a relationship'),
-          '6': _text(context, '订婚', 'Engaged'),
-          '7': _text(context, '已婚', 'Married'),
-          '8': _text(context, '分居', 'Separated'),
-          '9': _text(context, '离异', 'Divorced'),
-          '10': _text(context, '丧偶', 'Widowed')
+          '0': strings.officialProfileNotSet,
+          '1': strings.officialProfileRelSingle,
+          '2': strings.officialProfileRelLooking,
+          '3': strings.officialProfileRelCrush,
+          '4': strings.officialProfileRelComplicated,
+          '5': strings.officialProfileRelDating,
+          '6': strings.officialProfileRelEngaged,
+          '7': strings.officialProfileRelMarried,
+          '8': strings.officialProfileRelSeparated,
+          '9': strings.officialProfileRelDivorced,
+          '10': strings.officialProfileRelWidowed,
         };
         return Scaffold(
             appBar: AppBar(
-                title: Text(_text(context, '编辑资料', 'Edit profile')),
+                title: Text(strings.officialProfileTitle),
+                bottom: settings.loading || settings.saving
+                    ? const PreferredSize(
+                        preferredSize: Size.fromHeight(2),
+                        child: LinearProgressIndicator(minHeight: 2),
+                      )
+                    : null,
                 actions: [
                   IconButton(
-                      tooltip: _text(context, '刷新', 'Refresh'),
+                      tooltip: strings.refresh,
                       onPressed: settings.loading ||
                               settings.saving ||
                               settings.owner() == null
@@ -227,70 +231,84 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
                 ]),
             body: SafeArea(
                 child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(appPageGutter),
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                  if (settings.loading || settings.saving)
-                    const LinearProgressIndicator(),
-                  if (settings.owner() == null)
-                    note(_text(context, '请先登录微博。', 'Sign in to Weibo first.')),
-                  if (settings.failed)
-                    note(_text(context, '暂时无法读取，请刷新后重试。',
-                        'Could not load your profile. Refresh and try again.')),
-                  if (settings.writeUnconfirmed)
-                    note(_text(context, '保存结果未确认，请先刷新；不要重复保存。',
-                        'Save result unconfirmed. Refresh before saving again.')),
-                  if (settings.stale && !settings.writeUnconfirmed)
-                    note(_text(context, '正在显示旧记录，刷新后可编辑。',
-                        'Showing saved values. Refresh to edit.')),
-                  if (profile != null) ...[
-                    row('screen_name', '昵称', 'Nickname'),
-                    row('description', '简介', 'Bio'),
-                    row('gender', '性别', 'Gender',
-                        value: genders[profile.text('gender')] ?? unknown,
-                        choices: genders),
-                    row('birthday', '生日', 'Birthday'),
-                    if (profile.hasField('birthday_visible'))
-                      row('birthday_visible', '生日展示', 'Birthday visibility',
-                          value: birthdayVisibility[
-                                  profile.text('birthday_visible')] ??
-                              unknown,
-                          choices: birthdayVisibility),
-                    row('province', '所在地', 'Location',
-                        value: profile.regionLabel() ?? unknown,
-                        edit: () => unawaited(
-                            _region(false, _text(context, '所在地', 'Location')))),
-                    row('hometown_province', '家乡', 'Hometown',
-                        value: profile.regionLabel(hometown: true) ?? unknown,
-                        edit: () => unawaited(
-                            _region(true, _text(context, '家乡', 'Hometown')))),
-                    if (profile.hasField('single'))
-                      row('single', '感情状况', 'Relationship',
-                          value:
-                              relationships[profile.text('single')] ?? unknown,
-                          choices: relationships),
-                  ],
-                  if (widget.onOpenOfficialEditor != null)
-                    ListTile(
-                        title:
-                            Text(_text(context, '更多资料', 'More profile fields')),
-                        subtitle: Text(_text(context, '学校、工作及认证资料需在官网编辑。',
-                            'Edit education, work and verified information on Weibo.')),
-                        trailing: const Icon(Icons.open_in_new),
-                        onTap: () => unawaited(_openOfficial())),
-                ]))));
+                          if (settings.owner() == null)
+                            note(strings.officialPrefsSignInRequired),
+                          if (settings.failed)
+                            note(strings.officialProfileLoadFailed),
+                          if (settings.writeUnconfirmed)
+                            note(strings.officialProfileSaveUnconfirmed),
+                          if (settings.stale && !settings.writeUnconfirmed)
+                            note(strings.officialProfileStaleBanner),
+                          if (profile != null ||
+                              widget.onOpenOfficialEditor != null)
+                            AppSection(children: [
+                              if (profile != null) ...[
+                                row('screen_name',
+                                    strings.officialProfileNickname),
+                                row('description', strings.officialProfileBio),
+                                row('gender', strings.officialProfileGender,
+                                    value: genders[profile.text('gender')] ??
+                                        unknown,
+                                    choices: genders),
+                                row('birthday',
+                                    strings.officialProfileBirthday),
+                                if (profile.hasField('birthday_visible'))
+                                  row(
+                                      'birthday_visible',
+                                      strings
+                                          .officialProfileBirthdayVisibility,
+                                      value: birthdayVisibility[profile
+                                              .text('birthday_visible')] ??
+                                          unknown,
+                                      choices: birthdayVisibility),
+                                row('province', strings.officialProfileLocation,
+                                    value: profile.regionLabel() ?? unknown,
+                                    edit: () => unawaited(_region(
+                                        false,
+                                        strings.officialProfileLocation))),
+                                row('hometown_province',
+                                    strings.officialProfileHometown,
+                                    value:
+                                        profile.regionLabel(hometown: true) ??
+                                            unknown,
+                                    edit: () => unawaited(_region(
+                                        true,
+                                        strings.officialProfileHometown))),
+                                if (profile.hasField('single'))
+                                  row('single',
+                                      strings.officialProfileRelationship,
+                                      value: relationships[
+                                              profile.text('single')] ??
+                                          unknown,
+                                      choices: relationships),
+                              ],
+                              if (widget.onOpenOfficialEditor != null)
+                                AppRow(
+                                    title: strings.officialProfileMoreFields,
+                                    subtitle:
+                                        strings.officialProfileMoreFieldsSubtitle,
+                                    trailing: const Icon(Icons.open_in_new),
+                                    onTap: () => unawaited(_openOfficial())),
+                            ]),
+                        ]))));
       });
 }
 
-Widget _accountChanged(BuildContext context) => AppDialog(
-        title: Text(_text(context, '账号已切换', 'Account changed')),
-        content:
-            Text(_text(context, '请重新打开编辑。', 'Reopen the editor to continue.')),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text(_text(context, '关闭', 'Close')))
-        ]);
+Widget _accountChanged(BuildContext context) {
+  final strings = _stringsOf(context);
+  return AppDialog(
+      title: Text(strings.officialProfileAccountChangedTitle),
+      content: Text(strings.officialProfileAccountChangedBody),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(strings.linkDialogClose))
+      ]);
+}
 
 class _TextDialog extends StatefulWidget {
   const _TextDialog(
@@ -320,33 +338,45 @@ class _TextDialogState extends State<_TextDialog> {
       builder: (context, _) {
         if (widget.settings.owner() != widget.owner)
           return _accountChanged(context);
-        final valid =
+        final strings = _stringsOf(context);
+        bool valid() =>
             widget.field != 'screen_name' || _controller.text.trim().isNotEmpty;
+        void submit() {
+          if (valid() && widget.settings.owner() == widget.owner) {
+            Navigator.of(context).pop(_controller.text);
+          }
+        }
+
         return AppDialog(
             title: Text(widget.title),
             content: TextField(
                 controller: _controller,
                 autofocus: true,
+                textInputAction: widget.field == 'description'
+                    ? TextInputAction.newline
+                    : TextInputAction.done,
+                onSubmitted:
+                    widget.field == 'description' ? null : (_) => submit(),
                 minLines: widget.field == 'description' ? 3 : 1,
                 maxLines: widget.field == 'description' ? 5 : 1,
                 textAlignVertical: widget.field == 'description'
                     ? TextAlignVertical.top
                     : TextAlignVertical.center,
-                keyboardType: widget.field == 'birthday'
-                    ? TextInputType.datetime
-                    : TextInputType.text,
+                keyboardType: switch (widget.field) {
+                  'birthday' => TextInputType.datetime,
+                  'description' => TextInputType.multiline,
+                  _ => TextInputType.text,
+                },
                 decoration: InputDecoration(
                     hintText: widget.field == 'birthday' ? 'YYYY-MM-DD' : null),
                 onChanged: (_) => setState(() {})),
             actions: [
               TextButton(
                   onPressed: () => Navigator.of(context).pop(),
-                  child: Text(_text(context, '取消', 'Cancel'))),
-              TextButton(
-                  onPressed: !valid
-                      ? null
-                      : () => Navigator.of(context).pop(_controller.text),
-                  child: Text(_text(context, '保存', 'Save')))
+                  child: Text(strings.cancel)),
+              FilledButton(
+                  onPressed: valid() ? submit : null,
+                  child: Text(strings.saveChanges))
             ]);
       });
 }
@@ -365,58 +395,6 @@ Future<String?> _chooseProfileValue(BuildContext context, String title,
               selected: selected == entry.key),
       ],
     );
-
-class _ChoiceDialog extends StatefulWidget {
-  const _ChoiceDialog(
-      {required this.settings,
-      required this.owner,
-      required this.title,
-      required this.choices,
-      required this.initial});
-  final OfficialProfileSettings settings;
-  final WeiboNotificationOwner owner;
-  final String title;
-  final Map<String, String> choices;
-  final String? initial;
-  @override
-  State<_ChoiceDialog> createState() => _ChoiceDialogState();
-}
-
-class _ChoiceDialogState extends State<_ChoiceDialog> {
-  late String? _selected =
-      widget.choices.containsKey(widget.initial) ? widget.initial : null;
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-      listenable: widget.settings,
-      builder: (context, _) {
-        if (widget.settings.owner() != widget.owner)
-          return _accountChanged(context);
-        return AppDialog(
-            title: Text(widget.title),
-            content: AppRow(
-                title: widget.title,
-                value: widget.choices[_selected],
-                onTap: () async {
-                  final value = await _chooseProfileValue(
-                      context, widget.title, widget.choices, _selected);
-                  if (mounted &&
-                      value != null &&
-                      widget.settings.owner() == widget.owner) {
-                    setState(() => _selected = value);
-                  }
-                }),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: Text(_text(context, '取消', 'Cancel'))),
-              TextButton(
-                  onPressed: _selected == null
-                      ? null
-                      : () => Navigator.of(context).pop(_selected),
-                  child: Text(_text(context, '保存', 'Save')))
-            ]);
-      });
-}
 
 class _RegionDialog extends StatefulWidget {
   const _RegionDialog(
@@ -459,6 +437,7 @@ class _RegionDialogState extends State<_RegionDialog> {
       builder: (context, _) {
         if (widget.settings.owner() != widget.owner)
           return _accountChanged(context);
+        final strings = _stringsOf(context);
         final cities = _province == null
             ? <String, String>{}
             : widget.profile.citiesFor(_province!);
@@ -468,12 +447,12 @@ class _RegionDialogState extends State<_RegionDialog> {
             title: Text(widget.title),
             content: Column(mainAxisSize: MainAxisSize.min, children: [
               AppRow(
-                  title: _text(context, '省份／地区', 'Province / region'),
+                  title: strings.officialProfileProvince,
                   value: widget.profile.provinces[_province],
                   onTap: () async {
                     final value = await _chooseProfileValue(
                         context,
-                        _text(context, '省份／地区', 'Province / region'),
+                        strings.officialProfileProvince,
                         widget.profile.provinces,
                         _province);
                     if (mounted &&
@@ -488,11 +467,11 @@ class _RegionDialogState extends State<_RegionDialog> {
                   }),
               if (cities.isNotEmpty)
                 AppRow(
-                    title: _text(context, '城市', 'City'),
+                    title: strings.officialProfileCity,
                     value: cities[_city],
                     onTap: () async {
                       final value = await _chooseProfileValue(
-                          context, _text(context, '城市', 'City'), cities, _city);
+                          context, strings.officialProfileCity, cities, _city);
                       if (mounted &&
                           value != null &&
                           widget.settings.owner() == widget.owner) {
@@ -503,7 +482,7 @@ class _RegionDialogState extends State<_RegionDialog> {
             actions: [
               TextButton(
                   onPressed: () => Navigator.of(context).pop(),
-                  child: Text(_text(context, '取消', 'Cancel'))),
+                  child: Text(strings.cancel)),
               TextButton(
                   onPressed: !valid
                       ? null
@@ -511,7 +490,7 @@ class _RegionDialogState extends State<_RegionDialog> {
                             _provinceKey: _province,
                             if (cities.isNotEmpty) _cityKey: _city
                           }),
-                  child: Text(_text(context, '保存', 'Save')))
+                  child: Text(strings.saveChanges))
             ]);
       });
 }

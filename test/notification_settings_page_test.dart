@@ -547,7 +547,7 @@ void main() {
         final sheet = find.byType(BottomSheet);
         Finder inSheet(Finder matching) =>
             find.descendant(of: sheet, matching: matching);
-        expect(inSheet(find.textContaining('限流冷却')), findsOneWidget);
+        expect(inSheet(find.textContaining('恢复检查')), findsOneWidget);
         expect(inSheet(find.textContaining('已跳过 · 请求过于频繁')), findsOneWidget);
         expect(inSheet(find.textContaining('定时检查')), findsOneWidget);
         expect(inSheet(find.textContaining('下次检查')), findsOneWidget);
@@ -560,14 +560,14 @@ void main() {
         expect(tester.widget<FilledButton>(action).onPressed, isNull);
         completeCheck.complete();
         for (var i = 0;
-            i < 100 && inSheet(find.text('已提交 2 条通知')).evaluate().isEmpty;
+            i < 100 && inSheet(find.text('已发送 2 条通知')).evaluate().isEmpty;
             i++) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
           await tester.pump();
         }
         await tester.pumpAndSettle();
-        expect(inSheet(find.text('已提交 2 条通知')), findsOneWidget);
-        expect(inSheet(find.textContaining('限流冷却')), findsNothing);
+        expect(inSheet(find.text('已发送 2 条通知')), findsOneWidget);
+        expect(inSheet(find.textContaining('恢复检查')), findsNothing);
         expect(inSheet(find.textContaining('网络重连')), findsOneWidget);
         Navigator.of(tester.element(action)).pop();
         await tester.pumpAndSettle();

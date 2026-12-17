@@ -16,11 +16,18 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.provider.Settings
+import android.util.LongSparseArray
 import android.util.Rational
 import android.view.WindowManager
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.exoplayer.ExoPlayer
+import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugins.videoplayer.VideoPlayer
+import io.flutter.plugins.videoplayer.VideoPlayerPlugin
 import kotlin.math.roundToInt
 
 /**
@@ -33,6 +40,7 @@ import kotlin.math.roundToInt
 class MediaPlaybackController(
     private val activity: Activity,
     messenger: BinaryMessenger,
+    private val flutterEngine: FlutterEngine? = null,
 ) : MethodChannel.MethodCallHandler {
 
     companion object {
@@ -46,6 +54,7 @@ class MediaPlaybackController(
     private val channel = MethodChannel(messenger, CHANNEL_NAME)
     private val audioManager = activity.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
+    private var mixWithOthers = false
     private var mediaSession: MediaSession? = null
     private var receiverRegistered = false
     private var noisyReceiverRegistered = false
@@ -122,6 +131,39 @@ class MediaPlaybackController(
         }
     }
 
+    // The plugin only applies its shared options to future players. An active
+    // silent AudioTrack can still interrupt music on single-source devices.
+    private fun syncExoPlayersMixMode(mix: Boolean): Boolean {
+        var hasAudiblePlayer = false
+        runCatching {
+            val plugin = flutterEngine?.plugins?.get(VideoPlayerPlugin::class.java) ?: return false
+            val type = VideoPlayerPlugin::class.java
+            val options = type.getDeclaredField("sharedOptions")
+                .apply { isAccessible = true }.get(plugin) ?: return false
+            options.javaClass.getDeclaredField("mixWithOthers")
+                .apply { isAccessible = true }.setBoolean(options, mix)
+            val players = type.getDeclaredField("videoPlayers")
+                .apply { isAccessible = true }.get(plugin) as LongSparseArray<*>
+            val field = VideoPlayer::class.java.getDeclaredField("exoPlayer")
+                .apply { isAccessible = true }
+            val attributes = AudioAttributes.Builder()
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
+            for (index in 0 until players.size()) {
+                runCatching playerSync@{
+                    val player = field.get(players.valueAt(index)) as ExoPlayer
+                    val silent = player.volume <= 0.001f
+                    if (!silent) hasAudiblePlayer = true
+                    if (mix && !silent) return@playerSync
+                    if (mix) player.volume = 0f
+                    player.setAudioAttributes(attributes, !mix)
+                    player.trackSelectionParameters = player.trackSelectionParameters
+                        .buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, mix).build()
+                }
+            }
+        }
+        return hasAudiblePlayer
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "setKeepScreenOn" -> {
@@ -173,10 +215,21 @@ class MediaPlaybackController(
                 }
                 result.success(null)
             }
-            "setAudioMixWithOthers" -> {
+            "setAudioMixWithOthers" -> activity.runOnUiThread {
+                val requestedMix = call.arguments == true
+                val hasAudiblePlayer = syncExoPlayersMixMode(requestedMix)
+                mixWithOthers = requestedMix && !hasAudiblePlayer
+                if (mixWithOthers) {
+                    clearMediaSession()
+                    stopPlaybackService()
+                }
                 result.success(null)
             }
             "updateNowPlaying" -> {
+                if (mixWithOthers) {
+                    result.success(null)
+                    return
+                }
                 val args = call.arguments as? Map<*, *>
                 if (args != null) {
                     val title = (args["title"] as? String).orEmpty().ifBlank { "FlutterWeibo" }

@@ -9,6 +9,7 @@ import '../feed/floating_video_overlay.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
+import '../ui/app_theme_data.dart' show appInputRadius;
 import '../ui/app_ui.dart';
 import 'chat_file_attachment.dart';
 import 'chat_voice_recorder.dart';
@@ -334,7 +335,7 @@ class ChatVideoBubble extends StatelessWidget {
     final name =
         attachment.name.isEmpty ? strings.chatVideoMessage : attachment.name;
     final seconds = attachment.seconds;
-    final border = BorderRadius.circular(12);
+    final border = BorderRadius.circular(appInputRadius);
     return Semantics(
       label: strings.chatVideoMessage,
       button: true,
@@ -374,7 +375,7 @@ class ChatVideoBubble extends StatelessWidget {
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           color: colors.surface.withValues(alpha: .88),
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(appInputRadius),
                         ),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(

@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../messages/chat_api.dart';
 import '../reading/cached_image.dart';
+import '../ui/app_haptics.dart';
 
 /// A separate explicit send step; selecting a recipient never transmits content.
 class ChatSharePage extends StatefulWidget {
@@ -37,7 +40,10 @@ class _ChatSharePageState extends State<ChatSharePage> {
       await widget.api.sendText(widget.chat, widget.text);
       if (widget.api.isCurrent?.call() == false)
         throw StateError('Account changed');
-      if (mounted) Navigator.of(context).pop(true);
+      if (mounted) {
+        unawaited(AppHaptics.medium(context));
+        Navigator.of(context).pop(true);
+      }
     } catch (_) {
       if (mounted) setState(() => _error = strings.shareSendFailed);
       // No retry button: the server may have accepted an unconfirmed write.

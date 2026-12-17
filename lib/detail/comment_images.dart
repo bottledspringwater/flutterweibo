@@ -2,7 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../feed/feed_data.dart';
 import '../feed/image_viewer.dart';
+import '../feed/media_viewer_surface.dart';
 import '../feed/post_card.dart';
+import '../ui/app_theme_data.dart' show appBadgeRadius;
 import '../l10n/app_localizations.dart';
 
 class CommentImages extends StatelessWidget {
@@ -43,7 +45,7 @@ class CommentImages extends StatelessWidget {
 
 Future<void> openCommentImages(BuildContext context, List<PostImage> images,
     {int initialIndex = 0}) async {
-  await Navigator.of(context).push(MaterialPageRoute<void>(
+  await Navigator.of(context).push(MediaViewerRoute<void>(
     builder: (_) => ImageViewer(images: images, initialIndex: initialIndex),
   ));
 }
@@ -61,7 +63,7 @@ class CommentInlineImageChip extends StatelessWidget {
     final primary = theme.colorScheme.primary;
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
-    final radius = BorderRadius.circular(6);
+    final radius = BorderRadius.circular(appBadgeRadius);
     return Material(
       color: primary.withValues(alpha: 0.10),
       borderRadius: radius,
@@ -73,9 +75,13 @@ class CommentInlineImageChip extends StatelessWidget {
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Icon(Icons.image_outlined, size: 13, color: primary),
             const SizedBox(width: 3),
-            Flexible(child: Text(images.length == 1 ? strings.viewCommentImages
-                : strings.viewCommentImagesCount(images.length),
-                style: theme.textTheme.labelSmall?.copyWith(color: primary))),
+            Flexible(
+                child: Text(
+                    images.length == 1
+                        ? strings.viewCommentImages
+                        : strings.viewCommentImagesCount(images.length),
+                    style:
+                        theme.textTheme.labelSmall?.copyWith(color: primary))),
           ]),
         ),
       ),

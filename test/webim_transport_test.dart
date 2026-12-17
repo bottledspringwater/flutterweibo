@@ -137,6 +137,15 @@ void main() {
   });
   void identity([String uid = '1']) =>
       client.responses.add(_Response('{"profile":{"id":"$uid"}}'));
+  test('allows WebIM direct conversation reads', () async {
+    const path = '/webim/2/direct_messages/conversation.json';
+    identity();
+    client.responses.add(_Response('{"direct_messages":[]}'));
+    expect(
+        await transport.get(path, {'uid': '2'}, '1'), {'direct_messages': []});
+    expect(client.requests.last.$1, 'GET');
+    expect(client.requests.last.$2.path, path);
+  });
   test('rejects unlisted paths and alternate hosts before reading credentials',
       () async {
     for (final path in [

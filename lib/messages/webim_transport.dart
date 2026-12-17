@@ -85,6 +85,7 @@ class WebImTransport {
   static const _source = '209678993';
   static const _maxFileBytes = 100 * 1024 * 1024;
   static const _readPaths = {
+    '/webim/2/direct_messages/conversation.json',
     '/webim/2/direct_messages/messageboxsearch.json',
     '/webim/query_group.json',
     '/webim/query_bilateral_friends.json',

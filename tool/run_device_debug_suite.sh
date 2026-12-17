@@ -250,8 +250,8 @@ python3 - "$logs/tests.jsonl" "$include_media" <<'PY' | tee "$logs/summary.txt" 
 import json
 import sys
 
-# 44 device tests, plus the Live Photo test and six stream variants on request.
-expected = 44 + 7 * int(sys.argv[2])
+# 45 device tests, plus the Live Photo test and six stream variants on request.
+expected = 45 + 7 * int(sys.argv[2])
 names, results = {}, {}
 success = False
 started = False

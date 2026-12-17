@@ -242,12 +242,7 @@ void main() {
     scroll.controller!.jumpTo(scroll.controller!.position.maxScrollExtent);
     await tester.pumpAndSettle();
     expect(tester.getRect(surface), rect);
-    expect(
-        tester
-            .getBottomRight(
-                find.byKey(const ValueKey((DetailTab.comments, '20'))))
-            .dy,
-        lessThan(rect.top));
+    expect(tester.getBottomRight(find.text('第 20 条评论')).dy, lessThan(rect.top));
   });
 
   testWidgets('appearance selection docks left and survives a reload',
@@ -275,6 +270,8 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
 
+    await tester.enterText(find.byType(TextField), 'Post detail action');
+    await tester.pumpAndSettle();
     final row = find.widgetWithText(AppRow, 'Post detail action bar');
     await tester.scrollUntilVisible(row, 150,
         scrollable: find.byType(Scrollable).first);
@@ -383,8 +380,7 @@ void main() {
         of: find.byType(AppBar), matching: find.byIcon(Icons.close)));
     await tester.pumpAndSettle();
 
-    expect(
-        find.text('误点了转发或评论？可开启“长按才触发转评赞”'), findsOneWidget);
+    expect(find.text('误点了转发或评论？可开启“长按才触发转评赞”'), findsOneWidget);
     await tester.tap(find.text('开启'));
     await tester.pumpAndSettle();
     expect(find.text('已开启'), findsOneWidget);

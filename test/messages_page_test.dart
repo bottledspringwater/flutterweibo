@@ -42,7 +42,7 @@ void main() {
         },
       )));
       await tester.pumpAndSettle();
-      final login = find.text('Log in to Weibo');
+      final login = find.text('Sign in to Weibo');
       expect(login, needsSession && allowed ? findsOneWidget : findsNothing);
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
@@ -252,8 +252,7 @@ void main() {
   });
 
   group('visibleNotificationBody', () {
-    test('strips matching 回复@<replyAuthor>: prefix and returns trimOffset',
-        () {
+    test('strips matching 回复@<replyAuthor>: prefix and returns trimOffset', () {
       const entry = MessageEntry(
         id: '1:1',
         author: '断网的土豆君',
@@ -285,7 +284,8 @@ void main() {
         text: '回复@B:你好',
         replyAuthor: 'B',
       );
-      expect(visibleNotificationBody(noReply), (text: '回复@B:你好', trimOffset: 0));
+      expect(
+          visibleNotificationBody(noReply), (text: '回复@B:你好', trimOffset: 0));
 
       const mismatch = MessageEntry(
         id: '4:1',
@@ -294,8 +294,8 @@ void main() {
         reply: '原评论',
         replyAuthor: 'B',
       );
-      expect(
-          visibleNotificationBody(mismatch), (text: '回复@Other:你好', trimOffset: 0));
+      expect(visibleNotificationBody(mismatch),
+          (text: '回复@Other:你好', trimOffset: 0));
 
       const textOnlyPrefix = MessageEntry(
         id: '5:1',
@@ -554,8 +554,8 @@ void main() {
     final postEmoji = tester.widget<EmojiText>(
       find.descendant(
         of: postCard,
-        matching: find.byWidgetPredicate(
-            (w) => w is EmojiText && w.text == '作者：主帖正文内容'),
+        matching: find
+            .byWidgetPredicate((w) => w is EmojiText && w.text == '作者：主帖正文内容'),
       ),
     );
     expect(postEmoji.maxLines, 3);
@@ -661,8 +661,7 @@ void main() {
       'MessagesPage retries on revisit after failed silent initial sync',
       (tester) async {
     await tester.runAsync(() async {
-      final tempDir =
-          await Directory.systemTemp.createTemp('msg-retry-cache-');
+      final tempDir = await Directory.systemTemp.createTemp('msg-retry-cache-');
       addTearDown(() => tempDir.delete(recursive: true));
       final cache = MessageCache(directory: () async => tempDir);
       await cache

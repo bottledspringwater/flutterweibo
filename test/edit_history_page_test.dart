@@ -3,14 +3,212 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:flutterweibo/detail/edit_history.dart';
 import 'package:flutterweibo/detail/edit_history_page.dart';
+import 'package:flutterweibo/detail/post_detail_api.dart';
+import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/emoji/emoji_text.dart';
+import 'package:flutterweibo/emoji/safe_emoji_text.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_card.dart';
+import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 
 void main() {
   setUp(() {
     EditHistoryStore.instance.clearForTest();
+  });
+
+  Widget app(Widget home) => MaterialApp(
+        locale: const Locale('zh'),
+        localizationsDelegates: [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: home,
+      );
+
+  const edited = WeiboPost(id: '9002', author: '作者', text: '', editCount: 1);
+
+  test('diff keeps words, links, emoticons and grapheme clusters intact', () {
+    const equal = EditDiffOp.equal;
+    const del = EditDiffOp.delete;
+    const add = EditDiffOp.insert;
+    for (final (before, after) in [
+      ('旧', '新'),
+      ('test_v12', 'test_v13'),
+      ('[微笑]', '[笑哭]'),
+      ('👨‍👩‍👧‍👦', '👨‍👩‍👧'),
+      ('🏳️‍🌈', '🏳️'),
+      ('1️⃣', '2️⃣'),
+      ('https://t.cn/abc', 'https://t.cn/abd'),
+    ]) {
+      final diff = computeEditTextDiff('前$before 后', '前$after 后');
+      expect(diff.map((s) => (s.op, s.text)), [
+        (equal, '前'),
+        (del, before),
+        (add, after),
+        (equal, ' 后'),
+      ]);
+    }
+    final diff = computeEditTextDiff('旧中甲', '新中乙');
+    expect(diff.map((s) => (s.op, s.text)), [
+      (del, '旧'),
+      (add, '新'),
+      (equal, '中'),
+      (del, '甲'),
+      (add, '乙'),
+    ]);
+    expect(computeEditTextDiff('', ''), isEmpty);
+    expect(computeEditTextDiff('原文', '').single.op, del);
+    expect(computeEditTextDiff('原文', '原文').single.op, equal);
+    final large = computeEditTextDiff('前${'甲' * 700}后', '前${'乙' * 700}后');
+    expect(large.map((s) => s.op), [equal, del, add, equal]);
+  });
+
+  testWidgets('feed metadata opens post, detail badge opens history',
+      (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(app(Scaffold(
+        body: PostCard(
+      post: const WeiboPost(
+          id: '9003', author: '作者', text: '新', source: 'iPhone'),
+      onOpen: () => opened++,
+    ))));
+    expect(find.textContaining('已编辑'), findsNothing);
+    EditHistoryStore.instance.recordSnapshots(
+        '9003',
+        const [
+          EditHistoryEntry(text: '新'),
+          EditHistoryEntry(text: '旧'),
+        ],
+        verified: true);
+    await tester.pumpAndSettle();
+    final metadata = find.byWidgetPredicate(
+        (w) => w is SafeEmojiText && w.data == 'iPhone · 已编辑');
+    expect(tester.widget<SafeEmojiText>(metadata).style?.fontSize, 11);
+    await tester.tap(metadata);
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+    expect(find.byType(EditHistoryPage), findsNothing);
+
+    await tester.pumpWidget(app(const Scaffold(
+        body: PostCard(
+      post: edited,
+      detailLayout: true,
+    ))));
+    await tester.tap(find.byKey(const ValueKey('detail-post-edited-badge')));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditHistoryPage), findsOneWidget);
+  });
+
+  testWidgets('edited post with no text or media has history in more menu',
+      (tester) async {
+    final api = PostDetailApi(getJson: (uri) async {
+      if (uri.path == '/statuses/show') {
+        return {
+          'ok': 1,
+          'data': {
+            'idstr': edited.id,
+            'text_raw': '',
+            'edit_count': 1,
+            'user': {'idstr': '42', 'screen_name': edited.author},
+          }
+        };
+      }
+      if (uri.path == '/ajax/statuses/editHistory') {
+        return {'ok': 1, 'statuses': []};
+      }
+      return {
+        'ok': 1,
+        'data': {'data': []}
+      };
+    });
+    await tester.pumpWidget(app(PostDetailPage(initial: edited, api: api)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_vert).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('查看编辑记录'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditHistoryPage), findsOneWidget);
+  });
+
+  testWidgets('a mention cannot take the digit from a keycap', (tester) async {
+    await tester.pumpWidget(app(EditHistoryPage(
+      post: edited,
+      loadHistory: () async => const [
+        EditHistoryEntry(text: '@user1️⃣ @valid'),
+        EditHistoryEntry(text: ''),
+      ],
+    )));
+    await tester.pumpAndSettle();
+    final chips = find.descendant(
+        of: find.byKey(const ValueKey('edit-history-diff-text-0')),
+        matching: find.byType(EmojiText));
+    expect(tester.widgetList<EmojiText>(chips).map((w) => w.text), ['@valid']);
+  });
+
+  testWidgets('a fully deleted body retains its text and original link target',
+      (tester) async {
+    Uri? opened;
+    await tester.pumpWidget(app(PostEmbedScope(
+      onOpenWeb: (_, uri) => opened = uri,
+      child: EditHistoryPage(
+        post: edited,
+        loadHistory: () async => const [
+          EditHistoryEntry(text: ''),
+          EditHistoryEntry(
+              text: '旧正文链接', shortLinks: {'3:5': 'https://t.cn/abc'}),
+        ],
+      ),
+    )));
+    await tester.pumpAndSettle();
+    final diff = find.byKey(const ValueKey('edit-history-diff-text-0'));
+    final root = tester.widget<Text>(diff).textSpan! as TextSpan;
+    final deleted = root.children!.whereType<TextSpan>().first;
+    expect(deleted.text, '旧正文');
+    expect(deleted.style?.decoration, TextDecoration.lineThrough);
+    await tester
+        .tap(find.descendant(of: diff, matching: find.byType(EmojiText)));
+    await tester.pumpAndSettle();
+    expect(opened, Uri.parse('https://t.cn/abc'));
+    expect(find.byType(PostCard), findsNothing);
+  });
+
+  testWidgets('only newer versions highlight text and image changes',
+      (tester) async {
+    await tester.pumpWidget(app(EditHistoryPage(
+        post: edited,
+        loadHistory: () async => const [
+              EditHistoryEntry(text: '新正文', imageUrls: [
+                'https://wx1.sinaimg.cn/large/new.jpg',
+                'https://wx1.sinaimg.cn/large/same.jpg?size=1',
+              ]),
+              EditHistoryEntry(text: '旧正文', imageUrls: [
+                'https://wx2.sinaimg.cn/orj360/old.jpg',
+                'https://wx2.sinaimg.cn/orj360/same.jpg',
+              ]),
+            ])));
+    await tester.pumpAndSettle();
+    final rich = tester
+        .widget<Text>(find.byKey(const ValueKey('edit-history-diff-text-0')));
+    final spans = (rich.textSpan! as TextSpan).children!.whereType<TextSpan>();
+    TextStyle? style(String text) =>
+        spans.singleWhere((s) => s.text == text).style;
+    expect(style('旧')?.decoration, TextDecoration.lineThrough);
+    expect(style('旧')?.backgroundColor, isNotNull);
+    expect(style('新')?.backgroundColor, isNotNull);
+    expect(style('正文')?.backgroundColor, isNull);
+    expect(find.byKey(const ValueKey('edit-history-img-added-0-0')),
+        findsOneWidget);
+    expect(find.byKey(const ValueKey('edit-history-img-removed-0-0')),
+        findsOneWidget);
+    expect(find.text('新增'), findsOneWidget);
+    expect(find.text('已移除'), findsOneWidget);
+    expect(find.text('原始版本'), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('edit-history-diff-text-1')), findsNothing);
+    expect(tester.widget<EmojiText>(find.byType(EmojiText)).text, '旧正文');
   });
 
   group('EditHistoryEntry & parsing', () {
@@ -85,7 +283,8 @@ void main() {
       expect(restored.text, rich.text);
       expect(restored.source, '微博网页版');
       expect(restored.region, '北京');
-      expect(restored.emojiImages['[微笑]'], 'https://face.t.sinajs.cn/smile.png');
+      expect(
+          restored.emojiImages['[微笑]'], 'https://face.t.sinajs.cn/smile.png');
       expect(restored.mentionLinks['@好友'], '12345');
       expect(restored.superTopicLinks['#测试超话#'], '100808abc');
       expect(restored.shortLinks['https://t.cn/abc'], '网页链接');
@@ -141,7 +340,8 @@ void main() {
       expect(restoredPost.editCount, 0);
     });
 
-    test('WeiboPost.fromJson ignores edit_at alone and counts real edit_count', () {
+    test('WeiboPost.fromJson ignores edit_at alone and counts real edit_count',
+        () {
       final bogusZeroString = WeiboPost.fromJson({
         'idstr': '7001',
         'text_raw': '最近饿得好快',
@@ -296,7 +496,8 @@ void main() {
       expect(store.entriesFor('7105'), isEmpty);
     });
 
-    test('fetchWeiboEditHistory queries mid and paginates until total', () async {
+    test('fetchWeiboEditHistory queries mid and paginates until total',
+        () async {
       final calls = <Uri>[];
       final entries = await fetchWeiboEditHistory((uri) async {
         calls.add(uri);

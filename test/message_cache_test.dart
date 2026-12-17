@@ -12,6 +12,38 @@ import 'package:flutterweibo/messages/messages_controller.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
 
 void main() {
+  test('snapshot continuity survives file migration and shared writes',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('message-state-');
+    final reading = ReadingStore(directory: () async => dir)
+      ..owner.value = '12';
+    addTearDown(() async {
+      reading.dispose();
+      await dir.delete(recursive: true);
+    });
+    MessageSnapshot<MessageEntry> notices(MessageCache cache) =>
+        cache.notifications('12', MessageKind.likes, CommentCategory.received);
+    final file = notices(MessageCache(directory: () async => dir));
+    final shared =
+        notices(MessageCache(directory: () async => dir, reading: reading));
+    const items = [MessageEntry(id: '1', author: 'A', text: 'Saved')];
+    await file.write(items);
+    expect((await file.readState()).contiguous, isFalse);
+    expect((await file.read()).single.text, 'Saved');
+    await file.write(items, contiguous: true);
+    expect((await file.readState()).contiguous, isTrue);
+    expect((await shared.readState()).contiguous, isTrue);
+    expect((await file.read()), isEmpty);
+    expect((await shared.readState()).contiguous, isTrue);
+    await shared.write(items);
+    final legacy = await shared.readState();
+    expect(legacy.items.single.text, 'Saved');
+    expect(legacy.contiguous, isFalse);
+    await shared.write(items, contiguous: true);
+    expect((await shared.readState()).contiguous, isTrue);
+    expect((await shared.read()).single.text, 'Saved');
+  });
+
   test('an old message file is not exposed after changing the login owner',
       () async {
     final dir = await Directory.systemTemp.createTemp('message-owner-');
@@ -137,6 +169,7 @@ void main() {
             links: [],
             image: null,
             attachment: null,
+            reply: null,
             reactions: const [],
             sentAt: null,
           ),

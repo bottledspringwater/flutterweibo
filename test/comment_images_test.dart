@@ -39,6 +39,57 @@ const child = {
 };
 
 void main() {
+  test('hotflow keeps only the real photo beside a video placeholder',
+      () async {
+    const pid = '006VRLVLgy1ijljg82m4bj31o0280hdv';
+    const large = 'https://wx1.sinaimg.cn/large/$pid.jpg';
+    for (final asset in ['&690', '.jpg', 'null&690', 'undefined.jpg']) {
+      final row = {
+        'idstr': '5371378941297573',
+        'text': '查看图片',
+        'user': {'screen_name': 'Author'},
+        'pic_num': 1,
+        'mix_media_ids': ['http://t.cn/AXHA0N44'],
+        'pic': {
+          'pid': pid,
+          'url': 'https://wx1.sinaimg.cn/orj360/$pid.jpg',
+          'large': {'url': large},
+        },
+        'pics': [
+          {
+            'pid': null,
+            'url': 'https://ss1.sinaimg.cn/orj360/$asset',
+            'size': 'orj360',
+            'geo': false,
+            'large': {
+              'size': 'large',
+              'url': 'https://ss1.sinaimg.cn/large/$asset',
+              'geo': false,
+            },
+            'duration': 0,
+            'type': 'video',
+          },
+        ],
+      };
+      final api = PostDetailApi(
+          getJson: (_) async => {
+                'ok': 1,
+                'data': {
+                  'data': [row]
+                },
+              });
+      final page =
+          await api.fetchEntries('5371378390009423', DetailTab.comments);
+      for (final images in [
+        parseCommentImages(row),
+        page.entries.single.images
+      ]) {
+        expect(images, hasLength(1), reason: asset);
+        expect(images.single.viewerUrl, large);
+      }
+    }
+  });
+
   test('post comments strip inherited photos but retain explicit attachments',
       () async {
     const photo = 'https://wx1.sinaimg.cn/large/shared.jpg';
@@ -270,34 +321,37 @@ void main() {
           'idstr': id,
           'text': '$author正文',
           'user': {'screen_name': author},
-          'pics': [for (final photo in photos) {'url': url(photo)}],
+          'pics': [
+            for (final photo in photos) {'url': url(photo)}
+          ],
         };
     final preview = comment('3', '第一条回复', ['a', 'preview']);
     final expanded = comment('3', '第一条回复', ['expanded', 'a']);
     final otherReply = comment('4', '第二条回复', ['other']);
     final thirdReply = comment('5', '第三条回复', []);
-    final api = PostDetailApi(getJson: (uri) async => switch (uri.path) {
-          '/statuses/show' => {
-              'ok': 1,
-              'data': {'idstr': '1', 'text': '原帖'},
-            },
-          '/comments/hotFlowChild' => {
-              'ok': 1,
-              'data': [otherReply, expanded, thirdReply],
-            },
-          _ => {
-              'ok': 1,
-              'data': {
-                'data': [
-                  {
-                    ...comment('2', '主评论', ['parent']),
-                    'reply_count': 3,
-                    'comments': [preview, otherReply],
+    final api = PostDetailApi(
+        getJson: (uri) async => switch (uri.path) {
+              '/statuses/show' => {
+                  'ok': 1,
+                  'data': {'idstr': '1', 'text': '原帖'},
+                },
+              '/comments/hotFlowChild' => {
+                  'ok': 1,
+                  'data': [otherReply, expanded, thirdReply],
+                },
+              _ => {
+                  'ok': 1,
+                  'data': {
+                    'data': [
+                      {
+                        ...comment('2', '主评论', ['parent']),
+                        'reply_count': 3,
+                        'comments': [preview, otherReply],
+                      },
+                    ],
                   },
-                ],
-              },
-            },
-        });
+                },
+            });
     await tester.pumpWidget(MaterialApp(
       locale: const Locale('zh'),
       supportedLocales: const [Locale('zh'), Locale('en')],
@@ -598,7 +652,8 @@ void main() {
       expect(time.entries.map((e) => e.id), ['100', '300', '200']);
       final repeated = await api.fetchReplies('999',
           authorUid: '42', order: DetailOrder.time, cursor: time.cursor);
-      expect(requests.map((uri) => uri.queryParameters['flow']), ['0', '1', '1']);
+      expect(
+          requests.map((uri) => uri.queryParameters['flow']), ['0', '1', '1']);
       expect(requests.last.queryParameters['max_id'], 'next');
       expect(repeated.hasMore, isFalse);
     });
@@ -662,7 +717,8 @@ void main() {
   });
 
   group('multi-image comment parsing and rendering', () {
-    test('parses all 5 images with 30-31 char modern y PIDs without ss fallback',
+    test(
+        'parses all 5 images with 30-31 char modern y PIDs without ss fallback',
         () {
       const pids = [
         '006abcDEly1hxyz123456j20b40b4ab', // 31 chars ending in hex (previously ss*.sinaimg.cn 404)
@@ -679,10 +735,15 @@ void main() {
       expect(images, hasLength(5));
       for (var i = 0; i < pids.length; i++) {
         expect(images[i].picId, pids[i]);
-        expect(images[i].thumbnailUrl,
-            matches(r'^https://wx[1-4]\.sinaimg\.cn/orj360/' + pids[i] + r'\.jpg$'));
-        expect(images[i].viewerUrl,
-            matches(r'^https://wx[1-4]\.sinaimg\.cn/large/' + pids[i] + r'\.jpg$'));
+        expect(
+            images[i].thumbnailUrl,
+            matches(r'^https://wx[1-4]\.sinaimg\.cn/orj360/' +
+                pids[i] +
+                r'\.jpg$'));
+        expect(
+            images[i].viewerUrl,
+            matches(
+                r'^https://wx[1-4]\.sinaimg\.cn/large/' + pids[i] + r'\.jpg$'));
         expect(images[i].thumbnailUrl, isNot(contains('ss')));
       }
     });
@@ -729,10 +790,22 @@ void main() {
             'url_title': '评论配图',
             'pic_ids': ['u1', 'u2'],
             'pic_infos': {
-              'u1': {'orj360': {'url': 'https://wx1.sinaimg.cn/orj360/u1.jpg'}, 'largest': {'url': 'https://wx1.sinaimg.cn/large/u1.jpg'}},
-              'u2': {'bmiddle': {'url': 'https://wx1.sinaimg.cn/bmiddle/u2.jpg'}, 'large': {'url': 'https://wx1.sinaimg.cn/large/u2.jpg'}},
-              'u3': {'pic_small': {'url': 'https://wx2.sinaimg.cn/orj360/u3.jpg'}, 'pic_big': {'url': 'https://wx2.sinaimg.cn/large/u3.jpg'}},
-              'u4': {'thumbnail': 'https://wx3.sinaimg.cn/thumbnail/u4.jpg', 'original': 'https://wx3.sinaimg.cn/original/u4.jpg'},
+              'u1': {
+                'orj360': {'url': 'https://wx1.sinaimg.cn/orj360/u1.jpg'},
+                'largest': {'url': 'https://wx1.sinaimg.cn/large/u1.jpg'}
+              },
+              'u2': {
+                'bmiddle': {'url': 'https://wx1.sinaimg.cn/bmiddle/u2.jpg'},
+                'large': {'url': 'https://wx1.sinaimg.cn/large/u2.jpg'}
+              },
+              'u3': {
+                'pic_small': {'url': 'https://wx2.sinaimg.cn/orj360/u3.jpg'},
+                'pic_big': {'url': 'https://wx2.sinaimg.cn/large/u3.jpg'}
+              },
+              'u4': {
+                'thumbnail': 'https://wx3.sinaimg.cn/thumbnail/u4.jpg',
+                'original': 'https://wx3.sinaimg.cn/original/u4.jpg'
+              },
               'u5': {'url': 'https://wx4.sinaimg.cn/orj360/u5.jpg'},
             },
           },
@@ -741,11 +814,13 @@ void main() {
       expect(fromUrlStruct, hasLength(5));
       expect(fromUrlStruct[0].fullUrl, 'https://wx1.sinaimg.cn/large/u1.jpg');
       expect(fromUrlStruct[2].viewerUrl, 'https://wx2.sinaimg.cn/large/u3.jpg');
-      expect(fromUrlStruct[3].fullUrl, 'https://wx3.sinaimg.cn/original/u4.jpg');
+      expect(
+          fromUrlStruct[3].fullUrl, 'https://wx3.sinaimg.cn/original/u4.jpg');
       expect(fromUrlStruct[4].viewerUrl, 'https://wx4.sinaimg.cn/large/u5.jpg');
     });
 
-    test('flat pic_infos single-image map parses once without fake variant pids',
+    test(
+        'flat pic_infos single-image map parses once without fake variant pids',
         () {
       const pid = '006abcDEly1hxyz123456j30u0140n0o';
       final images = parseCommentImages({
@@ -826,47 +901,51 @@ void main() {
       final client = CoverImageClient()..failures.add(url);
       debugNetworkImageHttpClientProvider = () => client;
       addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
         debugNetworkImageHttpClientProvider = null;
         PaintingBinding.instance.imageCache.clear();
         PaintingBinding.instance.imageCache.clearLiveImages();
       });
 
-      await tester.pumpWidget(const MaterialApp(
-        locale: Locale('zh'),
-        localizationsDelegates: [
-          AppLocalizations.delegate,
-          ...GlobalMaterialLocalizations.delegates,
-        ],
-        supportedLocales: [Locale('zh'), Locale('en')],
-        home: ImageViewer(
-          images: [
-            PostImage(
-              thumbnailUrl: 'https://wx1.sinaimg.cn/orj360/retry-first.jpg',
-              viewerUrl: url,
-              fullUrl: url,
-            ),
+      try {
+        await tester.pumpWidget(const MaterialApp(
+          locale: Locale('zh'),
+          localizationsDelegates: [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
           ],
-          initialIndex: 0,
-        ),
-      ));
+          supportedLocales: [Locale('zh'), Locale('en')],
+          home: ImageViewer(
+            images: [
+              PostImage(
+                thumbnailUrl: 'https://wx1.sinaimg.cn/orj360/retry-first.jpg',
+                viewerUrl: url,
+                fullUrl: url,
+              ),
+            ],
+            initialIndex: 0,
+          ),
+        ));
 
-      final retryButton = find.text('图片加载失败，轻点重试');
-      await waitFor(tester, () => retryButton.evaluate().isNotEmpty);
-      expect(retryButton, findsOneWidget);
-      expect(client.requests, hasLength(1));
-      expect(client.requestHeaders.first.headers['referer'],
-          'https://m.weibo.cn/');
+        final retryButton = find.text('图片加载失败，轻点重试');
+        await waitFor(tester, () => retryButton.evaluate().isNotEmpty);
+        expect(retryButton, findsOneWidget);
+        expect(client.requests, hasLength(1));
+        expect(client.requestHeaders.first.headers['referer'],
+            'https://m.weibo.cn/');
 
-      // Allow the retry request to succeed and tap the reload button.
-      client.failures.remove(url);
-      await tester.tap(retryButton);
-      final decoded = find.byWidgetPredicate(
-          (widget) => widget is RawImage && widget.image != null);
-      await waitFor(tester, () => decoded.evaluate().isNotEmpty);
-      expect(client.requests, hasLength(2));
-      expect(decoded, findsOneWidget);
-      expect(retryButton, findsNothing);
+        // Allow the retry request to succeed and tap the reload button.
+        client.failures.remove(url);
+        await tester.tap(retryButton);
+        final decoded = find.byWidgetPredicate(
+            (widget) => widget is RawImage && widget.image != null);
+        await waitFor(tester, () => decoded.evaluate().isNotEmpty);
+        expect(client.requests, hasLength(2));
+        expect(decoded, findsOneWidget);
+        expect(retryButton, findsNothing);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugNetworkImageHttpClientProvider = null;
+      }
     });
 
     testWidgets(
@@ -894,7 +973,6 @@ void main() {
       final client = CoverImageClient()..failures.add(url);
       debugNetworkImageHttpClientProvider = () => client;
       addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
         debugNetworkImageHttpClientProvider = null;
         PaintingBinding.instance.imageCache.clear();
         PaintingBinding.instance.imageCache.clearLiveImages();
@@ -902,42 +980,47 @@ void main() {
         if (directory.existsSync()) directory.deleteSync(recursive: true);
       });
 
-      await tester.pumpWidget(MaterialApp(
-        locale: const Locale('zh'),
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          ...GlobalMaterialLocalizations.delegates,
-        ],
-        supportedLocales: const [Locale('zh'), Locale('en')],
-        home: ReadingScope(
-          store: store,
-          child: const ImageViewer(
-            images: [
-              PostImage(
-                thumbnailUrl: 'https://wx2.sinaimg.cn/orj360/retry-store.jpg',
-                viewerUrl: url,
-                fullUrl: url,
-              ),
-            ],
-            initialIndex: 0,
+      try {
+        await tester.pumpWidget(MaterialApp(
+          locale: const Locale('zh'),
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: const [Locale('zh'), Locale('en')],
+          home: ReadingScope(
+            store: store,
+            child: const ImageViewer(
+              images: [
+                PostImage(
+                  thumbnailUrl: 'https://wx2.sinaimg.cn/orj360/retry-store.jpg',
+                  viewerUrl: url,
+                  fullUrl: url,
+                ),
+              ],
+              initialIndex: 0,
+            ),
           ),
-        ),
-      ));
+        ));
 
-      final retryButton = find.text('图片加载失败，轻点重试');
-      await waitFor(tester, () => retryButton.evaluate().isNotEmpty);
-      expect(retryButton, findsOneWidget);
-      expect(mediaAttempts, 1);
+        final retryButton = find.text('图片加载失败，轻点重试');
+        await waitFor(tester, () => retryButton.evaluate().isNotEmpty);
+        expect(retryButton, findsOneWidget);
+        expect(mediaAttempts, 1);
 
-      // Now let MediaCache succeed and tap retry.
-      failMedia = false;
-      await tester.tap(retryButton);
-      final decoded = find.byWidgetPredicate(
-          (widget) => widget is RawImage && widget.image != null);
-      await waitFor(tester, () => decoded.evaluate().isNotEmpty);
-      expect(mediaAttempts, 2);
-      expect(decoded, findsOneWidget);
-      expect(retryButton, findsNothing);
+        // Now let MediaCache succeed and tap retry.
+        failMedia = false;
+        await tester.tap(retryButton);
+        final decoded = find.byWidgetPredicate(
+            (widget) => widget is RawImage && widget.image != null);
+        await waitFor(tester, () => decoded.evaluate().isNotEmpty);
+        expect(mediaAttempts, 2);
+        expect(decoded, findsOneWidget);
+        expect(retryButton, findsNothing);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugNetworkImageHttpClientProvider = null;
+      }
     });
 
     testWidgets(
@@ -947,47 +1030,51 @@ void main() {
       final client = CoverImageClient()..failures.add(url);
       debugNetworkImageHttpClientProvider = () => client;
       addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
         debugNetworkImageHttpClientProvider = null;
         PaintingBinding.instance.imageCache.clear();
         PaintingBinding.instance.imageCache.clearLiveImages();
       });
 
-      var retryGen = 0;
-      late StateSetter update;
-      await tester.pumpWidget(MaterialApp(
-        home: Scaffold(
-          body: StatefulBuilder(
-            builder: (context, setState) {
-              update = setState;
-              return CachedImage(
-                url,
-                retryGeneration: retryGen,
-                errorBuilder: (_, __, ___) => TextButton(
-                  onPressed: () => update(() => retryGen++),
-                  child: const Text('Reload'),
-                ),
-              );
-            },
+      try {
+        var retryGen = 0;
+        late StateSetter update;
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                update = setState;
+                return CachedImage(
+                  url,
+                  retryGeneration: retryGen,
+                  errorBuilder: (_, __, ___) => TextButton(
+                    onPressed: () => update(() => retryGen++),
+                    child: const Text('Reload'),
+                  ),
+                );
+              },
+            ),
           ),
-        ),
-      ));
+        ));
 
-      final reload = find.text('Reload');
-      await waitFor(tester, () => reload.evaluate().isNotEmpty);
-      expect(reload, findsOneWidget);
-      expect(client.requests, hasLength(1));
-      expect(client.requestHeaders.first.headers['referer'],
-          'https://m.weibo.cn/');
+        final reload = find.text('Reload');
+        await waitFor(tester, () => reload.evaluate().isNotEmpty);
+        expect(reload, findsOneWidget);
+        expect(client.requests, hasLength(1));
+        expect(client.requestHeaders.first.headers['referer'],
+            'https://m.weibo.cn/');
 
-      client.failures.remove(url);
-      await tester.tap(reload);
-      final decoded = find.byWidgetPredicate(
-          (widget) => widget is RawImage && widget.image != null);
-      await waitFor(tester, () => decoded.evaluate().isNotEmpty);
-      expect(client.requests, hasLength(2));
-      expect(decoded, findsOneWidget);
-      expect(reload, findsNothing);
+        client.failures.remove(url);
+        await tester.tap(reload);
+        final decoded = find.byWidgetPredicate(
+            (widget) => widget is RawImage && widget.image != null);
+        await waitFor(tester, () => decoded.evaluate().isNotEmpty);
+        expect(client.requests, hasLength(2));
+        expect(decoded, findsOneWidget);
+        expect(reload, findsNothing);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugNetworkImageHttpClientProvider = null;
+      }
     });
 
     testWidgets(
@@ -1009,7 +1096,6 @@ void main() {
       final client = CoverImageClient();
       debugNetworkImageHttpClientProvider = () => client;
       addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
         debugNetworkImageHttpClientProvider = null;
         PaintingBinding.instance.imageCache.clear();
         PaintingBinding.instance.imageCache.clearLiveImages();
@@ -1017,33 +1103,42 @@ void main() {
         if (directory.existsSync()) directory.deleteSync(recursive: true);
       });
 
-      await tester.pumpWidget(MaterialApp(
-        home: ReadingScope(
-          store: store,
-          child: Scaffold(
-            body: Column(
-              children: [
-                const CachedImage(fullUrl, width: 40, height: 40),
-                CachedImage(
-                  httpFailUrl,
-                  width: 40,
-                  height: 40,
-                  errorBuilder: (_, __, ___) => const Text('HTTP failed'),
-                ),
-              ],
+      try {
+        await tester.pumpWidget(MaterialApp(
+          home: ReadingScope(
+            store: store,
+            child: Scaffold(
+              body: Column(
+                children: [
+                  const CachedImage(fullUrl, width: 40, height: 40),
+                  CachedImage(
+                    httpFailUrl,
+                    width: 40,
+                    height: 40,
+                    errorBuilder: (_, __, ___) => const Text('HTTP failed'),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-      ));
+        ));
 
-      final decoded = find.byWidgetPredicate(
-          (widget) => widget is RawImage && widget.image != null);
-      final errorLabel = find.text('HTTP failed');
-      await waitFor(
-          tester, () => decoded.evaluate().isNotEmpty && errorLabel.evaluate().isNotEmpty);
-      expect(client.requests.map((u) => u.toString()), contains(fullUrl));
-      expect(client.requests.map((u) => u.toString()), isNot(contains(httpFailUrl)));
-      expect(errorLabel, findsOneWidget);
+        final decoded = find.byWidgetPredicate(
+            (widget) => widget is RawImage && widget.image != null);
+        final errorLabel = find.text('HTTP failed');
+        await waitFor(
+            tester,
+            () =>
+                decoded.evaluate().isNotEmpty &&
+                errorLabel.evaluate().isNotEmpty);
+        expect(client.requests.map((u) => u.toString()), contains(fullUrl));
+        expect(client.requests.map((u) => u.toString()),
+            isNot(contains(httpFailUrl)));
+        expect(errorLabel, findsOneWidget);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        debugNetworkImageHttpClientProvider = null;
+      }
     });
   });
 
@@ -1161,7 +1256,10 @@ void main() {
         'text': '回复@KAEDE_AetherLurk:好长的bokki',
         'user': {'idstr': '20', 'screen_name': '御纺Lem'},
         'url_struct': [
-          {'url_title': '评论配图', 'pic_ids': [dogPid]},
+          {
+            'url_title': '评论配图',
+            'pic_ids': [dogPid]
+          },
         ],
       };
 
@@ -1328,7 +1426,11 @@ void main() {
           if (uri.path == '/statuses/show') {
             return {
               'ok': 1,
-              'data': {'idstr': '950', 'text': '原帖', 'user': {'idstr': '1'}},
+              'data': {
+                'idstr': '950',
+                'text': '原帖',
+                'user': {'idstr': '1'}
+              },
             };
           }
           if (uri.path == '/ajax/statuses/buildComments' &&
@@ -1367,7 +1469,11 @@ void main() {
                 'user': {'idstr': '10', 'screen_name': '北极煎饼摊'},
                 'total_number': 3,
                 'pic_ids': [p1, p2, p3],
-                'pic_infos': {p1: infoFor(p1), p2: infoFor(p2), p3: infoFor(p3)},
+                'pic_infos': {
+                  p1: infoFor(p1),
+                  p2: infoFor(p2),
+                  p3: infoFor(p3)
+                },
                 'comments': [
                   {
                     'idstr': '501',

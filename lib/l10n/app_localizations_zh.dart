@@ -11,6 +11,119 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get appUpdateCheck => '检查更新';
+
+  @override
+  String appUpdateAvailable(String version) {
+    return '发现新版本 v$version';
+  }
+
+  @override
+  String get appUpdateCurrent => '当前版本';
+
+  @override
+  String get appUpdateLatest => '最新版本';
+
+  @override
+  String get appUpdateChecking => '正在检查更新…';
+
+  @override
+  String get appUpdateUpToDate => '已是最新版本';
+
+  @override
+  String get appUpdateDownload => '下载并安装';
+
+  @override
+  String get appUpdateCancel => '取消下载';
+
+  @override
+  String get appUpdatePermission => '前往开启安装权限';
+
+  @override
+  String get appUpdateInstall => '立即安装';
+
+  @override
+  String get appUpdateInstalling => '正在打开安装程序…';
+
+  @override
+  String get appUpdateLaunched => '已打开系统安装程序';
+
+  @override
+  String get appUpdateMirror => '下载加速镜像（可选）';
+
+  @override
+  String get appUpdateApply => '应用';
+
+  @override
+  String get appUpdateMirrorInvalid => '请输入 HTTPS 地址，不要包含空格或登录信息。';
+
+  @override
+  String get appUpdateMirrorFailed => '镜像保存失败，请重试。';
+
+  @override
+  String get appUpdateMirrorSaved => '下载设置已保存';
+
+  @override
+  String get appUpdateMissingHash => '此版本缺少 SHA-256 校验值，请清除镜像后从 GitHub 下载。';
+
+  @override
+  String get appUpdateMismatch => '安装包校验失败，请重新下载。';
+
+  @override
+  String get appUpdateCheckFailed => '检查更新失败，请重试。';
+
+  @override
+  String get appUpdateDownloadFailed => '下载失败，请重试。';
+
+  @override
+  String get appUpdateInstallFailed => '无法打开安装程序，请重试。';
+
+  @override
+  String get appUpdateBrowser => '在浏览器打开 GitHub Release';
+
+  @override
+  String get appUpdateBrowserFailed => '无法打开浏览器。';
+
+  @override
+  String get chatRecallConfirmTitle => '撤回消息？';
+
+  @override
+  String get chatRecallConfirmMessage => '对方可能已看到这条消息。以后撤回将不再询问。';
+
+  @override
+  String get offlineClearCacheMessage => '将清除缓存，保留离线保存的内容。';
+
+  @override
+  String get offlineCacheCleared => '缓存已清除';
+
+  @override
+  String get settingsLocalSearchCleared => '搜索记录已清除';
+
+  @override
+  String get draftDeleteMessage => '将永久删除这条草稿及其照片。';
+
+  @override
+  String get draftDeleted => '草稿已删除';
+
+  @override
+  String get draftsCleared => '草稿已清空';
+
+  @override
+  String get backupDeleted => '备份已删除';
+
+  @override
+  String get userUnblocked => '已解除拉黑';
+
+  @override
+  String get userBlocked => '已拉黑该用户';
+
+  @override
+  String get retryVerifyLogin => '重试验证';
+
+  @override
+  String get signInOnWeb => '通过网页登录';
+
+  @override
   String get notificationsMarkAllRead => '一键已读';
 
   @override
@@ -74,6 +187,83 @@ class AppLocalizationsZh extends AppLocalizations {
   String get mediaSaving => '正在保存';
 
   @override
+  String get detailSaveVideo => '保存视频';
+
+  @override
+  String detailSaveAllVideos(int count) {
+    return '保存全部视频（$count 个）';
+  }
+
+  @override
+  String detailSaveAllMedia(int count) {
+    return '保存全部媒体（$count 项）';
+  }
+
+  @override
+  String get detailAllMediaSaved => '已保存全部媒体';
+
+  @override
+  String detailAllMediaSavedMessage(int count) {
+    return '这 $count 项媒体之前都已保存过，要重新保存吗？';
+  }
+
+  @override
+  String get detailSomeMediaSaved => '部分媒体已保存';
+
+  @override
+  String detailSaveUnsavedMedia(int count) {
+    return '仅保存未保存的媒体（$count 项）';
+  }
+
+  @override
+  String detailMediaSavePartial(int saved, int failed) {
+    return '已保存 $saved 项，$failed 项保存失败';
+  }
+
+  @override
+  String get detailSaveOriginalImage => '保存原图';
+
+  @override
+  String detailSaveAllOriginalImages(int count) {
+    return '保存全部原图（$count 张）';
+  }
+
+  @override
+  String get mediaAlreadySaved => '图片已保存';
+
+  @override
+  String get mediaAlreadySavedMessage => '这张图片已保存到相册，要再保存一份吗？';
+
+  @override
+  String get mediaSaveAgain => '再次保存';
+
+  @override
+  String get detailAllImagesSaved => '图片均已保存';
+
+  @override
+  String detailAllImagesSavedMessage(int count) {
+    return '这 $count 张图片都已保存到相册，要再次保存吗？';
+  }
+
+  @override
+  String get detailSomeImagesSaved => '部分图片已保存到相册';
+
+  @override
+  String detailSaveUnsavedImages(int count) {
+    return '仅保存未保存的图片（$count 张）';
+  }
+
+  @override
+  String detailSaveAllAgain(int count) {
+    return '重新保存全部（$count）';
+  }
+
+  @override
+  String detailImagesSavePartial(int saved, int failed) {
+    return '已保存 $saved 张，$failed 张失败';
+  }
+
+  @override
   String get mediaSavedToPhotos => '已保存到相册';
 
   @override
@@ -89,7 +279,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get detailFromNotification => '来自通知';
 
   @override
-  String get composerPhotoTooLarge => '每张图片不能超过 5 MB。';
+  String get composerPhotoTooLarge => '每张图片不能超过 25 MB。';
+
+  @override
+  String get composerOriginalPhoto => '原图';
+
+  @override
+  String composerOriginalPhotoWithSize(String size) {
+    return '原图（$size）';
+  }
 
   @override
   String get composerUnsupportedPhoto =>
@@ -175,7 +373,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get readingTextPreview => '预览';
 
   @override
-  String get readingTextSample => '今天风很轻，读到一句喜欢的话，想把它记下来。[微笑]';
+  String get readingTextSample => '今天风很轻，读到一句喜欢的话。[微笑]';
 
   @override
   String get readingTextSmall => '小';
@@ -325,7 +523,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get chatGroupName => '群名';
 
   @override
-  String get chatGroupNameInvalid => '最多15个汉字或30个字母';
+  String get chatGroupNameInvalid => '最多 15 个汉字或 30 个字母';
 
   @override
   String get chatSearchContacts => '搜索联系人';
@@ -423,7 +621,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unableToVerifyWhichAccountTheseNotifications => '无法确认未读消息所属账号。';
 
   @override
-  String get unableToLoadConversations => '微博未返回会话列表。';
+  String get unableToLoadConversations => '私信列表加载失败，请重试';
 
   @override
   String get groupChat => '群聊';
@@ -432,7 +630,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get weiboUser => '微博用户';
 
   @override
-  String get unableToLoadMessageHistory => '微博未返回聊天记录。';
+  String get unableToLoadMessageHistory => '聊天记录加载失败，请重试';
 
   @override
   String get thisMessageFormatIsNotSupportedYet => '聊天记录格式暂不支持。';
@@ -492,10 +690,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unableToReadNotificationsPleaseTryAgain => '消息加载失败，请重试';
 
   @override
-  String get unableToReadThisNotification => '消息内容格式异常。';
+  String get unableToReadThisNotification => '暂不支持显示此条消息';
 
   @override
-  String get thisNotificationIsMissingRequiredInformation => '消息缺少标识或用户信息。';
+  String get thisNotificationIsMissingRequiredInformation => '此条消息内容不完整，无法显示';
 
   @override
   String get likedYourComment => '赞了你的评论';
@@ -513,7 +711,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get commentedOnYourPost => '发来一条评论';
 
   @override
-  String get unableToLoadTheNextPageTry => '消息分页信息异常，请重试。';
+  String get unableToLoadTheNextPageTry => '无法加载更多消息，请重试';
 
   @override
   String get showHotSearchFeed => '在搜索页显示热搜';
@@ -576,7 +774,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeBoardsTitle => '首页板块';
 
   @override
-  String get homeBoardsDefault => '默认板块';
+  String get homeBoardsDefault => '内置板块';
 
   @override
   String get homeBoardsPinned => '已固定';
@@ -628,9 +826,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get showMembershipBadges => '显示会员标识';
-
-  @override
-  String get settingsStorage => '存储';
 
   @override
   String get appearance => '外观';
@@ -688,7 +883,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get logOut => '退出登录';
 
   @override
-  String get logOutOfWeibo => '退出微博登录？';
+  String get logOutOfWeibo => '退出当前微博账号？';
 
   @override
   String get thisRemovesSavedLoginsForBothWeibo => '退出会清除本机登录信息和离线消息，下次需重新登录。';
@@ -757,7 +952,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get back => '返回';
 
   @override
-  String upTo0Characters(String value0) {
+  String upTo0Characters(int value0) {
     return '最多输入 $value0 个字符';
   }
 
@@ -969,7 +1164,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get noRepliesAvailable => '暂无可见回复';
 
   @override
-  String get invalidCommentId => '评论标识无效。';
+  String get invalidCommentId => '评论不存在或链接无效';
 
   @override
   String get repost2 => '转发微博';
@@ -978,7 +1173,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get writeACommentFirst => '请输入评论内容。';
 
   @override
-  String get invalidPostId => '微博标识无效。';
+  String get invalidPostId => '微博链接或 ID 无效';
 
   @override
   String get pleaseWaitForThePreviousActionTo => '上一操作处理中，请稍候';
@@ -999,13 +1194,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get logIn => '登录';
 
   @override
-  String get unableToLoadTheRequestedPostTry => '微博详情缺失或返回了不同的帖子，请重试。';
+  String get unableToLoadTheRequestedPostTry => '无法加载这条微博，请重试';
 
   @override
   String get viewFullText => '查看全文';
 
   @override
-  String get fullTextUnavailable => '全文未返回';
+  String get fullTextUnavailable => '暂时无法展开全文';
 
   @override
   String get couldNotLoadTheFullPostShowing => '正文未加载完整，下拉重试';
@@ -1023,7 +1218,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get unableToReadTheListPleaseTry => '暂无法读取列表';
 
   @override
-  String get theResponseIsMissingRequiredInformationTry => '列表缺少必要字段，请稍后重试。';
+  String get theResponseIsMissingRequiredInformationTry => '内容加载不完整，请稍后重试';
 
   @override
   String replyTo(String username) {
@@ -1075,22 +1270,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get followers => '粉丝';
 
   @override
-  String get unableToLoadUsers => '微博未返回用户列表。';
+  String get unableToLoadUsers => '用户列表加载失败，请重试';
 
   @override
-  String get unableToReadUserDetails => '微博返回的用户资料无法读取。';
+  String get unableToReadUserDetails => '无法加载用户资料，请重试';
 
   @override
   String get unableToLoadTryAgain => '加载失败，请重试。';
 
   @override
-  String get invalidUserId => '用户 UID 无效。';
+  String get invalidUserId => '用户不存在或 UID 无效';
 
   @override
   String get unableToLoadThisProfileTryAgain => '资料加载失败，请重试';
 
   @override
-  String get theReturnedProfileDoesNotMatchThis => '个人资料身份不匹配。';
+  String get theReturnedProfileDoesNotMatchThis => '无法确认该主页信息，请重试';
 
   @override
   String get postsAreUnavailableForThisUser => '暂无法查看此用户的微博';
@@ -1232,13 +1427,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get weiboVideo => '微博视频';
 
   @override
-  String get unableToFindPostsInTheResponse => '暂时无法加载微博，请稍后重试。';
+  String get unableToFindPostsInTheResponse => '暂时无法加载微博，请稍后重试';
 
   @override
   String get pleaseLogInAgainOrCompleteVerification => '请重新登录或完成网页验证后重试。';
 
   @override
-  String get noUsableContentReturnedTryAgainLater => '暂时无法加载，请稍后重试或检查登录状态。';
+  String get noUsableContentReturnedTryAgainLater => '暂时无法加载，请稍后重试或检查登录状态';
 
   @override
   String todayAt(String time) {
@@ -1322,7 +1517,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get gaming => '游戏';
 
   @override
-  String get nearbyDesktop => '桌面同城';
+  String get nearbyDesktop => '同城（网页版）';
 
   @override
   String get superTopics => '超话社区';
@@ -1334,10 +1529,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get groupPosts => '群微博';
 
   @override
-  String get popularDesktop => '热门推荐（桌面）';
+  String get popularDesktop => '热门推荐（网页版）';
 
   @override
-  String get topPostsDesktop => '热门榜单（桌面）';
+  String get topPostsDesktop => '热门榜单（网页版）';
 
   @override
   String get yesterday => '昨日榜';
@@ -1374,14 +1569,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String message0desktop(String value0) {
-    return '$value0（桌面）';
+    return '$value0（网页版）';
   }
 
   @override
   String get thisChannelIsCurrentlyUnavailable2 => '微博当前未提供此频道。';
 
   @override
-  String get yourFavoritesGroupIsCurrentlyUnavailable => '微博当前未提供特别关注分组。';
+  String get yourFavoritesGroupIsCurrentlyUnavailable => '特别关注分组暂不可用';
 
   @override
   String get logInToViewFollowingGroups => '请登录微博后查看关注分组。';
@@ -1469,7 +1664,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backToEdit => '返回修改';
 
   @override
-  String get copyDiagnosticReport => '复制脱敏报告';
+  String get copyDiagnosticReport => '复制诊断报告';
 
   @override
   String get reportCopied => '已复制';
@@ -1696,7 +1891,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get networkRequestFailedTryAgainOrCheck => '网络异常，请重试';
 
   @override
-  String get actionsCannotBeSubmittedToThisAddress => '不允许向该地址提交操作。';
+  String get actionsCannotBeSubmittedToThisAddress => '暂不支持在此页面执行该操作';
 
   @override
   String get yourLoginHasChangedTryAgain2 => '登录状态已变，请重试';
@@ -1797,17 +1992,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get justNow => '刚刚';
 
   @override
-  String message0minago(String value0) {
+  String message0minago(int value0) {
     return '$value0分钟前';
   }
 
   @override
-  String message0hrago(String value0) {
+  String message0hrago(int value0) {
     return '$value0小时前';
   }
 
   @override
-  String message0daysago(String value0) {
+  String message0daysago(int value0) {
     return '$value0天前';
   }
 
@@ -1840,7 +2035,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get timelineGapUnavailable => '这段微博暂不可用';
 
   @override
-  String get timelineRefreshPageLimit => '最新微博刷新页数上限';
+  String get timelineRefreshPageLimit => '每次刷新加载页数';
 
   @override
   String get offlineStorageLimit => '离线存储上限';
@@ -1943,10 +2138,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get superTopicEmpty => '暂无超话';
 
   @override
-  String get superTopicUnavailable => '此超话功能暂不可用';
+  String get superTopicUnavailable => '超话暂不可用';
 
   @override
-  String get unableToLoadSuperTopic => '无法加载超话，请重试';
+  String get unableToLoadSuperTopic => '超话加载失败，请重试';
 
   @override
   String get superTopicNotice => '公告';
@@ -1964,7 +2159,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get superTopicCheckedIn => '今日已签到';
 
   @override
-  String get superTopicPublish => '发布超话微博';
+  String get superTopicPublish => '发超话微博';
 
   @override
   String get superTopicActionUnavailable => '此操作暂不可用，请刷新确认当前权限';
@@ -1973,7 +2168,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get superTopicSyncToProfile => '同步到我的微博';
 
   @override
-  String get superTopicUnfollowQuestion => '确定取消关注此超话？';
+  String get superTopicUnfollowQuestion => '取消关注此超话？';
 
   @override
   String get superTopicUnfollowed => '已取消关注';
@@ -1983,9 +2178,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get filterPlaceholderHelp => '开启后可临时查看被过滤内容';
-
-  @override
-  String get filterContentTypes => '内容类型';
 
   @override
   String get filterReposts => '转发微博';
@@ -2086,7 +2278,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get livePhotoPlaybackHint => '长按播放';
 
   @override
-  String get mediaLivePhotoSaved => 'Live Photo 已保存';
+  String get mediaLivePhotoSaved => '实况照片已保存';
 
   @override
   String get mediaMotionPhotoSaved => '动态照片已保存';
@@ -2170,9 +2362,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get offlineStorageDownloads => '离线保存的媒体';
 
   @override
-  String get offlineStoragePending => '正在离线保存';
-
-  @override
   String get offlineRemoveDownload => '移出离线保存';
 
   @override
@@ -2185,9 +2374,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get offlineDownloadChanged => '需要更新';
-
-  @override
-  String get notificationSettingsTitle => '通知提醒';
 
   @override
   String get notificationEnable => '接收通知';
@@ -2278,7 +2464,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notificationRemoteDot => '红点';
 
   @override
-  String get notificationRemoteFollowing => '关注人数字 · 其他人红点';
+  String get notificationRemoteFollowing => '关注的人显示数字，其他人显示红点';
 
   @override
   String get notificationRemoteUnknown => '未获取';
@@ -2515,7 +2701,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backgroundCheckPermissionOff => '系统通知已关闭';
 
   @override
-  String get backgroundCheckDeliveryFailed => '通知提交失败';
+  String get backgroundCheckDeliveryFailed => '通知发送失败';
 
   @override
   String get backgroundCheckQuietHours => '夜间免打扰';
@@ -2527,7 +2713,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backgroundCheckSkippedQuietHours => '夜间免打扰，已跳过';
 
   @override
-  String get backgroundCheckSkippedRateLimited => '限流冷却中，已跳过';
+  String get backgroundCheckSkippedRateLimited => '请求受限，已暂停';
 
   @override
   String get backgroundCheckDiagnostics => '后台检查诊断';
@@ -2561,7 +2747,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String backgroundCheckRateLimitUntil(String time) {
-    return '限流冷却，$time 恢复检查。';
+    return '请求过于频繁，将于 $time 恢复检查';
   }
 
   @override
@@ -2583,7 +2769,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String backgroundCheckSubmitted(int count) {
-    return '已提交 $count 条通知';
+    return '已发送 $count 条通知';
   }
 
   @override
@@ -2619,7 +2805,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get favoriteTagNameRequired => '请输入标签名称。';
 
   @override
-  String get favoriteTagNameTooLong => '最多 12 个汉字或 24 个半角字符。';
+  String get favoriteTagNameTooLong => '最多 12 个汉字或 24 个字母/数字';
 
   @override
   String get favoriteTagNameCharacters => '可用汉字、英文字母、数字、下划线或冒号。';
@@ -2839,7 +3025,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get officialSettingsHistory => '微博可见时间';
 
   @override
-  String get officialSettingsLocalRestriction => '限制同城展示';
+  String get officialSettingsLocalRestriction => '不在同城展示我的微博';
 
   @override
   String get officialSettingsProfileLikes => '主页点赞可见范围';
@@ -2932,15 +3118,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get officialFiltersCached => '刷新失败，显示上次同步的规则';
 
   @override
-  String get officialFilterUnknownExpiry => '微博 · 有效期未知';
+  String get officialFilterUnknownExpiry => '正文 · 有效期未知';
 
   @override
   String officialFilterActive(String date) {
-    return '微博 · 有效至 $date';
+    return '正文 · 有效至 $date';
   }
 
   @override
-  String get officialFilterExpired => '微博 · 已过期';
+  String get officialFilterExpired => '正文 · 已过期';
 
   @override
   String get officialFilterInteraction => '互动';
@@ -3015,13 +3201,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get articleRetryLoad => '重试加载';
 
   @override
-  String get articleLockedNotice => '完整内容需要会员或付费后查看，可前往网页会话解锁后重试加载';
+  String get articleLockedNotice => '全文需会员或付费阅读，请在网页中解锁后重试';
 
   @override
-  String get articleBodyUnavailable => '暂未获取到完整正文，可重试加载或前往网页会话查看';
+  String get articleBodyUnavailable => '暂时无法加载全文，请重试或在网页中查看';
 
   @override
-  String get articleReadOnWeb => '在网页会话中查看全文';
+  String get articleReadOnWeb => '在网页中阅读全文';
 
   @override
   String get pollCardLabel => '投票';
@@ -3248,22 +3434,16 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get settingsAccountProfile => '账号与资料';
-
-  @override
   String get settingsEditProfile => '编辑个人资料';
 
   @override
   String get settingsEditProfileShort => '编辑资料';
 
   @override
-  String get settingsPrivacyWatermark => '隐私与水印摘要';
+  String get settingsPrivacyWatermark => '官方隐私与水印';
 
   @override
   String get settingsAppearanceDisplay => '外观与显示';
-
-  @override
-  String get settingsInteractionGestures => '交互与手势';
 
   @override
   String get settingsAppearanceMode => '外观模式';
@@ -3278,12 +3458,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsInterfaceLanguage => '界面语言';
 
   @override
-  String get settingsReadingFeed => '阅读与信息流';
-
-  @override
-  String get settingsPrivacySecurity => '隐私与安全';
-
-  @override
   String get settingsShowFeedActions => '信息流显示转评赞按钮';
 
   @override
@@ -3291,7 +3465,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String profileIpLocation(String region) {
-    return 'IP属地：$region';
+    return 'IP 属地：$region';
   }
 
   @override
@@ -3316,7 +3490,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsProfilePrompt => '显示个人主页续读提示';
 
   @override
-  String get settingsImageLoading => '图片自动加载';
+  String get settingsImageLoading => '自动加载高清大图';
 
   @override
   String get settingsImagesAlways => '始终加载';
@@ -3328,7 +3502,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsOff => '关闭';
 
   @override
-  String get settingsRefreshPages => '单次刷新页数';
+  String get settingsRefreshPages => '每次刷新加载页数';
 
   @override
   String get settingsBlocking => '屏蔽与黑名单';
@@ -3340,9 +3514,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsOfficialBlockedPosts => '官方屏蔽微博';
 
   @override
-  String get settingsNotificationsMessages => '消息与通知';
-
-  @override
   String get settingsBackgroundNotifications => '后台提醒与通知偏好';
 
   @override
@@ -3352,13 +3523,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settingsDisabled => '已关闭';
 
   @override
-  String get settingsStorageDiagnosticsAbout => '存储、备份与关于';
-
-  @override
   String get settingsStorageCache => '存储与缓存';
 
   @override
-  String get settingsRuntimeDiagnostics => '运行诊断与日志';
+  String get settingsRuntimeDiagnostics => '问题反馈与诊断';
 
   @override
   String get settingsAboutLicenses => '关于与开源许可';
@@ -3417,19 +3585,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeDefaultBoardSet => '设为默认首页板块';
 
   @override
-  String get longPressToCompose => '长按才打开新微博';
+  String get longPressToCompose => '长按底栏加号发微博';
 
   @override
   String get tabHorizontalSwipe => '标签页左右滑动切换';
 
   @override
-  String get composeAccidentalTap => '误点了新微博？可开启“长按才打开新微博”';
+  String get composeAccidentalTap => '误点了发微博？可开启“长按底栏加号发微博”';
 
   @override
   String get composeGuardEnable => '开启';
 
   @override
-  String get homeTopBarGlass => '顶栏液态玻璃';
+  String get homeTopBarGlass => '顶栏毛玻璃效果';
 
   @override
   String get detailActionBarPosition => '详情页操作栏位置';
@@ -3590,16 +3758,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get draftUpdatedNow => '刚刚';
 
   @override
-  String get hapticAll => '全场景增强';
+  String get hapticAll => '增强（所有点按）';
 
   @override
-  String get hapticMinimal => '仅关键确认与警示';
+  String get hapticMinimal => '轻柔（仅重要操作）';
 
   @override
   String get hapticOff => '关闭';
 
   @override
-  String get hapticTiered => '四级分级规范';
+  String get hapticTiered => '标准';
 
   @override
   String get logoutSavedAccountMessage => '此账号的网页登录和本机缓存将被清除，之后可重新登录。';
@@ -3679,7 +3847,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notificationFilterMentions => '提及评论';
 
   @override
-  String get notificationFilterFollowingComments => '关注评论';
+  String get notificationFilterFollowingComments => '关注人评论';
 
   @override
   String get notificationFilterReceived => '收到';
@@ -3697,10 +3865,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backupContents => '备份包含设置和列表。离线保存的微博和媒体留在本机。';
 
   @override
-  String get backupExport => '导出 JSON 备份';
+  String get backupExport => '导出备份文件';
 
   @override
-  String get backupImport => '导入 JSON 备份';
+  String get backupImport => '从备份文件恢复';
 
   @override
   String get backupCreate => '创建备份';
@@ -3727,7 +3895,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get backupDelete => '删除备份';
 
   @override
-  String get backupDeleteDescription => '此备份将从存储位置移除。';
+  String get backupDeleteDescription => '将永久删除此备份文件。';
 
   @override
   String get backupCloudUnavailable => '云备份不可用';
@@ -3854,7 +4022,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get longPressToComposeHint => '请长按打开新微博';
+  String get longPressToComposeHint => '请长按底栏加号发微博';
 
   @override
   String get meTabPosts => '微博';
@@ -3890,7 +4058,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get welcomeLoginDoneSubtitle => '已完成登录';
 
   @override
-  String get welcomeLoginSubtitle => '查看关注时间线、私信与互动，会话仅保存在本地';
+  String get welcomeLoginSubtitle => '查看关注动态、私信与互动，登录信息仅保存在本机';
 
   @override
   String get welcomeLoginDone => '已登录';
@@ -3914,22 +4082,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get welcomeBatteryDoneSubtitle => '已设为无限制，后台消息提醒可及时送达';
 
   @override
-  String get welcomeBatterySubtitle => '避免系统省电策略杀后台导致私信与提醒延迟';
+  String get welcomeBatterySubtitle => '避免系统省电限制导致私信与通知延迟';
 
   @override
   String get welcomeAutoStartTitle => '允许后台自动启动';
 
   @override
-  String get welcomeAutoStartDoneSubtitle => '已前往系统自启动设置';
+  String get welcomeAutoStartDoneSubtitle => '已打开系统自启动设置';
 
   @override
-  String get welcomeAutoStartSubtitle => '防止系统清理后台后无法自动拉取新消息';
+  String get welcomeAutoStartSubtitle => '确保应用在后台被清理后仍能接收新消息提醒';
 
   @override
   String get welcomeActionEnabled => '已开启';
 
   @override
-  String get welcomeActionConfigured => '已前往';
+  String get welcomeActionConfigured => '已查看';
 
   @override
   String get welcomeActionGoSettings => '去设置';
@@ -3942,9 +4110,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settingsSetupWizardSubtitle => '重新打开启动引导，配置登录、通知与后台权限';
-
-  @override
-  String get settingsVideoMedia => '图片与视频';
 
   @override
   String get settingsAutoPlayVideo => '点进视频自动播放';
@@ -4101,7 +4266,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get commonFollowsEmpty => '暂无共同关注';
 
   @override
-  String get settingsAutoRefreshOnColdStart => '冷启动自动刷新';
+  String get settingsAutoRefreshOnColdStart => '启动时自动刷新';
+
+  @override
+  String get settingsFeedRefreshOrder => '刷新后浏览位置';
+
+  @override
+  String get settingsFeedRefreshOrderHint => '决定刷新后直接看顶部最新微博，还是保留原位向上刷未读';
+
+  @override
+  String get feedRefreshOrderNewestFirst => '从新到旧';
+
+  @override
+  String get feedRefreshOrderOldestFirst => '从旧到新';
 
   @override
   String get weiboRateLimitedTryAgainLater => '请求过于频繁或触发微博验证，请稍后再试';
@@ -4139,7 +4316,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get followGroupsNameLabel => '分组名称';
 
   @override
-  String get followGroupsNameHint => '填写名称（1～8个字）';
+  String get followGroupsNameHint => '填写名称（1–8 个字）';
 
   @override
   String get followGroupsNameEmpty => '请输入分组名称';
@@ -4221,10 +4398,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get followGroupsNoCustomYet => '还没有自定义分组，点击下方新建';
 
   @override
-  String get settingsVideoBackgroundExit => '退出到后台时';
+  String get settingsVideoBackgroundExit => '视频退到后台时';
 
   @override
-  String get settingsVideoPageExit => '退出到前一页时';
+  String get settingsVideoPageExit => '返回上一页时视频';
 
   @override
   String get videoExitBehaviorOff => '停止播放';
@@ -4283,10 +4460,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get detailPossibleFoldedComments => '部分评论可能已被折叠';
 
   @override
-  String get detailLoadFoldedComments => '尝试加载折叠评论';
+  String get detailLoadFoldedComments => '查看折叠评论';
 
   @override
-  String get detailLoadingFoldedComments => '正在尝试加载折叠评论…';
+  String get detailLoadingFoldedComments => '正在加载折叠评论…';
 
   @override
   String get detailNoFoldedCommentsFound => '未获取到折叠评论（可能已被删除或受微博限制）';
@@ -4332,6 +4509,23 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get chatActionFailed => '操作失败，请重试';
+
+  @override
+  String chatReplyingTo(String sender) {
+    return '回复 $sender';
+  }
+
+  @override
+  String get chatCancelReply => '取消回复';
+
+  @override
+  String get chatWebImSessionBanner => '网页登录已过期，引用回复等部分功能暂不可用';
+
+  @override
+  String get chatReverifySession => '重新验证';
+
+  @override
+  String get chatReplyRequiresWebSession => '引用回复需先完成网页登录验证';
 
   @override
   String get chatQuoteAttachment => '[附件]';
@@ -4388,7 +4582,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get viewReplyChain => '查看对话链';
 
   @override
-  String get replyChainTitle => '对话链';
+  String get replyChainTitle => '评论对话';
 
   @override
   String get backToAllReplies => '返回全部回复';
@@ -4400,23 +4594,463 @@ class AppLocalizationsZh extends AppLocalizations {
   String get replyChainMissingComment => '被回复的评论未加载或已删除';
 
   @override
-  String get replyChainUnloadedSummary => '原评论未加载 · 回复摘要';
+  String get replyChainUnloadedSummary => '原评论暂未加载';
 
   @override
   String get replyChainLoadMoreContext => '加载更多回复以补全上下文';
 
   @override
-  String get replyChainFootnote => '仅展示已加载回复中的精确回复链';
+  String get replyChainFootnote => '仅显示已加载评论之间的回复关系';
 
   @override
-  String get settingsStripPhotoExif => '发布图片时清除 EXIF 信息';
+  String get settingsStripPhotoExif => '上传图片清除定位与拍摄信息';
 
   @override
-  String get bottomTabCurrentIconTap => '底栏当前图标点击';
+  String get bottomTabCurrentIconTap => '轻点当前底栏图标';
 
   @override
   String get bottomTabTapSingleTopDoubleRefresh => '单击回顶，双击刷新';
 
   @override
   String get bottomTabTapDoubleTopOnly => '仅双击回顶';
+
+  @override
+  String get segmentSystem => '系统';
+
+  @override
+  String get segmentExtraLarge => '特大';
+
+  @override
+  String get settingsFollowSystemTextSize => '跟随系统字号';
+
+  @override
+  String get settingsGroupAccount => '账号';
+
+  @override
+  String get settingsGroupFeedMediaControls => '浏览、媒体与交互';
+
+  @override
+  String get settingsGroupNotificationsPrivacy => '通知与隐私';
+
+  @override
+  String get settingsGroupDataSupportAbout => '数据、支持与关于';
+
+  @override
+  String get settingsFeedCardPreferences => '信息流卡片与阅读偏好';
+
+  @override
+  String get settingsVideoPlaybackPreferences => '视频与实况播放偏好';
+
+  @override
+  String get settingsNavigationGesturePreferences => '导航与防误触手势';
+
+  @override
+  String get settingsFilterHideContentTypes => '隐藏以下内容类型';
+
+  @override
+  String get settingsOfficialBlockingGroup => '微博账号同步屏蔽';
+
+  @override
+  String get settingsPendingOfflineSaves => '待完成的离线保存';
+
+  @override
+  String get settingsPermissionsAndGuide => '权限与启动引导';
+
+  @override
+  String settingsEnabledCountValue(int enabled, int total) {
+    return '已开启 $enabled/$total';
+  }
+
+  @override
+  String officialBlockingRemoveKeywordQuestion(String keyword) {
+    return '解除“$keyword”的官方屏蔽？本地过滤规则会保留。';
+  }
+
+  @override
+  String get officialBlockingRemoveKeywordAction => '解除屏蔽';
+
+  @override
+  String get officialBlockingRemovePostQuestion => '解除这条微博的官方屏蔽？';
+
+  @override
+  String get officialBlockingResultUnconfirmed => '暂未确认是否生效，请刷新查看';
+
+  @override
+  String get officialBlockingKeywordsTitle => '官方屏蔽关键词';
+
+  @override
+  String get officialBlockingPostsTitle => '官方屏蔽微博';
+
+  @override
+  String get officialBlockingKeywordsNote => '同步自微博账号，官方关键词屏蔽有效期通常为 30 天。';
+
+  @override
+  String get officialBlockingPostsNote => '同步自微博账号，管理在微博首页隐藏的单条微博。';
+
+  @override
+  String get officialBlockingAddKeyword => '添加官方屏蔽词';
+
+  @override
+  String get officialBlockingAddPost => '屏蔽单条微博';
+
+  @override
+  String get officialBlockingShowingCached => '当前显示上次同步的记录，请刷新确认';
+
+  @override
+  String officialBlockingPostTitle(String id) {
+    return '微博 $id';
+  }
+
+  @override
+  String get officialBlockingScopeUnknown => '生效范围未知';
+
+  @override
+  String get officialBlockingPostUnavailable => '微博内容不可用';
+
+  @override
+  String get officialBlockingEmptyKeywords => '暂无官方屏蔽关键词';
+
+  @override
+  String get officialBlockingEmptyPosts => '暂无官方屏蔽微博';
+
+  @override
+  String get officialBlockingKeywordLabel => '关键词';
+
+  @override
+  String get officialBlockingPostIdLabel => '微博数字 ID';
+
+  @override
+  String get officialBlockingScopePosts => '微博正文';
+
+  @override
+  String get officialBlockingExpires30Days => '有效期 30 天';
+
+  @override
+  String get officialBlockingScopeInteractions => '评论与私信互动';
+
+  @override
+  String get officialBlockingScopeInteractionsHint => '评论、转发和未关注人私信';
+
+  @override
+  String get officialBlockingPostEffectHint => '该微博将从你的微博首页时间线中隐藏。';
+
+  @override
+  String get officialBlockingInputRetained => '暂未确认是否生效，请刷新查看（当前输入已保留）。';
+
+  @override
+  String get officialBlockingConfirmAction => '屏蔽';
+
+  @override
+  String get officialPrefsTitle => '官方隐私与水印';
+
+  @override
+  String get officialPrefsReadOnlyNote => '只读展示微博账号在官网的设置。';
+
+  @override
+  String get officialPrefsSignInRequired => '请先登录微博';
+
+  @override
+  String get officialPrefsLoadFailed => '暂时无法读取，请重试';
+
+  @override
+  String get officialPrefsRefreshFailedCached => '刷新失败，当前显示上次记录';
+
+  @override
+  String officialPrefsLastChecked(String time) {
+    return '上次同步：$time';
+  }
+
+  @override
+  String get officialPrefsSavedCopySuffix => ' · 旧记录';
+
+  @override
+  String get officialPrefsPrivacySection => '隐私范围';
+
+  @override
+  String get officialPrefsEmptySummary => '暂无可显示的偏好信息';
+
+  @override
+  String get officialPrefsWatermarkSection => '图片与视频水印';
+
+  @override
+  String get officialPrefsWatermarkBottomCenter => '底部居中';
+
+  @override
+  String get officialPrefsWatermarkCenter => '画面中心';
+
+  @override
+  String officialPrefsAvailableChoices(String choices) {
+    return '可选范围：$choices';
+  }
+
+  @override
+  String get officialPrefsReadOnlyAccount => '此项需在微博网页端修改';
+
+  @override
+  String get officialOptionMyFollowers => '我的粉丝';
+
+  @override
+  String get officialOptionAllFollowers => '所有粉丝';
+
+  @override
+  String get officialOptionFollowed7Days => '关注 7 天以上';
+
+  @override
+  String get officialOptionFollowed100Days => '关注 100 天以上';
+
+  @override
+  String get officialOptionCoreFans => '铁粉';
+
+  @override
+  String get officialOptionAllTime => '全部';
+
+  @override
+  String get officialOptionLast3Years => '最近三年';
+
+  @override
+  String get officialOptionLast1Year => '最近一年';
+
+  @override
+  String get officialOptionLastHalfYear => '最近半年';
+
+  @override
+  String get officialOptionCustomTime => '自定义时间';
+
+  @override
+  String officialOptionCustomYear(String year) {
+    return '自定义时间 · $year';
+  }
+
+  @override
+  String get officialProfileTitle => '编辑个人资料';
+
+  @override
+  String get officialProfileWebTitle => '官网资料编辑';
+
+  @override
+  String get officialProfileSaved => '资料已保存';
+
+  @override
+  String get officialProfileSaveUnconfirmed => '暂未确认是否保存成功，请先刷新查看，避免重复提交';
+
+  @override
+  String get officialProfileSaveFailed => '保存失败，请检查内容后重试';
+
+  @override
+  String get officialProfileOpenFailed => '暂时无法打开页面，请重试';
+
+  @override
+  String get officialProfileNotSet => '未设置';
+
+  @override
+  String get officialProfileGenderMale => '男';
+
+  @override
+  String get officialProfileGenderFemale => '女';
+
+  @override
+  String get officialProfileBirthdayZodiacOnly => '仅显示星座';
+
+  @override
+  String get officialProfileBirthdayShow => '显示完整生日';
+
+  @override
+  String get officialProfileRelSingle => '单身';
+
+  @override
+  String get officialProfileRelLooking => '求交往';
+
+  @override
+  String get officialProfileRelCrush => '暗恋中';
+
+  @override
+  String get officialProfileRelComplicated => '暧昧中';
+
+  @override
+  String get officialProfileRelDating => '恋爱中';
+
+  @override
+  String get officialProfileRelEngaged => '订婚';
+
+  @override
+  String get officialProfileRelMarried => '已婚';
+
+  @override
+  String get officialProfileRelSeparated => '分居';
+
+  @override
+  String get officialProfileRelDivorced => '离异';
+
+  @override
+  String get officialProfileRelWidowed => '丧偶';
+
+  @override
+  String get officialProfileLoadFailed => '无法加载个人资料，请刷新重试';
+
+  @override
+  String get officialProfileStaleBanner => '当前显示缓存资料，刷新后可编辑';
+
+  @override
+  String get officialProfileNickname => '昵称';
+
+  @override
+  String get officialProfileBio => '简介';
+
+  @override
+  String get officialProfileGender => '性别';
+
+  @override
+  String get officialProfileBirthday => '生日';
+
+  @override
+  String get officialProfileBirthdayVisibility => '生日展示';
+
+  @override
+  String get officialProfileLocation => '所在地';
+
+  @override
+  String get officialProfileHometown => '家乡';
+
+  @override
+  String get officialProfileRelationship => '感情状况';
+
+  @override
+  String get officialProfileMoreFields => '更多资料';
+
+  @override
+  String get officialProfileMoreFieldsSubtitle => '学校、职业与认证信息需前往微博网页编辑';
+
+  @override
+  String get officialProfileAccountChangedTitle => '账号已切换';
+
+  @override
+  String get officialProfileAccountChangedBody => '请返回并重新打开资料编辑页。';
+
+  @override
+  String get officialProfileProvince => '省份或地区';
+
+  @override
+  String get officialProfileCity => '城市或地区';
+
+  @override
+  String get keepAliveNotificationTitle => '微博消息提醒';
+
+  @override
+  String get keepAliveNotificationSubtitle => '正在后台按需检查新消息';
+
+  @override
+  String get noFollowingYet => '暂未关注任何人';
+
+  @override
+  String get noFollowersYet => '暂无粉丝';
+
+  @override
+  String get unableToLoadBookmarks => '无法加载收藏列表，请重试';
+
+  @override
+  String get unableToReadBookmarks => '收藏内容读取失败，请重试';
+
+  @override
+  String get unableToLoadLikedPosts => '无法加载点赞列表，请重试';
+
+  @override
+  String get unableToReadLikedPosts => '点赞内容读取失败，请重试';
+
+  @override
+  String get weiboLiveFallbackTitle => '微博直播';
+
+  @override
+  String weiboLiveAuthorTitle(String author) {
+    return '$author 的微博直播';
+  }
+
+  @override
+  String get weiboVideoFallbackTitle => '微博视频';
+
+  @override
+  String get profileSectionPosts => '微博';
+
+  @override
+  String get profileSectionFeatured => '精选';
+
+  @override
+  String get profileSectionVideos => '视频';
+
+  @override
+  String get profileSectionAlbum => '相册';
+
+  @override
+  String get profileSectionSuperTopics => '超话';
+
+  @override
+  String get profileSectionArticles => '文章';
+
+  @override
+  String get emojiCategoryDefault => '默认';
+
+  @override
+  String get emojiCategoryPopular => '热门';
+
+  @override
+  String get emojiCategoryMood => '心情';
+
+  @override
+  String get emojiCategoryAnime => '动漫';
+
+  @override
+  String get feedGapLoadFailedTapRetry => '补齐失败，轻点重试';
+
+  @override
+  String get detailFoldedLoadFailedRetry => '加载失败，轻点重试';
+
+  @override
+  String get returnToReadingUpdated => '原位置内容已更新';
+
+  @override
+  String pollMoreOptionsCount(int count) {
+    return '共 $count 个选项，点开查看全部';
+  }
+
+  @override
+  String get detailJumpToTargetComment => '查看目标评论';
+
+  @override
+  String get chatJumpToLatest => '回到最新';
+
+  @override
+  String chatNewMessagesCount(int count) {
+    return '$count 条新消息';
+  }
+
+  @override
+  String get chatLocateInContext => '定位到对话';
+
+  @override
+  String get chatAttachmentClearsReply => '附件已单独发送，引用回复将保留给下一条文字';
+
+  @override
+  String get chatQuotedMessageNotFound => '未找到对应的原消息';
+
+  @override
+  String searchLookupByUidTitle(String uid) {
+    return '打开 UID 为 $uid 的用户主页';
+  }
+
+  @override
+  String get searchLookupByUidSubtitle => '直接按微博数字 UID 跳转或切到用户搜索';
+
+  @override
+  String get searchClearActiveFilters => '重置筛选';
+
+  @override
+  String get viewEditHistory => '查看编辑记录';
+
+  @override
+  String get editHistoryAddedMedia => '新增';
+
+  @override
+  String get editHistoryRemovedMedia => '已移除';
+
+  @override
+  String get postAuthorBadge => '作者';
 }

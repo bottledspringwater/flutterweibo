@@ -754,7 +754,8 @@ enum Copy {
         Copy.newPost => strings.newPost,
         Copy.notAvailableYet => strings.notAvailableYet,
         Copy.back => strings.back,
-        Copy.upTo0Characters => strings.upTo0Characters(args[0].toString()),
+        Copy.upTo0Characters =>
+          strings.upTo0Characters(int.tryParse(args[0].toString()) ?? 0),
         Copy.weiboEmoji => strings.weiboEmoji,
         Copy.recent => strings.recent,
         Copy.noEmojiAvailable => strings.noEmojiAvailable,
@@ -1202,9 +1203,12 @@ enum Copy {
         Copy.noLikesYet => strings.noLikesYet,
         Copy.viewHighResolutionImage => strings.viewHighResolutionImage,
         Copy.justNow => strings.justNow,
-        Copy.message0minago => strings.message0minago(args[0].toString()),
-        Copy.message0hrago => strings.message0hrago(args[0].toString()),
-        Copy.message0daysago => strings.message0daysago(args[0].toString()),
+        Copy.message0minago =>
+          strings.message0minago(int.tryParse(args[0].toString()) ?? 0),
+        Copy.message0hrago =>
+          strings.message0hrago(int.tryParse(args[0].toString()) ?? 0),
+        Copy.message0daysago =>
+          strings.message0daysago(int.tryParse(args[0].toString()) ?? 0),
         Copy.writeSomething => strings.writeSomething,
         Copy.yesterday0 => strings.yesterday0(args[0].toString()),
         Copy.twoDaysAgo0 => strings.twoDaysAgo0(args[0].toString()),

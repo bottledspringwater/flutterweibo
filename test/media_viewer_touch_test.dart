@@ -19,13 +19,6 @@ const _images = [
 Future<void> _openImages(WidgetTester tester,
     {ScrollController? scroll,
     TargetPlatform platform = TargetPlatform.android}) async {
-  debugNetworkImageHttpClientProvider = () => CoverImageClient();
-  addTearDown(() async {
-    await tester.pumpWidget(const SizedBox.shrink());
-    debugNetworkImageHttpClientProvider = null;
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-  });
   await tester.pumpWidget(MaterialApp(
       theme: ThemeData(platform: platform),
       locale: const Locale('zh'),
@@ -61,7 +54,22 @@ Future<void> _openImages(WidgetTester tester,
 
 Finder get _picture => find.byType(InteractiveViewer).hitTestable().first;
 void main() {
-  testWidgets('image canvas tap hides and reveals controls without closing',
+  void networkImageTest(String description, WidgetTesterCallback body) {
+    testWidgets(description, (tester) async {
+      debugNetworkImageHttpClientProvider = () => CoverImageClient();
+      try {
+        await body(tester);
+      } finally {
+        debugNetworkImageHttpClientProvider = null;
+        await tester.pumpWidget(const SizedBox.shrink());
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      }
+    });
+  }
+
+  networkImageTest(
+      'image canvas tap hides and reveals controls without closing',
       (tester) async {
     await _openImages(tester);
     final center = tester.getCenter(_picture);
@@ -76,7 +84,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(GlassCircleButton).hitTestable(), findsOneWidget);
   });
-  testWidgets(
+  networkImageTest(
       'short downward drag rebounds and a full drag returns to the same scroll position',
       (tester) async {
     final scroll = ScrollController();
@@ -98,7 +106,7 @@ void main() {
     expect(find.byType(ImageViewer), findsNothing);
     expect(scroll.offset, before);
   });
-  testWidgets(
+  networkImageTest(
       'double tap zooms and zoomed panning cannot dismiss or change images',
       (tester) async {
     await _openImages(tester);
@@ -147,7 +155,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('2 / 2'), findsOneWidget);
   });
-  testWidgets('a second pointer or cancellation after a long drag rebounds',
+  networkImageTest(
+      'a second pointer or cancellation after a long drag rebounds',
       (tester) async {
     await _openImages(tester);
     final center = tester.getCenter(_picture);
@@ -170,7 +179,7 @@ void main() {
       expect(find.byType(ImageViewer), findsOneWidget);
     }
   });
-  testWidgets(
+  networkImageTest(
       'a finger held on the toolbar prevents another finger dismissing media',
       (tester) async {
     await _openImages(tester);
@@ -184,7 +193,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ImageViewer), findsOneWidget);
   });
-  testWidgets(
+  networkImageTest(
       'iOS drag reveals the source in place and edge back remains available',
       (tester) async {
     await _openImages(tester, platform: TargetPlatform.iOS);
@@ -209,7 +218,7 @@ void main() {
     expect(controller.dragOffset, 0);
     expect(controller.closing, false);
   });
-  testWidgets('two-finger movement never closes the image viewer',
+  networkImageTest('two-finger movement never closes the image viewer',
       (tester) async {
     await _openImages(tester);
     final center = tester.getCenter(_picture);

@@ -2,8 +2,12 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart' show ThemeMode;
 
+import '../../detail/detail_action_bar_settings.dart';
+import '../../feed/feed_refresh_settings.dart';
 import '../../feed/home_boards.dart';
 import '../../feed/keyword_filters.dart';
+import '../../feed/video_playback_settings.dart';
+import '../../navigation/top_tab_double_tap_settings.dart';
 import '../../reading/reading_text_settings.dart';
 import '../../ui/app_haptics.dart';
 
@@ -43,6 +47,23 @@ typedef BackupPreferences = ({
   bool imagesMobile,
   bool squareImage,
   int timelinePages,
+  bool? autoRefreshOnColdStart,
+  FeedRefreshOrder? refreshOrder,
+  bool? showFeedActions,
+  bool? longPressActions,
+  bool? showIpLocation,
+  bool? showMembership,
+  TopTabDoubleTapMode? topTabDoubleTap,
+  DetailActionBarSide? detailActionBarSide,
+  bool? autoPlayVideo,
+  bool? muteVideo,
+  bool? loopVideo,
+  bool? muteLivePhoto,
+  bool? videoGestures,
+  VideoExitBehavior? videoBackgroundExit,
+  VideoExitBehavior? videoPageExit,
+  bool? stripPhotoExif,
+  bool? backgroundBlur,
 });
 
 /// This schema names every portable field. Login storage, session objects, and
@@ -160,7 +181,24 @@ class BackupPayload {
       'tabHorizontalSwipe',
       'homeHorizontalSwipe',
       'messagesHorizontalSwipe',
-      'profileHorizontalSwipe'
+      'profileHorizontalSwipe',
+      'autoRefreshOnColdStart',
+      'refreshOrder',
+      'showFeedActions',
+      'longPressActions',
+      'showIpLocation',
+      'showMembership',
+      'topTabDoubleTap',
+      'detailActionBarSide',
+      'autoPlayVideo',
+      'muteVideo',
+      'loopVideo',
+      'muteLivePhoto',
+      'videoGestures',
+      'videoBackgroundExit',
+      'videoPageExit',
+      'stripPhotoExif',
+      'backgroundBlur',
     });
     final language = p['language'], pages = p['timelinePages'];
     if (language is! String ||
@@ -185,8 +223,36 @@ class BackupPayload {
       imagesMobile: _boolean(p['imagesMobile']),
       squareImage: _boolean(p['squareImage']),
       timelinePages: pages,
+      autoRefreshOnColdStart: _optionalBoolean(p, 'autoRefreshOnColdStart'),
+      refreshOrder: _optionalEnum(p, 'refreshOrder', FeedRefreshOrder.values),
+      showFeedActions: _optionalBoolean(p, 'showFeedActions'),
+      longPressActions: _optionalBoolean(p, 'longPressActions'),
+      showIpLocation: _optionalBoolean(p, 'showIpLocation'),
+      showMembership: _optionalBoolean(p, 'showMembership'),
+      topTabDoubleTap:
+          _optionalEnum(p, 'topTabDoubleTap', TopTabDoubleTapMode.values),
+      detailActionBarSide:
+          _optionalEnum(p, 'detailActionBarSide', DetailActionBarSide.values),
+      autoPlayVideo: _optionalBoolean(p, 'autoPlayVideo'),
+      muteVideo: _optionalBoolean(p, 'muteVideo'),
+      loopVideo: _optionalBoolean(p, 'loopVideo'),
+      muteLivePhoto: _optionalBoolean(p, 'muteLivePhoto'),
+      videoGestures: _optionalBoolean(p, 'videoGestures'),
+      videoBackgroundExit:
+          _optionalEnum(p, 'videoBackgroundExit', VideoExitBehavior.values),
+      videoPageExit:
+          _optionalEnum(p, 'videoPageExit', VideoExitBehavior.values),
+      stripPhotoExif: _optionalBoolean(p, 'stripPhotoExif'),
+      backgroundBlur: _optionalBoolean(p, 'backgroundBlur'),
     ));
   }
+
+  static bool? _optionalBoolean(Map preferences, String key) =>
+      preferences.containsKey(key) ? _boolean(preferences[key]) : null;
+
+  static T? _optionalEnum<T extends Enum>(
+          Map preferences, String key, List<T> values) =>
+      preferences.containsKey(key) ? _enum(preferences[key], values) : null;
 
   static bool? _tabHorizontalSwipe(Map preferences) {
     if (preferences.containsKey('tabHorizontalSwipe')) {
@@ -203,6 +269,7 @@ class BackupPayload {
 
   BackupPayload merge(BackupPayload incoming) {
     final local = subscriptions, imported = incoming.subscriptions;
+    final lp = preferences, ip = incoming.preferences;
     return BackupPayload.capture(
       subscriptions: imported == null
           ? local
@@ -224,7 +291,41 @@ class BackupPayload {
         order: {...boards.order, ...incoming.boards.order}.toList(),
         defaultBoard: incoming.boards.defaultBoard ?? boards.defaultBoard,
       ),
-      preferences: incoming.preferences,
+      preferences: (
+        theme: ip.theme,
+        pureBlack: ip.pureBlack,
+        language: ip.language,
+        readingText: ip.readingText,
+        homeGlass: ip.homeGlass,
+        tabHorizontalSwipe: ip.tabHorizontalSwipe ?? lp.tabHorizontalSwipe,
+        haptics: ip.haptics,
+        groupReposts: ip.groupReposts,
+        readingHome: ip.readingHome,
+        readingProfile: ip.readingProfile,
+        readingPrompt: ip.readingPrompt,
+        imagesWifi: ip.imagesWifi,
+        imagesMobile: ip.imagesMobile,
+        squareImage: ip.squareImage,
+        timelinePages: ip.timelinePages,
+        autoRefreshOnColdStart:
+            ip.autoRefreshOnColdStart ?? lp.autoRefreshOnColdStart,
+        refreshOrder: ip.refreshOrder ?? lp.refreshOrder,
+        showFeedActions: ip.showFeedActions ?? lp.showFeedActions,
+        longPressActions: ip.longPressActions ?? lp.longPressActions,
+        showIpLocation: ip.showIpLocation ?? lp.showIpLocation,
+        showMembership: ip.showMembership ?? lp.showMembership,
+        topTabDoubleTap: ip.topTabDoubleTap ?? lp.topTabDoubleTap,
+        detailActionBarSide: ip.detailActionBarSide ?? lp.detailActionBarSide,
+        autoPlayVideo: ip.autoPlayVideo ?? lp.autoPlayVideo,
+        muteVideo: ip.muteVideo ?? lp.muteVideo,
+        loopVideo: ip.loopVideo ?? lp.loopVideo,
+        muteLivePhoto: ip.muteLivePhoto ?? lp.muteLivePhoto,
+        videoGestures: ip.videoGestures ?? lp.videoGestures,
+        videoBackgroundExit: ip.videoBackgroundExit ?? lp.videoBackgroundExit,
+        videoPageExit: ip.videoPageExit ?? lp.videoPageExit,
+        stripPhotoExif: ip.stripPhotoExif ?? lp.stripPhotoExif,
+        backgroundBlur: ip.backgroundBlur ?? lp.backgroundBlur,
+      ),
     );
   }
 
@@ -269,6 +370,26 @@ class BackupPayload {
         'imagesMobile': p.imagesMobile,
         'squareImage': p.squareImage,
         'timelinePages': p.timelinePages,
+        if (p.autoRefreshOnColdStart case final value?)
+          'autoRefreshOnColdStart': value,
+        if (p.refreshOrder case final value?) 'refreshOrder': value.name,
+        if (p.showFeedActions case final value?) 'showFeedActions': value,
+        if (p.longPressActions case final value?) 'longPressActions': value,
+        if (p.showIpLocation case final value?) 'showIpLocation': value,
+        if (p.showMembership case final value?) 'showMembership': value,
+        if (p.topTabDoubleTap case final value?) 'topTabDoubleTap': value.name,
+        if (p.detailActionBarSide case final value?)
+          'detailActionBarSide': value.name,
+        if (p.autoPlayVideo case final value?) 'autoPlayVideo': value,
+        if (p.muteVideo case final value?) 'muteVideo': value,
+        if (p.loopVideo case final value?) 'loopVideo': value,
+        if (p.muteLivePhoto case final value?) 'muteLivePhoto': value,
+        if (p.videoGestures case final value?) 'videoGestures': value,
+        if (p.videoBackgroundExit case final value?)
+          'videoBackgroundExit': value.name,
+        if (p.videoPageExit case final value?) 'videoPageExit': value.name,
+        if (p.stripPhotoExif case final value?) 'stripPhotoExif': value,
+        if (p.backgroundBlur case final value?) 'backgroundBlur': value,
       },
     };
   }

@@ -72,6 +72,10 @@ flutter {
 }
 
 dependencies {
+    // Supplied at runtime by video_player_android 2.12.2.
+    compileOnly("androidx.media3:media3-exoplayer:1.9.2")
+    compileOnly("androidx.media3:media3-common:1.9.2")
+
     testImplementation("junit:junit:4.13.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")

@@ -57,7 +57,7 @@ void main() {
     await tester.pumpWidget(host(SingleChildScrollView(
         child: WeiboNotificationPreferencesSection(settings: settings))));
     expect(find.text('Weibo reminder display'), findsOneWidget);
-    expect(find.text('Following: number · Others: dot'), findsOneWidget);
+    expect(find.text('Numbers for following / Dot for others'), findsOneWidget);
     expect(find.text('Numbers'), findsWidgets);
     expect(find.text('Dot'), findsWidgets);
     expect(find.byType(Switch), findsNothing);

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import '../emoji/safe_emoji_text.dart';
+
+import '../identity/user_name.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
@@ -8,6 +9,13 @@ import 'chat_remote_api.dart';
 import 'chat_group_composer.dart';
 
 enum _MemberAction { remove, admin }
+
+String _groupDisplayName(AppLocalizations strings, String name) =>
+    switch (name.trim()) {
+      '微博用户' => strings.weiboUser,
+      '群聊' => strings.groupChat,
+      _ => name,
+    };
 
 class ChatGroupPage extends StatefulWidget {
   const ChatGroupPage({super.key, required this.api, required this.id});
@@ -68,21 +76,28 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
 
   Future<void> _rename() async {
     final strings = AppLocalizations.of(context)!;
-    var name = _info?.name ?? '';
+    var name = _info == null ? '' : _groupDisplayName(strings, _info!.name);
+    final initialName = name;
     final accepted = await showAppConfirmDialog(
       context,
       title: strings.chatGroupRename,
       cancelLabel: strings.cancel,
       confirmLabel: strings.postVisibilityApply,
-      content: TextFormField(
-        initialValue: name,
-        autofocus: true,
-        maxLength: 30,
-        decoration: InputDecoration(labelText: strings.chatGroupName),
-        onChanged: (value) => name = value.trim(),
-      ),
+      content: Builder(
+          builder: (dialogContext) => TextFormField(
+                textInputAction: TextInputAction.done,
+                onFieldSubmitted: (value) {
+                  name = value.trim();
+                  if (name.isNotEmpty) Navigator.of(dialogContext).pop(true);
+                },
+                initialValue: name,
+                autofocus: true,
+                maxLength: 30,
+                decoration: InputDecoration(labelText: strings.chatGroupName),
+                onChanged: (value) => name = value.trim(),
+              )),
     );
-    if (!mounted || !accepted || name.isEmpty || name == _info?.name) return;
+    if (!mounted || !accepted || name.isEmpty || name == initialName) return;
     await _change(() => widget.api.renameGroup(widget.id, name));
   }
 
@@ -130,7 +145,7 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
         : strings.chatGroupMakeAdmin;
     final action = await showAppActionSheet<_MemberAction>(
       context,
-      title: member.name,
+      title: _groupDisplayName(strings, member.name),
       actions: [
         if (info.role == ChatGroupRole.owner)
           AppSheetAction(
@@ -152,7 +167,7 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
     final accepted = await showAppConfirmDialog(
       context,
       title: label,
-      message: member.name,
+      message: _groupDisplayName(strings, member.name),
       cancelLabel: strings.cancel,
       confirmLabel: label,
       destructive: remove,
@@ -169,65 +184,71 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
     final info = _info;
     return Scaffold(
         appBar: AppBar(title: Text(strings.chatGroupInfo)),
-        body: ListView(children: [
+        body: ListView(padding: appPagePadding(context), children: [
           if (_busy) const LinearProgressIndicator(),
           if (info != null) ...[
-            ListTile(
-                leading: CachedAvatar(
-                    url: info.avatar, child: const Icon(Icons.group_outlined)),
-                title: SafeEmojiText(info.name),
-                subtitle: info.description == null
-                    ? null
-                    : SafeEmojiText(info.description!)),
-            if (info.canManage)
-              ListTile(
-                  title: Text(strings.chatGroupRename),
-                  enabled: !_busy,
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: _rename),
-            if (info.canInvite)
-              ListTile(
-                  title: Text(strings.chatInviteMembers),
-                  enabled: !_busy,
-                  trailing: const Icon(Icons.person_add_outlined),
-                  onTap: _invite),
-            ListTile(title: Text(strings.chatGroupMembers)),
-            for (final member in info.members)
-              ListTile(
+            AppSection(children: [
+              AppRow(
                   leading: CachedAvatar(
-                      url: member.avatar,
-                      child: const Icon(Icons.person_outline)),
-                  title: SafeEmojiText(member.name),
-                  subtitle: member.id == info.owner
-                      ? Text(strings.chatGroupOwner)
-                      : member.isAdmin
-                          ? Text(strings.chatGroupAdmin)
-                          : null,
-                  trailing: !_busy &&
-                          info.canManage &&
-                          member.id != info.owner &&
-                          member.id != widget.api.uid &&
-                          (info.role == ChatGroupRole.owner || !member.isAdmin)
-                      ? IconButton(
-                          tooltip: strings.moreOptions,
-                          icon: const Icon(Icons.more_horiz),
-                          onPressed: () => _memberMenu(info, member),
-                        )
-                      : null),
-            if (info.isMember && info.role != ChatGroupRole.owner)
-              ListTile(
-                  enabled: !_busy,
-                  leading: const Icon(Icons.logout),
-                  title: Text(strings.chatGroupLeave),
-                  onTap: _leave),
+                      url: info.avatar,
+                      child: const Icon(Icons.group_outlined)),
+                  title: _groupDisplayName(strings, info.name),
+                  subtitle: info.description),
+              if (info.canManage)
+                AppRow(
+                    title: strings.chatGroupRename,
+                    onTap: _busy ? null : _rename),
+              if (info.canInvite)
+                AppRow(
+                    title: strings.chatInviteMembers,
+                    trailing: const Icon(Icons.person_add_outlined),
+                    onTap: _busy ? null : _invite),
+            ]),
+            const SizedBox(height: appSectionGap),
+            AppSection(title: strings.chatGroupMembers, children: [
+              for (final member in info.members)
+                AppRow(
+                    leading: CachedAvatar(
+                        url: member.avatar,
+                        child: const Icon(Icons.person_outline)),
+                    titleWidget: UserName(name: member.name),
+                    subtitle: member.id == info.owner
+                        ? strings.chatGroupOwner
+                        : member.isAdmin
+                            ? strings.chatGroupAdmin
+                            : null,
+                    trailing: !_busy &&
+                            info.canManage &&
+                            member.id != info.owner &&
+                            member.id != widget.api.uid &&
+                            (info.role == ChatGroupRole.owner ||
+                                !member.isAdmin)
+                        ? IconButton(
+                            tooltip: strings.moreOptions,
+                            icon: const Icon(Icons.more_horiz),
+                            onPressed: () => _memberMenu(info, member),
+                          )
+                        : null),
+            ]),
+            if (info.isMember && info.role != ChatGroupRole.owner) ...[
+              const SizedBox(height: appSectionGap),
+              AppSection(children: [
+                AppRow(
+                    destructive: true,
+                    showChevron: false,
+                    icon: Icons.logout,
+                    title: strings.chatGroupLeave,
+                    onTap: _busy ? null : _leave)
+              ])
+            ],
           ],
           if (_error case final error?)
-            ListTile(
-                title: UiText(error),
-                trailing: IconButton(
-                    tooltip: strings.retry,
-                    onPressed: _busy ? null : _load,
-                    icon: const Icon(Icons.refresh))),
+            AppStateView(title: error, actions: [
+              IconButton(
+                  tooltip: strings.retry,
+                  onPressed: _busy ? null : _load,
+                  icon: const Icon(Icons.refresh))
+            ]),
         ]));
   }
 }

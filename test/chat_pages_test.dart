@@ -558,6 +558,131 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final scenario in [
+    (
+      name: 'drops disconnected history',
+      first: 101,
+      last: 120,
+      legacy: false,
+      latest: 181,
+      oldest: 181
+    ),
+    (
+      name: 'repairs a legacy gap',
+      first: 181,
+      last: 200,
+      legacy: true,
+      latest: 186,
+      oldest: 186
+    ),
+    (
+      name: 'keeps overlapping history',
+      first: 141,
+      last: 200,
+      legacy: false,
+      latest: 182,
+      oldest: 141
+    ),
+  ]) {
+    testWidgets('opening a group chat ${scenario.name}', (tester) async {
+      const ChatConversation chat = (
+        id: '9',
+        group: true,
+        request: false,
+        title: 'Group',
+        preview: '',
+        unread: 0,
+        avatar: null,
+        ext: null,
+      );
+      List<String> ids(int first, int last) =>
+          [for (var i = last; i >= first; i--) '$i'];
+      final requests = <String?>[];
+      final api = ChatApi(
+        uid: '1',
+        sendText: (_, __) async {},
+        getJson: (uri) async {
+          expect(uri.path, '/api/groupchat/list');
+          final boundary = uri.queryParameters['max_mid'];
+          requests.add(boundary);
+          final start =
+              boundary == null ? scenario.latest : scenario.oldest - 20;
+          return {
+            'ok': 1,
+            'data': {
+              'msgs': [
+                if (boundary == null || boundary == '${scenario.oldest}')
+                  for (var i = start; i < start + 20; i++)
+                    {'id': '$i', 'sender_id': '2', 'text': 'Message $i'},
+              ]
+            }
+          };
+        },
+      );
+      await tester.runAsync(() async {
+        final dir = await Directory.systemTemp.createTemp('chat-continuity-');
+        addTearDown(() {
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        });
+        final cache = MessageCache(directory: () async => dir);
+        final snapshot = cache.thread('1', chat);
+        await snapshot.write([
+          for (final id in [
+            ...ids(scenario.first, scenario.last),
+            if (scenario.legacy) ...ids(101, 120),
+          ])
+            chatMessageFromCache({
+              'id': id,
+              'text': 'Message $id',
+              'sender': 'A',
+              'mine': false,
+              'showAvatar': true,
+            }),
+        ], contiguous: !scenario.legacy);
+        final seeded = await snapshot.readState();
+        expect(seeded.contiguous, !scenario.legacy);
+        expect(seeded.items.map((item) => item.id), [
+          ...ids(scenario.first, scenario.last),
+          if (scenario.legacy) ...ids(101, 120),
+        ]);
+
+        await tester.pumpWidget(
+            MaterialApp(home: ChatThread(api: api, chat: chat, cache: cache)));
+
+        Future<void> checkWindow(int oldest) async {
+          final newest = scenario.latest + 19;
+          for (var attempt = 0; attempt < 50; attempt++) {
+            await Future<void>.delayed(const Duration(milliseconds: 15));
+            await tester.pump();
+            final state = await snapshot.readState();
+            if (state.items.firstOrNull?.id == '$newest' &&
+                state.items.lastOrNull?.id == '$oldest') {
+              expect(state.contiguous, isTrue);
+              expect(state.items.map((item) => item.id), ids(oldest, newest));
+              await tester.pump();
+              return;
+            }
+          }
+          fail('Expected cached window $oldest..$newest, requests $requests');
+        }
+
+        await checkWindow(scenario.oldest);
+        expect(requests, [null]);
+        if (scenario.oldest == scenario.latest) {
+          final list = find.byKey(const PageStorageKey('chat-thread-messages'));
+          for (var i = 0; i < 10 && requests.length == 1; i++) {
+            await tester.drag(list, const Offset(0, 450));
+            await tester.pump();
+            await Future<void>.delayed(const Duration(milliseconds: 15));
+          }
+          await checkWindow(scenario.oldest - 20);
+          expect(requests[1], '${scenario.oldest}');
+        }
+        await tester.pumpWidget(const SizedBox());
+      });
+    });
+  }
+
   testWidgets('thread searches message text and can load earlier matches',
       (tester) async {
     final requests = <String?>[];
@@ -904,8 +1029,7 @@ void main() {
             },
           };
         }
-        if (uri.path == '/statuses/show' ||
-            uri.path == '/statuses/show.json') {
+        if (uri.path == '/statuses/show' || uri.path == '/statuses/show.json') {
           return {
             'ok': 1,
             'data': {
@@ -1187,8 +1311,8 @@ void main() {
           tester.getTopLeft(myTime).dy,
           greaterThanOrEqualTo(tester.getBottomLeft(myBubble).dy - 1),
         );
-        final peerBubble = find.ancestor(
-            of: find.text('两周前的私信'), matching: find.byType(Card));
+        final peerBubble =
+            find.ancestor(of: find.text('两周前的私信'), matching: find.byType(Card));
         final peerTime = find.byKey(const ValueKey('chat-time-102'));
         expect(
           tester.getTopLeft(myTime).dx,

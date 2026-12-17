@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import '../emoji/safe_emoji_text.dart';
+import '../identity/user_name.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
@@ -15,6 +16,7 @@ class ChatGroupComposer extends StatefulWidget {
 }
 
 class _ChatGroupComposerState extends State<ChatGroupComposer> {
+  final _search = TextEditingController();
   final _name = EmojiSafeTextEditingController();
   final _selected = <String>{};
   List<ChatGroupMember> _friends = [];
@@ -92,6 +94,7 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
 
   @override
   void dispose() {
+    _search.dispose();
     _name.dispose();
     super.dispose();
   }
@@ -126,6 +129,7 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: TextField(
                     controller: _name,
+                    textInputAction: TextInputAction.next,
                     enabled: !_sending,
                     maxLength: 30,
                     onChanged: (_) => setState(() {}),
@@ -136,47 +140,53 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
                             : null))),
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: TextField(
+              child: AppSearchField(
+                  controller: _search,
                   enabled: !_sending,
-                  textAlignVertical: TextAlignVertical.center,
                   onChanged: (value) =>
                       setState(() => _query = value.trim().toLowerCase()),
-                  decoration: InputDecoration(
-                      hintText: strings.chatSearchContacts,
-                      prefixIcon: const Icon(Icons.search)))),
+                  hintText: strings.chatSearchContacts,
+                  clearTooltip: strings.chatClearSearch)),
           if (_loading) const LinearProgressIndicator(),
-          if (_error case final error?)
-            ListTile(
-                title: UiText(error),
-                trailing: IconButton(
-                    tooltip: strings.retry,
-                    onPressed: _loading || _sending ? null : _load,
-                    icon: const Icon(Icons.refresh))),
           Expanded(
-              child: ListView(children: [
-            for (final member in friends)
-              Semantics(
-                checked: _selected.contains(member.id),
-                child: ListTile(
-                  enabled: !_sending,
-                  onTap: _sending
-                      ? null
-                      : () => setState(() {
-                            if (!_selected.remove(member.id))
-                              _selected.add(member.id);
-                          }),
-                  leading: CachedAvatar(
-                      url: member.avatar,
-                      child: const Icon(Icons.person_outline)),
-                  title: SafeEmojiText(member.name),
-                  trailing: Icon(_selected.contains(member.id)
-                      ? Icons.check_box
-                      : Icons.check_box_outline_blank),
-                ),
-              ),
-            if (!_loading && _error == null && friends.isEmpty)
-              ListTile(title: Text(strings.chatSearchNoMatches)),
-          ])),
+              child: ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  children: [
+                if (_error case final error?)
+                  AppStateView(
+                      padding: const EdgeInsets.all(12),
+                      title: error,
+                      actions: [
+                        IconButton(
+                            tooltip: strings.retry,
+                            onPressed: _loading || _sending ? null : _load,
+                            icon: const Icon(Icons.refresh))
+                      ]),
+                for (final member in friends)
+                  Semantics(
+                    checked: _selected.contains(member.id),
+                    child: AppRow(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: appPageGutter, vertical: 8),
+                      onTap: _sending
+                          ? null
+                          : () => setState(() {
+                                if (!_selected.remove(member.id))
+                                  _selected.add(member.id);
+                              }),
+                      leading: CachedAvatar(
+                          url: member.avatar,
+                          child: const Icon(Icons.person_outline)),
+                      titleWidget: UserName(name: member.name),
+                      trailing: Icon(_selected.contains(member.id)
+                          ? Icons.check_box
+                          : Icons.check_box_outline_blank),
+                    ),
+                  ),
+                if (!_loading && _error == null && friends.isEmpty)
+                  AppStateView(title: strings.chatSearchNoMatches),
+              ])),
         ]));
   }
 }

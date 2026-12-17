@@ -75,6 +75,11 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private var autoPipController: AVPictureInPictureController?
 
   func register(messenger: FlutterBinaryMessenger) {
+    // Avoid activating the exclusive default while reading the system volume.
+    let session = AVAudioSession.sharedInstance()
+    if session.category == .soloAmbient {
+      try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+    }
     let ch = FlutterMethodChannel(name: Self.channelName, binaryMessenger: messenger)
     channel = ch
     registerLifecycleAndAudioObservers()
@@ -280,15 +285,23 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       result(nil)
 
     case "setAudioMixWithOthers":
-      let mix = (call.arguments as? Bool) ?? false
-      let wasExclusive = !mixWithOthers
-      mixWithOthers = mix
-      if mix && wasExclusive && !lastIsPlaying && !isPipActive && !autoPipEnabled {
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        audioSessionActive = false
+      DispatchQueue.main.async {
+        let requestedMix = (call.arguments as? Bool) ?? false
+        let hasAudiblePlayer = requestedMix && self.flutterPlayers().contains(where: {
+          $0.volume > 0.001 && !$0.isMuted
+        })
+        let mix = requestedMix && !hasAudiblePlayer
+        let wasExclusive = !self.mixWithOthers
+        self.mixWithOthers = mix
+        self.applyMuteToActiveFlutterPlayers(requestedMix)
+        if mix && wasExclusive && !self.isPipActive {
+          try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+          self.audioSessionActive = false
+        }
+        self.configureAudioSession(active: !mix && (
+          self.backgroundPlaybackAllowed || self.autoPipEnabled || self.isPipActive))
+        result(nil)
       }
-      configureAudioSession(active: (!mix && backgroundPlaybackAllowed) || autoPipEnabled || isPipActive)
-      result(nil)
 
     case "updateNowPlaying":
       if let args = call.arguments as? [String: Any] {
@@ -442,20 +455,15 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     let desiredCategory: AVAudioSession.Category
     let desiredMode: AVAudioSession.Mode
     let desiredOptions: AVAudioSession.CategoryOptions
-    if forPip || isPipActive || autoPipEnabled {
-      // Never set `.mixWithOthers` when PiP or Auto-PiP is active; AVKit
-      // refuses to start Picture-in-Picture if `.mixWithOthers` is enabled.
-      desiredCategory = .playback
-      desiredMode = .moviePlayback
-      desiredOptions = []
-    } else if mixWithOthers {
+    if mixWithOthers && !forPip && !isPipActive {
+      // Arming automatic PiP must not take audio focus during inline playback.
       desiredCategory = .ambient
       desiredMode = .default
       desiredOptions = [.mixWithOthers]
     } else {
       desiredCategory = .playback
       desiredMode = .moviePlayback
-      desiredOptions = []
+      desiredOptions = mixWithOthers ? [.mixWithOthers] : []
     }
     do {
       if session.category != desiredCategory ||
@@ -466,7 +474,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       // Always (re)activate when requested: other owners of the shared session
       // (e.g. AudioRecorder.deactivate()) can deactivate it behind our back, so
       // a cached `audioSessionActive` flag is not trustworthy.
-      if active {
+      if active && (!mixWithOthers || forPip || isPipActive) {
         try session.setActive(true)
         audioSessionActive = true
       }
@@ -475,7 +483,18 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     }
   }
 
+  private func applyMuteToActiveFlutterPlayers(_ muted: Bool) {
+    for player in flutterPlayers() where !muted || player.volume <= 0.001 {
+      player.isMuted = muted
+    }
+  }
+
   private func findActiveFlutterPlayer() -> AVPlayer? {
+    let players = flutterPlayers()
+    return players.first(where: { $0.rate > 0.01 }) ?? players.first
+  }
+
+  private func flutterPlayers() -> [AVPlayer] {
     let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
     var roots: [CALayer] = []
     for scene in scenes {
@@ -488,11 +507,9 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       }
     }
     var visited = Set<ObjectIdentifier>()
-    var fallbackPlayer: AVPlayer?
-    func walk(_ layer: CALayer, depth: Int) -> AVPlayer? {
-      guard depth <= 6 else { return nil }
-      let oid = ObjectIdentifier(layer)
-      guard visited.insert(oid).inserted else { return nil }
+    var players: [AVPlayer] = []
+    func walk(_ layer: CALayer, depth: Int) {
+      guard depth <= 6, visited.insert(ObjectIdentifier(layer)).inserted else { return }
       if let avLayer = layer as? AVPlayerLayer,
          avLayer !== pipPlayerLayer,
          avLayer.superlayer !== pipHostView?.layer,
@@ -500,28 +517,16 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
          avLayer.superlayer !== autoPipHostView?.layer,
          let player = avLayer.player,
          player.currentItem != nil {
-        if player.rate > 0.01 {
-          return player
-        }
-        if fallbackPlayer == nil {
-          fallbackPlayer = player
-        }
+        players.append(player)
       }
-      if let sublayers = layer.sublayers {
-        for sub in sublayers {
-          if let found = walk(sub, depth: depth + 1) {
-            return found
-          }
-        }
+      for sub in layer.sublayers ?? [] {
+        walk(sub, depth: depth + 1)
       }
-      return nil
     }
     for root in roots {
-      if let found = walk(root, depth: 0) {
-        return found
-      }
+      walk(root, depth: 0)
     }
-    return fallbackPlayer
+    return players
   }
 
   private func cleanupAutoPip() {
@@ -548,7 +553,9 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
       }
       return
     }
-    configureAudioSession(active: true, forPip: true)
+    if !mixWithOthers {
+      configureAudioSession(active: true, forPip: true)
+    }
     guard let activePlayer = findActiveFlutterPlayer() else {
       if autoPipController?.isPictureInPictureActive != true {
         cleanupAutoPip()

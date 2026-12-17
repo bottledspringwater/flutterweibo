@@ -4,6 +4,8 @@ import 'dart:io' show Platform;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
+import 'package:video_player_platform_interface/video_player_platform_interface.dart'
+    show VideoPlayerPlatform;
 
 import '../diagnostics/diagnostic_log.dart';
 import '../emoji/safe_emoji_text.dart';
@@ -13,11 +15,23 @@ import '../reading/media_cache.dart';
 import '../reading/reading_history.dart';
 import '../reading/reading_store.dart';
 import '../ui/app_ui.dart';
+import 'live_stream_badge.dart';
 import 'feed_data.dart';
 import 'media_system_control.dart';
 import 'media_viewer_surface.dart';
 import 'video_playback_settings.dart';
 import 'video_viewer.dart';
+import 'weibo_live_api.dart' show localizeWeiboMediaTitle;
+
+/// Update the plugin default as well as the existing native players.
+Future<void> syncVideoAudioMix(bool mix, bool Function() current) async {
+  try {
+    await VideoPlayerPlatform.instance.setMixWithOthers(mix);
+  } catch (_) {
+    // Some platforms only implement the app's media channel.
+  }
+  if (current()) await MediaSystemControl.setAudioMixWithOthers(mix);
+}
 
 /// Holds a live [VideoPlayerController] handed off between fullscreen
 /// [MediaVideoPlayback] and the in-app floating mini-player without rebuffering.
@@ -80,8 +94,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     if (s == null || !s.controller.value.isInitialized || s.video.isLive) {
       return;
     }
-    unawaited(
-        s.controller.setLooping(VideoPlaybackSettings.loopVideo.value));
+    unawaited(s.controller.setLooping(VideoPlaybackSettings.loopVideo.value));
   }
 
   static const _mediaOwnerId = 'floating';
@@ -100,6 +113,13 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   bool _recoveringError = false;
   int _recoveryGeneration = 0;
   int _hostCount = 0;
+  AppLocalizations _localizations = lookupAppLocalizations(const Locale('zh'));
+
+  void updateLocalizations(AppLocalizations strings) {
+    if (_localizations.localeName == strings.localeName) return;
+    _localizations = strings;
+    _syncNowPlaying(force: true);
+  }
 
   FloatingVideoSession? get session => _session;
   bool get isActive => _session != null;
@@ -267,18 +287,27 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> toggleMute() async {
     final s = _session;
     if (s == null) return;
-    s.muted = !s.muted;
-    try {
-      await s.controller.setVolume(s.muted ? 0.0 : 1.0);
-    } catch (_) {}
-    unawaited(MediaSystemControl.setAudioMixWithOthers(s.muted));
-    if (s.muted) {
+    final muted = s.muted = !s.muted;
+    bool current() => identical(_session, s) && s.muted == muted;
+    if (muted) {
+      try {
+        await s.controller.setVolume(0.0);
+      } catch (_) {}
+      if (!current()) return;
+    }
+    await syncVideoAudioMix(muted, current);
+    if (!current()) return;
+    if (muted) {
       unawaited(MediaSystemControl.clearNowPlaying(owner: _mediaOwnerId));
       if (VideoPlaybackSettings.backgroundExitBehavior.value ==
           VideoExitBehavior.floatingWindow) {
         _syncAutoPip();
       }
     } else {
+      try {
+        await s.controller.setVolume(1.0);
+      } catch (_) {}
+      if (!current()) return;
       _syncNowPlaying(force: true);
     }
     notifyListeners();
@@ -287,15 +316,19 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
   Future<void> toggleAudioOnly() async {
     final s = _session;
     if (s == null) return;
+    if (!s.audioOnly && s.muted) {
+      if (s.controller.value.isPlaying) {
+        try {
+          await s.controller.pause();
+        } catch (_) {}
+      }
+      _syncKeepScreenOn();
+      _syncAutoPip();
+      notifyListeners();
+      return;
+    }
     s.audioOnly = !s.audioOnly;
     _syncKeepScreenOn();
-    if (s.audioOnly && s.muted) {
-      s.muted = false;
-      try {
-        await s.controller.setVolume(1.0);
-      } catch (_) {}
-      unawaited(MediaSystemControl.setAudioMixWithOthers(false));
-    }
     _syncAutoPip();
     _syncNowPlaying(force: true);
     notifyListeners();
@@ -469,12 +502,18 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
         await replacement.setPlaybackSpeed(s.speed);
         if (resumePosition != null && resumePosition > Duration.zero) {
           final dur = replacement.value.duration;
-          final target =
-              dur > Duration.zero && resumePosition > dur ? dur : resumePosition;
+          final target = dur > Duration.zero && resumePosition > dur
+              ? dur
+              : resumePosition;
           await replacement.seekTo(target);
         }
       }
       await replacement.setVolume(s.muted ? 0.0 : 1.0);
+      if (s.muted &&
+          identical(_session, s) &&
+          generation == _recoveryGeneration) {
+        await MediaSystemControl.setAudioMixWithOthers(true);
+      }
       if (identical(_session, s) &&
           generation == _recoveryGeneration &&
           (_foreground || _allowsBackgroundPlayback)) {
@@ -549,8 +588,10 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     if (!value.isInitialized || value.hasError) return;
     _lastNowPlayingSync = DateTime.now();
     _lastSyncedPlaying = value.isPlaying;
+    final localizedTitle =
+        localizeWeiboMediaTitle(s.video.title, _localizations);
     unawaited(MediaSystemControl.updateNowPlaying(
-      title: s.video.title.isNotEmpty ? s.video.title : 'FlutterWeibo',
+      title: localizedTitle.isNotEmpty ? localizedTitle : 'FlutterWeibo',
       isPlaying: value.isPlaying,
       position: value.position,
       duration: value.duration,
@@ -614,10 +655,16 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  bool get _allowsBackgroundPlayback =>
-      VideoPlaybackSettings.backgroundExitBehavior.value !=
-          VideoExitBehavior.off ||
-      MediaSystemControl.isInPictureInPicture.value;
+  bool get _allowsBackgroundPlayback {
+    if (MediaSystemControl.isInPictureInPicture.value) return true;
+    final s = _session;
+    if (s != null && s.audioOnly && s.muted) return false;
+    return switch (VideoPlaybackSettings.backgroundExitBehavior.value) {
+      VideoExitBehavior.off => false,
+      VideoExitBehavior.floatingWindow => true,
+      VideoExitBehavior.audioOnly => !(s?.muted ?? false),
+    };
+  }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -696,6 +743,10 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(
+            Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
+    FloatingVideoManager.instance.updateLocalizations(strings);
     final store = ReadingScope.of(context);
     if (_mediaStore != store) {
       _mediaStore?.owner.removeListener(_closeStaleSession);
@@ -958,55 +1009,57 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
     FloatingVideoSession session,
     AppLocalizations strings,
     bool dockedLeft,
-  ) =>
-      Material(
-        color: Colors.transparent,
-        child: DecoratedBox(
-          key: const ValueKey('floating-audio-pill'),
-          decoration: _decoration(BorderRadius.circular(29)),
-          child: ValueListenableBuilder<VideoPlayerValue>(
-            valueListenable: session.controller,
-            builder: (context, value, _) => Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
-                children: [
-                  _collapseButton(strings, dockedLeft),
-                  const SizedBox(width: 6),
-                  Icon(
-                    Icons.headphones_rounded,
-                    color:
-                        session.video.isLive ? Colors.redAccent : Colors.white,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: SafeEmojiText(
-                      session.video.title.isNotEmpty
-                          ? session.video.title
-                          : strings.videoAudioOnly,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                      ),
+  ) {
+    final localizedTitle =
+        localizeWeiboMediaTitle(session.video.title, strings);
+    return Material(
+      color: Colors.transparent,
+      child: DecoratedBox(
+        key: const ValueKey('floating-audio-pill'),
+        decoration: _decoration(BorderRadius.circular(29)),
+        child: ValueListenableBuilder<VideoPlayerValue>(
+          valueListenable: session.controller,
+          builder: (context, value, _) => Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                _collapseButton(strings, dockedLeft),
+                const SizedBox(width: 6),
+                Icon(
+                  Icons.headphones_rounded,
+                  color: session.video.isLive ? Colors.redAccent : Colors.white,
+                  size: 16,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: SafeEmojiText(
+                    localizedTitle.isNotEmpty
+                        ? localizedTitle
+                        : strings.videoAudioOnly,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  _playPauseButton(context, value),
-                  const SizedBox(width: 4),
-                  _MiniIconButton(
-                    tooltip: strings.videoCloseFloating,
-                    icon: Icons.close_rounded,
-                    onPressed: FloatingVideoManager.instance.close,
-                  ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 6),
+                _playPauseButton(context, value),
+                const SizedBox(width: 4),
+                _MiniIconButton(
+                  tooltip: strings.videoCloseFloating,
+                  icon: Icons.close_rounded,
+                  onPressed: FloatingVideoManager.instance.close,
+                ),
+              ],
             ),
           ),
         ),
-      );
+      ),
+    );
+  }
 
   Widget _videoWindow(
     FloatingVideoSession session,
@@ -1038,24 +1091,8 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
                     top: 6,
                     left: 6,
                     child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Colors.redAccent.withValues(alpha: .88),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 2),
-                          child: Text(
-                            strings.liveStatusLive,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ),
+                      child: LiveStreamBadge(
+                          label: strings.liveStatusLive, compact: true),
                     ),
                   ),
                 if (_showControls)
@@ -1261,16 +1298,19 @@ class _MiniIconButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
           haptic: true,
           onPressed: onPressed,
-          child: Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: .52),
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: Icon(icon, color: Colors.white, size: 16),
-          ),
+          child: SizedBox.square(
+              dimension: 40,
+              child: Center(
+                  child: Container(
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: .52),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, color: Colors.white, size: 16),
+              ))),
         ),
       );
 }

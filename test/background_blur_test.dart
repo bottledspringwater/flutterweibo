@@ -146,7 +146,7 @@ void main() {
       await tester.enterText(find.byType(TextField), keyword);
       await tester.pumpAndSettle();
       expect(row, findsOneWidget);
-      expect(find.text('外观与显示'), findsOneWidget);
+      expect(find.text('通知与隐私'), findsOneWidget);
     }
     expect(tester.widget<AppSwitchRow>(row).value, isFalse);
     await tester.tap(find.text('后台多任务模糊'));

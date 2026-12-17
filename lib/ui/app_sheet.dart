@@ -31,6 +31,8 @@ class AppSheetAction<T> {
 Future<T?> showAppBottomSheet<T>(
   BuildContext context, {
   required WidgetBuilder builder,
+  bool safeAreaBottom = true,
+  bool guardDismissal = false,
   String? title,
   String? subtitle,
   Widget? header,
@@ -41,7 +43,9 @@ Future<T?> showAppBottomSheet<T>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    showDragHandle: true,
+    // Native drag dismissal calls Navigator.pop directly, bypassing PopScope.
+    enableDrag: !guardDismissal,
+    showDragHandle: !guardDismissal,
     backgroundColor: colors.surfaceContainerLow,
     shape: theme.bottomSheetTheme.shape ?? appSheetShape,
     clipBehavior: Clip.antiAlias,
@@ -59,12 +63,14 @@ Future<T?> showAppBottomSheet<T>(
           removeBottom: true,
           child: SafeArea(
             top: false,
-            minimum: const EdgeInsets.only(bottom: 12),
+            bottom: safeAreaBottom,
+            minimum: EdgeInsets.only(bottom: safeAreaBottom ? 12 : 0),
             child: LayoutBuilder(
               builder: (context, constraints) => Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  if (guardDismissal) const _GuardedSheetHandle(),
                   if (title != null || subtitle != null)
                     ConstrainedBox(
                       constraints:
@@ -94,7 +100,8 @@ Future<T?> showAppBottomSheet<T>(
                     ),
                   if (header != null)
                     ConstrainedBox(
-                      constraints: BoxConstraints(maxHeight: constraints.maxHeight * 0.42),
+                      constraints: BoxConstraints(
+                          maxHeight: constraints.maxHeight * 0.42),
                       child: SingleChildScrollView(
                         primary: false,
                         padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -130,6 +137,7 @@ Future<T?> showAppActionSheet<T>(
     header: header,
     builder: (sheetContext) {
       Widget actionRow(AppSheetAction<T> action, {bool selection = false}) {
+        final playHaptic = action.hapticOnSelect && !action.destructive;
         final theme = Theme.of(sheetContext);
         final colors = theme.colorScheme;
         final emphasized = action.selected || action.highlighted;
@@ -147,11 +155,11 @@ Future<T?> showAppActionSheet<T>(
           enabled: action.enabled,
           child: AppPressable(
             borderRadius: radius,
-            haptic: action.hapticOnSelect && !selection,
+            haptic: playHaptic && !selection,
             enableFeedback: false,
             onPressed: action.enabled
                 ? () {
-                    if (selection && action.hapticOnSelect) {
+                    if (selection && playHaptic) {
                       unawaited(AppHaptics.selection(sheetContext));
                     }
                     Navigator.of(sheetContext).pop(action.value);
@@ -199,7 +207,7 @@ Future<T?> showAppActionSheet<T>(
       final list = ListView.builder(
         primary: false,
         shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
         itemCount: actions.length,
         itemBuilder: (_, index) =>
             actionRow(actions[index], selection: selectionFeedback),
@@ -217,11 +225,48 @@ Future<T?> showAppActionSheet<T>(
             endIndent: 20,
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
             child: actionRow(footerAction, selection: selectionFeedback),
           ),
         ],
       );
     },
   );
+}
+
+class _GuardedSheetHandle extends StatelessWidget {
+  const _GuardedSheetHandle();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final size = theme.bottomSheetTheme.dragHandleSize ?? const Size(32, 4);
+    void dismiss() => unawaited(Navigator.of(context).maybePop());
+    double distance = 0;
+    return Semantics(
+        button: true,
+        label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+        onTap: dismiss,
+        child: GestureDetector(
+            excludeFromSemantics: true,
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragStart: (_) => distance = 0,
+            onVerticalDragUpdate: (event) => distance += event.delta.dy,
+            onVerticalDragEnd: (event) {
+              if (distance >= kMinInteractiveDimension ||
+                  (event.primaryVelocity ?? 0) > 700) dismiss();
+            },
+            child: SizedBox(
+                height: kMinInteractiveDimension,
+                child: Center(
+                    child: Container(
+                  width: size.width,
+                  height: size.height,
+                  decoration: BoxDecoration(
+                      color: theme.bottomSheetTheme.dragHandleColor ??
+                          theme.colorScheme.onSurfaceVariant
+                              .withValues(alpha: .4),
+                      borderRadius: BorderRadius.circular(size.height / 2)),
+                )))));
+  }
 }

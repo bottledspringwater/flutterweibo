@@ -96,6 +96,7 @@ class GlassPillButton extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                 ),
+                const SizedBox(width: 2),
                 Icon(icon),
               ],
             ),

@@ -29,13 +29,16 @@ class OriginalPostDraft {
     this.text = '',
     this.visibility = PostVisibility.everyone,
     this.photos = const [],
+    this.originalPhotos = false,
   });
 
   static const maxPhotos = 9;
   static const maxPhotoBytes = 5 * 1024 * 1024;
+  static const maxOriginalPhotoBytes = 25 * 1024 * 1024;
   final String text;
   final PostVisibility visibility;
   final List<File> photos;
+  final bool originalPhotos;
 
   bool get hasContent => text.trim().isNotEmpty || photos.isNotEmpty;
 
@@ -43,11 +46,13 @@ class OriginalPostDraft {
     String? text,
     PostVisibility? visibility,
     List<File>? photos,
+    bool? originalPhotos,
   }) =>
       OriginalPostDraft(
         text: text ?? this.text,
         visibility: visibility ?? this.visibility,
         photos: photos ?? this.photos,
+        originalPhotos: originalPhotos ?? this.originalPhotos,
       );
 }
 
@@ -100,6 +105,7 @@ class OriginalPostDraftStore {
             : PostVisibility.onlyMe,
       ),
       photos: photos,
+      originalPhotos: saved['originalPhotos'] == true,
     );
   }
 
@@ -138,17 +144,20 @@ class OriginalPostDraftStore {
 
   Future<File> savePhoto(XFile picked,
           {bool preserveOriginal = false,
+          int maxBytes = OriginalPostDraft.maxPhotoBytes,
           void Function()? onMotionPhotoStripped}) =>
       _serialized(() async => stagePhoto(picked, await _directory(),
           preserveOriginal: preserveOriginal,
+          maxBytes: maxBytes,
           onMotionPhotoStripped: onMotionPhotoStripped));
 
   static Future<File> stagePhoto(XFile picked, Directory directory,
       {bool preserveOriginal = false,
+      int maxBytes = OriginalPostDraft.maxPhotoBytes,
       void Function()? onMotionPhotoStripped}) async {
     final source = File(picked.path);
-    final photo =
-        await _inspectPhoto(source, preserveOriginal: preserveOriginal);
+    final photo = await _inspectPhoto(source,
+        preserveOriginal: preserveOriginal, maxBytes: maxBytes);
     await directory.create(recursive: true);
     final id = List.generate(
             12, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
@@ -163,14 +172,16 @@ class OriginalPostDraftStore {
 
   // Also check files restored from drafts created before Motion Photo stripping.
   static Future<({String format, int size, Uint8List? still})>
-      inspectUploadPhoto(File source) => _inspectPhoto(source);
+      inspectUploadPhoto(File source,
+              {int maxBytes = OriginalPostDraft.maxPhotoBytes}) =>
+          _inspectPhoto(source, maxBytes: maxBytes);
 
   static Future<({String format, int size, Uint8List? still})> _inspectPhoto(
       File source,
-      {bool preserveOriginal = false}) async {
-    const limit = OriginalPostDraft.maxPhotoBytes;
+      {bool preserveOriginal = false,
+      int maxBytes = OriginalPostDraft.maxPhotoBytes}) async {
     final size = await source.length();
-    if (size == 0 || (preserveOriginal && size > limit)) {
+    if (size == 0 || (preserveOriginal && size >= maxBytes)) {
       throw const FeedException(Copy.composerPhotoTooLarge);
     }
 
@@ -185,13 +196,13 @@ class OriginalPostDraftStore {
     Uint8List? still;
     if (!preserveOriginal && format == 'jpg') {
       try {
-        still = await readMotionPhotoStill(source.path, limit);
+        still = await readMotionPhotoStill(source.path, maxBytes);
       } on FormatException {
         throw const FeedException(Copy.composerUnsupportedPhoto);
       }
     }
     final uploadSize = still?.length ?? size;
-    if (!preserveOriginal && uploadSize >= limit) {
+    if (uploadSize >= maxBytes) {
       throw const FeedException(Copy.composerPhotoTooLarge);
     }
     if (format == null) {
@@ -219,6 +230,7 @@ class OriginalPostDraftStore {
             value: jsonEncode({
               'text': draft.text,
               'visibility': draft.visibility.name,
+              'originalPhotos': draft.originalPhotos,
               'photos': draft.photos
                   .map((photo) => photo.uri.pathSegments.last)
                   .toList(),
@@ -395,6 +407,7 @@ class DraftsBoxStore extends ChangeNotifier {
               : DraftTarget.fromJson(asMap(json['target'])),
           content: OriginalPostDraft(
             text: json['text'] as String,
+            originalPhotos: json['originalPhotos'] == true,
             visibility: PostVisibility.values.asNameMap()[json['visibility']] ??
                 PostVisibility.onlyMe,
             photos: [
@@ -438,6 +451,7 @@ class DraftsBoxStore extends ChangeNotifier {
               'target': entry.target?.toJson(),
               'text': entry.content.text,
               'visibility': entry.content.visibility.name,
+              'originalPhotos': entry.content.originalPhotos,
               'photos': [
                 for (final photo in entry.content.photos)
                   photo.uri.pathSegments.last
@@ -471,7 +485,8 @@ class DraftsBoxStore extends ChangeNotifier {
               photos.add(photo);
             } else {
               final file = await OriginalPostDraftStore.stagePhoto(
-                  XFile(photo.path), directory);
+                  XFile(photo.path), directory,
+                  maxBytes: OriginalPostDraft.maxOriginalPhotoBytes);
               copied.add(file);
               photos.add(file);
             }

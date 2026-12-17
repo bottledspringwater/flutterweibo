@@ -17,29 +17,7 @@ import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
 import '../ui/app_theme_data.dart' show appDividerThickness;
 
-/// Upgrades known Weibo CDN thumbnail/mid-size variants to `/large/`.
-String? upgradeWeiboImageToLarge(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null ||
-      !uri.host.endsWith('.sinaimg.cn') ||
-      uri.pathSegments.length < 2 ||
-      !const {
-        'thumb150',
-        'thumb180',
-        'thumbnail',
-        'small',
-        'square',
-        'orj360',
-        'orj480',
-        'bmiddle',
-        'mw690',
-        'wap360',
-        'wap720',
-      }.contains(uri.pathSegments.first)) {
-    return null;
-  }
-  return url.replaceFirst('/${uri.pathSegments.first}/', '/large/');
-}
+export '../feed/feed_data.dart' show upgradeWeiboImageToLarge;
 
 /// Ordered candidate URLs for share posters, strictly preferring the highest
 /// available / `/large/` variant before falling back to lower resolutions.

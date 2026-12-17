@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import '../diagnostics/diagnostic_log.dart';
 import 'feed_data.dart';
 
+enum TimelinePrependKind { refresh, gapFill }
+
 /// Each source owns its state; refreshes and session clearing invalidate old work.
 class FeedController extends ChangeNotifier {
   FeedController(
@@ -26,12 +28,23 @@ class FeedController extends ChangeNotifier {
   int timelineRefreshPageLimit = 1;
   String? _owner;
   String? _pendingRestoreOwner;
+  int _timelinePrependRevision = 0;
+  int get timelinePrependRevision => _timelinePrependRevision;
+  TimelinePrependKind? _lastPrependKind;
+  TimelinePrependKind? get lastPrependKind => _lastPrependKind;
+  String? _lastPrependBoundaryId;
+  String? get lastPrependBoundaryId => _lastPrependBoundaryId;
   int _restoreRevision = 0;
   String? get readingOwner => _owner;
   int get readingRevision => _restoreRevision;
   String? get readingAnchor => _timeline.anchor;
   bool hasGapBefore(String id) => _timeline.gaps.containsKey(id);
   bool canFillGap(String id) => _timeline.gaps[id] != null;
+  final Map<String, FeedException> _gapErrors = {};
+  String? _loadingGapId;
+  String? get loadingGapId => loading ? _loadingGapId : null;
+  FeedException? gapError(String id) => _gapErrors[id];
+  bool hasGapError(String id) => _gapErrors.containsKey(id);
   String? _lastGap;
   Set<String> _timelineGapIds = const {};
   Set<String> get timelineGapIds => _timelineGapIds;
@@ -44,6 +57,7 @@ class FeedController extends ChangeNotifier {
     if (!setEquals(gaps, _timelineGapIds)) {
       _timelineGapIds = Set.unmodifiable(gaps);
     }
+    _gapErrors.removeWhere((id, _) => !_timeline.gaps.containsKey(id));
   }
 
   Future<void> restoreTimeline(String? uid) async {
@@ -123,10 +137,14 @@ class FeedController extends ChangeNotifier {
       lastRefreshedAt == null ||
       (now ?? DateTime.now()).difference(lastRefreshedAt!) >= maxAge;
 
-  Future<void> refresh({bool restart = false, bool snapToNewestIfAtTop = false}) =>
+  Future<void> refresh(
+          {bool restart = false,
+          bool snapToNewestIfAtTop = false,
+          bool snapToNewest = false}) =>
       _fetch(
           refresh: true,
           restart: restart,
+          snapToNewest: snapToNewest,
           snapToNewestIfAtTop: snapToNewestIfAtTop);
   Future<void> loadMore() => _fetch(refresh: false);
   Future<void> retry() => _fetch(refresh: _lastWasRefresh, gap: _lastGap);
@@ -166,7 +184,8 @@ class FeedController extends ChangeNotifier {
       {required bool refresh,
       String? gap,
       bool restart = false,
-      bool snapToNewestIfAtTop = false}) async {
+      bool snapToNewestIfAtTop = false,
+      bool snapToNewest = false}) async {
     if (_disposed ||
         (loading && (!refresh || refreshing && !restart)) ||
         (!refresh && (gap == null ? _next : _timeline.gaps[gap]) == null))
@@ -181,12 +200,18 @@ class FeedController extends ChangeNotifier {
       _restoreRevision++;
     }
     final cursor = refresh ? null : (gap == null ? _next : _timeline.gaps[gap]);
+    var activeGap = gap;
     _lastGap = gap;
     _lastWasRefresh = refresh;
+    _loadingGapId = gap;
     loading = true;
     refreshing = refresh;
     attempted = true;
-    error = null;
+    if (gap != null) {
+      _gapErrors.remove(gap);
+    } else {
+      error = null;
+    }
     notifyListeners();
     final span = diagnostics?.begin(DiagnosticEvent.feed,
         target: diagnosticTarget, source: diagnosticSource);
@@ -203,20 +228,63 @@ class FeedController extends ChangeNotifier {
             ? FeedPage(posts: result.posts)
             : result;
         final previousHead = _timeline.posts.firstOrNull?.id;
+        final previousSecond =
+            _timeline.posts.length > 1 ? _timeline.posts[1].id : null;
+        final previousAnchor = _timeline.anchor ?? previousHead;
+        final beforeAnchorIndex = previousAnchor == null
+            ? -1
+            : _timeline.posts.indexWhere((post) => post.id == previousAnchor);
         final wasAtTop =
             _timeline.anchor == null || _timeline.anchor == previousHead;
         if (refresh) {
           _timeline.refresh(page);
-          if (snapToNewestIfAtTop &&
+          final shouldSnap = snapToNewest ||
+              (snapToNewestIfAtTop && previousHead != null && wasAtTop);
+          if (shouldSnap && _timeline.posts.isNotEmpty) {
+            final nextHead = _timeline.posts.first.id;
+            if (_timeline.anchor != nextHead ||
+                (previousHead != null && nextHead != previousHead)) {
+              _timeline.anchor = nextHead;
+              _restoreRevision++;
+            } else if (snapToNewest) {
+              _restoreRevision++;
+            }
+          } else if (!shouldSnap &&
               previousHead != null &&
-              wasAtTop &&
-              _timeline.posts.isNotEmpty &&
-              _timeline.posts.first.id != previousHead) {
-            _timeline.anchor = _timeline.posts.first.id;
-            _restoreRevision++;
+              _timeline.posts.isNotEmpty) {
+            if (_timeline.posts.first.id != previousHead) {
+              _timelinePrependRevision++;
+              _lastPrependKind = TimelinePrependKind.refresh;
+              _lastPrependBoundaryId = previousHead;
+            } else if (beforeAnchorIndex > 0) {
+              final afterAnchorIndex = _timeline.posts
+                  .indexWhere((post) => post.id == previousAnchor);
+              if (afterAnchorIndex > beforeAnchorIndex) {
+                _timelinePrependRevision++;
+                _lastPrependKind = TimelinePrependKind.refresh;
+                _lastPrependBoundaryId = previousAnchor;
+              }
+            } else if (previousSecond != null) {
+              final afterSecondIndex = _timeline.posts
+                  .indexWhere((post) => post.id == previousSecond);
+              if (afterSecondIndex > 1) {
+                _timelinePrependRevision++;
+                _lastPrependKind = TimelinePrependKind.refresh;
+                _lastPrependBoundaryId = previousSecond;
+              }
+            }
           }
         } else if (gap != null) {
+          final beforeIndex =
+              _timeline.posts.indexWhere((post) => post.id == gap);
           _timeline.fill(gap, page);
+          final afterIndex =
+              _timeline.posts.indexWhere((post) => post.id == gap);
+          if (beforeIndex >= 0 && afterIndex > beforeIndex) {
+            _timelinePrependRevision++;
+            _lastPrependKind = TimelinePrependKind.gapFill;
+            _lastPrependBoundaryId = gap;
+          }
         } else {
           _timeline.append(page);
         }
@@ -234,6 +302,9 @@ class FeedController extends ChangeNotifier {
             if (next == null || !seen.add(next.parameters.toString())) break;
             _lastWasRefresh = false;
             _lastGap = previousHead;
+            activeGap = previousHead;
+            _loadingGapId = previousHead;
+            _gapErrors.remove(previousHead);
             final extra = await load(next);
             if (_disposed || generation != _generation) return;
             _timeline.fill(
@@ -268,7 +339,11 @@ class FeedController extends ChangeNotifier {
       if (refresh) lastRefreshedAt = DateTime.now();
     } on FeedException catch (failure) {
       if (!_disposed && generation == _generation) {
-        error = failure;
+        if (activeGap != null && _timeline.gaps.containsKey(activeGap)) {
+          _gapErrors[activeGap] = failure;
+        } else {
+          error = failure;
+        }
         span?.finish(
           failure.rateLimited
               ? DiagnosticOutcome.rateLimited
@@ -290,7 +365,11 @@ class FeedController extends ChangeNotifier {
           event: DiagnosticEvent.feed,
           target: diagnosticTarget,
         );
-        error = classified;
+        if (activeGap != null && _timeline.gaps.containsKey(activeGap)) {
+          _gapErrors[activeGap] = classified;
+        } else {
+          error = classified;
+        }
         span?.finish(
           classified.effectiveKind == FeedErrorKind.timeout
               ? DiagnosticOutcome.timedOut
@@ -305,6 +384,7 @@ class FeedController extends ChangeNotifier {
       if (!_disposed && generation == _generation) {
         loading = false;
         refreshing = false;
+        _loadingGapId = null;
         if (refreshCompleter != null &&
             identical(refreshCompleter, _activeRefreshCompleter)) {
           _completeActiveRefresh();
@@ -341,7 +421,11 @@ class FeedController extends ChangeNotifier {
     _owner = null;
     _pendingRestoreOwner = null;
     _timeline.restore({});
+    _lastPrependKind = null;
+    _lastPrependBoundaryId = null;
     _lastGap = null;
+    _loadingGapId = null;
+    _gapErrors.clear();
     _posts = const [];
     _timelineGapIds = const {};
     _next = null;

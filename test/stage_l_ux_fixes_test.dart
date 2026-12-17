@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/detail/sub_comment_sheet.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
 import 'package:flutterweibo/messages/messages_page.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
@@ -57,7 +58,8 @@ void main() {
     final feed = FeedController(load: (_) {
       calls++;
       return response.future;
-    })..restoreCachedPage(posts);
+    })
+      ..restoreCachedPage(posts);
     addTearDown(feed.dispose);
     final indicatorController = AppRefreshController();
     await tester.pumpWidget(MaterialApp(
@@ -268,9 +270,9 @@ void main() {
         },
       );
       expect(find.byType(PostDetailPage), findsOneWidget);
-      // The original post is shown above the inline thread.
+      expect(find.byType(SubCommentSheet), findsOneWidget);
+      // The original post is shown behind the sub-comment sheet.
       expect(find.text('Original post', skipOffstage: false), findsWidgets);
-      expect(find.text('Hide replies'), findsOneWidget);
       expect(cursors, ['0', '11']);
       final reply = find.text('Exact nested comment').hitTestable();
       expect(reply, findsOneWidget);
@@ -303,7 +305,8 @@ void main() {
     );
     await tester.pump(const Duration(seconds: 4));
     expect(calls, 5);
-    expect(find.text('Root comment'), findsOneWidget);
+    expect(find.text('Root comment'), findsWidgets);
+    expect(find.byType(SubCommentSheet), findsOneWidget);
     expect(find.byType(PostDetailPage), findsOneWidget);
   });
 
@@ -324,8 +327,11 @@ void main() {
       },
       settle: false,
     );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(calls, 2);
-    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -100));
+    await tester.drag(
+        find.byType(CustomScrollView).last, const Offset(0, -100));
     pending
         .complete(_childPage([_comment('200', 'Exact nested comment')], '12'));
     await tester.pumpAndSettle();
@@ -346,7 +352,8 @@ void main() {
       },
     );
     expect(cursors, ['0', '11', '12']);
-    expect(find.text('Root comment'), findsOneWidget);
+    expect(find.text('Root comment'), findsWidgets);
+    expect(find.byType(SubCommentSheet), findsOneWidget);
   });
 
   testWidgets('leaving the thread stops the locator after an in-flight page',

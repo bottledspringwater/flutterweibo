@@ -325,7 +325,7 @@ class KeywordFilterScope extends InheritedNotifier<KeywordFilters> {
 enum _PostBlockAction { account, keyword }
 
 Future<void> showPostBlockMenu(
-    BuildContext context, KeywordFilters filters, WeiboPost post) =>
+        BuildContext context, KeywordFilters filters, WeiboPost post) =>
     showEntryBlockMenu(
       context,
       filters,
@@ -532,7 +532,9 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
             const SizedBox(height: 18),
             if (widget.officialBlocking != null ||
                 (actions != null && actions.canBlock)) ...[
-              AppSection(children: [
+              AppSection(
+                  title: strings.settingsOfficialBlockingGroup,
+                  children: [
                 if (widget.officialBlocking case final blocking?) ...[
                   AppRow(
                     icon: Icons.filter_alt_outlined,
@@ -585,7 +587,7 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
                     )),
             ]),
             const SizedBox(height: 18),
-            AppSection(title: strings.filterContentTypes, children: [
+            AppSection(title: strings.settingsFilterHideContentTypes, children: [
               for (final type in ContentFilterType.values)
                 AppSwitchRow(
                   title: contentFilterLabel(strings, type),
@@ -643,6 +645,7 @@ class _KeywordDialogState extends State<_KeywordDialog> {
             controller: _controller,
             autofocus: true,
             decoration: InputDecoration(hintText: strings.filterKeywordHint),
+            textInputAction: TextInputAction.done,
             onSubmitted: (_) => submit(),
           ),
           const SizedBox(height: 12),

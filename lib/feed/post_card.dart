@@ -28,7 +28,7 @@ import '../emoji/safe_emoji_text.dart';
 import '../profile/profile_navigation.dart';
 import '../session/weibo_site.dart';
 import '../ui/app_theme_data.dart'
-    show appCardDividerColor, appCardDividerThickness;
+    show appCardDividerColor, appCardDividerThickness, appInputRadius;
 import 'package:material_ui/material_ui.dart';
 import 'feed_data.dart';
 import 'feed_actions_settings.dart';
@@ -53,6 +53,7 @@ class PostCard extends StatefulWidget {
       this.onOpenRetweet,
       this.showMetrics = true,
       this.detailLayout = false,
+      this.showBottomDivider = true,
       this.timelineImages = false,
       this.showFullTextLink = false,
       this.canBookmark = true,
@@ -68,6 +69,7 @@ class PostCard extends StatefulWidget {
   final ValueChanged<WeiboPost>? onOpenRetweet;
   final bool showMetrics;
   final bool detailLayout;
+  final bool showBottomDivider;
   final bool timelineImages;
   final bool showFullTextLink;
   final bool canBookmark;
@@ -111,7 +113,8 @@ Future<void> openInlineImageLink(
       resolvedImage = await _resolveImageLinkRedirect(initial);
     } else if (resolvedImage == null) {
       final url = initial.toString();
-      resolvedImage = PostImage(thumbnailUrl: url, fullUrl: url).withLargeFallback();
+      resolvedImage =
+          PostImage(thumbnailUrl: url, fullUrl: url).withLargeFallback();
     }
   }
   if (!context.mounted ||
@@ -188,7 +191,8 @@ Future<String> _readInlineHtmlSnippet(HttpClientResponse response) async {
   );
   await completer.future.timeout(
     const Duration(seconds: 4),
-    onTimeout: () => unawaited(sub.cancel().then<void>((_) {}, onError: (_) {})),
+    onTimeout: () =>
+        unawaited(sub.cancel().then<void>((_) {}, onError: (_) {})),
   );
   return utf8.decode(builder.takeBytes(), allowMalformed: true);
 }
@@ -225,8 +229,7 @@ Future<String> _readInlineHtmlSnippet(HttpClientResponse response) async {
   ).firstMatch(body);
   if (ogImage != null) {
     final candidate = imageUrl(ogImage.group(1)?.replaceAll('&amp;', '&'));
-    if (candidate != null &&
-        !_isUiAssetImageUrl(candidate)) {
+    if (candidate != null && !_isUiAssetImageUrl(candidate)) {
       return (
         image: PostImage(thumbnailUrl: candidate, fullUrl: candidate)
             .withLargeFallback(),
@@ -435,11 +438,13 @@ class _PostCardState extends State<PostCard> {
   void initState() {
     super.initState();
     IpLocationSettings.enabled.addListener(_audienceChanged);
+    EditHistoryStore.instance.addListener(_audienceChanged);
   }
 
   @override
   void dispose() {
     IpLocationSettings.enabled.removeListener(_audienceChanged);
+    EditHistoryStore.instance.removeListener(_audienceChanged);
     _audienceStore?.audiences.removeListener(_audienceChanged);
     _audienceStore?.pins.removeListener(_audienceChanged);
     _audienceStore?.favorites.removeListener(_favoritesChanged);
@@ -600,20 +605,23 @@ class _PostCardState extends State<PostCard> {
         context,
         actions: api,
         title: action.label,
-        target: DraftTarget(postId: id, quote: ComposerQuote.post(effectivePost)),
+        target:
+            DraftTarget(postId: id, quote: ComposerQuote.post(effectivePost)),
         quoteBelow: repost,
         allowEmpty: repost,
         initialText: repost ? repostChainPrefix(effectivePost) : '',
         cursorAtStart: repost && effectivePost.retweet != null,
         offerLongPressGuard: true,
-        send: (text, photo) {
+        sendWithPhotoOptions: (text, photo, originalPhotos) {
           if (!current()) {
             throw const FeedException(
                 Copy.yourLoginHasChangedReopenTheComposer2);
           }
           return repost
-              ? api.repost(id, text, photo: photo)
-              : api.comment(id, text, photo: photo);
+              ? api.repost(id, text,
+                  photo: photo, originalPhotos: originalPhotos)
+              : api.comment(id, text,
+                  photo: photo, originalPhotos: originalPhotos);
         },
       );
       if (sent == true && current()) {
@@ -752,6 +760,7 @@ class _PostCardState extends State<PostCard> {
             ),
           AppSheetAction(
             value: _FeedCardAction.bookmark,
+            hapticOnSelect: false,
             label: favorited ? strings.removeBookmark : strings.bookmark,
             icon: favorited ? Icons.bookmark : Icons.bookmark_border,
             highlighted: favorited,
@@ -800,6 +809,7 @@ class _PostCardState extends State<PostCard> {
               api?.desktopGeneration?.call() == desktopGeneration;
           if (!widget.canBookmark || !bookmarkCurrent()) return;
           try {
+            unawaited(AppHaptics.light(context));
             await api!.setFavorited(target.id, !favorited);
             if (bookmarkCurrent()) {
               _recordFavorite(target.id, !favorited);
@@ -839,7 +849,7 @@ class _PostCardState extends State<PostCard> {
         widget.showFullTextLink &&
         post.isLongText &&
         _fullTextMarker(post) == null;
-    final body = GestureDetector(
+    final body = AppLongPressDetector(
       onTap: onTap,
       onLongPress: _longPressOptions(post),
       child: PostBodyText(post: post, style: style, onOpen: onTap),
@@ -926,16 +936,17 @@ class _PostCardState extends State<PostCard> {
       _ => post.visibilityLabel ??
           (post.visibilityType == null ? fallback?.visibilityLabel : null),
     };
+    final edited = widget.showEditBadge &&
+        (post.editCount > 0 ||
+            EditHistoryStore.instance.hasLocalHistory(post.id));
     final metadata = [
       if (post.rawTime.isNotEmpty)
         ui(context, formatWeiboTime(post.rawTime, parsed: post.createdAt)),
       if (post.source.isNotEmpty) post.source,
       if (post.region.isNotEmpty && IpLocationSettings.enabled.value)
         post.region,
+      if (!widget.detailLayout && edited) strings.postEdited,
     ].join(' · ');
-    final edited = widget.showEditBadge &&
-        (post.editCount > 0 ||
-            EditHistoryStore.instance.hasLocalHistory(post.id));
     void openEditHistory() {
       Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => EditHistoryPage(
@@ -958,12 +969,13 @@ class _PostCardState extends State<PostCard> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-            if (edited)
+            if (widget.detailLayout && edited)
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: openEditHistory,
                 child: Text(
                   strings.postEdited,
+                  key: const ValueKey('detail-post-edited-badge'),
                   style: (style ?? const TextStyle(fontSize: 11)).copyWith(
                     color: theme.colorScheme.primary,
                     fontWeight: FontWeight.w500,
@@ -978,14 +990,14 @@ class _PostCardState extends State<PostCard> {
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: theme.colorScheme.surface,
-            border: widget.detailLayout
+            border: widget.detailLayout || !widget.showBottomDivider
                 ? null
                 : Border(
                     bottom: BorderSide(
                         color: appCardDividerColor(theme),
                         width: appCardDividerThickness)),
           ),
-          child: GestureDetector(
+          child: AppLongPressDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onOpen,
               onLongPress: _longPressOptions(post),
@@ -995,7 +1007,7 @@ class _PostCardState extends State<PostCard> {
                     final showActions = widget.showMetrics && actionsEnabled;
                     return Padding(
                         padding: EdgeInsets.fromLTRB(
-                            16, 14, 16, showActions ? 2 : 14),
+                            16, 14, 16, showActions ? 0 : 14),
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
@@ -1018,19 +1030,12 @@ class _PostCardState extends State<PostCard> {
                                 GestureDetector(
                                     behavior: HitTestBehavior.opaque,
                                     onTap: openAuthor,
-                                    child: ClipOval(
-                                        child: SizedBox.square(
-                                            dimension: 42,
-                                            child: post.avatarUrl == null
-                                                ? _avatarFallback(context)
-                                                : CachedImage(post.avatarUrl!,
-                                                    fit: BoxFit.cover,
-                                                    cacheWidth: 160,
-                                                    thumbnail: true,
-                                                    errorBuilder: (context,
-                                                            error, stack) =>
-                                                        _avatarFallback(
-                                                            context))))),
+                                    child: CachedAvatar(
+                                        url: post.avatarUrl,
+                                        radius: 21,
+                                        backgroundColor:
+                                            theme.colorScheme.primaryContainer,
+                                        child: _avatarFallback(context))),
                                 const SizedBox(width: 12),
                                 Expanded(
                                     child: Column(
@@ -1047,7 +1052,7 @@ class _PostCardState extends State<PostCard> {
                                                   fontWeight: FontWeight.w600,
                                                   fontSize: 15))),
                                       if (!widget.detailLayout &&
-                                          (metadata.isNotEmpty || edited))
+                                          metadata.isNotEmpty)
                                         Padding(
                                             padding:
                                                 const EdgeInsets.only(top: 3),
@@ -1083,13 +1088,14 @@ class _PostCardState extends State<PostCard> {
                               if (ownArticle case final article?)
                                 PostArticleCard(article: article),
                               if (ownPoll case final poll?)
-                                PostPollCard(poll: poll),
+                                PostPollCard(
+                                    poll: poll, compact: !widget.detailLayout),
                               if (ownLive case final live?)
                                 PostLiveCard(live: live),
                               if (ownMedia.isNotEmpty)
                                 _postMedia(post, ownMedia, top: 12),
                               if (post.retweet case final retweet?)
-                                GestureDetector(
+                                AppLongPressDetector(
                                     behavior: HitTestBehavior.opaque,
                                     onLongPress: _longPressOptions(retweet),
                                     onTap: onOpenRetweet == null
@@ -1102,8 +1108,11 @@ class _PostCardState extends State<PostCard> {
                                       decoration: BoxDecoration(
                                           color: theme
                                               .colorScheme.surfaceContainerLow,
-                                          borderRadius:
-                                              BorderRadius.circular(12)),
+                                          border: Border.fromBorderSide(
+                                              appSurfaceBorder(
+                                                  theme.colorScheme)),
+                                          borderRadius: BorderRadius.circular(
+                                              appInputRadius)),
                                       child: Column(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
@@ -1136,7 +1145,10 @@ class _PostCardState extends State<PostCard> {
                                                 case final article?)
                                               PostArticleCard(article: article),
                                             if (quotedPoll case final poll?)
-                                              PostPollCard(poll: poll),
+                                              PostPollCard(
+                                                  poll: poll,
+                                                  compact:
+                                                      !widget.detailLayout),
                                             if (quotedLive case final live?)
                                               PostLiveCard(live: live),
                                             if (quotedMedia.isNotEmpty)
@@ -1151,11 +1163,7 @@ class _PostCardState extends State<PostCard> {
                                   child: metadataLine(theme.textTheme.bodySmall
                                       ?.copyWith(color: muted)),
                                 ),
-                              if (showActions)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 2),
-                                  child: _actions(context),
-                                ),
+                              if (showActions) _actions(context),
                               if (widget.footer case final footer?) footer,
                             ]));
                   })),
@@ -1165,7 +1173,8 @@ class _PostCardState extends State<PostCard> {
   Widget _postMedia(WeiboPost value, List<PostMedia> media,
       {required double top}) {
     if (media case [PostMediaVideo(:final video)]) {
-      return PostVideos(videos: [video], postId: value.id, getJson: getJson);
+      return PostVideos(
+          top: top, videos: [video], postId: value.id, getJson: getJson);
     }
     return Padding(
       padding: EdgeInsets.only(top: top),
@@ -1190,15 +1199,10 @@ class _PostCardState extends State<PostCard> {
     );
   }
 
-  Widget _avatarFallback(BuildContext context) => ColoredBox(
-      color: Theme.of(context).colorScheme.primaryContainer,
-      child: Center(
-          child: SafeEmojiText(
-              post.author.isEmpty
-                  ? ui(context, Copy.w)
-                  : post.author.characters.first,
-              style: TextStyle(
-                  color: Theme.of(context).colorScheme.onPrimaryContainer))));
+  Widget _avatarFallback(BuildContext context) => SafeEmojiText(
+      post.author.isEmpty ? ui(context, Copy.w) : post.author.characters.first,
+      style:
+          TextStyle(color: Theme.of(context).colorScheme.onPrimaryContainer));
 }
 
 class PostImages extends StatelessWidget {
@@ -1223,7 +1227,7 @@ class PostImages extends StatelessWidget {
       );
 }
 
-class _PostMediaGrid extends StatelessWidget {
+class _PostMediaGrid extends StatefulWidget {
   const _PostMediaGrid({
     required this.media,
     this.images,
@@ -1238,11 +1242,29 @@ class _PostMediaGrid extends StatelessWidget {
   final bool detailLayout, squarePreview, timelineImages;
   final Future<PostVideo?> Function(PostVideo)? refresh;
 
+  @override
+  State<_PostMediaGrid> createState() => _PostMediaGridState();
+}
+
+class _PostMediaGridState extends State<_PostMediaGrid> {
+  final _failedCells = <int>{};
+  final _cellRetryGenerations = <int, int>{};
+
+  @override
+  void didUpdateWidget(_PostMediaGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final count = widget.media.length;
+    if (count < oldWidget.media.length) {
+      _failedCells.removeWhere((index) => index >= count);
+      _cellRetryGenerations.removeWhere((index, _) => index >= count);
+    }
+  }
+
   bool _isLongImage(PostImage image) =>
       (image.width ?? 0) > 0 && (image.height ?? 0) >= 2 * image.width!;
 
-  Widget _image(BuildContext context, PostImage image, String url, BoxFit fit,
-      Alignment alignment, int cacheWidth) {
+  Widget _image(BuildContext context, int cellIndex, PostImage image,
+      String url, BoxFit fit, Alignment alignment, int cacheWidth) {
     final candidates = <String>[
       url,
       if (url != image.thumbnailUrl) image.thumbnailUrl,
@@ -1257,19 +1279,21 @@ class _PostMediaGrid extends StatelessWidget {
     for (final candidate in candidates) {
       if (!unique.contains(candidate)) unique.add(candidate);
     }
-    return _imageChain(context, unique, 0, fit, alignment, cacheWidth);
+    return _imageChain(
+        context, cellIndex, unique, 0, fit, alignment, cacheWidth);
   }
 
-  Widget _imageChain(BuildContext context, List<String> urls, int index,
-      BoxFit fit, Alignment alignment, int cacheWidth) {
+  Widget _imageChain(BuildContext context, int cellIndex, List<String> urls,
+      int index, BoxFit fit, Alignment alignment, int cacheWidth) {
     final url = urls[index];
     if (index + 1 >= urls.length) {
-      return _thumbnail(context, url, fit, alignment, cacheWidth);
+      return _thumbnail(context, cellIndex, url, fit, alignment, cacheWidth);
     }
     final surface = Theme.of(context).colorScheme.surfaceContainerLow;
     final placeholder = ColoredBox(color: surface);
     return CachedImage(url,
         key: ValueKey(url),
+        retryGeneration: _cellRetryGenerations[cellIndex] ?? 0,
         thumbnail: true,
         fit: fit,
         alignment: alignment,
@@ -1278,15 +1302,16 @@ class _PostMediaGrid extends StatelessWidget {
         loadingBuilder: (_, child, progress) =>
             progress == null ? child : placeholder,
         errorBuilder: (context, _, __) => _imageChain(
-            context, urls, index + 1, fit, alignment, cacheWidth));
+            context, cellIndex, urls, index + 1, fit, alignment, cacheWidth));
   }
 
-  Widget _thumbnail(BuildContext context, String url, BoxFit fit,
+  Widget _thumbnail(BuildContext context, int cellIndex, String url, BoxFit fit,
       Alignment alignment, int cacheWidth) {
     final surface = Theme.of(context).colorScheme.surfaceContainerLow;
     final placeholder = ColoredBox(color: surface);
     return CachedImage(url,
         key: ValueKey(url),
+        retryGeneration: _cellRetryGenerations[cellIndex] ?? 0,
         thumbnail: true,
         fit: fit,
         alignment: alignment,
@@ -1294,17 +1319,26 @@ class _PostMediaGrid extends StatelessWidget {
         placeholder: placeholder,
         loadingBuilder: (_, child, progress) =>
             progress == null ? child : placeholder,
-        errorBuilder: (_, __, ___) => ColoredBox(
-            color: surface,
-            child: const Center(
-                child: Icon(Icons.broken_image_outlined, size: 28))));
+        errorBuilder: (_, __, ___) {
+          _failedCells.add(cellIndex);
+          return ColoredBox(
+              color: surface,
+              child: const Center(
+                  child: Icon(Icons.broken_image_outlined, size: 28)));
+        });
   }
 
   @override
   Widget build(BuildContext context) {
+    final media = widget.media;
+    final images = widget.images;
+    final refresh = widget.refresh;
+    final detailLayout = widget.detailLayout;
+    final squarePreview = widget.squarePreview;
     if (media.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(builder: (context, constraints) {
-      final settings = timelineImages ? TimelineImageScope.of(context) : null;
+      final settings =
+          widget.timelineImages ? TimelineImageScope.of(context) : null;
       final count = media.length;
       const spacing = 4.0;
       final squareSingle =
@@ -1367,20 +1401,29 @@ class _PostMediaGrid extends StatelessWidget {
               width: width,
               height: height,
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(appMediaThumbRadius),
                 child: InkWell(
                   onTap: () {
                     if (item is PostMediaVideo) {
                       FloatingVideoManager.instance.close();
                     }
-                    Navigator.of(context).push(MediaViewerRoute<void>(
+                    Navigator.of(context)
+                        .push(MediaViewerRoute<void>(
                       builder: (_) => images == null
                           ? ImageViewer.mixed(
                               media: media,
                               initialIndex: index,
                               refresh: refresh)
-                          : ImageViewer(images: images!, initialIndex: index),
-                    ));
+                          : ImageViewer(images: images, initialIndex: index),
+                    ))
+                        .whenComplete(() {
+                      if (mounted && _failedCells.remove(index)) {
+                        setState(() {
+                          _cellRetryGenerations[index] =
+                              (_cellRetryGenerations[index] ?? 0) + 1;
+                        });
+                      }
+                    });
                   },
                   child: switch (item) {
                     PostMediaImage(:final image) => LivePhotoIndicator(
@@ -1388,6 +1431,7 @@ class _PostMediaGrid extends StatelessWidget {
                         showGif: true,
                         child: _image(
                           context,
+                          index,
                           image,
                           settings?.imageUrl(image) ?? image.thumbnailUrl,
                           detailSingle && !longImage && !squarePreview
@@ -1406,7 +1450,7 @@ class _PostMediaGrid extends StatelessWidget {
                           compact: true,
                           cover: video.coverUrl == null
                               ? null
-                              : _thumbnail(context, video.coverUrl!,
+                              : _thumbnail(context, index, video.coverUrl!,
                                   BoxFit.cover, Alignment.center, cacheWidth),
                         ),
                       ),

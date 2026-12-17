@@ -158,7 +158,9 @@ class SuperTopicActionsApi {
 
   Future<SuperTopicActionResult> publish(
       SuperTopicActionState state, String text,
-      {List<File> photos = const [], bool syncToProfile = true}) async {
+      {List<File> photos = const [],
+      bool syncToProfile = true,
+      bool originalPhotos = false}) async {
     _checkSnapshot(state);
     if ((text.trim().isEmpty && photos.isEmpty) ||
         photos.length > OriginalPostDraft.maxPhotos ||
@@ -179,7 +181,8 @@ class SuperTopicActionsApi {
 
       requirePermission();
       final ids = await postActions.uploadPhotosForSession(
-          attachments, token, uid, ensureCurrent);
+          attachments, token, uid, ensureCurrent,
+          originalPhotos: originalPhotos);
       ensureCurrent();
       if (ids.isNotEmpty) {
         // Uploading can take time: don't rely on a capability checked before it.

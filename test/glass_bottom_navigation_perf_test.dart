@@ -294,10 +294,13 @@ void main() {
       (tester) async {
     // main() calls initialize(enablePerformanceMonitor: false); the monitor is
     // never started by the app itself, so it cannot latch a 60-frame FlutterError.
+    FlutterSecureStorage.setMockInitialValues(
+        const {'weibo.onboarding.welcome_seen_v1': 'true'});
     expect(GlassPerformanceMonitor.isRunning, isFalse);
 
     await tester.pumpWidget(const WeiboProbeApp());
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
 
     final barFinder = find.byType(GlassBottomNavigation);
     expect(barFinder, findsOneWidget);

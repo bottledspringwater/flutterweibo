@@ -4,10 +4,10 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_theme_data.dart' show appReduceMotion;
+
 bool appGlassReduceMotion(BuildContext context) =>
-    MediaQuery.disableAnimationsOf(context) ||
-    MediaQuery.accessibleNavigationOf(context) ||
-    GlassAccessibilityData.of(context).reduceMotion;
+    appReduceMotion(context) || GlassAccessibilityData.of(context).reduceMotion;
 
 GlassQuality? appGlassQuality(BuildContext context) {
   if (GlassAccessibilityData.of(context).reduceTransparency ||

@@ -383,28 +383,45 @@ class OfflineLibrary extends ChangeNotifier {
 
   static Map<String, bool> _resources(WeiboPost post) {
     final resources = <String, bool>{};
-    void add(String? url, bool video) {
-      if (url == null || url.isEmpty) return;
+    bool allowed(String url) {
       final uri = Uri.tryParse(url);
-      if (uri == null || !MediaCache.allowed(uri))
+      return uri != null && MediaCache.allowed(uri);
+    }
+
+    void add(String? url, bool video) {
+      final normalized = url == null ? '' : (mediaUrl(url) ?? url).trim();
+      if (normalized.isEmpty) return;
+      if (!allowed(normalized)) {
         throw const FormatException('Unsupported offline media');
-      resources[url] = video;
+      }
+      resources[normalized] = video;
     }
 
     void collect(WeiboPost value) {
-      for (final image in value.images) {
-        add(image.fullUrl, false);
-        if (image.mediaType?.toLowerCase() == 'livephoto') {
-          if (image.liveVideoUrl == null || image.liveVideoUrl!.isEmpty)
-            throw const FormatException('Motion resource unavailable');
-          add(image.liveVideoUrl, true);
+      for (final item in value.mediaItems) {
+        switch (item) {
+          case PostMediaImage(:final image):
+            add(image.fullUrl, false);
+            if (image.mediaType?.toLowerCase() == 'livephoto') {
+              if (image.liveVideoUrl?.trim().isNotEmpty != true) {
+                throw const FormatException('Motion resource unavailable');
+              }
+              add(image.liveVideoUrl, true);
+            }
+          case PostMediaVideo(:final video):
+            if (video.isLive)
+              throw const FormatException('Unsupported offline media');
+            final candidates = video.effectiveStreamCandidates;
+            if (candidates.isEmpty)
+              throw const FormatException('Stream unavailable');
+            final allowedCandidate = candidates
+                .map((c) => (mediaUrl(c) ?? c).trim())
+                .firstWhere(allowed,
+                    orElse: () => throw const FormatException(
+                        'Unsupported offline media'));
+            add(video.coverUrl, false);
+            add(allowedCandidate, true);
         }
-      }
-      for (final video in value.videos) {
-        if (video.streamUrl == null)
-          throw const FormatException('Stream unavailable');
-        add(video.coverUrl, false);
-        add(video.streamUrl, true);
       }
       if (value.retweet != null) collect(value.retweet!);
     }

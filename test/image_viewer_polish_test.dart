@@ -55,12 +55,6 @@ Future<void> _open(WidgetTester tester,
     LivePhotoHintStore? hints,
     bool settle = true}) async {
   debugNetworkImageHttpClientProvider = () => client ?? CoverImageClient();
-  addTearDown(() async {
-    await tester.pumpWidget(const SizedBox.shrink());
-    debugNetworkImageHttpClientProvider = null;
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-  });
   await tester.pumpWidget(MaterialApp(
     locale: const Locale('en'),
     localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -123,7 +117,21 @@ Future<void> _doubleTap(WidgetTester tester, Offset position) async {
 }
 
 void main() {
-  testWidgets('double tap anchors zoom and preserves tap, paging and dismissal',
+  void networkImageTest(String description, WidgetTesterCallback body) {
+    testWidgets(description, (tester) async {
+      try {
+        await body(tester);
+      } finally {
+        debugNetworkImageHttpClientProvider = null;
+        await tester.pumpWidget(const SizedBox.shrink());
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      }
+    });
+  }
+
+  networkImageTest(
+      'double tap anchors zoom and preserves tap, paging and dismissal',
       (tester) async {
     await _open(tester);
     final origin = tester.getTopLeft(_canvas);
@@ -165,7 +173,8 @@ void main() {
     expect(find.byType(ImageViewer), findsNothing);
   });
 
-  testWidgets('reduced motion jumps and clamps zoom to fitted image bounds',
+  networkImageTest(
+      'reduced motion jumps and clamps zoom to fitted image bounds',
       (tester) async {
     await _open(tester, reduceMotion: true);
     final point = tester.getTopLeft(_canvas) + const Offset(130, 140);
@@ -179,7 +188,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 60));
   });
 
-  testWidgets('two-finger zoom still works alongside double tap',
+  networkImageTest('two-finger zoom still works alongside double tap',
       (tester) async {
     await _open(tester);
     final center = tester.getCenter(_canvas);
@@ -201,7 +210,8 @@ void main() {
     expect(find.text('1 / 2'), findsOneWidget);
   });
 
-  testWidgets('hidden controls do not spend a Live Photo hint', (tester) async {
+  networkImageTest('hidden controls do not spend a Live Photo hint',
+      (tester) async {
     String? count;
     final hints = LivePhotoHintStore(
         read: () async => count, write: (value) async => count = value);
@@ -228,7 +238,8 @@ void main() {
     expect(find.text('Live Photo · Touch and hold to play'), findsOneWidget);
   });
 
-  testWidgets('the gallery hides technical text and uses a compact save action',
+  networkImageTest(
+      'the gallery hides technical text and uses a compact save action',
       (tester) async {
     final store = ReadingStore()..owner.value = '1';
     addTearDown(store.dispose);
@@ -280,7 +291,7 @@ void main() {
     await _waitForDecodedImage(tester, url: _live, page: find.text('2 / 2'));
   });
 
-  testWidgets(
+  networkImageTest(
       'long pressing a still image opens save and share with hidden HUD',
       (tester) async {
     await _open(tester);
@@ -294,7 +305,7 @@ void main() {
     expect(find.text('Share image'), findsOneWidget);
   });
 
-  testWidgets(
+  networkImageTest(
       'Live Photo pre-warms on active page, plays on 250ms hold, and releases on swipe',
       (tester) async {
     final previous = VideoPlayerPlatform.instance;
@@ -372,7 +383,8 @@ void main() {
   });
 
   group('ultra-tall long image viewing', () {
-    test('helpers compute full-width scale, dynamic maxScale, and top alignment',
+    test(
+        'helpers compute full-width scale, dynamic maxScale, and top alignment',
         () {
       const viewport = Size(400, 800);
       // Normal 1:1 and 9:16 images do not auto-zoom.
@@ -390,8 +402,8 @@ void main() {
       expect(matrix.getMaxScaleOnAxis(), closeTo(6.0, .001));
       // Fitted rect inside 400x800 is 66.667x800 centered at x=166.667, y=0.
       // Scaled top-left maps (bounds.left, 0) -> (0, 0).
-      final topLeft = MatrixUtils.transformPoint(
-          matrix, Offset((400 - 800 / 12) / 2, 0));
+      final topLeft =
+          MatrixUtils.transformPoint(matrix, Offset((400 - 800 / 12) / 2, 0));
       expect(topLeft.dx, closeTo(0, .01));
       expect(topLeft.dy, closeTo(0, .01));
 
@@ -425,8 +437,11 @@ void main() {
 
       // Zooming deeper beyond fit-width unlocks bounded horizontal panning.
       expect(imageCanPanHorizontally(20.0, extremeSize, viewport), isTrue);
-      final deepFittedLeft =
-          (viewport.width - applyBoxFit(BoxFit.contain, extremeSize, viewport).destination.width) / 2;
+      final deepFittedLeft = (viewport.width -
+              applyBoxFit(BoxFit.contain, extremeSize, viewport)
+                  .destination
+                  .width) /
+          2;
       final deepFittedRight = viewport.width - deepFittedLeft;
       final minTx = viewport.width - deepFittedRight * 20.0;
       final maxTx = -deepFittedLeft * 20.0;
@@ -448,7 +463,7 @@ void main() {
       expect(clampedDeepRight.getTranslation().x, closeTo(maxTx, .01));
     });
 
-    testWidgets(
+    networkImageTest(
         'extreme long image opens zoomed to screen width aligned at top and toggles overview on double tap',
         (tester) async {
       tester.view.physicalSize = const Size(400, 800);
@@ -474,12 +489,6 @@ void main() {
       addTearDown(decoded.dispose);
 
       debugNetworkImageHttpClientProvider = () => CoverImageClient();
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
-        debugNetworkImageHttpClientProvider = null;
-        PaintingBinding.instance.imageCache.clear();
-        PaintingBinding.instance.imageCache.clearLiveImages();
-      });
 
       final provider = NetworkImage(longUrl);
       PaintingBinding.instance.imageCache.putIfAbsent(
@@ -534,7 +543,8 @@ void main() {
       final txBeforeHoriz = controller.value.getTranslation().x;
       await tester.dragFrom(tester.getCenter(_canvas), const Offset(40, 0));
       await tester.pumpAndSettle();
-      expect(controller.value.getTranslation().x, isNot(closeTo(txBeforeHoriz, 5)));
+      expect(controller.value.getTranslation().x,
+          isNot(closeTo(txBeforeHoriz, 5)));
 
       // Double tap from zoomed view returns to overview (1.0), then second double tap returns to fit-width.
       await _doubleTap(tester, tester.getCenter(_canvas));
@@ -546,10 +556,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.value.getMaxScaleOnAxis(), closeTo(15.0, .01));
       expect(tester.widget<InteractiveViewer>(_canvas).panEnabled, isTrue);
-      expect(tester.widget<InteractiveViewer>(_canvas).panAxis, PanAxis.vertical);
+      expect(
+          tester.widget<InteractiveViewer>(_canvas).panAxis, PanAxis.vertical);
     });
 
-    testWidgets(
+    networkImageTest(
         'ultra-tall image in multi-image gallery keeps horizontal paging and top-edge dismiss',
         (tester) async {
       tester.view.physicalSize = const Size(400, 800);
@@ -595,12 +606,6 @@ void main() {
       addTearDown(sqDecoded.dispose);
 
       debugNetworkImageHttpClientProvider = () => CoverImageClient();
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
-        debugNetworkImageHttpClientProvider = null;
-        PaintingBinding.instance.imageCache.clear();
-        PaintingBinding.instance.imageCache.clearLiveImages();
-      });
 
       PaintingBinding.instance.imageCache.putIfAbsent(
         const NetworkImage(longUrl),

@@ -87,8 +87,6 @@ class _PostSharePageState extends State<PostSharePage> {
   static bool _hasCommentText(DetailEntry entry) =>
       entry.text.trim().isNotEmpty;
   bool _closing = false;
-  String? _notice;
-  Timer? _noticeTimer;
 
   bool get _active =>
       mounted && !_closing && _session.isCurrent && (_route?.isActive ?? true);
@@ -117,7 +115,6 @@ class _PostSharePageState extends State<PostSharePage> {
   @override
   void dispose() {
     _session.store?.owner.removeListener(_ownerChanged);
-    _noticeTimer?.cancel();
     _options.dispose();
     _multiImage.dispose();
     super.dispose();
@@ -125,11 +122,7 @@ class _PostSharePageState extends State<PostSharePage> {
 
   void _ownerChanged() {
     if (mounted && !_session.isCurrent) {
-      _noticeTimer?.cancel();
-      setState(() {
-        _exporting = null;
-        _notice = null;
-      });
+      setState(() => _exporting = null);
     }
   }
 
@@ -421,11 +414,7 @@ class _PostSharePageState extends State<PostSharePage> {
     final origin = anchor is RenderBox && anchor.hasSize
         ? anchor.localToGlobal(Offset.zero) & anchor.size
         : null;
-    setState(() {
-      _exporting = action;
-      _notice = null;
-    });
-    _noticeTimer?.cancel();
+    setState(() => _exporting = action);
     Directory? temporary;
     try {
       // Let the same detail request finish when the user taps immediately.
@@ -482,7 +471,8 @@ class _PostSharePageState extends State<PostSharePage> {
               .publishLocalPng(file);
           if (_active) {
             unawaited(AppHaptics.medium(context));
-            _notify(_strings.posterSaved);
+            showAppToast(context, _strings.posterSaved,
+                tone: AppToastTone.success);
           }
         case _ExportAction.share:
           await (widget.systemShare ?? SharePlus.instance.share)(ShareParams(
@@ -495,9 +485,12 @@ class _PostSharePageState extends State<PostSharePage> {
     } catch (error) {
       if (_active) {
         debugPrint('Post poster export failed: ${error.runtimeType}');
-        _notify(action == _ExportAction.save
-            ? _strings.mediaSaveFailed
-            : _strings.posterShareFailed);
+        showAppToast(
+            context,
+            action == _ExportAction.save
+                ? _strings.mediaSaveFailed
+                : _strings.posterShareFailed,
+            tone: AppToastTone.error);
       }
     } finally {
       try {
@@ -519,14 +512,6 @@ class _PostSharePageState extends State<PostSharePage> {
     }
   }
 
-  void _notify(String message) {
-    _noticeTimer?.cancel();
-    setState(() => _notice = message);
-    _noticeTimer = Timer(const Duration(seconds: 2), () {
-      if (_active) setState(() => _notice = null);
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final strings = _strings;
@@ -543,7 +528,6 @@ class _PostSharePageState extends State<PostSharePage> {
           surfaceTintColor: Colors.transparent,
           scrolledUnderElevation: 0,
           backgroundColor: scheme.surface,
-          centerTitle: true,
           leading: IconButton(
             tooltip: strings.posterClose,
             icon: const Icon(Icons.close),
@@ -563,68 +547,36 @@ class _PostSharePageState extends State<PostSharePage> {
         body: current
             ? LayoutBuilder(builder: (context, constraints) {
                 final available = (constraints.maxWidth - 24).clamp(1.0, 510.0);
-                return Stack(
-                  alignment: Alignment.bottomCenter,
-                  children: [
-                    ColoredBox(
-                      color: scheme.surfaceContainerLow,
-                      child: SizedBox.expand(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          child: Center(
-                            child: SizedBox(
-                              width: available,
-                              child: FittedBox(
-                                fit: BoxFit.fitWidth,
-                                alignment: Alignment.topCenter,
-                                child: RepaintBoundary(
-                                  key: _boundary,
-                                  child: PostSharePoster(
-                                    key: _canvas,
-                                    post: _post,
-                                    options: _options.value,
-                                    hotComments: _capturing
-                                        ? _capturedComments
-                                        : _hotComments,
-                                    exportPixelRatio: _ratio,
-                                    store: _session.store,
-                                    isActive: () => _active,
-                                  ),
-                                ),
+                return ColoredBox(
+                  color: scheme.surfaceContainerLow,
+                  child: SizedBox.expand(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Center(
+                        child: SizedBox(
+                          width: available,
+                          child: FittedBox(
+                            fit: BoxFit.fitWidth,
+                            alignment: Alignment.topCenter,
+                            child: RepaintBoundary(
+                              key: _boundary,
+                              child: PostSharePoster(
+                                key: _canvas,
+                                post: _post,
+                                options: _options.value,
+                                hotComments: _capturing
+                                    ? _capturedComments
+                                    : _hotComments,
+                                exportPixelRatio: _ratio,
+                                store: _session.store,
+                                isActive: () => _active,
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                    if (_notice case final message?)
-                      Positioned(
-                        bottom: 16,
-                        left: 16,
-                        right: 16,
-                        child: Center(
-                          child: Semantics(
-                            liveRegion: true,
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: scheme.inverseSurface,
-                                borderRadius: BorderRadius.circular(32),
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 8),
-                                child: Text(
-                                  message,
-                                  textAlign: TextAlign.center,
-                                  style:
-                                      TextStyle(color: scheme.onInverseSurface),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+                  ),
                 );
               })
             : null,

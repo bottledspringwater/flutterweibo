@@ -280,7 +280,13 @@ void main() {
         BackupPayload.fromJson(legacy), BackupRestoreMode.merge);
     expect(TabSwipeSettings.enabled.value, isFalse);
     await service.restore(incoming, BackupRestoreMode.overwrite);
-    expect((await service.capture()).toJson(), incoming.toJson());
+    expect((await service.capture()).toJson(), {
+      ...incoming.toJson(),
+      'preferences': {
+        ...captured.toJson()['preferences'] as Map,
+        ...incoming.toJson()['preferences'] as Map,
+      },
+    });
     expect(await storage.read(key: 'weibo.session.cookies'), 'SUB=SECRET');
   });
 
@@ -473,7 +479,9 @@ void main() {
       chat: stageJChat,
     )));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('录制语音'));
+    await tester.tap(find.byKey(const Key('chat-attachment-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('录制语音'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('开始录音'));
     await tester.pump();
@@ -531,7 +539,9 @@ void main() {
     )));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '配文');
-    await tester.tap(find.byTooltip('录制语音'));
+    await tester.tap(find.byKey(const Key('chat-attachment-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('录制语音'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('开始录音'));
     await tester.pump();

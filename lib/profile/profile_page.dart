@@ -13,6 +13,7 @@ import 'package:flutter/rendering.dart'
         SemanticsConfiguration,
         SliverGeometry;
 import '../reading/reading_position.dart';
+import '../reading/return_to_reading_controller.dart';
 import 'profile_reading.dart';
 import '../sharing/share_content.dart';
 import '../sharing/share_menu.dart';
@@ -38,7 +39,6 @@ import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import 'dart:async';
 import 'dart:math' as math;
-import '../feed/feed_list.dart' show ReadingFeedButton;
 import '../navigation/glass_bottom_navigation.dart' show GlassBottomNavigation;
 import '../navigation/top_tab_double_tap_settings.dart';
 import 'package:material_ui/material_ui.dart';
@@ -54,7 +54,6 @@ import 'follow_group_editor.dart';
 import 'follow_groups.dart';
 import 'profile_api.dart';
 import 'profile_people_page.dart';
-import '../ui/app_theme_data.dart' show appCapsuleRadius, appDividerThickness;
 import '../ui/app_ui.dart';
 import 'profile_chrome.dart';
 
@@ -97,6 +96,7 @@ class ProfilePage extends StatefulWidget {
       this.onOpenSettings,
       this.onEditProfile,
       this.onFollowGroups,
+      this.onOpenOfflineSaves,
       this.newFollowers = 0,
       this.scrollController,
       this.refreshRevision = 0,
@@ -111,7 +111,8 @@ class ProfilePage extends StatefulWidget {
   final VoidCallback? onSwitchAccount,
       onOpenSettings,
       onEditProfile,
-      onFollowGroups;
+      onFollowGroups,
+      onOpenOfflineSaves;
   final int newFollowers;
   final ScrollController? scrollController;
   final int refreshRevision;
@@ -577,11 +578,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
 
   Widget _lastSeenBanner(BuildContext context, LatestSeenPost saved) {
     final strings = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final amoled = dark && colors.surface == Colors.black;
-    const radius = BorderRadius.all(Radius.circular(appCapsuleRadius));
     return Positioned(
       left: 16,
       right: 16,
@@ -589,91 +585,21 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       child: Align(
         alignment: AlignmentDirectional.centerEnd,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420, minHeight: 38),
-          child: Material(
-            elevation: dark ? 1.5 : 2.5,
-            shadowColor: colors.shadow.withValues(alpha: dark ? .28 : .22),
-            surfaceTintColor: Colors.transparent,
-            color: colors.surfaceContainerLow,
-            shape: RoundedRectangleBorder(
-              borderRadius: radius,
-              side: BorderSide(
-                color: amoled
-                    ? colors.outlineVariant
-                    : colors.outlineVariant.withValues(alpha: dark ? .45 : .60),
-                width: appDividerThickness,
-              ),
-            ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Flexible(
-                child: AppPressable(
-                  borderRadius: const BorderRadius.horizontal(
-                    left: Radius.circular(appCapsuleRadius),
-                    right: Radius.circular(4),
-                  ),
-                  onPressed: _jumpingToLastSeen || _feed.loading
-                      ? null
-                      : _jumpToLastSeen,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 38),
-                    child: Padding(
-                      padding:
-                          const EdgeInsetsDirectional.fromSTEB(14, 8, 8, 8),
-                      child: Row(mainAxisSize: MainAxisSize.min, children: [
-                        Icon(Icons.arrow_downward,
-                            size: 16, color: colors.onSurface),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: SafeEmojiText(
-                            saved.preview.isEmpty
-                                ? strings.profileLastSeenPost
-                                : strings.profileLastSeen(saved.preview),
-                            style: theme.textTheme.labelLarge?.copyWith(
-                              color: colors.onSurface,
-                              fontWeight: FontWeight.w500,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          strings.profileLastSeenJump,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: colors.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ]),
-                    ),
-                  ),
-                ),
-              ),
-              AppPressable(
-                borderRadius: const BorderRadius.horizontal(
-                  left: Radius.circular(4),
-                  right: Radius.circular(appCapsuleRadius),
-                ),
-                onPressed: () {
-                  if (!_routeGestureInProgress) {
-                    setState(() => _lastSeenDismissed = true);
-                  }
-                },
-                child: Tooltip(
-                  message: strings.profileLastSeenDismiss,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 38),
-                    child: Padding(
-                      padding:
-                          const EdgeInsetsDirectional.fromSTEB(6, 8, 12, 8),
-                      child: Icon(Icons.close_rounded,
-                          size: 16, color: colors.onSurfaceVariant),
-                    ),
-                  ),
-                ),
-              ),
-            ]),
-          ),
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: AppFloatingPill(
+              icon: Icons.arrow_downward,
+              label: saved.preview.isEmpty
+                  ? strings.profileLastSeenPost
+                  : strings.profileLastSeen(saved.preview),
+              trailingLabel: strings.profileLastSeenJump,
+              onPressed:
+                  _jumpingToLastSeen || _feed.loading ? null : _jumpToLastSeen,
+              dismissTooltip: strings.profileLastSeenDismiss,
+              dismissHaptic: !_routeGestureInProgress,
+              onDismiss: () {
+                if (!_routeGestureInProgress)
+                  setState(() => _lastSeenDismissed = true);
+              }),
         ),
       ),
     );
@@ -727,6 +653,30 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
       _hasBrowsed = true;
     }
     if (_readingGesture && !_restoringReading) {
+      if (notification is ScrollUpdateNotification &&
+          (notification.scrollDelta ?? 0) > 0) {
+        final scrolledPast = notification.metrics.extentBefore;
+        final lastSeenThreshold =
+            math.max(600.0, MediaQuery.sizeOf(context).height * 0.85);
+        final resumeThreshold =
+            ReturnToReadingController.dismissDistance(notification.metrics);
+        if (!_lastSeenDismissed &&
+            !_jumpingToLastSeen &&
+            _lastSeenPrompt != null &&
+            scrolledPast >= lastSeenThreshold) {
+          setState(() {
+            _lastSeenDismissed = true;
+            if (scrolledPast >= resumeThreshold) {
+              _resumeDismissed = true;
+            }
+          });
+        } else if (!_resumeDismissed &&
+            _resumeEntry != null &&
+            _lastSeenPrompt == null &&
+            scrolledPast >= resumeThreshold) {
+          setState(() => _resumeDismissed = true);
+        }
+      }
       _readingTimer?.cancel();
       _readingTimer = Timer(const Duration(milliseconds: 300), () {
         _captureReading();
@@ -912,9 +862,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           ? ProfileSelfTab.album
           : _selfTab;
 
-  void _selectSelfTab(String id, {bool returnToTop = false}) {
+  void _selectSelfTab(String id,
+      {bool returnToTop = false, bool haptic = true}) {
     final tab = widget.selfTabs.where((t) => t.id == id).firstOrNull;
     if (tab == null || id == _selfSelected) return;
+    if (haptic && !returnToTop) unawaited(AppHaptics.selection(context));
     _nestedDragStartedAtTop = false;
     final currentOffset = _scroll.hasClients ? _scroll.offset : 0.0;
     final collapse = _selfTabsCollapseOffset(context);
@@ -953,6 +905,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         : (_sections.where((s) => s.isPosts).firstOrNull?.id ?? 'feed');
     _selectSection(
       targetId,
+      haptic: false,
       saveCurrent: !wasSelfTab,
       preserveEmbeddedCollapse: !returnToTop,
       restoreOffset: !returnToTop,
@@ -1187,6 +1140,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
   void _selectSection(
     String id, {
     String? filter,
+    bool haptic = true,
     bool saveCurrent = true,
     bool preserveEmbeddedCollapse = false,
     bool restoreOffset = true,
@@ -1199,6 +1153,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         !preserveEmbeddedCollapse) {
       return;
     }
+    if (haptic && id != _sectionId) unawaited(AppHaptics.selection(context));
     if (_hasBrowsed) {
       _captureReading();
       _commitReading();
@@ -1245,13 +1200,55 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
+  bool get _hidePostFilterForProfileError =>
+      !_originalOnly && _error != null && _feed.posts.isEmpty;
+
+  String _localizedSectionTabLabel(
+    BuildContext context,
+    ProfileSection section,
+  ) {
+    final strings = _strings(context);
+    return switch (section.label.trim()) {
+      '微博' => strings.profileSectionPosts,
+      '精选' => strings.profileSectionFeatured,
+      '视频' => strings.profileSectionVideos,
+      '相册' || 'album' => strings.profileSectionAlbum,
+      '超话' => strings.profileSectionSuperTopics,
+      '文章' => strings.profileSectionArticles,
+      _ => profileSectionLabel(context, section),
+    };
+  }
+
+  String? get _offlineSelfTabId {
+    for (final tab in widget.selfTabs) {
+      final id = tab.id.toLowerCase();
+      final label = tab.label.toLowerCase();
+      if (id == 'offline' ||
+          id == 'history' ||
+          id.contains('offline') ||
+          id.contains('history') ||
+          label.contains('离线') ||
+          label.contains('历史') ||
+          label.contains('offline') ||
+          label.contains('history')) {
+        return tab.id;
+      }
+    }
+    return null;
+  }
+
   Widget _sectionTabs(BuildContext context) => ProfileTabStrip(
-        labels: {for (final section in _sections) section.id: section.label},
+        labels: {
+          for (final section in _sections)
+            section.id: _localizedSectionTabLabel(context, section),
+        },
         selected: _sectionId,
         page: _tabSwipeProgress,
         onSelected: (id) => _selectSection(id),
         onDoubleTapSelected: _handleTopTabDoubleTap,
-        trailing: _showPosts ? _postFilter(context, compact: true) : null,
+        trailing: _showPosts && !_hidePostFilterForProfileError
+            ? _postFilter(context, compact: true)
+            : null,
       );
 
   Widget _selfTabs(BuildContext context) => ProfileTabStrip(
@@ -1260,7 +1257,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         page: _tabSwipeProgress,
         onSelected: _selectSelfTab,
         onDoubleTapSelected: _handleTopTabDoubleTap,
-        trailing: _innerSelfTab == null && _showPosts
+        trailing: _innerSelfTab == null &&
+                _showPosts &&
+                !_hidePostFilterForProfileError
             ? _postFilter(context, compact: true)
             : null,
         pinnedProgress: _selfTabsPinned,
@@ -1299,7 +1298,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                       _nestedDragStartedAtTop,
                   canCollapseOuter: () =>
                       _scroll.hasClients &&
-                      _scroll.position.pixels < _scroll.position.maxScrollExtent,
+                      _scroll.position.pixels <
+                          _scroll.position.maxScrollExtent,
                 ),
                 child: IndexedStack(
                   index: index < 0 ? null : index,
@@ -1367,7 +1367,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           if (!_showPosts)
             ..._otherSectionSlivers(context)
           else ...[
-            if (!widget.embedded && _sections.length <= 1)
+            if (!widget.embedded &&
+                _sections.length <= 1 &&
+                !_hidePostFilterForProfileError)
               SliverToBoxAdapter(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1433,7 +1435,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                 onTap: () async {
                   final id = await showAppActionSheet<String>(
                     context,
-                    title: primary.label,
+                    title: _localizedSectionTabLabel(context, primary),
                     selectionFeedback: true,
                     actions: [
                       for (final option in [primary, ...primary.filters])
@@ -1472,7 +1474,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                           context,
                           widget.uid,
                           ProfileSectionLink(
-                              title: section.label,
+                              title:
+                                  _localizedSectionTabLabel(context, section),
                               url: Uri.https('weibo.com', '/u/${widget.uid}', {
                                 'tabtype': section.desktopName ?? 'feed'
                               }).toString()),
@@ -1737,6 +1740,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         final confirmed = await showAppConfirmDialog(
           context,
           title: ui(context, Copy.unfollowUserQuestion),
+          destructive: true,
           cancelLabel: ui(context, Copy.cancel),
           confirmLabel: ui(context, Copy.unfollowUser),
         );
@@ -1749,6 +1753,14 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         _followState = result;
         _profile = result.profile;
       });
+      if (!following) unawaited(AppHaptics.light(context));
+      final strings = AppLocalizations.of(context)!;
+      showAppToast(
+          context,
+          following
+              ? strings.superTopicUnfollowed
+              : strings.superTopicFollowing,
+          tone: AppToastTone.success);
     } catch (error) {
       if (!_isSessionCurrent) return;
       setState(() => _followState = null);
@@ -1818,6 +1830,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         _blockState = ProfileBlockState(
             owner: state.owner, blocked: !unblock, blockedBy: state.blockedBy);
       });
+      showAppToast(
+          context, unblock ? strings.userUnblocked : strings.userBlocked,
+          tone: AppToastTone.success);
       _feed.reset();
       if (unblock) {
         await _load();
@@ -2385,8 +2400,10 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                     tabIds: tabs,
                                     selected: selected,
                                     onSelect: widget.embedded
-                                        ? _selectSelfTab
-                                        : (id) => _selectSection(id),
+                                        ? (id) =>
+                                            _selectSelfTab(id, haptic: false)
+                                        : (id) =>
+                                            _selectSection(id, haptic: false),
                                     child: CustomScrollView(
                                         controller: _scroll,
                                         physics:
@@ -2408,7 +2425,9 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                                             ),
                                           if (_error != null)
                                             SliverToBoxAdapter(
-                                                child: _message(_error!, _load,
+                                                child: AppStateView(
+                                                    title: _error!,
+                                                    onRetry: _load,
                                                     diagnosticTag:
                                                         _errorDiagnosticTag)),
                                           if (_restricted)
@@ -2537,7 +2556,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                   top: MediaQuery.paddingOf(context).top + 8,
                   end: 8,
                   child: GlassActionGroup(actions: [
-                    if (Theme.of(context).platform == TargetPlatform.android)
+                    if (Theme.of(context).platform != TargetPlatform.iOS)
                       ProfileBackToTopAction(
                         canScroll: _canScrollToTop,
                         tooltip: _strings(context).profileBackToTop,
@@ -2581,7 +2600,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             bottom: _readingBottomInset(context),
             child: Align(
               alignment: AlignmentDirectional.centerEnd,
-              child: ReadingFeedButton(
+              child: AppFloatingPill(
+                dismissHaptic: !_routeGestureInProgress,
                 buttonKey: const ValueKey('profile-resume-pill'),
                 label: strings.profileContinueReading,
                 icon: Icons.arrow_downward,
@@ -2638,7 +2658,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
             const SizedBox(width: 8),
           ],
           GlassActionGroup(actions: [
-            if (Theme.of(context).platform == TargetPlatform.android)
+            if (Theme.of(context).platform != TargetPlatform.iOS)
               ProfileBackToTopAction(
                 canScroll: _canScrollToTop,
                 tooltip: strings.profileBackToTop,
@@ -2671,27 +2691,62 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final label =
         theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700);
     const actionHeight = 36.0;
-    final outline = BorderSide(color: colors.outline, width: 1);
+    ButtonStyle tonalStyle(
+      OutlinedBorder shape, {
+      EdgeInsetsGeometry padding = EdgeInsets.zero,
+      bool square = false,
+    }) =>
+        FilledButton.styleFrom(
+          shape: shape,
+          backgroundColor: colors.surfaceContainerHigh,
+          foregroundColor: colors.onSurface,
+          side: BorderSide.none,
+          elevation: 0,
+          minimumSize: square
+              ? const Size.square(actionHeight)
+              : const Size(0, actionHeight),
+          fixedSize: square ? const Size.square(actionHeight) : null,
+          maximumSize: square
+              ? const Size.square(actionHeight)
+              : const Size(double.infinity, actionHeight),
+          padding: padding,
+          tapTargetSize: MaterialTapTargetSize.padded,
+          visualDensity: VisualDensity.standard,
+          textStyle: label,
+        );
     if (widget.embedded) {
-      if (widget.onEditProfile == null) return const SizedBox.shrink();
-      return SizedBox(
-        height: actionHeight,
-        child: OutlinedButton(
-          key: const ValueKey('profile-edit'),
-          style: OutlinedButton.styleFrom(
-            shape: const StadiumBorder(),
-            side: outline,
-            foregroundColor: colors.onSurface,
-            minimumSize: const Size(0, actionHeight),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: VisualDensity.standard,
-            textStyle: label,
+      final offlineTabId = _offlineSelfTabId;
+      final canOpenOffline =
+          widget.onOpenOfflineSaves != null || offlineTabId != null;
+      if (!canOpenOffline && widget.onEditProfile == null) {
+        return const SizedBox.shrink();
+      }
+      return Row(mainAxisSize: MainAxisSize.min, children: [
+        if (canOpenOffline)
+          FilledButton.tonalIcon(
+            key: const ValueKey('profile-offline-saves'),
+            style: tonalStyle(
+              const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            onPressed: widget.onOpenOfflineSaves ??
+                () => _selectSelfTab(offlineTabId!),
+            icon: const Icon(Icons.download_done_rounded, size: 16),
+            label: Text(strings.offlineLibrary),
           ),
-          onPressed: widget.onEditProfile,
-          child: Text(strings.settingsEditProfileShort),
-        ),
-      );
+        if (canOpenOffline && widget.onEditProfile != null)
+          const SizedBox(width: 8),
+        if (widget.onEditProfile != null)
+          FilledButton.tonal(
+            key: const ValueKey('profile-edit'),
+            style: tonalStyle(
+              const StadiumBorder(),
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+            ),
+            onPressed: widget.onEditProfile,
+            child: Text(strings.settingsEditProfileShort),
+          ),
+      ]);
     }
     final owner = _blockState?.owner ?? _followState?.owner;
     final follow = _followState;
@@ -2709,93 +2764,67 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final followsMeOnly = !following && followMe == true;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       if (showMessage)
-        SizedBox.square(
-          dimension: actionHeight,
-          child: Tooltip(
-            message: strings.chatTab,
-            child: OutlinedButton(
-              key: const ValueKey('profile-message'),
-              style: OutlinedButton.styleFrom(
-                shape: const CircleBorder(),
-                side: outline,
-                minimumSize: const Size.square(actionHeight),
-                fixedSize: const Size.square(actionHeight),
-                padding: EdgeInsets.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.standard,
-                foregroundColor: colors.onSurface,
-              ),
-              onPressed: () => message.onOpen(
-                  context,
-                  widget.uid,
-                  _profile?.name ??
-                      widget.initialName ??
-                      ui(context, Copy.weiboUser),
-                  _profile?.avatar ?? widget.initialAvatar),
-              child: const Icon(Icons.mail_outline, size: 18),
-            ),
+        Tooltip(
+          message: strings.chatTab,
+          child: FilledButton.tonal(
+            key: const ValueKey('profile-message'),
+            style: tonalStyle(const CircleBorder(), square: true),
+            onPressed: () => message.onOpen(
+                context,
+                widget.uid,
+                _profile?.name ??
+                    widget.initialName ??
+                    ui(context, Copy.weiboUser),
+                _profile?.avatar ?? widget.initialAvatar),
+            child: const Icon(Icons.mail_outline, size: 18),
           ),
         ),
-      if (showMessage && showSetGroup) const SizedBox(width: 8),
       if (showSetGroup)
-        SizedBox.square(
-          dimension: actionHeight,
-          child: Tooltip(
-            message: strings.followGroupsSetGroup,
-            child: OutlinedButton(
-              key: const ValueKey('profile-set-group'),
-              style: OutlinedButton.styleFrom(
-                shape: const CircleBorder(),
-                side: outline,
-                minimumSize: const Size.square(actionHeight),
-                fixedSize: const Size.square(actionHeight),
-                padding: EdgeInsets.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.standard,
-                foregroundColor: colors.onSurface,
-              ),
-              onPressed: _changingFollow || _blocking || _loading
-                  ? null
-                  : _openSetFollowGroups,
-              child: const Icon(Icons.folder_outlined, size: 18),
-            ),
+        Tooltip(
+          message: strings.followGroupsSetGroup,
+          child: FilledButton.tonal(
+            key: const ValueKey('profile-set-group'),
+            style: tonalStyle(const CircleBorder(), square: true),
+            onPressed: _changingFollow || _blocking || _loading
+                ? null
+                : _openSetFollowGroups,
+            child: const Icon(Icons.folder_outlined, size: 18),
           ),
         ),
-      if ((showMessage || showSetGroup) && showFollow) const SizedBox(width: 8),
+      if ((showMessage || showSetGroup) && showFollow) const SizedBox(width: 4),
       if (showFollow)
-        SizedBox(
-          height: actionHeight,
-          child: FilledButton(
-            key: const ValueKey('profile-follow'),
-            style: FilledButton.styleFrom(
-              shape: const StadiumBorder(),
-              backgroundColor:
-                  following ? Colors.transparent : colors.onSurface,
-              foregroundColor: following ? colors.onSurface : colors.surface,
-              side: following ? outline : BorderSide.none,
-              minimumSize: const Size(0, actionHeight),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.standard,
-              textStyle: label,
-            ),
-            onPressed:
-                _changingFollow || _blocking || _loading ? null : _changeFollow,
-            child: isMutual
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.swap_horiz_rounded, size: 16),
-                      const SizedBox(width: 4),
-                      const UiText(Copy.mutualFollows),
-                    ],
-                  )
-                : following
-                    ? const UiText(Copy.followingUser)
-                    : followsMeOnly
-                        ? Text(strings.followBackUser)
-                        : const UiText(Copy.followUser),
+        FilledButton(
+          key: const ValueKey('profile-follow'),
+          style: FilledButton.styleFrom(
+            shape: const StadiumBorder(),
+            backgroundColor:
+                following ? colors.surfaceContainerHigh : colors.onSurface,
+            foregroundColor: following ? colors.onSurface : colors.surface,
+            side: BorderSide.none,
+            elevation: 0,
+            minimumSize: const Size(0, actionHeight),
+            maximumSize: const Size(double.infinity, actionHeight),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            visualDensity: VisualDensity.standard,
+            textStyle: label,
           ),
+          onPressed:
+              _changingFollow || _blocking || _loading ? null : _changeFollow,
+          child: isMutual
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.swap_horiz_rounded, size: 16),
+                    const SizedBox(width: 4),
+                    const UiText(Copy.mutualFollows),
+                  ],
+                )
+              : following
+                  ? const UiText(Copy.followingUser)
+                  : followsMeOnly
+                      ? Text(strings.followBackUser)
+                      : const UiText(Copy.followUser),
         ),
     ]);
   }
@@ -2824,7 +2853,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final relation = !isOwnProfile && !_restricted ? _relation : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
-        height: coverHeight + math.max(ringSize / 2 + 2, 38.0),
+        height: coverHeight + math.max(ringSize / 2 + 2, 44.0),
         child: Stack(clipBehavior: Clip.none, children: [
           PositionedDirectional(
             top: 0,
@@ -2875,7 +2904,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           ),
           PositionedDirectional(
             end: 16,
-            top: coverHeight + 2,
+            top: coverHeight - 4,
             child: _primaryActions(context),
           ),
         ]),
@@ -2933,49 +2962,39 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
           const SizedBox(height: 4),
           Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             Expanded(
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
+              child: ProfileStatsWrap(
+                separatorStyle: muted,
                 runSpacing: 2,
-                children: [
-                  _metric(context, Copy.following0, profile?.following,
-                      () => _openPeople(ProfilePeopleKind.following)),
-                  Text(' · ', style: muted),
-                  _metric(
-                      context,
-                      Copy.followers0,
-                      profile?.followersDisplay ?? profile?.followers,
-                      () => _openPeople(
-                          newFollowers && widget.onOpenPeople != null
-                              ? ProfilePeopleKind.newFollowers
-                              : ProfilePeopleKind.fans),
-                      newFollowers),
-                  if (_engagement case final total?) ...[
-                    Text(' · ', style: muted),
-                    _metric(context, Copy.interactions0, total),
-                  ],
+                entries: [
+                  _metricEntry(
+                    context,
+                    Copy.following0,
+                    profile?.following,
+                    () => _openPeople(ProfilePeopleKind.following),
+                  ),
+                  _metricEntry(
+                    context,
+                    Copy.followers0,
+                    profile?.followersDisplay ?? profile?.followers,
+                    () => _openPeople(
+                      newFollowers && widget.onOpenPeople != null
+                          ? ProfilePeopleKind.newFollowers
+                          : ProfilePeopleKind.fans,
+                    ),
+                    newFollowers,
+                  ),
+                  if (_engagement case final total?)
+                    _metricEntry(context, Copy.interactions0, total),
                 ],
               ),
             ),
             if (showFollowsYou)
-              Container(
-                key: const ValueKey('profile-follows-you'),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: colors.primary.withValues(alpha: 0.12),
-                  border: Border.all(
-                    color: colors.primary.withValues(alpha: 0.24),
-                    width: 0.8,
-                  ),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  strings.followsYouBadge,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
+              AppBadge(
+                  key: const ValueKey('profile-follows-you'),
+                  label: strings.followsYouBadge,
+                  pill: true,
+                  backgroundColor: colors.primary.withValues(alpha: .12),
+                  foregroundColor: colors.primary),
             if (self && widget.onFollowGroups != null)
               InkWell(
                 key: const ValueKey('profile-follow-groups'),
@@ -3098,6 +3117,32 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     );
   }
 
+  ProfileMetricEntry _metricEntry(
+    BuildContext context,
+    Copy label,
+    Object? count, [
+    VoidCallback? onTap,
+    bool badge = false,
+  ]) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final value = uiCount(context, count);
+    final labelText = ui(context, label, ['']).trim();
+    final valueStyle = theme.textTheme.bodyMedium
+        ?.copyWith(color: colors.onSurface, fontWeight: FontWeight.w700);
+    final labelStyle =
+        theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant);
+    final estimatedWidth = 4.0 +
+        ProfileStatsWrap.measureTextWidth(context, value, valueStyle) +
+        4.0 +
+        ProfileStatsWrap.measureTextWidth(context, labelText, labelStyle) +
+        (badge ? 12.0 : 0.0);
+    return ProfileMetricEntry(
+      estimatedWidth: estimatedWidth,
+      child: _metric(context, label, count, onTap, badge),
+    );
+  }
+
   Widget _metric(BuildContext context, Copy label, Object? count,
       [VoidCallback? onTap, bool badge = false]) {
     final theme = Theme.of(context);
@@ -3158,29 +3203,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
               cacheOwner: _relationCacheOwner,
             )));
   }
-
-  Widget _message(Object message, VoidCallback retry,
-          {String? diagnosticTag}) =>
-      Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(children: [
-            UiText(message, textAlign: TextAlign.center),
-            if (diagnosticTag != null && diagnosticTag.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                diagnosticTag,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Theme.of(context)
-                      .colorScheme
-                      .onSurfaceVariant
-                      .withValues(alpha: 0.75),
-                ),
-              ),
-            ],
-            TextButton(onPressed: retry, child: const UiText(Copy.retry)),
-          ]));
 }
 
 /// Pins its child below [topInset] once scrolled up to the status bar.

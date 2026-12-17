@@ -380,7 +380,8 @@ Future<void> _openChatsAtStartup(WidgetTester tester) async {
   await tester.pump();
   await tester.tap(find.text('私信'));
   await tester.pump();
-  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 50));
+  await tester.pump(const Duration(milliseconds: 50));
   expect(find.byType(ChatInbox), findsOneWidget);
 }
 

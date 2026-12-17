@@ -11,21 +11,13 @@ class EmojiSafeFontStyles {
   final String _baseFontFamily;
   final bool _isApple;
 
-  TextStyle ordinary(TextStyle? style) => (style ?? const TextStyle()).copyWith(
-        fontFamily: _baseFontFamily,
-        fontFamilyFallback: const [],
-      );
+  TextStyle? ordinary(TextStyle? style) => style;
 
-  TextStyle colorEmoji(TextStyle? style) => (style ?? const TextStyle()).merge(
-        _isApple
-            ? const TextStyle(
-                fontFamily: 'Apple Color Emoji',
-                fontFamilyFallback: [],
-              )
-            : const TextStyle(
-                fontFamily: appEmojiFontFamily,
-                fontFamilyFallback: ['Noto Color Emoji'],
-              ),
+  TextStyle colorEmoji(TextStyle? style) =>
+      (style ?? const TextStyle()).copyWith(
+        fontFamily: _isApple ? 'Apple Color Emoji' : appEmojiFontFamily,
+        fontFamilyFallback: _isApple ? const [] : const ['Noto Color Emoji'],
+        letterSpacing: 0,
       );
 
   TextStyle isolatedSymbol(TextStyle? style) =>
@@ -217,11 +209,13 @@ class EmojiSafeTextEditingController extends TextEditingController {
     if (withComposing &&
         value.isComposingRangeValid &&
         !composing.isCollapsed) {
-      final start = composing.start.clamp(0, text.length);
-      final end = composing.end.clamp(start, text.length);
-      final composingStyle = (style ?? const TextStyle()).merge(
-        const TextStyle(decoration: TextDecoration.underline),
-      );
+      final clusters = splitUnicodeClusters(text);
+      final rawStart = composing.start.clamp(0, text.length);
+      final rawEnd = composing.end.clamp(rawStart, text.length);
+      final start = _snapToClusterBoundary(clusters, rawStart, roundUp: false);
+      final end = _snapToClusterBoundary(clusters, rawEnd, roundUp: true)
+          .clamp(start, text.length);
+      const composingStyle = TextStyle(decoration: TextDecoration.underline);
       return TextSpan(
         style: style,
         children: [
@@ -229,7 +223,6 @@ class EmojiSafeTextEditingController extends TextEditingController {
             context,
             text.substring(0, start),
             styles: styles,
-            style: style,
           ),
           ...buildEmojiSafeTextSpans(
             context,
@@ -241,7 +234,6 @@ class EmojiSafeTextEditingController extends TextEditingController {
             context,
             text.substring(end),
             styles: styles,
-            style: style,
           ),
         ],
       );
@@ -249,8 +241,23 @@ class EmojiSafeTextEditingController extends TextEditingController {
 
     return TextSpan(
       style: style,
-      children:
-          buildEmojiSafeTextSpans(context, text, styles: styles, style: style),
+      children: buildEmojiSafeTextSpans(context, text, styles: styles),
     );
   }
+}
+
+int _snapToClusterBoundary(
+  List<String> clusters,
+  int target, {
+  required bool roundUp,
+}) {
+  if (target <= 0) return 0;
+  var pos = 0;
+  for (final cluster in clusters) {
+    final next = pos + cluster.length;
+    if (target == pos) return pos;
+    if (target < next) return roundUp ? next : pos;
+    pos = next;
+  }
+  return pos;
 }

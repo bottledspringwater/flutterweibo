@@ -119,7 +119,7 @@ class _WeiboOfficialSettingsPageState extends State<WeiboOfficialSettingsPage> {
                 : null,
           ),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            padding: appPagePadding(context, top: 12, bottom: 24),
             children: [
               if (widget.actions case final actions?) ...[
                 actions,

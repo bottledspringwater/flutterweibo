@@ -9,7 +9,7 @@ import '../profile/profile_navigation.dart';
 import '../reading/cached_image.dart';
 import '../ui/app_ui.dart';
 import '../ui/app_theme_data.dart'
-    show appCardDividerColor, appCardDividerThickness;
+    show appCardDividerColor, appCardDividerThickness, appInputRadius;
 import 'feed_data.dart';
 import 'filtered_content.dart';
 import 'keyword_filters.dart';
@@ -57,7 +57,8 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
           enableFeedback: false,
           onPressed: open == null ? null : () => open(post),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            padding: const EdgeInsets.symmetric(
+                horizontal: appCardInnerHorizontal, vertical: 8),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -137,7 +138,8 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       child: AppSection(children: [
         Padding(
-          padding: const EdgeInsetsDirectional.only(start: 10, end: 4),
+          padding: const EdgeInsetsDirectional.only(
+              start: appCardInnerHorizontal, end: 6),
           child: OverflowBar(
             alignment: MainAxisAlignment.spaceBetween,
             overflowAlignment: OverflowBarAlignment.end,
@@ -162,18 +164,19 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
         else ...[
           for (final post in widget.posts) _reposter(context, post),
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
             child: Material(
               color: theme.colorScheme.surfaceContainerLow,
               shape: RoundedRectangleBorder(
                 side: BorderSide(
                     color: appCardDividerColor(theme),
                     width: appCardDividerThickness),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(appInputRadius),
               ),
               clipBehavior: Clip.antiAlias,
               child: PostCard(
                 post: original,
+                showBottomDivider: false,
                 showMetrics: false,
                 timelineImages: true,
                 showFullTextLink: true,

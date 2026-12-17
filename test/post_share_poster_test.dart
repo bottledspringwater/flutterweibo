@@ -168,8 +168,8 @@ class _FakeHttpRequest extends Fake implements HttpClientRequest {
 
 class _FakeHttpClient extends Fake implements HttpClient {
   _FakeHttpClient(this._onRequest);
-  final Future<HttpClientResponse> Function(Uri uri, Map<String, String> headers)
-      _onRequest;
+  final Future<HttpClientResponse> Function(
+      Uri uri, Map<String, String> headers) _onRequest;
   @override
   bool autoUncompress = true;
 
@@ -192,6 +192,19 @@ Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
 }
 
 void main() {
+  void networkImageTest(String description, WidgetTesterCallback body) {
+    testWidgets(description, (tester) async {
+      try {
+        await body(tester);
+      } finally {
+        debugNetworkImageHttpClientProvider = null;
+        await tester.pumpWidget(const SizedBox.shrink());
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      }
+    });
+  }
+
   test('export ratio scales down from 3 and respects both bounds', () {
     expect(posterPixelRatioFor(0), 3);
     expect(posterPixelRatioFor(3000), 3);
@@ -700,7 +713,8 @@ void main() {
     expect(paths.every((path) => !File(path).existsSync()), isTrue);
   });
 
-  test('formatExactPosterTime renders exact timestamps instead of relative text',
+  test(
+      'formatExactPosterTime renders exact timestamps instead of relative text',
       () {
     final now = DateTime(2026, 12, 7, 15, 30);
     expect(formatExactPosterTime('刚刚', now: now), '2026-12-07 15:30');
@@ -717,7 +731,8 @@ void main() {
     );
   });
 
-  testWidgets('poster header shows exact date/time rather than relative minutes',
+  testWidgets(
+      'poster header shows exact date/time rather than relative minutes',
       (tester) async {
     final timedPost = WeiboPost(
       id: '999',
@@ -777,11 +792,10 @@ void main() {
     ]);
   });
 
-  testWidgets(
+  networkImageTest(
       'poster fetches /large/ original from network even when thumbnail is cached',
       (tester) async {
     PaintingBinding.instance.imageCache.clear();
-    addTearDown(PaintingBinding.instance.imageCache.clear);
     final temp = Directory.systemTemp.createTempSync('poster-original-');
     addTearDown(() => temp.deleteSync(recursive: true));
 
@@ -800,14 +814,14 @@ void main() {
     final requests = <(String url, String? referer)>[];
     final canvasKey = GlobalKey();
 
-    debugNetworkImageHttpClientProvider = () => _FakeHttpClient((uri, headers) async {
-          requests.add((uri.toString(), headers['Referer']));
-          if (uri.toString() == largeUrl) {
-            return _FakeHttpResponse(200, largeBytes);
-          }
-          return _FakeHttpResponse(404, const []);
-        });
-    addTearDown(() => debugNetworkImageHttpClientProvider = null);
+    debugNetworkImageHttpClientProvider =
+        () => _FakeHttpClient((uri, headers) async {
+              requests.add((uri.toString(), headers['Referer']));
+              if (uri.toString() == largeUrl) {
+                return _FakeHttpResponse(200, largeBytes);
+              }
+              return _FakeHttpResponse(404, const []);
+            });
 
     await tester.pumpWidget(app(Scaffold(
       body: SingleChildScrollView(
@@ -847,11 +861,10 @@ void main() {
     expect(tester.getSize(find.byType(Image)).height, closeTo(537, 1));
   });
 
-  testWidgets(
+  networkImageTest(
       'poster falls back to cached thumbnail when original network fetch fails',
       (tester) async {
     PaintingBinding.instance.imageCache.clear();
-    addTearDown(PaintingBinding.instance.imageCache.clear);
     final temp = Directory.systemTemp.createTempSync('poster-fallback-');
     addTearDown(() => temp.deleteSync(recursive: true));
 
@@ -872,7 +885,6 @@ void main() {
           requests.add(uri.toString());
           return _FakeHttpResponse(500, const []);
         });
-    addTearDown(() => debugNetworkImageHttpClientProvider = null);
 
     await tester.pumpWidget(app(Scaffold(
       body: SingleChildScrollView(

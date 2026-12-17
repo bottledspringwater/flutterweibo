@@ -249,19 +249,19 @@ void main() {
       await tester.pumpAndSettle();
       await tester.ensureVisible(setting);
       await tester.pumpAndSettle();
-      expect(find.text('4-tier standard'), findsOneWidget);
+      expect(find.text('Standard'), findsOneWidget);
       await _tap(tester, setting);
       for (final label in [
-        '4-tier standard',
-        'Enhanced (all taps)',
-        'Confirmations & alerts only',
+        'Standard',
+        'Strong (all taps)',
+        'Minimal (alerts only)',
         'Off',
       ]) {
         expect(find.text(label), findsWidgets);
       }
-      await _tapText(tester, 'Confirmations & alerts only');
+      await _tapText(tester, 'Minimal (alerts only)');
       expect(AppHaptics.mode.value, AppHapticMode.minimal);
-      expect(find.text('Confirmations & alerts only'), findsOneWidget);
+      expect(find.text('Minimal (alerts only)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -384,6 +384,7 @@ void main() {
 
       await _tapText(tester, 'Open');
       await tester.enterText(input, 'Keep this for later');
+      await tester.pump();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await _tapText(tester, 'Save draft');
@@ -532,6 +533,7 @@ void main() {
       await _tapText(tester, 'Comment draft');
       expect(resumes.single.id, last!.id);
       await _tap(tester, find.byTooltip('Delete draft').first);
+      await _tap(tester, find.widgetWithText(FilledButton, 'Delete draft'));
       final clear = find.widgetWithText(TextButton, 'Clear');
       await _tick(
           tester, () => tester.widget<TextButton>(clear).onPressed != null,
@@ -1109,12 +1111,10 @@ void main() {
         await _tapText(tester, 'Profile 20');
         await _tick(
             tester,
-            () =>
-                find
-                    .text(
-                        'Could not switch accounts. Try again or sign in again.')
-                    .evaluate()
-                    .isNotEmpty,
+            () => find
+                .text('Could not switch accounts. Try again or sign in again.')
+                .evaluate()
+                .isNotEmpty,
             allowIo: true);
         expect(mobile.hasCookies, isTrue);
         expect(desktop.hasCookies, isTrue);
@@ -1348,7 +1348,8 @@ void main() {
         }
         return null;
       });
-      addTearDown(() => _messenger.setMockMethodCallHandler(mediaChannel, null));
+      addTearDown(
+          () => _messenger.setMockMethodCallHandler(mediaChannel, null));
 
       await open(tester, reducedMotion: true);
       final rect =

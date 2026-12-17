@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:ui' show Locale;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:workmanager/workmanager.dart';
+import '../../l10n/app_localizations.dart';
 import 'notification_types.dart';
 import 'notification_background.dart';
 import 'notification_keepalive_bridge.dart';
@@ -54,14 +56,16 @@ class SystemNotificationScheduler implements NotificationScheduler {
       final language = prefs.language == 'system'
           ? PlatformDispatcher.instance.locale.languageCode
           : prefs.language;
-      final chinese = language == 'zh';
+      final strings = lookupAppLocalizations(
+        Locale(language == 'zh' ? 'zh' : 'en'),
+      );
       try {
         await _keepAlive
             .sync(
                 enabled: prefs.keepAlive,
                 active: enabled && prefs.keepAlive,
-                title: chinese ? '微博通知' : 'Weibo notifications',
-                subtitle: chinese ? '正在后台检查新消息' : 'Checking for new messages',
+                title: strings.keepAliveNotificationTitle,
+                subtitle: strings.keepAliveNotificationSubtitle,
                 appInForeground: _isForeground?.call() ?? false)
             .timeout(const Duration(seconds: 2));
       } catch (_) {

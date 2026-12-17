@@ -95,6 +95,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '标签页');
+    await tester.pumpAndSettle();
     final title = find
         .text(lookupAppLocalizations(const Locale('zh')).tabHorizontalSwipe);
     await tester.scrollUntilVisible(title, 120,
@@ -142,8 +144,7 @@ void main() {
         final body = _bodyFor(surface);
         final selected = _selection(tester, surface);
         final beforeDrag = requests.toList();
-        await _drag(tester, body,
-            settle: () => _pumpSurface(tester, surface));
+        await _drag(tester, body, settle: () => _pumpSurface(tester, surface));
         expect(_selection(tester, surface), selected, reason: surface.name);
         expect(requests, beforeDrag, reason: surface.name);
         navigator.currentState!.pop();
@@ -313,8 +314,11 @@ Object? _selection(WidgetTester tester, _Surface surface) => switch (surface) {
           .widget<HomeStyleTabs<DetailTab>>(
               find.byType(HomeStyleTabs<DetailTab>))
           .selected,
-      _Surface.accountLibrary =>
-        tester.widget<TabBarView>(find.byType(TabBarView)).controller!.index,
+      _Surface.accountLibrary => tester
+          .widget<HomeStyleTabs<AccountLibraryTab>>(
+              find.byType(HomeStyleTabs<AccountLibraryTab>))
+          .selected
+          .index,
       _Surface.people => tester
           .widget<AppSegmentedControl<ProfilePeopleKind>>(
               find.byType(AppSegmentedControl<ProfilePeopleKind>))

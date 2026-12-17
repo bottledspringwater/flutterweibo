@@ -13,6 +13,9 @@ import '../widgets/auto_pagination.dart';
 import '../feed/keyword_filters.dart';
 import '../feed/filtered_content.dart';
 import 'dart:async';
+import 'dart:io' show IOException, FileSystemException;
+import '../feed/media_saver.dart';
+import '../feed/saved_image_tracker.dart';
 import '../reading/reading_history.dart';
 import '../reading/reading_text_settings.dart';
 import '../l10n/ui_text.dart';
@@ -21,10 +24,13 @@ import '../reading/reading_store.dart';
 import '../reading/media_cache.dart';
 import '../reading/offline_library.dart';
 import '../emoji/emoji_text.dart';
+import '../emoji/safe_emoji_text.dart';
 import 'dart:math' as math;
 import 'package:clock/clock.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, visibleForTesting;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'text_translation.dart';
@@ -37,6 +43,8 @@ import 'post_detail_api.dart';
 import 'comment_images.dart';
 import 'reply_chain.dart';
 import 'sub_comment_sheet.dart';
+import 'edit_history.dart';
+import 'edit_history_page.dart';
 import 'entry_meta_line.dart';
 import 'post_actions.dart';
 import 'original_post_draft.dart';
@@ -66,11 +74,14 @@ class PostDetailPage extends StatefulWidget {
     required this.initial,
     required this.api,
     this.notificationTarget,
+    this.mediaSaverFactory,
     this.focusCommentId,
     this.focusParentCommentId,
     this.focusParent,
     this.focusComment,
   });
+  @visibleForTesting
+  final MediaSaver Function({bool Function()? isActive})? mediaSaverFactory;
   final WeiboPost initial;
   final PostDetailApi api;
   final DetailNotificationTarget? notificationTarget;
@@ -86,8 +97,12 @@ class PostDetailPage extends StatefulWidget {
   State<PostDetailPage> createState() => _PostDetailPageState();
 }
 
+enum _MediaSaveChoice { unsaved, all, cancel }
+
 enum _PostMenuAction {
+  saveAllMedia,
   favorite,
+  viewEditHistory,
   edit,
   pin,
   visibility,
@@ -155,6 +170,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
       ? DetailTab.comments
       : widget.notificationTarget?.tab ?? DetailTab.comments;
   final _notificationKey = GlobalKey();
+  final _tabsKey = GlobalKey();
   // Bumped on every user-driven scroll so an inline seek can stand down.
   final _commentLikes = ValueNotifier<Map<String, bool>>({});
   final _deletedCommentIds = ValueNotifier<Set<String>>({});
@@ -166,6 +182,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
   Timer? _notificationHighlight;
   bool _highlightNotification = true;
   bool _revealingNotification = false;
+  double? _sortAnchorSpacer;
+  DetailTab? _deferredTargetTab;
+  VoidCallback? _deferredTargetJump;
   PostDetail? _detail;
   bool _loading = false;
   bool _mutatingValue = false;
@@ -174,6 +193,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     _mutatingValue = value;
     _actionsEnabledListenable.value = !value;
   }
+
   bool _menuActionInProgress = false;
   bool? _likedOverride;
   DateTime? _likedAt;
@@ -223,6 +243,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     _ownerUidValue = value;
     _ownerUidListenable.value = value;
   }
+
   bool _ownerChecked = false;
   bool _openingPostMenu = false;
   String? _localOwner;
@@ -351,6 +372,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
   @override
   void initState() {
     super.initState();
+    EditHistoryStore.instance.addListener(_pinChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.isCurrentOf(context) != false) {
         unawaited(AppHaptics.tap(context));
@@ -365,6 +387,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   @override
   void dispose() {
+    EditHistoryStore.instance.removeListener(_pinChanged);
     _localStore?.pins.removeListener(_pinChanged);
     _localStore?.favorites.removeListener(_favoritesChanged);
     _notificationHighlight?.cancel();
@@ -378,20 +401,60 @@ class _PostDetailPageState extends State<PostDetailPage> {
     super.dispose();
   }
 
+  Future<void> _jumpToNotificationKey() async {
+    final targetContext = _notificationKey.currentContext;
+    if (!mounted || targetContext == null) return;
+    setState(() {
+      _deferredTargetJump = null;
+      _deferredTargetTab = null;
+      _highlightNotification = true;
+    });
+    _revealingNotification = true;
+    try {
+      await Scrollable.ensureVisible(targetContext,
+          alignment: .12,
+          duration: appReduceMotion(targetContext)
+              ? Duration.zero
+              : const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic);
+    } finally {
+      _revealingNotification = false;
+    }
+    if (!mounted) return;
+    _notificationHighlight?.cancel();
+    _notificationHighlight = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _highlightNotification = false);
+    });
+  }
+
   Future<void> _revealNotification(DetailNotificationTarget target,
       Future<void> post, Future<void> entries) async {
+    final initialScrolls = _userScrolls.value;
     await Future.wait([post, entries]);
     if (!mounted || _selected != target.tab) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final context = _notificationKey.currentContext;
-      if (!mounted || context == null || _selected != target.tab) return;
-      _revealingNotification = true;
-      await Scrollable.ensureVisible(context, alignment: .12);
-      if (!mounted) return;
-      _revealingNotification = false;
-      _notificationHighlight = Timer(const Duration(seconds: 2), () {
-        if (mounted) setState(() => _highlightNotification = false);
+    if (_userScrolls.value != initialScrolls) {
+      setState(() {
+        _highlightNotification = false;
+        _deferredTargetTab = target.tab;
+        _deferredTargetJump = () => unawaited(_jumpToNotificationKey());
       });
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _notificationKey.currentContext == null ||
+          _selected != target.tab) {
+        return;
+      }
+      if (_userScrolls.value != initialScrolls) {
+        setState(() {
+          _highlightNotification = false;
+          _deferredTargetTab = target.tab;
+          _deferredTargetJump = () => unawaited(_jumpToNotificationKey());
+        });
+        return;
+      }
+      unawaited(_jumpToNotificationKey());
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -601,7 +664,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
         setState(() {
           state.foldedError = classified.displayMessage;
           state.foldedDiagnosticTag = classified.diagnosticTag;
-          state.foldedChecked = true;
         });
       }
     } finally {
@@ -613,6 +675,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
 
   Future<void> _refresh() async {
     if (_mutating) return;
+    _deferredTargetJump = null;
+    _deferredTargetTab = null;
     _commentLikes.value = const {};
     _replyCountOverrides.clear();
     _threadCaches.clear();
@@ -638,9 +702,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
       initialText: repost ? repostChainPrefix(_post) : '',
       cursorAtStart: repost && _post.retweet != null,
       offerLongPressGuard: true,
-      send: (text, photo) => repost
-          ? api.repost(widget.initial.id, text, photo: photo)
-          : api.comment(widget.initial.id, text, photo: photo),
+      sendWithPhotoOptions: (text, photo, originalPhotos) => repost
+          ? api.repost(widget.initial.id, text,
+              photo: photo, originalPhotos: originalPhotos)
+          : api.comment(widget.initial.id, text,
+              photo: photo, originalPhotos: originalPhotos),
     );
     if (!mounted) return;
     if (sent == true) {
@@ -686,9 +752,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
         allowEmpty: repost,
         initialText: repost ? repostChainPrefix(effectiveTarget) : '',
         cursorAtStart: repost && effectiveTarget.retweet != null,
-        send: (text, photo) => repost
-            ? api.repost(target.id, text, photo: photo)
-            : api.comment(target.id, text, photo: photo),
+        sendWithPhotoOptions: (text, photo, originalPhotos) => repost
+            ? api.repost(target.id, text,
+                photo: photo, originalPhotos: originalPhotos)
+            : api.comment(target.id, text,
+                photo: photo, originalPhotos: originalPhotos),
       );
       if (sent == true && current()) {
         showAppToast(
@@ -718,8 +786,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
             postId: widget.initial.id,
             commentId: entry.id,
             quote: ComposerQuote.comment(entry)),
-        send: (text, photo) =>
-            actions.reply(widget.initial.id, entry.id, text, photo: photo),
+        sendWithPhotoOptions: (text, photo, originalPhotos) => actions.reply(
+            widget.initial.id, entry.id, text,
+            photo: photo, originalPhotos: originalPhotos),
       );
       if (sent != true || !mounted) return false;
       showAppToast(context, ui(context, Copy.replySent),
@@ -731,7 +800,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
   }
 
-  bool _canDeleteComment(DetailEntry entry) => _ownerUid != null &&
+  bool _canDeleteComment(DetailEntry entry) =>
+      _ownerUid != null &&
       (entry.uid == _ownerUid || _post.authorUid == _ownerUid);
 
   Future<bool> _deleteComment(PostActionsApi actions, DetailEntry entry) async {
@@ -1091,6 +1161,204 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
   }
 
+  Future<void> _saveAllMedia(List<SaveablePostMedia> items) async {
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final hasVideos = items.any((item) => item is SaveableMediaVideo);
+    final tracker = SavedImageTracker.instance;
+    final unsaved =
+        items.where((item) => !tracker.hasSavedSync(item.trackingUrl)).toList();
+    var targets = items;
+    if (unsaved.isEmpty) {
+      final single = !hasVideos && items.length == 1;
+      final confirmed = await showAppConfirmDialog(
+        context,
+        title: single
+            ? strings.mediaAlreadySaved
+            : hasVideos
+                ? strings.detailAllMediaSaved
+                : strings.detailAllImagesSaved,
+        message: single
+            ? strings.mediaAlreadySavedMessage
+            : hasVideos
+                ? strings.detailAllMediaSavedMessage(items.length)
+                : strings.detailAllImagesSavedMessage(items.length),
+        cancelLabel: strings.cancel,
+        confirmLabel: strings.mediaSaveAgain,
+      );
+      if (!confirmed || !mounted) return;
+    } else if (unsaved.length < items.length) {
+      final choice = await showAppActionSheet<_MediaSaveChoice>(
+        context,
+        title: hasVideos
+            ? strings.detailSomeMediaSaved
+            : strings.detailSomeImagesSaved,
+        actions: [
+          AppSheetAction(
+            value: _MediaSaveChoice.unsaved,
+            highlighted: true,
+            label: hasVideos
+                ? strings.detailSaveUnsavedMedia(unsaved.length)
+                : strings.detailSaveUnsavedImages(unsaved.length),
+          ),
+          AppSheetAction(
+            value: _MediaSaveChoice.all,
+            label: strings.detailSaveAllAgain(items.length),
+          ),
+        ],
+        footerAction: AppSheetAction(
+          value: _MediaSaveChoice.cancel,
+          label: strings.cancel,
+        ),
+      );
+      if (!mounted || choice == null || choice == _MediaSaveChoice.cancel)
+        return;
+      if (choice == _MediaSaveChoice.unsaved) targets = unsaved;
+    }
+    await _executeSaveMedia(targets);
+  }
+
+  Future<void> _executeSaveMedia(List<SaveablePostMedia> targets) async {
+    if (!mounted || targets.isEmpty) return;
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final progress = ValueNotifier<int>(0);
+    final total = targets.length;
+    final hasVideos = targets.any((item) => item is SaveableMediaVideo);
+    final failed = <SaveablePostMedia>[];
+    var cancelled = false;
+    var permissionDenied = false;
+    ModalRoute<void>? dialog;
+    bool active() => mounted && !cancelled && dialog?.isCurrent == true;
+
+    final closed = showAppDialog<void>(
+      context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        dialog = ModalRoute.of<void>(dialogContext);
+        return PopScope(
+          canPop: false,
+          child: AppDialog(
+            title: Text(strings.mediaSaving),
+            content: ValueListenableBuilder<int>(
+              valueListenable: progress,
+              builder: (_, completed, child) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LinearProgressIndicator(value: completed / total),
+                  const SizedBox(height: 12),
+                  Text('${math.min(completed + 1, total)} / $total'),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  cancelled = true;
+                  Navigator.of(dialogContext).pop();
+                },
+                child: Text(strings.cancel),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    try {
+      // Wait for the route even when the saver completes synchronously.
+      await WidgetsBinding.instance.endOfFrame;
+      final saver = widget.mediaSaverFactory?.call(isActive: active) ??
+          MediaSaver(store: _localStore, isActive: active);
+      for (var i = 0; i < total && active(); i++) {
+        final item = targets[i];
+        final candidates = switch (item) {
+          SaveableMediaImage(:final image) => originalImageCandidates(image),
+          SaveableMediaVideo(:final video) => videoSaveCandidates(video),
+        };
+        try {
+          if (candidates.isEmpty) throw const FormatException();
+          for (final url in candidates) {
+            if (!active()) return;
+            try {
+              switch (item) {
+                case SaveableMediaImage(:final image):
+                  await saver.save(url,
+                      livePhotoVideoUrl: image.isLivePhoto
+                          ? mediaUrl(image.liveVideoUrl)
+                          : null);
+                case SaveableMediaVideo():
+                  await saver.save(url, video: true);
+              }
+              unawaited(
+                  SavedImageTracker.instance.recordSaved(item.trackingUrl));
+              break;
+            } on IOException catch (error) {
+              if (error is FileSystemException || url == candidates.last)
+                rethrow;
+            }
+          }
+        } on MediaCacheCancelled {
+          return;
+        } on PlatformException catch (error) {
+          if (error.code == 'photos_permission') {
+            permissionDenied = true;
+            break;
+          }
+          failed.add(item);
+        } catch (_) {
+          failed.add(item);
+        }
+        progress.value = i + 1;
+      }
+      if (!active()) return;
+    } finally {
+      final route = dialog;
+      if (route != null && route.isActive) route.navigator?.removeRoute(route);
+      await closed;
+      progress.dispose();
+    }
+    if (!mounted || cancelled) return;
+    if (permissionDenied) {
+      showAppToast(context, strings.mediaPhotoPermission,
+          tone: AppToastTone.error);
+    } else if (failed.isEmpty) {
+      unawaited(AppHaptics.medium(context));
+      showAppToast(context, strings.mediaSavedToPhotos,
+          tone: AppToastTone.success);
+    } else {
+      showAppToast(
+        context,
+        failed.length == total
+            ? strings.mediaSaveFailed
+            : hasVideos
+                ? strings.detailMediaSavePartial(
+                    total - failed.length, failed.length)
+                : strings.detailImagesSavePartial(
+                    total - failed.length, failed.length),
+        tone: AppToastTone.error,
+        actionLabel: strings.retry,
+        onAction: () => _executeSaveMedia(failed),
+      );
+    }
+  }
+
+  bool get _isPostEdited =>
+      _post.editCount > 0 ||
+      EditHistoryStore.instance.hasLocalHistory(_post.id);
+
+  Future<void> _openEditHistory() {
+    final post = _post;
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => EditHistoryPage(
+          post: post,
+          loadHistory: () => fetchWeiboEditHistory(widget.api.getJson, post.id),
+          getJson: widget.api.getJson,
+        ),
+      ),
+    );
+  }
+
   Future<void> _openPostMenu(
     PostActionsApi? actions, {
     required bool enabled,
@@ -1117,6 +1385,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
     final saved = offlineState == OfflineDownloadState.complete;
     final saving = offlineState == OfflineDownloadState.downloading;
+    final saveableMedia = collectPostSaveableMedia(_post);
+    final hasImages = saveableMedia.any((m) => m is SaveableMediaImage);
+    final hasVideos = saveableMedia.any((m) => m is SaveableMediaVideo);
+    final count = saveableMedia.length;
     final action = await showAppActionSheet<_PostMenuAction>(
       context,
       title: ui(context, Copy.moreOptions),
@@ -1159,6 +1431,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
           hapticOnSelect: false,
           enabled: actions != null && !_mutating,
         ),
+        if (_isPostEdited)
+          AppSheetAction(
+            value: _PostMenuAction.viewEditHistory,
+            label: strings.viewEditHistory,
+            icon: Icons.history_rounded,
+          ),
         if (_post.text.trim().isNotEmpty) ...[
           AppSheetAction(
             value: _PostMenuAction.copyFullText,
@@ -1171,6 +1449,20 @@ class _PostDetailPageState extends State<PostDetailPage> {
             icon: Icons.translate,
           ),
         ],
+        if (saveableMedia.isNotEmpty)
+          AppSheetAction(
+            value: _PostMenuAction.saveAllMedia,
+            icon: Icons.download_outlined,
+            label: switch ((hasImages, hasVideos)) {
+              (_, false) => count == 1
+                  ? strings.detailSaveOriginalImage
+                  : strings.detailSaveAllOriginalImages(count),
+              (false, true) => count == 1
+                  ? strings.detailSaveVideo
+                  : strings.detailSaveAllVideos(count),
+              (true, true) => strings.detailSaveAllMedia(count),
+            },
+          ),
         if (uid != null && !saved)
           AppSheetAction(
             value: _PostMenuAction.saveOffline,
@@ -1190,6 +1482,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
     );
     if (!current() || action == null) return;
     await switch (action) {
+      _PostMenuAction.saveAllMedia => _saveAllMedia(saveableMedia),
+      _PostMenuAction.viewEditHistory => _openEditHistory(),
       _PostMenuAction.favorite => _toggleFavorite(actions!),
       _PostMenuAction.edit => _edit(actions!),
       _PostMenuAction.pin => _togglePin(actions!),
@@ -1220,10 +1514,31 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
   }
 
+  double? _tabsTopOffset() {
+    final renderObject = _tabsKey.currentContext?.findRenderObject();
+    final viewport = RenderAbstractViewport.maybeOf(renderObject);
+    if (renderObject == null || viewport == null) return null;
+    return math.max(0.0, viewport.getOffsetToReveal(renderObject, 0.0).offset);
+  }
+
   void _changeOrder(DetailOrder order) {
     final tab = _selected;
     final state = _lists[tab]!;
     if (state.order == order || _mutating) return;
+    double? targetOffset;
+    double? anchorSpacer;
+    if (_scroll.hasClients) {
+      final currentOffset = _scroll.offset;
+      final tabsTop = _tabsTopOffset();
+      targetOffset =
+          tabsTop != null ? math.min(currentOffset, tabsTop) : currentOffset;
+      if (targetOffset > 0) {
+        final viewportHeight = _scroll.position.viewportDimension;
+        final anchorBase = tabsTop ?? targetOffset;
+        final neededSpacer = targetOffset + viewportHeight - anchorBase - 120;
+        if (neededSpacer > 0) anchorSpacer = neededSpacer;
+      }
+    }
     setState(() {
       state.order = order;
       state.entries.clear();
@@ -1231,17 +1546,38 @@ class _PostDetailPageState extends State<PostDetailPage> {
       state.cursor = null;
       state.page = 1;
       state.hasMore = true;
-      state.offset = 0;
+      state.offset = targetOffset ?? 0;
+      _sortAnchorSpacer = anchorSpacer;
     });
-    if (_scroll.hasClients) {
-      _scroll.jumpTo(0);
+    if (targetOffset != null && _scroll.hasClients) {
+      final clamped = targetOffset.clamp(0.0, _scroll.position.maxScrollExtent);
+      if ((_scroll.offset - clamped).abs() > 0.5) {
+        _scroll.jumpTo(clamped);
+      }
     }
-    _loadEntries(tab, refresh: true);
+    unawaited(_loadEntries(tab, refresh: true).whenComplete(() {
+      if (!mounted) return;
+      if (_sortAnchorSpacer != null) {
+        setState(() => _sortAnchorSpacer = null);
+      }
+      if (targetOffset != null &&
+          _selected == tab &&
+          _scroll.hasClients &&
+          targetOffset > 0) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _selected != tab || !_scroll.hasClients) return;
+          final maxExtent = _scroll.position.maxScrollExtent;
+          if (_scroll.offset > maxExtent) {
+            _scroll.jumpTo(maxExtent);
+          }
+        });
+      }
+    }));
   }
 
-  void _select(DetailTab tab) {
+  void _select(DetailTab tab, {bool haptic = true}) {
     if (tab == _selected) return;
-    unawaited(AppHaptics.selection(context));
+    if (haptic) unawaited(AppHaptics.selection(context));
     if (_scroll.hasClients) _lists[_selected]!.offset = _scroll.offset;
     setState(() => _selected = tab);
     final state = _lists[tab]!;
@@ -1291,7 +1627,10 @@ class _PostDetailPageState extends State<PostDetailPage> {
                     Copy.labelWithValue,
                     AppLocalizations.of(context) ??
                         lookupAppLocalizations(Localizations.localeOf(context)),
-                    [ui(context, tab.label), _count(tab)],
+                    [
+                      ui(context, tab.label),
+                      formatInteractionCount(context, _count(tab)),
+                    ],
                   ),
               },
               selected: _selected,
@@ -1313,13 +1652,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
           if (_selected == DetailTab.comments)
             Padding(
               padding: const EdgeInsetsDirectional.only(start: 4, end: 8),
-              child: AppCycleToggle<DetailOrder>(
+              child: ReplyOrderToggle(
                 key: const ValueKey('detail-comment-order'),
-                value: commentsState.order,
-                options: [
-                  (DetailOrder.hot, ui(context, Copy.top)),
-                  (DetailOrder.time, ui(context, Copy.latest)),
-                ],
+                order: commentsState.order,
                 onChanged: _mutating ? null : _changeOrder,
               ),
             ),
@@ -1344,9 +1679,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   Widget _buildDetail(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([_deletedCommentIds, _commentLikes]),
-    builder: (context, _) => _detailContent(context),
-  );
+        listenable: Listenable.merge([_deletedCommentIds, _commentLikes]),
+        builder: (context, _) => _detailContent(context),
+      );
 
   Widget _detailContent(BuildContext context) {
     final state = _lists[_selected]!;
@@ -1360,12 +1695,15 @@ class _PostDetailPageState extends State<PostDetailPage> {
         _selected == DetailTab.comments ? widget.focusParentCommentId : null;
     final deleted = _deletedCommentIds.value;
     final target = parentId != null ? null : widget.notificationTarget;
-    final focused = target != null && target.tab == _selected &&
-        (_selected != DetailTab.comments || !deleted.contains(target.entry.id))
-        ? target : null;
+    final focused = target != null &&
+            target.tab == _selected &&
+            (_selected != DetailTab.comments ||
+                !deleted.contains(target.entry.id))
+        ? target
+        : null;
     final focusedId = parentId ?? focused?.entry.id;
-    final visible = state.entries.where((e) =>
-        _selected != DetailTab.comments || !deleted.contains(e.id));
+    final visible = state.entries.where(
+        (e) => _selected != DetailTab.comments || !deleted.contains(e.id));
     final targetInList = visible.where((e) => e.id == focusedId).firstOrNull;
     final rows = visible.where((e) => e.id != focusedId).toList();
 
@@ -1373,6 +1711,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
             {Key? key,
             bool preview = false,
             String? focusReplyId,
+            ValueChanged<VoidCallback?>? onDeferredTargetReady,
             bool placeholder = false}) =>
         _DetailInteractionRow(
           key: key ?? ValueKey((_selected, entry.id, _threadEpoch)),
@@ -1384,9 +1723,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
           ownerUidListenable: _ownerUidListenable,
           actionsEnabledListenable: _actionsEnabledListenable,
           canDeleteEntry: _canDeleteComment,
-          onDeleteEntry: actions == null ? null : (entry) => _deleteComment(actions, entry),
-          onOpenReplyComposer: actions == null ? null :
-              (target) => _replyToComment(actions, target, refreshTopList: false),
+          onDeleteEntry: actions == null
+              ? null
+              : (entry) => _deleteComment(actions, entry),
+          onOpenReplyComposer: actions == null
+              ? null
+              : (target) =>
+                  _replyToComment(actions, target, refreshTopList: false),
           focusReplyFallback: focusReplyId == null ? null : widget.focusComment,
           initialCache: _threadCaches[entry.id],
           countOverride: _replyCountOverrides[entry.id],
@@ -1412,7 +1755,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
                   : null,
           onReply:
               _selected == DetailTab.comments && actions != null && !_mutating
-                  ? (comment) => _replyToComment(actions, comment, refreshTopList: false)
+                  ? (comment) =>
+                      _replyToComment(actions, comment, refreshTopList: false)
                   : null,
           loadReplies: _selected == DetailTab.comments && !preview
               ? (cursor, order) => widget.api.fetchReplies(
@@ -1424,6 +1768,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
               : null,
           focusReplyId: focusReplyId,
           userScrolls: _userScrolls,
+          onDeferredTargetReady: onDeferredTargetReady,
           placeholder: placeholder,
         );
     final focusedThread = parentId == null || deleted.contains(parentId)
@@ -1433,7 +1778,23 @@ class _PostDetailPageState extends State<PostDetailPage> {
                 widget.focusParent ??
                 DetailEntry(id: parentId, author: '', text: ''),
             key: ValueKey(('focus-thread', parentId, _threadEpoch)),
-            focusReplyId: _notificationDrawerOpened ? null : widget.focusCommentId,
+            focusReplyId:
+                _notificationDrawerOpened ? null : widget.focusCommentId,
+            onDeferredTargetReady: (jump) {
+              if (!mounted) return;
+              setState(() {
+                _deferredTargetTab = jump == null ? null : DetailTab.comments;
+                _deferredTargetJump = jump == null
+                    ? null
+                    : () {
+                        setState(() {
+                          _deferredTargetJump = null;
+                          _deferredTargetTab = null;
+                        });
+                        jump();
+                      };
+              });
+            },
             placeholder: targetInList == null && widget.focusParent == null,
           );
     final strings = AppLocalizations.of(context) ??
@@ -1451,11 +1812,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
         SliverToBoxAdapter(
           child: AnimatedContainer(
             key: _notificationKey,
-            duration: MediaQuery.disableAnimationsOf(context)
+            duration: appReduceMotion(context)
                 ? Duration.zero
-                : const Duration(milliseconds: 300),
+                : const Duration(milliseconds: 280),
             color: _highlightNotification
-                ? Theme.of(context).colorScheme.primaryContainer
+                ? Theme.of(context).colorScheme.primary.withValues(alpha: .16)
                 : Colors.transparent,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1527,12 +1888,15 @@ class _PostDetailPageState extends State<PostDetailPage> {
         SliverToBoxAdapter(
           child: _foldedCommentsFooter(context, state, strings),
         ),
+      if (_sortAnchorSpacer case final spacer?
+          when state.loading && state.entries.isEmpty)
+        SliverToBoxAdapter(child: SizedBox(height: spacer)),
       // Reserve the floating bar's height so the last row can scroll clear.
       const SliverSafeArea(
         top: false,
         left: false,
         right: false,
-        sliver: SliverToBoxAdapter(child: SizedBox(height: 84)),
+        sliver: SliverToBoxAdapter(child: SizedBox(height: 96)),
       ),
     ];
     return StatusBarScrollToTop(
@@ -1592,7 +1956,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
                     icon: const Icon(Icons.more_vert),
                     onPressed: actions != null ||
                             localEnabled ||
-                            _post.text.trim().isNotEmpty
+                            _isPostEdited ||
+                            _post.text.trim().isNotEmpty ||
+                            collectPostSaveableMedia(_post).isNotEmpty
                         ? () => _openPostMenu(actions,
                             enabled: enabled, localEnabled: localEnabled)
                         : null,
@@ -1609,7 +1975,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
                       tabs: DetailTab.values,
                       selected: _selected,
                       progress: _tabSwipeProgress,
-                      onSelected: _select,
+                      onSelected: (tab) => _select(tab, haptic: false),
                       child: AppRefreshIndicator(
                           controller: _refreshController,
                           onRefresh: _refresh,
@@ -1638,22 +2004,26 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                           const SliverToBoxAdapter(
                                               child: LinearProgressIndicator()),
                                         SliverToBoxAdapter(
+                                          child: PostPollDetailScope(
                                             child: PostCard(
-                                                post: _post,
-                                                metadataFallback:
-                                                    widget.initial,
-                                                getJson: widget.api.getJson,
-                                                showMetrics: false,
-                                                detailLayout: true,
-                                                onOpenRetweet: (post) =>
-                                                    Navigator.of(context).push(
-                                                        MaterialPageRoute<void>(
-                                                            builder: (_) =>
-                                                                PostDetailPage(
-                                                                    initial:
-                                                                        post,
-                                                                    api: widget
-                                                                        .api))))),
+                                              post: _post,
+                                              metadataFallback: widget.initial,
+                                              getJson: widget.api.getJson,
+                                              showMetrics: false,
+                                              detailLayout: true,
+                                              onOpenRetweet: (post) =>
+                                                  Navigator.of(context).push(
+                                                MaterialPageRoute<void>(
+                                                  builder: (_) =>
+                                                      PostDetailPage(
+                                                    initial: post,
+                                                    api: widget.api,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                         if (_detail?.canRepost == false)
                                           SliverToBoxAdapter(
                                             child: Container(
@@ -1684,13 +2054,19 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                         if (_error ?? _detail?.warning
                                             case final message?)
                                           SliverToBoxAdapter(
-                                              child: _message(
-                                                  message, _loadPost,
+                                              child: AppStateView(
+                                                  title: message,
+                                                  retryLabel: Copy.retry,
+                                                  onRetry: _mutating
+                                                      ? null
+                                                      : _loadPost,
                                                   diagnosticTag: _error != null
                                                       ? _errorDiagnosticTag
                                                       : null)),
                                         SliverToBoxAdapter(
-                                            child: _buildTabs(context)),
+                                            child: KeyedSubtree(
+                                                key: _tabsKey,
+                                                child: _buildTabs(context))),
                                         SliverHorizontalSlide(
                                           progress: _tabSwipeProgress,
                                           activeIndex: _selected.index,
@@ -1699,6 +2075,34 @@ class _PostDetailPageState extends State<PostDetailPage> {
                                           ),
                                         ),
                                       ]))))),
+                  if (_deferredTargetJump != null &&
+                      _deferredTargetTab == _selected)
+                    Positioned(
+                      left: 16,
+                      right: 16,
+                      bottom: 0,
+                      child: SafeArea(
+                        top: false,
+                        left: false,
+                        right: false,
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            heightFactor: 1,
+                            widthFactor: 1,
+                            child: AppPillButton(
+                              key: const ValueKey(
+                                  'detail-jump-to-target-comment'),
+                              compact: true,
+                              icon: Icons.arrow_downward_rounded,
+                              label: Text(strings.detailJumpToTargetComment),
+                              onPressed: _deferredTargetJump,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               )),
         ));
@@ -1768,18 +2172,14 @@ class _PostDetailPageState extends State<PostDetailPage> {
         children: [
           UiText(state.foldedError!,
               textAlign: TextAlign.center, style: mutedStyle),
-          if (state.foldedDiagnosticTag case final tag?
-              when tag.isNotEmpty) ...[
-            const SizedBox(height: 4),
-            Text(
-              tag,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 11,
-                color: colors.onSurfaceVariant.withValues(alpha: 0.75),
-              ),
-            ),
-          ],
+          const SizedBox(height: 10),
+          AppPillButton(
+            key: const ValueKey('retry-folded-comments'),
+            compact: true,
+            icon: Icons.refresh_rounded,
+            label: Text(strings.detailFoldedLoadFailedRetry),
+            onPressed: _mutating ? null : _loadFoldedComments,
+          ),
         ],
       );
     } else if (!state.foldedChecked) {
@@ -1792,10 +2192,11 @@ class _PostDetailPageState extends State<PostDetailPage> {
             Text(status, textAlign: TextAlign.center, style: mutedStyle),
             const SizedBox(height: 10),
           ],
-          OutlinedButton(
+          AppPillButton(
             key: const ValueKey('load-folded-comments'),
+            compact: true,
+            label: Text(strings.detailLoadFoldedComments),
             onPressed: _mutating ? null : _loadFoldedComments,
-            child: Text(strings.detailLoadFoldedComments),
           ),
         ],
       );
@@ -1823,34 +2224,13 @@ class _PostDetailPageState extends State<PostDetailPage> {
           (notification is UserScrollNotification &&
               notification.direction != ScrollDirection.idle)) {
         _userScrolls.value++;
+        if (_sortAnchorSpacer != null) {
+          setState(() => _sortAnchorSpacer = null);
+        }
       }
     }
     return false;
   }
-
-  Widget _message(Object text, VoidCallback retry, {String? diagnosticTag}) =>
-      Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(children: [
-            UiText(text, textAlign: TextAlign.center),
-            if (diagnosticTag != null && diagnosticTag.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                diagnosticTag,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: Theme.of(context)
-                      .colorScheme
-                      .onSurfaceVariant
-                      .withValues(alpha: 0.75),
-                ),
-              ),
-            ],
-            TextButton(
-                onPressed: _mutating ? null : retry,
-                child: const UiText(Copy.retry)),
-          ]));
 }
 
 class _DetailActionBar extends StatelessWidget {
@@ -1909,9 +2289,12 @@ class _DetailActionBar extends StatelessWidget {
         );
       },
     );
-    final surface = GlassAccessibilityData.of(context).reduceTransparency
+    final fill =
+        appIsAmoled(colors) ? colors.surface : colors.surfaceContainerHigh;
+    final quality = appGlassQuality(context);
+    final surface = quality == GlassQuality.minimal
         ? Material(
-            color: colors.surfaceContainerHigh,
+            color: fill,
             shape:
                 StadiumBorder(side: BorderSide(color: colors.outlineVariant)),
             elevation: 3,
@@ -1919,13 +2302,11 @@ class _DetailActionBar extends StatelessWidget {
           )
         : GlassContainer(
             shape: const LiquidRoundedSuperellipse(borderRadius: 24),
-            quality: GlassAdaptiveScopeData.maybeOf(context) == null
-                ? GlassQuality.standard
-                : null,
+            quality: quality ?? GlassQuality.standard,
             useOwnLayer: true,
             settings: appLiquidGlassSettings(
               context,
-              glassColor: colors.surfaceContainerHigh.withValues(alpha: .80),
+              glassColor: fill.withValues(alpha: .80),
               blur: 8,
               thickness: 8,
             ),
@@ -1981,6 +2362,7 @@ class _DetailInteractionRow extends StatefulWidget {
     required this.loadReplies,
     this.focusReplyId,
     this.userScrolls,
+    this.onDeferredTargetReady,
     this.placeholder = false,
   });
 
@@ -2010,8 +2392,9 @@ class _DetailInteractionRow extends StatefulWidget {
   /// A sub-comment to locate, reveal and briefly highlight inline.
   final String? focusReplyId;
 
-  /// Notifies user scrolls; one during a seek cancels the reveal.
+  /// Notifies user scrolls; one during a seek defers the reveal to a pill.
   final ValueListenable<int>? userScrolls;
+  final ValueChanged<VoidCallback?>? onDeferredTargetReady;
 
   /// The parent is only known by ID; its header appears once replies load it.
   final bool placeholder;
@@ -2031,7 +2414,10 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
   final _replyMenuKeys = <String, GlobalKey<CommentLikeMenuState>>{};
   final _knownReplyIds = <String>{};
   bool _expanded = false, _loading = false, _failed = false;
-  bool _highlight = false, _locating = false, _locateCancelled = false, _fallback = false;
+  bool _highlight = false,
+      _locating = false,
+      _locateCancelled = false,
+      _fallback = false;
   bool _autoOpenedDrawer = false, _drawerOpen = false;
   DetailOrder? _pendingOrder, _retryOrder;
   bool get _orderSwitching => _pendingOrder != null;
@@ -2085,45 +2471,84 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
   void _cancelLocate() {
     _locateCancelled = true;
     widget.userScrolls?.removeListener(_cancelLocate);
-    if (!_locating) return;
-    setState(() {
-      _locating = false;
-      _highlight = false;
-    });
   }
 
   void _rememberReplies() {
     _knownReplyIds.addAll(widget.entry.replies.map((e) => e.id));
     _knownReplyIds.addAll(_entry.replies.map((e) => e.id));
     _knownReplyIds.addAll(_replies.keys);
-    if (widget.focusReplyFallback case final entry?) _knownReplyIds.add(entry.id);
+    if (widget.focusReplyFallback case final entry?)
+      _knownReplyIds.add(entry.id);
   }
 
-  int get _deletedReplyCount => _knownReplyIds.where(widget.deletedIds.value.contains).length;
-  int get _displayCount => math.max(0, math.max(
-      math.max(_entry.replyCount ?? 0, _entry.replies.length),
-      math.max(_cache.totalCount, widget.countOverride ?? 0)) - _deletedReplyCount);
+  int get _deletedReplyCount =>
+      _knownReplyIds.where(widget.deletedIds.value.contains).length;
+  int get _displayCount => math.max(
+      0,
+      math.max(math.max(_entry.replyCount ?? 0, _entry.replies.length),
+              math.max(_cache.totalCount, widget.countOverride ?? 0)) -
+          _deletedReplyCount);
+
+  void _offerDeferredJump(String id) {
+    widget.onDeferredTargetReady?.call(() {
+      if (!mounted || widget.deletedIds.value.contains(id)) return;
+      if (_displayCount > _inlineSubCommentLimit || _hasMore) {
+        if (_autoOpenedDrawer || ModalRoute.of(context)?.isCurrent == false) {
+          return;
+        }
+        _autoOpenedDrawer = true;
+        widget.onAutoOpen();
+        unawaited(_openDrawer(focusId: id));
+      } else {
+        setState(() {
+          _expanded = true;
+          _fallback = !_replies.containsKey(id);
+        });
+        unawaited(_reveal(force: true));
+      }
+    });
+  }
 
   Future<void> _locate(String id) async {
     try {
       if (!_loaded) await _load();
-      if (!mounted || !_locating || _locateCancelled || _failed) return;
-      if (_displayCount > _inlineSubCommentLimit || _hasMore) {
+      if (!mounted || !_locating || _failed) return;
+      final needsDrawer = _displayCount > _inlineSubCommentLimit || _hasMore;
+      final hasInlineTarget = !widget.deletedIds.value.contains(id) &&
+          (_replies.containsKey(id) || widget.focusReplyFallback?.id == id);
+      if (_locateCancelled) {
+        if (!widget.deletedIds.value.contains(id) &&
+            (needsDrawer || hasInlineTarget)) {
+          setState(() {
+            if (needsDrawer) {
+              _expanded = false;
+            } else {
+              _expanded = true;
+              _fallback = !_replies.containsKey(id);
+            }
+          });
+          _offerDeferredJump(id);
+        }
+        return;
+      }
+      if (needsDrawer) {
         setState(() => _expanded = false);
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted ||
-              _locateCancelled ||
               _autoOpenedDrawer ||
               widget.deletedIds.value.contains(id) ||
               ModalRoute.of(context)?.isCurrent == false) {
+            return;
+          }
+          if (_locateCancelled) {
+            _offerDeferredJump(id);
             return;
           }
           _autoOpenedDrawer = true;
           widget.onAutoOpen();
           unawaited(_openDrawer(focusId: id));
         });
-      } else if (!widget.deletedIds.value.contains(id) &&
-          (_replies.containsKey(id) || widget.focusReplyFallback?.id == id)) {
+      } else if (hasInlineTarget) {
         _fallback = !_replies.containsKey(id);
         await _reveal();
       }
@@ -2135,18 +2560,17 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     }
   }
 
-  Future<void> _reveal() async {
+  Future<void> _reveal({bool force = false}) async {
     setState(() => _highlight = true);
     await WidgetsBinding.instance.endOfFrame;
-    if (!mounted || !_locating) return;
+    if (!mounted || (!force && (!_locating || _locateCancelled))) return;
     final target = _focusKey.currentContext;
     if (target != null) {
-      final reduce = MediaQuery.disableAnimationsOf(context) ||
-          MediaQuery.accessibleNavigationOf(context);
+      final reduce = appReduceMotion(context);
       await Scrollable.ensureVisible(target,
           alignment: .2,
           duration: reduce ? Duration.zero : const Duration(milliseconds: 240),
-          curve: Curves.easeOut);
+          curve: Curves.easeOutCubic);
     }
     if (!mounted) return;
     _highlightTimer?.cancel();
@@ -2155,9 +2579,12 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     });
   }
 
-  Future<void> _load({bool more = false, bool merge = false, DetailOrder? order}) async {
+  Future<void> _load(
+      {bool more = false, bool merge = false, DetailOrder? order}) async {
     final loader = widget.loadReplies;
-    if (loader == null || (_loading && !merge && order == null) || (more && !_hasMore)) return;
+    if (loader == null ||
+        (_loading && !merge && order == null) ||
+        (more && !_hasMore)) return;
     final requested = order ?? _replyOrder;
     final version = ++_requestVersion;
     setState(() {
@@ -2173,11 +2600,17 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
           requestedOrder: requested, more: more, merge: merge));
     } catch (_) {
       if (mounted && version == _requestVersion) {
-        setState(() { _failed = true; _retryOrder = _pendingOrder; });
+        setState(() {
+          _failed = true;
+          _retryOrder = _pendingOrder;
+        });
       }
     } finally {
       if (mounted && version == _requestVersion) {
-        setState(() { _loading = false; _pendingOrder = null; });
+        setState(() {
+          _loading = false;
+          _pendingOrder = null;
+        });
       }
     }
   }
@@ -2193,18 +2626,26 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
   Future<void> _openDrawer({String? focusId, String? chainFocusId}) async {
     final loader = widget.loadReplies;
     if (loader == null || _drawerOpen) return;
+    widget.onDeferredTargetReady?.call(null);
     _drawerOpen = true;
     final update = widget.onCacheUpdated;
     try {
-      await showSubCommentSheet(context,
-        postId: widget.postId, postAuthorUid: widget.postAuthorUid,
-        rootEntry: widget.entry, rootIsPlaceholder: widget.placeholder,
-        getJson: widget.getJson, loadReplies: loader,
-        likeOverrides: widget.likedOverrides, onLikeChanged: widget.onLikeChanged,
-        deletedIds: widget.deletedIds, canDeleteEntry: widget.canDeleteEntry,
+      await showSubCommentSheet(
+        context,
+        postId: widget.postId,
+        postAuthorUid: widget.postAuthorUid,
+        rootEntry: widget.entry,
+        rootIsPlaceholder: widget.placeholder,
+        getJson: widget.getJson,
+        loadReplies: loader,
+        likeOverrides: widget.likedOverrides,
+        onLikeChanged: widget.onLikeChanged,
+        deletedIds: widget.deletedIds,
+        canDeleteEntry: widget.canDeleteEntry,
         ownerUidListenable: widget.ownerUidListenable,
         actionsEnabledListenable: widget.actionsEnabledListenable,
-        onDeleteEntry: widget.onDeleteEntry, initialCache: _cache,
+        onDeleteEntry: widget.onDeleteEntry,
+        initialCache: _cache,
         onCacheUpdated: (cache) {
           if (mounted) {
             _acceptCache(cache);
@@ -2212,7 +2653,8 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
             update(cache);
           }
         },
-        focusReplyId: focusId, focusReplyFallback: widget.focusReplyFallback,
+        focusReplyId: focusId,
+        focusReplyFallback: widget.focusReplyFallback,
         initialChainFocusId: chainFocusId,
         onOpenFullComposerReply: widget.onOpenReplyComposer,
         actionsEnabled: widget.actionsEnabled,
@@ -2252,6 +2694,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
   void _changeReplyOrder(DetailOrder order) {
     if (order == (_pendingOrder ?? _replyOrder)) return;
     _cancelLocate();
+    widget.onDeferredTargetReady?.call(null);
     unawaited(_load(order: order));
   }
 
@@ -2272,7 +2715,8 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     final canMuteAuthor = entry.uid != null &&
         RegExp(r'^[1-9]\d*$').hasMatch(entry.uid!) &&
         entry.author.trim().isNotEmpty;
-    return entry.images.isNotEmpty || widget.onReply != null ||
+    return entry.images.isNotEmpty ||
+        widget.onReply != null ||
         actions != null ||
         hasText ||
         openAuthor != null ||
@@ -2520,26 +2964,36 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
 
   Widget _replyRow(DetailEntry reply) {
     Widget row = ThreadCommentRow(
-      entry: reply, inline: true, getJson: widget.getJson, enabled: widget.actionsEnabled,
-      menuKey: _replyMenuKeys.putIfAbsent(reply.id, GlobalKey<CommentLikeMenuState>.new),
+      entry: reply,
+      postAuthorUid: widget.postAuthorUid,
+      inline: true,
+      getJson: widget.getJson,
+      enabled: widget.actionsEnabled,
+      menuKey: _replyMenuKeys.putIfAbsent(
+          reply.id, GlobalKey<CommentLikeMenuState>.new),
       likedOverride: widget.likedOverrides.value[reply.id],
       onLikeChanged: (liked) => widget.onLikeChanged(reply.id, liked),
-      canDelete: widget.canDeleteEntry(reply), onDelete: _deleteCallback(reply),
+      canDelete: widget.canDeleteEntry(reply),
+      onDelete: _deleteCallback(reply),
       onReply: widget.onReply == null ? null : () => _reply(reply),
       onViewChain: _viewChainCallback(reply),
     );
     if (reply.id == widget.focusReplyId) {
-      row = AnimatedContainer(key: _focusKey,
-          duration: MediaQuery.disableAnimationsOf(context) || MediaQuery.accessibleNavigationOf(context)
-              ? Duration.zero : const Duration(milliseconds: 280),
-          color: _highlight ? Theme.of(context).colorScheme.primary.withValues(alpha: .16)
+      row = AnimatedContainer(
+          key: _focusKey,
+          duration: appReduceMotion(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 280),
+          color: _highlight
+              ? Theme.of(context).colorScheme.primary.withValues(alpha: .16)
               : Colors.transparent,
           child: row);
     }
     return KeyedSubtree(key: ValueKey(reply.id), child: row);
   }
 
-  Widget _threadButton(Object label, VoidCallback? onPressed, {Widget? leading, Widget? trailing}) =>
+  Widget _threadButton(Object label, VoidCallback? onPressed,
+          {Widget? leading, Widget? trailing}) =>
       TextButton(
         style: TextButton.styleFrom(
           padding: const EdgeInsetsDirectional.only(end: 8),
@@ -2549,8 +3003,10 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
         onPressed: onPressed,
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           if (leading != null) ...[leading, const SizedBox(width: 8)],
-          Flexible(child: UiText(label,
-              style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]))),
+          Flexible(
+              child: UiText(label,
+                  style: const TextStyle(
+                      fontFeatures: [FontFeature.tabularFigures()]))),
           if (trailing != null) trailing,
         ]),
       );
@@ -2570,12 +3026,14 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     _previewMenuOpen = true;
     try {
       await showCommentActionMenu(context,
-          entry: reply, enabled: widget.actionsEnabled,
+          entry: reply,
+          enabled: widget.actionsEnabled,
           isEnabled: () => mounted && widget.actionsEnabled,
           likedOverride: widget.likedOverrides.value[reply.id],
           onLikeChanged: (value) => widget.onLikeChanged(reply.id, value),
           onReply: widget.onReply == null ? null : () => _reply(reply),
-          onOpenAuthor: _authorTap(reply), canDelete: widget.canDeleteEntry(reply),
+          onOpenAuthor: _authorTap(reply),
+          canDelete: widget.canDeleteEntry(reply),
           onViewChain: _viewChainCallback(reply),
           onDelete: _deleteCallback(reply));
     } finally {
@@ -2600,57 +3058,85 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
       leadingDistribution: TextLeadingDistribution.even,
     );
     final hasText = reply.text.isNotEmpty;
-    final authorMaxWidth =
-        math.min(144.0, 104.0 * (readingSettings?.value.factor ?? 1.0));
+    final isReplyAuthor = isSameWeiboUid(reply.uid, widget.postAuthorUid);
+    final factor = readingSettings?.value.factor ?? 1.0;
+    final authorMaxWidth = isReplyAuthor
+        ? math.min(184.0, 140.0 * factor)
+        : math.min(144.0, 104.0 * factor);
+    final zh = Localizations.maybeLocaleOf(context)?.languageCode == 'zh';
+    final colon = zh ? '：' : (hasText ? ': ' : ':');
+    final authorStyle = baseStyle.copyWith(fontWeight: FontWeight.w600);
+    final authorName = SafeEmojiText(
+      isReplyAuthor ? reply.author : '${reply.author}$colon',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: authorStyle,
+      strutStyle: previewStrut,
+      textScaler: textScaler,
+    );
     return FilteredContent(
       key: ValueKey(reply.id),
       identity: 'reply:${reply.id}',
-      match: (filters) => filters.matchAccount(reply.uid) ?? filters.matchText(reply.text),
-      child: InkWell(onTap: openThread ? _openThread : () => _openPreviewMenu(reply),
-        child: Padding(padding: const EdgeInsets.symmetric(vertical: 2),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(
-              crossAxisAlignment: hasText
-                  ? CrossAxisAlignment.baseline
-                  : CrossAxisAlignment.center,
-              textBaseline: hasText ? TextBaseline.alphabetic : null,
-              children: [
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxWidth: authorMaxWidth),
-                  child: Text(
-                    Localizations.maybeLocaleOf(context)?.languageCode == 'zh'
-                        ? '${reply.author}：'
-                        : (hasText ? '${reply.author}: ' : '${reply.author}:'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: baseStyle.copyWith(fontWeight: FontWeight.w600),
-                    strutStyle: previewStrut,
-                    textScaler: textScaler,
+      match: (filters) =>
+          filters.matchAccount(reply.uid) ?? filters.matchText(reply.text),
+      child: InkWell(
+          onTap: openThread ? _openThread : () => _openPreviewMenu(reply),
+          child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                crossAxisAlignment: hasText
+                    ? CrossAxisAlignment.baseline
+                    : CrossAxisAlignment.center,
+                textBaseline: hasText ? TextBaseline.alphabetic : null,
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: authorMaxWidth),
+                    child: isReplyAuthor
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              Flexible(child: authorName),
+                              const SizedBox(width: 3),
+                              const PostAuthorBadge(compact: true),
+                              Text(colon,
+                                  style: authorStyle,
+                                  strutStyle: previewStrut,
+                                  textScaler: textScaler),
+                            ],
+                          )
+                        : authorName,
                   ),
-                ),
-                if (hasText)
-                  Expanded(
-                    child: EmojiText(
-                      reply.text,
-                      mentions: reply.mentionLinks,
-                      superTopicLinks: reply.superTopicLinks,
-                      observed: reply.emojiImages,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: baseStyle,
-                      strutStyle: previewStrut,
-                    ),
-                  )
-                else if (reply.images.isNotEmpty)
-                  CommentInlineImageChip(images: reply.images),
-              ],
-            ),
-            if (hasText && reply.images.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 3),
-                child: CommentInlineImageChip(images: reply.images),
-              ),
-          ]))),
+                  if (hasText)
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          EmojiText(
+                            reply.text,
+                            mentions: reply.mentionLinks,
+                            superTopicLinks: reply.superTopicLinks,
+                            observed: reply.emojiImages,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: baseStyle,
+                            strutStyle: previewStrut,
+                          ),
+                          if (reply.images.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child:
+                                  CommentInlineImageChip(images: reply.images),
+                            ),
+                        ],
+                      ),
+                    )
+                  else if (reply.images.isNotEmpty)
+                    Flexible(
+                        child: CommentInlineImageChip(images: reply.images)),
+                ],
+              ))),
     );
   }
 
@@ -2659,66 +3145,92 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
     final entry = _entry;
     final deleted = widget.deletedIds.value;
     final byTime = _replyOrder == DetailOrder.time;
-    final preview = entry.replies.isEmpty ? widget.entry.replies : entry.replies;
+    final preview =
+        entry.replies.isEmpty ? widget.entry.replies : entry.replies;
     final filtered = preview.where((reply) => !deleted.contains(reply.id));
-    final shown = (byTime ? sortRepliesByTime(filtered) : filtered).take(_previewCount).toList();
+    final shown = (byTime ? sortRepliesByTime(filtered) : filtered)
+        .take(_previewCount)
+        .toList();
     final count = math.max(_displayCount, shown.length);
     if (count == 0 && shown.isEmpty && !_expanded && !_loaded) return null;
     final theme = Theme.of(context);
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
-    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    Widget drawerButton() => _threadButton(strings.viewAllRepliesCount(count), _openDrawer,
-        trailing: const Icon(Icons.chevron_right_rounded, size: 16));
+    final muted = theme.textTheme.bodySmall
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    Widget drawerButton() =>
+        _threadButton(strings.viewAllRepliesCount(count), _openDrawer,
+            trailing: const Icon(Icons.chevron_right_rounded, size: 16));
     if (!_expanded) {
       if (shown.isEmpty && count == 0) return null;
       return Container(
         key: ValueKey('inline-replies-${entry.id}'),
         margin: const EdgeInsets.only(top: 8),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(color: theme.colorScheme.surfaceContainerLow,
-            borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(appInputRadius)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (final reply in shown) _previewRow(reply, openThread: count > shown.length),
+          for (final reply in shown)
+            _previewRow(reply, openThread: count > shown.length),
           if (count > shown.length)
-            count > _inlineSubCommentLimit ? drawerButton()
-                : _threadButton(CopyMessage(Copy.viewRepliesCount, [count]), _expand),
+            count > _inlineSubCommentLimit
+                ? drawerButton()
+                : _threadButton(
+                    CopyMessage(Copy.viewRepliesCount, [count]), _expand),
         ]),
       );
     }
-    final visible = _replies.values.where((reply) => !deleted.contains(reply.id));
+    final visible =
+        _replies.values.where((reply) => !deleted.contains(reply.id));
     final fallback = widget.focusReplyFallback;
-    final showFallback = _fallback && fallback != null && !_replies.containsKey(fallback.id) &&
+    final showFallback = _fallback &&
+        fallback != null &&
+        !_replies.containsKey(fallback.id) &&
         !deleted.contains(fallback.id);
     return Container(
       key: ValueKey('inline-replies-${entry.id}'),
       margin: const EdgeInsets.only(top: 6),
       padding: const EdgeInsetsDirectional.only(start: 10),
-      decoration: BoxDecoration(border: BorderDirectional(
-          start: BorderSide(color: appCardDividerColor(theme), width: 2))),
+      decoration: BoxDecoration(
+          border: BorderDirectional(
+              start: BorderSide(color: appCardDividerColor(theme), width: 2))),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (count > 2)
           Row(children: [
-            Expanded(child: Text(strings.repliesCountHeader(count), style: muted)),
-            ReplyOrderToggle(key: ValueKey('inline-reply-order-${entry.id}'),
-                order: _pendingOrder ?? _replyOrder, onChanged: _changeReplyOrder),
+            Expanded(
+                child: Text(strings.repliesCountHeader(count), style: muted)),
+            ReplyOrderToggle(
+                key: ValueKey('inline-reply-order-${entry.id}'),
+                order: _pendingOrder ?? _replyOrder,
+                onChanged: _changeReplyOrder),
           ]),
         if (_orderSwitching)
-          const Padding(padding: EdgeInsets.symmetric(vertical: 4),
+          const Padding(
+              padding: EdgeInsets.symmetric(vertical: 4),
               child: LinearProgressIndicator(minHeight: 2)),
         if (showFallback) ...[
           Text(strings.detailFromNotification, style: muted),
           _replyRow(fallback),
         ],
-        for (final reply in byTime ? sortRepliesByTime(visible) : visible) _replyRow(reply),
-        if (_loaded && visible.isEmpty && !showFallback && !_hasMore && !_loading)
+        for (final reply in byTime ? sortRepliesByTime(visible) : visible)
+          _replyRow(reply),
+        if (_loaded &&
+            visible.isEmpty &&
+            !showFallback &&
+            !_hasMore &&
+            !_loading)
           UiText(Copy.noRepliesAvailable, style: muted),
         Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
           if (_failed)
-            _threadButton(Copy.retryLoadingReplies,
-                () => _load(order: _retryOrder, more: _retryOrder == null && _loaded && _hasMore))
+            _threadButton(
+                Copy.retryLoadingReplies,
+                () => _load(
+                    order: _retryOrder,
+                    more: _retryOrder == null && _loaded && _hasMore))
           else if (_loading && !_orderSwitching)
-            const SizedBox.square(dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
+            const SizedBox.square(
+                dimension: 14, child: CircularProgressIndicator(strokeWidth: 2))
           else if (_hasMore && !_loading)
             _threadButton(Copy.loadMoreReplies, () => _load(more: true)),
           if (count > _inlineSubCommentLimit) drawerButton(),
@@ -2727,6 +3239,7 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
       ]),
     );
   }
+
   @override
   Widget build(BuildContext context) {
     final actions = PostActions.maybeOf(context);
@@ -2776,11 +3289,11 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                   onTap: openAuthor,
                   child: CachedAvatar(
                     url: entry.avatar,
-                    radius: widget.comment ? 16 : 18,
+                    radius: 16,
                     child: const Icon(Icons.person_outline, size: 20),
                   ),
                 ),
-                SizedBox(width: widget.comment ? 10 : 12),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2798,9 +3311,13 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                                       onTap: openAuthor,
                                       child: UserName(
                                           name: entry.author,
+                                          isPostAuthor: widget.comment &&
+                                              isSameWeiboUid(entry.uid,
+                                                  widget.postAuthorUid),
                                           identity: entry.identity,
                                           style: theme.textTheme.titleSmall)),
-                                  if (!widget.comment) EntryMetaLine(entry: entry, style: muted),
+                                  if (!widget.comment)
+                                    EntryMetaLine(entry: entry, style: muted),
                                 ])),
                             if (!widget.comment && hasRepostMenu)
                               IconButton(
@@ -2809,8 +3326,8 @@ class _DetailInteractionRowState extends State<_DetailInteractionRow> {
                                 icon: const Icon(Icons.more_horiz),
                                 iconSize: 20,
                                 padding: EdgeInsets.zero,
-                                constraints: const BoxConstraints.tightFor(
-                                    width: 36, height: 32),
+                                constraints: const BoxConstraints(
+                                    minWidth: 44, minHeight: 42),
                                 style: const ButtonStyle(
                                     tapTargetSize:
                                         MaterialTapTargetSize.shrinkWrap),

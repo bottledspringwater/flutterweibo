@@ -165,6 +165,7 @@ void main() {
         expect(resolvedBottomInset, navRect.height);
         expect(btnRect.bottom, closeTo(navRect.top - 12, 0.5));
         expect(btnRect.bottom, lessThan(navRect.top));
+        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   }
@@ -321,6 +322,13 @@ void main() {
       expect(navRect.height, GlassBottomNavigation.overlayClearance + 34);
       expect(btnRect.bottom, closeTo(navRect.top - 12, 0.5));
       expect(btnRect.bottom, lessThan(navRect.top));
+      await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -900));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(resumeBtn, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await tester.pump();
     },
   );
 }

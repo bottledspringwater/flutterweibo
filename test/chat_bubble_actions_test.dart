@@ -6,6 +6,7 @@ import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_pages.dart';
+import 'package:flutterweibo/messages/chat_recall_settings.dart';
 import 'package:flutterweibo/messages/chat_remote_api.dart';
 import 'package:flutterweibo/messages/message_sync.dart';
 import 'package:flutterweibo/sharing/share_menu.dart';
@@ -16,7 +17,8 @@ import 'package:material_ui/material_ui.dart';
 const _postUrl = 'https://m.weibo.cn/detail/123';
 const _message = {'id': '501', 'sender_id': '2', 'sender_screen_name': 'Alice'};
 
-class _ChatFixture {
+class ChatFixture {
+  final plainTexts = <String>[];
   final writes = <(String, Map<String, String>)>[];
   final forwarded = <String>[];
   final mentions = <String>[];
@@ -28,12 +30,22 @@ class _ChatFixture {
     WidgetTester tester,
     Map<String, dynamic> row, {
     bool group = false,
+    bool withRemote = true,
+    void Function()? beforeWebImRead,
+    Future<void> Function()? onOpenSession,
+    void Function(String)? onSendFile,
+    List<Map<String, dynamic>> additionalRows = const [],
     List<Map<String, dynamic>> webImRows = const [],
     Future<Uri?> Function(Uri)? resolveShortLink,
   }) async {
     final remote = ChatRemoteApi(
       uid: '1',
       get: (path, args) async {
+        beforeWebImRead?.call();
+        if (!group) {
+          expect(path, '/webim/2/direct_messages/conversation.json');
+          return {'direct_messages': webImRows};
+        }
         expect(path, '/webim/groupchat/query_message.json');
         expect(args, {'id': '90', 'convert_emoji': '1', 'count': '40'});
         groupReads++;
@@ -46,7 +58,10 @@ class _ChatFixture {
     );
     final api = ChatApi(
       uid: '1',
-      sendText: (_, __) async {},
+      sendFile: onSendFile == null
+          ? null
+          : (_, file, name, text) async => onSendFile(name),
+      sendText: (_, text) async => plainTexts.add(text),
       getJson: (uri) async {
         if (uri.path == '/statuses/show') {
           return {
@@ -63,7 +78,7 @@ class _ChatFixture {
         return {
           'ok': 1,
           'data': {
-            'msgs': older ? [] : [row]
+            'msgs': older ? [] : [row, ...additionalRows]
           },
         };
       },
@@ -86,7 +101,8 @@ class _ChatFixture {
               resolveShortLink: resolveShortLink,
               child: ChatThread(
                 api: api,
-                remote: remote,
+                onOpenSession: onOpenSession,
+                remote: withRemote ? remote : null,
                 chat: (
                   id: group ? '90' : '2',
                   group: group,
@@ -140,7 +156,7 @@ Future<void> _tapSpan(
 void main() {
   testWidgets('shared post hides a redundant URL and forwards the post link',
       (tester) async {
-    final fixture = _ChatFixture();
+    final fixture = ChatFixture();
     await fixture.open(tester, {
       ..._message,
       'text': ' https://weibo.com/status/123 ',
@@ -158,7 +174,7 @@ void main() {
 
   testWidgets('a post shared with commentary keeps the bubble text',
       (tester) async {
-    final fixture = _ChatFixture();
+    final fixture = ChatFixture();
     const text = '看看这条 $_postUrl';
     await fixture.open(tester, {..._message, 'text': text});
     expect(find.text('Post preview'), findsOneWidget);
@@ -168,7 +184,7 @@ void main() {
   testWidgets('mention and topic spans open inline with no link cards',
       (tester) async {
     const text = '@Alice 看看 #话题#';
-    final fixture = _ChatFixture();
+    final fixture = ChatFixture();
     await fixture.open(tester, {
       ..._message,
       'text': '<a href="/n/Alice">@Alice</a> 看看 <a href="/k/topic">#话题#</a>',
@@ -185,7 +201,7 @@ void main() {
 
   testWidgets('a short link resolved to a mention leaves only the inline label',
       (tester) async {
-    final fixture = _ChatFixture();
+    final fixture = ChatFixture();
     await fixture.open(
       tester,
       {..._message, 'text': '<a href="https://t.cn/ref">@Alice</a>'},
@@ -202,8 +218,9 @@ void main() {
   });
 
   testWidgets(
-      'received DM supports copy, quote, forward and confirmed deletion',
+      'received DM supports copy, reply, forward and confirmed deletion',
       (tester) async {
+    addTearDown(ChatRecallSettings.resetForTest);
     String? copied;
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -214,7 +231,7 @@ void main() {
     });
     addTearDown(() =>
         messenger.setMockMethodCallHandler(SystemChannels.platform, null));
-    final fixture = _ChatFixture();
+    final fixture = ChatFixture();
     await fixture.open(tester, {..._message, 'text': 'Hello'});
     await _openActions(tester);
     for (final label in ['Copy', 'Reply', 'Forward', 'Delete']) {
@@ -230,14 +247,17 @@ void main() {
     await tester.pump();
     await _openActions(tester);
     await _choose(tester, 'Reply');
-    const expected =
-        '「@Alice:Hello」\n- - - - - - - - - - - - - - -\nUnsent draft';
     final controller = tester.widget<TextField>(_composer).controller!;
-    expect(controller.text, expected);
-    expect(controller.selection.extentOffset, expected.length);
-    await _openActions(tester);
-    await _choose(tester, 'Reply');
-    expect(controller.text, expected);
+    final preview = find.byKey(const Key('chat-reply-preview'));
+    expect(controller.text, 'Unsent draft');
+    expect(
+        find.descendant(
+            of: preview, matching: find.textContaining('Alice: Hello')),
+        findsOneWidget);
+    await tester.tap(find.byKey(const Key('chat-reply-cancel')));
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect(controller.text, 'Unsent draft');
 
     await _openActions(tester);
     await _choose(tester, 'Forward');
@@ -254,8 +274,10 @@ void main() {
     expect(find.text('Hello'), findsNothing);
   });
 
-  testWidgets('recent own DM can be recalled', (tester) async {
-    final fixture = _ChatFixture();
+  testWidgets('only the first confirmed DM recall prompts', (tester) async {
+    ChatRecallSettings.resetForTest();
+    addTearDown(ChatRecallSettings.resetForTest);
+    final fixture = ChatFixture();
     await fixture.open(tester, {
       ..._message,
       'sender_id': '1',
@@ -265,16 +287,67 @@ void main() {
     await _openActions(tester);
     expect(_action('Recall'), findsOneWidget);
     await _choose(tester, 'Recall');
+    expect(find.text('Recall message?'), findsOneWidget);
+    final confirm = find.widgetWithText(FilledButton, 'Recall');
+    expect(
+        tester
+            .widget<FilledButton>(confirm)
+            .style!
+            .backgroundColor!
+            .resolve({}),
+        Theme.of(tester.element(confirm)).colorScheme.error);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(fixture.writes, isEmpty);
+    expect(ChatRecallSettings.hasConfirmedOnce, isFalse);
+    await _openActions(tester);
+    await _choose(tester, 'Recall');
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(ChatRecallSettings.hasConfirmedOnce, isTrue);
     expect(fixture.writes.single.$1, '/webim/2/direct_messages/recall.json');
     expect(fixture.writes.single.$2, {'id': '501'});
     expect(find.text('Message recalled'), findsOneWidget);
     expect(find.byType(DeletedMessageLabel), findsOneWidget);
     expect(_bubble, findsNothing);
     expect(find.text('Recent'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await fixture.open(tester, {
+      ..._message,
+      'id': '502',
+      'sender_id': '1',
+      'text': 'Another message',
+      'time': DateTime.now().millisecondsSinceEpoch,
+    });
+    await tester.longPress(find.byKey(const ValueKey('chat-bubble-502')));
+    await tester.pumpAndSettle();
+    await _choose(tester, 'Recall');
+    expect(find.text('Recall message?'), findsNothing);
+    expect(fixture.writes, hasLength(2));
+    expect(fixture.writes.last.$2, {'id': '502'});
+  });
+
+  testWidgets('group recall shares the confirmed preference', (tester) async {
+    ChatRecallSettings.resetForTest(confirmedOnce: true);
+    addTearDown(ChatRecallSettings.resetForTest);
+    final fixture = ChatFixture();
+    await fixture.open(tester, {
+      ..._message,
+      'sender_id': '1',
+      'text': 'Group message',
+      'time': DateTime.now().millisecondsSinceEpoch,
+    }, group: true);
+    await _openActions(tester);
+    await _choose(tester, '撤回');
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(fixture.writes.single.$1, '/webim/groupchat/recall.json');
+    expect(fixture.writes.single.$2, {'gid': '90', 'mid': '501'});
   });
 
   testWidgets('own DM older than three minutes hides recall', (tester) async {
-    final fixture = _ChatFixture();
+    addTearDown(ChatRecallSettings.resetForTest);
+    final fixture = ChatFixture();
     await fixture.open(tester, {
       ..._message,
       'sender_id': '1',
@@ -290,7 +363,7 @@ void main() {
 
   testWidgets('group reaction picker and pills toggle the count and selection',
       (tester) async {
-    final fixture = _ChatFixture();
+    final fixture = ChatFixture();
     await fixture.open(
       tester,
       {
@@ -429,7 +502,8 @@ void main() {
     );
   });
 
-  testWidgets('ChatInbox localizes fallback title and preview sentinels in English',
+  testWidgets(
+      'ChatInbox localizes fallback title and preview sentinels in English',
       (tester) async {
     final api = ChatApi(
       uid: '1',

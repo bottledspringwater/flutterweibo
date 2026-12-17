@@ -26,13 +26,17 @@ Finder image(String url) => find.byWidgetPredicate((widget) =>
 void main() {
   late CoverImageClient client;
   setUp(() => client = CoverImageClient());
-  void imagesFor(WidgetTester tester) {
-    debugNetworkImageHttpClientProvider = () => client;
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      debugNetworkImageHttpClientProvider = null;
-      PaintingBinding.instance.imageCache.clear();
-      PaintingBinding.instance.imageCache.clearLiveImages();
+  void coverTest(String description, WidgetTesterCallback body) {
+    testWidgets(description, (tester) async {
+      debugNetworkImageHttpClientProvider = () => client;
+      try {
+        await body(tester);
+      } finally {
+        debugNetworkImageHttpClientProvider = null;
+        await tester.pumpWidget(const SizedBox.shrink());
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      }
     });
   }
 
@@ -73,9 +77,8 @@ void main() {
     [white],
     [white, black]
   ]) {
-    testWidgets('profile cover menu opens current cover (${urls.length})',
+    coverTest('profile cover menu opens current cover (${urls.length})',
         (tester) async {
-      imagesFor(tester);
       await tester.pumpWidget(app(ProfilePage(
           uid: '12',
           getJson: (uri) async => {
@@ -120,10 +123,12 @@ void main() {
   }
 
   for (final richerDesktop in [false, true]) {
-    testWidgets(
+    coverTest(
         'profile automatically advances covers and preserves dimensions (desktop=$richerDesktop)',
         (tester) async {
-      imagesFor(tester);
+      tester.view.padding = const FakeViewPadding(top: 24);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
       await tester.pumpWidget(app(ProfilePage(
           uid: '12',
           getJson: (uri) async {
@@ -165,8 +170,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
-  testWidgets('one or no cover stays static', (tester) async {
-    imagesFor(tester);
+  coverTest('one or no cover stays static', (tester) async {
     final scroll = ScrollController();
     final seen = <String?>[];
     await tester.pumpWidget(host(scroll, [white], seen.add));
@@ -180,9 +184,8 @@ void main() {
     expect(seen.last, isNull);
     expect(find.byType(Image), findsNothing);
   });
-  testWidgets('offscreen header pauses and resumes with a full interval',
+  coverTest('offscreen header pauses and resumes with a full interval',
       (tester) async {
-    imagesFor(tester);
     final scroll = ScrollController();
     final seen = <String?>[];
     await tester.pumpWidget(host(scroll, [white, black], seen.add));
@@ -194,8 +197,7 @@ void main() {
     await advance(tester);
     expect(seen.last, black);
   });
-  testWidgets('background and covered routes do not advance', (tester) async {
-    imagesFor(tester);
+  coverTest('background and covered routes do not advance', (tester) async {
     final scroll = ScrollController();
     final seen = <String?>[];
     await tester.pumpWidget(host(scroll, [white, black], seen.add));
@@ -220,8 +222,7 @@ void main() {
     await advance(tester);
     expect(seen.last, white);
   });
-  testWidgets('reduced motion keeps the current cover still', (tester) async {
-    imagesFor(tester);
+  coverTest('reduced motion keeps the current cover still', (tester) async {
     final scroll = ScrollController();
     final seen = <String?>[];
     await tester
@@ -234,10 +235,9 @@ void main() {
     await advance(tester);
     expect(seen.last, black);
   });
-  testWidgets(
+  coverTest(
       'changed image lists retain the current cover and discard old timers',
       (tester) async {
-    imagesFor(tester);
     const third = 'https://example.com/third.png';
     final scroll = ScrollController();
     final seen = <String?>[];
@@ -255,9 +255,8 @@ void main() {
     await tester.pump(const Duration(seconds: 20));
     expect(seen.last, white);
   });
-  testWidgets('failed preload retains the good cover without repeated requests',
+  coverTest('failed preload retains the good cover without repeated requests',
       (tester) async {
-    imagesFor(tester);
     client.failures.add(black);
     final scroll = ScrollController();
     final seen = <String?>[];
@@ -268,10 +267,9 @@ void main() {
     expect(seen, [white]);
     expect(client.requests.where((uri) => uri.toString() == black).length, 1);
   });
-  testWidgets(
+  coverTest(
       'concurrent current-image and preload failures select a usable third cover',
       (tester) async {
-    imagesFor(tester);
     const third = 'https://example.com/third.png';
     final first = Completer<void>(), second = Completer<void>();
     client.failures.addAll([white, black]);
@@ -289,9 +287,8 @@ void main() {
     expect(seen.last, third);
   });
 
-  testWidgets('profile overflow menu offers view avatar and opens ImageViewer',
+  coverTest('profile overflow menu offers view avatar and opens ImageViewer',
       (tester) async {
-    imagesFor(tester);
     await tester.pumpWidget(app(ProfilePage(
         uid: '12',
         getJson: (uri) async => {

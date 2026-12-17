@@ -732,8 +732,33 @@ void main() {
     }
   });
 
+  test('Timeline refresh order persists and rejects unknown values', () async {
+    addTearDown(FeedRefreshSettings.resetForTest);
+    final dir = await Directory.systemTemp.createTemp('feed-order-');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = AppPreferencesStore.instance;
+    store.configureForTest(directory: () async => dir);
+    await FeedRefreshSettings.load();
+    final order = FeedRefreshSettings.refreshOrder;
+    expect(order.value, FeedRefreshOrder.newestFirst);
+    for (final value in [FeedRefreshOrder.oldestFirst, FeedRefreshOrder.newestFirst]) {
+      await FeedRefreshSettings.setRefreshOrder(value);
+      expect(order.value, value);
+      store.configureForTest(directory: () async => dir);
+      FeedRefreshSettings.resetForTest(refreshOrder: FeedRefreshOrder.values.firstWhere((v) => v != value));
+      expect(order.value, isNot(value));
+      await FeedRefreshSettings.load();
+      expect(order.value, value);
+    }
+    await store.write('weibo.feed.refresh_order', 'unknown');
+    FeedRefreshSettings.resetForTest(refreshOrder: FeedRefreshOrder.oldestFirst);
+    await FeedRefreshSettings.load();
+    expect(order.value, FeedRefreshOrder.newestFirst);
+  });
+
   test('FeedRefreshSettings defaults to true and persists false across restart',
       () async {
+    addTearDown(FeedRefreshSettings.resetForTest);
     final tempDir =
         await Directory.systemTemp.createTemp('app-prefs-cold-refresh-');
     addTearDown(() => tempDir.delete(recursive: true));

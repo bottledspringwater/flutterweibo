@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutterweibo/settings/photo_exif_settings.dart';
 import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/original_post_draft.dart';
+import 'package:flutterweibo/detail/photo_upload_processor.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 
@@ -256,6 +260,235 @@ void main() {
     });
   });
 
+  for (final (label, requestOriginal, member, desktopMode) in [
+    (
+      'desktop UID mismatch sends photos only to mobile',
+      false,
+      false,
+      'mismatch'
+    ),
+    ('original photos use desktop upload', true, true, 'success'),
+    ('small member photos prefer desktop', false, true, 'success'),
+    ('non-member photos work with mobile alone', false, false, 'absent'),
+    (
+      'desktop expiry allows posts but preserves the comment VIP error',
+      false,
+      false,
+      'expired'
+    ),
+    (
+      'small originals survive expired desktop sessions',
+      true,
+      false,
+      'expired'
+    ),
+    ('non-member photos use desktop upload', false, false, 'success'),
+  ]) {
+    test(label, () async {
+      final desktop = desktopMode == 'success';
+      final directory = await Directory.systemTemp.createTemp('post-upload-');
+      addTearDown(() => directory.delete(recursive: true));
+      final bytes = base64Decode(
+          'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
+      final photo =
+          await File('${directory.path}/image.gif').writeAsBytes(bytes);
+      var membershipChecks = 0;
+      var ownershipChecks = 0;
+      var desktopAttempts = 0;
+      final writes = <Map<String, String>>[];
+      final api = PostActionsApi(
+        getJson: (uri) async {
+          if (uri.path == '/api/users/show') {
+            membershipChecks++;
+            return {
+              'ok': 1,
+              'data': {
+                'id': 123,
+                'mbrank': member ? 1 : 0,
+                'mbtype': member ? 2 : 0
+              },
+            };
+          }
+          return {
+            'ok': 1,
+            'data': {'login': true, 'uid': '123', 'st': 'token'},
+          };
+        },
+        desktopGetJson: (uri) async {
+          expect(uri.path, '/ajax/statuses/config');
+          expect(uri.queryParameters, {'type': 'uid'});
+          ownershipChecks++;
+          return {'ok': 1, 'data': desktopMode == 'mismatch' ? 456 : 123};
+        },
+        postForm: (_, fields) async {
+          writes.add(fields);
+          return {'ok': 1};
+        },
+        uploadPreparedPostPhoto: (file, token,
+            {preparedBytes, preparedFormat}) async {
+          expect(desktop, isFalse);
+          expect(file.path, photo.path);
+          expect(token, 'token');
+          expect(preparedBytes, orderedEquals(bytes));
+          expect(preparedFormat, 'gif');
+          return {'pic_id': 'mobile_pid'};
+        },
+        uploadDesktopPhoto: desktopMode == 'absent'
+            ? null
+            : (
+                file, {
+                required uid,
+                original = false,
+                preparedBytes,
+                preparedFormat,
+                maxBytes = 0,
+              }) async {
+                desktopAttempts++;
+                if (!desktop)
+                  throw const FeedException(Copy.logInToContinue,
+                      needsSession: true);
+                expect(file.path, photo.path);
+                expect(uid, '123');
+                expect(original, requestOriginal);
+                expect(preparedBytes, orderedEquals(bytes));
+                expect(preparedFormat, 'gif');
+                expect(maxBytes, 25 * 1024 * 1024);
+                return {'pic_id': 'desktop_pid'};
+              },
+      );
+      await api.checkPhotoAccess(expectedUid: '123');
+      expect(membershipChecks, 0);
+      await api.publish('Draft',
+          photos: [photo, photo], originalPhotos: requestOriginal);
+      final pid = desktop ? 'desktop_pid' : 'mobile_pid';
+      expect(writes.single['picId'], '$pid,$pid');
+      expect(membershipChecks, 0);
+      expect(ownershipChecks, desktopMode == 'absent' ? 0 : 1);
+      expect(desktopAttempts, desktop || desktopMode == 'expired' ? 2 : 0);
+      if (desktopMode == 'expired' && !requestOriginal) {
+        await expectLater(
+            api.comment('456', 'hi', photo: photo),
+            throwsA(isA<FeedException>().having((e) => e.displayMessage,
+                'mobile VIP failure', Copy.composerPhotoMembersOnly)));
+        expect(desktopAttempts, 3);
+        expect(membershipChecks, 1);
+        expect(writes, hasLength(1));
+      }
+      if (desktopMode == 'absent') {
+        await expectLater(api.checkPhotoAccess(commentAttachment: true),
+            throwsA(isA<FeedException>()));
+        await expectLater(api.comment('456', 'hi', photo: photo),
+            throwsA(isA<FeedException>()));
+        expect(membershipChecks, 2);
+        expect(writes, hasLength(1));
+      }
+    });
+  }
+
+  test('desktop rejection retries oversized non-original as mobile JPEG',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('post-retry-');
+    addTearDown(() => directory.delete(recursive: true));
+    final bytes = Uint8List(PhotoUploadProcessor.defaultMobileLimitBytes)
+      ..setAll(0, [137, 80, 78, 71, 13, 10, 26, 10]);
+    final photo = await File('${directory.path}/image.png').writeAsBytes(bytes);
+    final jpeg = Uint8List.fromList([0xff, 0xd8, 0xff, 0xd9]);
+    final events = <String>[];
+    NativePhotoCompressor.compressOverride =
+        (_, {required maxLongEdge, required targetBytes}) async {
+      events.add('compress');
+      if (events.length == 1) return null;
+      return (bytes: jpeg, format: 'jpg', width: 1, height: 1);
+    };
+    addTearDown(() {
+      NativePhotoCompressor.compressOverride = null;
+    });
+    final api = PostActionsApi(
+      getJson: (uri) async {
+        expect(uri.path, '/api/config');
+        return {
+          'ok': 1,
+          'data': {'login': true, 'uid': '123', 'st': 'token'}
+        };
+      },
+      uploadDesktopPhoto: (_,
+          {required uid,
+          original = false,
+          preparedBytes,
+          preparedFormat,
+          maxBytes = 0}) async {
+        events.add('desktop');
+        expect(preparedBytes!.length, bytes.length);
+        return {'ok': 0, 'pid': 'rejected'};
+      },
+      uploadPreparedPostPhoto: (_, __, {preparedBytes, preparedFormat}) async {
+        events.add('mobile');
+        expect(preparedBytes, orderedEquals(jpeg));
+        expect(preparedFormat, 'jpg');
+        return {'pid': 'mobile'};
+      },
+      postForm: (_, fields) async {
+        events.add('publish');
+        expect(fields['picId'], 'mobile');
+        return {'ok': 1};
+      },
+    );
+    await api.publish('Draft', photos: [photo]);
+    expect(events, ['compress', 'desktop', 'compress', 'mobile', 'publish']);
+  });
+
+  for (final scenario in ['large original', 'rate limit', 'session change']) {
+    test('desktop failure prevents mobile retry on $scenario', () async {
+      final directory = await Directory.systemTemp.createTemp('post-guard-');
+      addTearDown(() => directory.delete(recursive: true));
+      PhotoExifSettings.resetForTest(enabled: false);
+      addTearDown(() => PhotoExifSettings.resetForTest());
+      final bytes =
+          Uint8List(scenario == 'large original' ? 5 * 1024 * 1024 : 32)
+            ..setAll(0, ascii.encode('GIF89a'));
+      final photo =
+          await File('${directory.path}/photo.gif').writeAsBytes(bytes);
+      var generation = 0;
+      var desktopCalls = 0;
+      var mobileCalls = 0;
+      final api = PostActionsApi(
+        desktopGeneration: () => generation,
+        getJson: (_) async => {
+          'ok': 1,
+          'data': {'login': true, 'uid': '123', 'st': 'token'}
+        },
+        postForm: (_, __) async => fail('Unexpected post'),
+        uploadDesktopPhoto: (_,
+            {required uid,
+            original = false,
+            preparedBytes,
+            preparedFormat,
+            maxBytes = 0}) async {
+          desktopCalls++;
+          if (scenario == 'session change') generation++;
+          throw FeedException(Copy.logInToContinue,
+              needsSession: true, rateLimited: scenario == 'rate limit');
+        },
+        uploadPreparedPostPhoto: (_, __,
+            {preparedBytes, preparedFormat}) async {
+          mobileCalls++;
+          return {'pid': 'mobile'};
+        },
+      );
+      await expectLater(
+          api.publish('Draft',
+              photos: [photo], originalPhotos: scenario == 'large original'),
+          throwsA(isA<FeedException>().having(
+              (e) => e.displayMessage,
+              'message',
+              scenario == 'session change'
+                  ? Copy.yourLoginHasChangedTryAgain
+                  : Copy.logInToContinue)));
+      expect(desktopCalls, 1);
+      expect(mobileCalls, 0);
+    });
+  }
+
   test('failed uploads and account changes prevent publishing', () async {
     var uploads = 0;
     final api = PostActionsApi(
@@ -322,7 +555,7 @@ void main() {
     expect(writes[2].$2['picId'], 'photo_1');
   });
 
-  test('non-members can send text but cannot upload a photo', () async {
+  test('non-members can send text but cannot attach comment photos', () async {
     var writes = 0;
     final api = PostActionsApi(
       getJson: (uri) async => uri.path == '/api/users/show'

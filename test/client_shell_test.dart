@@ -1,3 +1,4 @@
+import 'package:flutterweibo/feed/feed_refresh_settings.dart';
 import 'package:flutterweibo/identity/user_identity.dart';
 import 'package:flutterweibo/profile/profile_api.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
@@ -678,6 +679,7 @@ void main() {
         same(chatScroll));
     expect(chatScroll.offset, 120);
     await tester.tapAt(tester.getCenter(_bottomTab('消息')));
+    await tester.pump(const Duration(milliseconds: 350));
     await tester.pumpAndSettle();
     expect(chatScroll.offset, 0);
     await openBottomPage(tester, '首页');
@@ -745,7 +747,11 @@ void main() {
     expect(badgeVisible('赞'), isFalse);
     expect(badgeVisible('私信'), isTrue);
     final button = find.widgetWithIcon(IconButton, Icons.done_all_rounded);
-    expect(tester.widget<IconButton>(button).onPressed, isNull);
+    expect(button, findsNothing);
+    final busy = find.ancestor(
+        of: find.byType(CircularProgressIndicator),
+        matching: find.byType(IconButton));
+    expect(tester.widget<IconButton>(busy).onPressed, isNull);
     expect(find.text('已全部标为已读'), findsNothing);
     completion.complete(true);
     await tester.pump();
@@ -999,7 +1005,8 @@ void main() {
     expect(haptics, List.filled(2, 'HapticFeedbackType.selectionClick'));
   });
 
-  testWidgets('settings show eight ordered groups and a separate logout',
+  testWidgets(
+      'settings show five ordered groups, preference sheets and a separate logout',
       (tester) async {
     tester.view.physicalSize = const Size(800, 6000);
     tester.view.devicePixelRatio = 1;
@@ -1013,19 +1020,17 @@ void main() {
     await tester.pumpAndSettle();
 
     final groups = {
-      '账号与资料': ['登录与账号'],
-      '外观与显示': ['外观模式'],
-      '阅读与信息流': ['合并连续重复转发'],
-      '图片与视频': ['图片自动加载', '点进视频自动播放'],
-      '交互与手势': ['长按才打开新微博'],
-      '隐私与安全': [
-        '发布图片时清除 EXIF 信息',
-        '后台多任务模糊',
-        '屏蔽与黑名单',
-        '隐私与水印摘要',
+      '账号': ['登录与账号'],
+      '外观与显示': ['外观模式', '顶栏毛玻璃效果'],
+      '浏览、媒体与交互': [
+        '刷新后浏览位置',
+        '信息流卡片与阅读偏好',
+        '自动加载高清大图',
+        '视频与实况播放偏好',
+        '导航与防误触手势'
       ],
-      '消息与通知': ['后台提醒与通知偏好'],
-      '存储、备份与关于': ['运行诊断与日志'],
+      '通知与隐私': ['后台提醒与通知偏好', '上传图片清除定位与拍摄信息', '后台多任务模糊', '屏蔽与黑名单', '官方隐私与水印'],
+      '数据、支持与关于': ['问题反馈与诊断'],
       null: ['退出当前账号'],
     };
     final sections = tester.widgetList<AppSection>(find.byType(AppSection));
@@ -1038,6 +1043,21 @@ void main() {
         expect(find.descendant(of: section, matching: find.text(row)),
             findsOneWidget);
       }
+    }
+    for (final (title, row) in [
+      ('信息流卡片与阅读偏好', '合并连续重复转发'),
+      ('视频与实况播放偏好', '点进视频自动播放'),
+      ('导航与防误触手势', '长按底栏加号发微博'),
+    ]) {
+      expect(find.text(row), findsNothing);
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(
+          find.descendant(
+              of: find.byType(BottomSheet), matching: find.text(row)),
+          findsOneWidget);
+      Navigator.of(tester.element(find.text(row))).pop();
+      await tester.pumpAndSettle();
     }
   });
 
@@ -1127,7 +1147,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(boardPanel, findsOneWidget);
-    expect(find.text('默认板块'), findsOneWidget);
+    expect(find.text('内置板块'), findsOneWidget);
     expect(find.text('我的分组'), findsOneWidget);
     expect(boardTile('secret'), findsOneWidget);
     expect(find.byType(BottomSheet), findsOneWidget);
@@ -1439,7 +1459,7 @@ void main() {
     await openBottomPage(tester, '我的');
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
-    final row = find.widgetWithText(AppRow, '单次刷新页数');
+    final row = find.widgetWithText(AppRow, '每次刷新加载页数');
     await tester.scrollUntilVisible(row, 120,
         scrollable: find.byType(Scrollable).first);
     await Scrollable.ensureVisible(tester.element(row), alignment: .5);
@@ -1506,25 +1526,42 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('Timeline order is searchable and defaults to newest first',
+        (tester) async {
+      addTearDown(FeedRefreshSettings.resetForTest);
+      await openSettings(tester);
+      await tester.enterText(find.byType(TextField), '逆序');
+      await tester.pumpAndSettle();
+      expect(find.text('从新到旧'), findsOneWidget);
+      await tester.tap(find.text('刷新后浏览位置'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从旧到新'));
+      await tester.pumpAndSettle();
+      expect(
+          FeedRefreshSettings.refreshOrder.value, FeedRefreshOrder.oldestFirst);
+      expect(find.text('从旧到新'), findsOneWidget);
+    });
+
     testWidgets('keyword filters rows and hides other sections',
         (tester) async {
       await openSettings(tester);
       expect(find.text('搜索设置'), findsOneWidget);
-      expect(find.text('交互与手势'), findsOneWidget);
+      expect(find.text('浏览、媒体与交互'), findsOneWidget);
       await tester.enterText(find.byType(TextField), '  IP ');
       await tester.pumpAndSettle();
       expect(find.text('显示 IP 属地'), findsOneWidget);
-      expect(find.text('阅读与信息流'), findsOneWidget);
+      expect(find.text('浏览、媒体与交互'), findsOneWidget);
       expect(find.text('外观与显示'), findsNothing);
       await tester.enterText(find.byType(TextField), '属地');
       await tester.pumpAndSettle();
       expect(find.text('显示 IP 属地'), findsOneWidget);
-      expect(find.text('交互与手势'), findsNothing);
+      expect(find.text('通知与隐私'), findsNothing);
       await tester.enterText(find.byType(TextField), '触感');
       await tester.pumpAndSettle();
       expect(find.text('触感反馈'), findsWidgets);
-      expect(find.text('交互与手势'), findsOneWidget);
-      expect(find.text('阅读与信息流'), findsNothing);
+      expect(find.text('数据、支持与关于'), findsNothing);
+      expect(find.text('浏览、媒体与交互'), findsOneWidget);
+      expect(find.text('通知与隐私'), findsNothing);
     });
 
     testWidgets('feed action switch appears for all search keywords',
@@ -1534,7 +1571,7 @@ void main() {
       for (final keyword in ['转评赞', '转发', '评论', '点赞', 'actions', 'buttons']) {
         await tester.enterText(find.byType(TextField), keyword);
         await tester.pumpAndSettle();
-        expect(find.text('阅读与信息流'), findsOneWidget);
+        expect(find.text('浏览、媒体与交互'), findsOneWidget);
         expect(row, findsOneWidget);
       }
       expect(tester.widget<AppSwitchRow>(row).value, isTrue);
@@ -1551,7 +1588,7 @@ void main() {
       await openSettings(tester);
       await tester.enterText(find.byType(TextField), '纯黑');
       await tester.pumpAndSettle();
-      expect(find.text('交互与手势'), findsNothing);
+      expect(find.text('通知与隐私'), findsNothing);
       final row = find.widgetWithText(AppSwitchRow, 'AMOLED 纯黑暗色');
       expect(row, findsOneWidget);
       expect(tester.widget<AppSwitchRow>(row).onChanged, isNull);
@@ -1568,7 +1605,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('没有找到相关设置'), findsNothing);
       expect(find.text('外观与显示'), findsOneWidget);
-      expect(find.text('交互与手势'), findsOneWidget);
+      expect(find.text('浏览、媒体与交互'), findsOneWidget);
     });
 
     testWidgets(
@@ -1599,6 +1636,8 @@ void main() {
     await openBottomPage(tester, '搜索');
     await openBottomPage(tester, '我的');
     await tester.tap(find.byTooltip('设置'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '热搜');
     await tester.pumpAndSettle();
     final toggle = find.widgetWithText(AppSwitchRow, '搜索页显示热搜');
     await tester.scrollUntilVisible(toggle, 120,

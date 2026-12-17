@@ -26,30 +26,36 @@ Future<AccountSwitcherChoice?> showAccountSwitcher(
       children: [
         AppSection(children: [
           for (final account in accounts)
-            Semantics(
-              selected: account.uid == activeUid,
-              child: AppRow(
-                leading: CachedAvatar(radius: 20, url: account.avatarUrl),
-                title: account.screenName.isEmpty
-                    ? account.uid
-                    : account.screenName,
-                subtitle:
-                    account.uid == activeUid ? strings.currentAccount : null,
-                trailing: account.uid == activeUid
-                    ? Icon(Icons.check,
-                        color: Theme.of(context).colorScheme.primary)
-                    : null,
-                haptic: false,
-                onTap: () {
-                  unawaited(AppHaptics.selection(context));
-                  Navigator.of(context)
-                      .pop<AccountSwitcherChoice>((account: account));
-                },
-              ),
-            ),
+            Builder(builder: (context) {
+              final displayName = account.screenName.trim();
+              final isCurrent = account.uid == activeUid;
+              final showUidSubtitle =
+                  displayName.isNotEmpty && displayName != account.uid;
+              return Semantics(
+                selected: isCurrent,
+                child: AppRow(
+                  leading: CachedAvatar(radius: 20, url: account.avatarUrl),
+                  title: displayName.isEmpty ? account.uid : displayName,
+                  subtitle: showUidSubtitle ? '@${account.uid}' : null,
+                  value: isCurrent ? strings.currentAccount : null,
+                  trailing: isCurrent
+                      ? Icon(Icons.check,
+                          color: Theme.of(context).colorScheme.primary)
+                      : null,
+                  showChevron: false,
+                  haptic: false,
+                  onTap: () {
+                    unawaited(AppHaptics.selection(context));
+                    Navigator.of(context)
+                        .pop<AccountSwitcherChoice>((account: account));
+                  },
+                ),
+              );
+            }),
           AppRow(
             icon: Icons.add,
             title: strings.addAccount,
+            showChevron: false,
             haptic: false,
             onTap: () {
               unawaited(AppHaptics.selection(context));

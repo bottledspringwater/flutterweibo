@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/widgets.dart' show Locale;
 
 import '../feed/feed_data.dart';
@@ -10,6 +12,7 @@ enum ChatGroupRole { none, member, admin, owner }
 typedef GroupMessageDetails = ({
   Map<String, List<ChatLink>> links,
   Map<String, List<ChatMessageReaction>> reactions,
+  Map<String, ChatReplyRef> replies,
 });
 
 class ChatGroupMember {
@@ -505,9 +508,11 @@ class ChatRemoteApi {
     final messages = result['messages'] ??
         _map(result['data'])?['messages'] ??
         _map(result['data'])?['msgs'];
+    final replies = <String, ChatReplyRef>{};
     if (messages is! List) {
       return (
         links: const <String, List<ChatLink>>{},
+        replies: Map<String, ChatReplyRef>.unmodifiable(replies),
         reactions: const <String, List<ChatMessageReaction>>{},
       );
     }
@@ -519,6 +524,7 @@ class ChatRemoteApi {
       final id = _id(row['mid'] ?? row['id'] ?? row['idstr']) ??
           '${row['idstr'] ?? row['id'] ?? row['mid'] ?? ''}';
       if (id.isEmpty) continue;
+      if (parseChatReplyRef(row) case final ref?) replies[id] = ref;
       final body = '${row['content'] ?? row['text'] ?? ''}';
       final links = parseChatLinks(body, row);
       if (links.isNotEmpty) {
@@ -530,8 +536,76 @@ class ChatRemoteApi {
     }
     return (
       links: Map<String, List<ChatLink>>.unmodifiable(extracted),
+      replies: Map<String, ChatReplyRef>.unmodifiable(replies),
       reactions: Map<String, List<ChatMessageReaction>>.unmodifiable(reactions),
     );
+  }
+
+  Future<Map<String, ChatReplyRef>> queryDirectMessageReplies(String uid,
+      {String? maxId, int count = 20}) async {
+    _requireId(uid);
+    final result = await _get('/webim/2/direct_messages/conversation.json', {
+      'uid': uid,
+      'convert_emoji': '1',
+      'count': '$count',
+      'max_id': _id(maxId) ?? '0',
+      'is_include_group': '0',
+      'from_contacts': '1',
+    });
+    final data = _map(result['data']);
+    final messages = result['direct_messages'] ??
+        data?['direct_messages'] ??
+        result['messages'] ??
+        data?['messages'] ??
+        data?['msgs'];
+    final replies = <String, ChatReplyRef>{};
+    if (messages is List) {
+      for (final value in messages) {
+        final row = _map(value);
+        if (row == null) continue;
+        final raw = row['idstr'] ?? row['id'] ?? row['mid'];
+        final id = _id(raw) ?? '${raw ?? ''}';
+        if (id.isEmpty) continue;
+        if (parseChatReplyRef(row) case final ref?) replies[id] = ref;
+      }
+    }
+    return Map<String, ChatReplyRef>.unmodifiable(replies);
+  }
+
+  Future<String?> sendStructuredReply({
+    required bool group,
+    required String chatId,
+    required String text,
+    required String replyMessageId,
+  }) async {
+    _checkCurrent();
+    _requireId(chatId);
+    _requireId(replyMessageId);
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) throw ArgumentError.value(text, 'text');
+    final metadata = jsonEncode({
+      if (group) 'webchat': 1,
+      'clientid': 'webim_${DateTime.now().millisecondsSinceEpoch}',
+      'source_msg_id': int.tryParse(replyMessageId) ?? replyMessageId,
+    });
+    final result = group
+        ? await post('/webim/groupchat/send_message.json', {
+            'content': trimmed,
+            'id': chatId,
+            'media_type': '0',
+            'annotations': metadata,
+            'is_encoded': '0',
+          })
+        : await post('/webim/2/direct_messages/new.json', {
+            'text': trimmed,
+            'uid': chatId,
+            'extensions': metadata,
+            'is_encoded': '0',
+            'decodetime': '1',
+          });
+    _checkCurrent();
+    _checkFailure(result, failure: Copy.deliveryCouldNotBeConfirmedRefreshThe);
+    return _id(result['idstr'] ?? result['id'] ?? result['mid']);
   }
 
   Future<void> recallMessage({

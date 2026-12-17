@@ -7,6 +7,7 @@ import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/comment_images.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/detail/sub_comment_sheet.dart';
 import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
 import 'package:flutterweibo/emoji/emoji_text.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
@@ -140,27 +141,29 @@ void main() {
     final thread = find.byKey(const ValueKey('inline-replies-1'));
     final orderPicker = find.descendant(
       of: find.byKey(const ValueKey('detail-tabs')),
-      matching: find.byType(AppCycleToggle<DetailOrder>),
+      matching: find.byType(ReplyOrderToggle),
     );
     expect(orderPicker, findsOneWidget);
     expect(
       find.descendant(of: thread, matching: find.text('按热度')),
       findsNothing,
     );
-    expect(tester.widget<AppCycleToggle<DetailOrder>>(orderPicker).value,
-        DetailOrder.hot);
+    expect(tester.widget<ReplyOrderToggle>(orderPicker).order, DetailOrder.hot);
     expect(find.descendant(of: orderPicker, matching: find.text('按热度')),
         findsOneWidget);
-    expect(find.text('按时间'), findsNothing);
-    expect(find.text('默认排序'), findsNothing);
-    await tester.tap(orderPicker);
-    await tester.pumpAndSettle();
-    expect(find.text('时间序评论'), findsOneWidget);
-    expect(tester.widget<AppCycleToggle<DetailOrder>>(orderPicker).value,
-        DetailOrder.time);
     expect(find.descendant(of: orderPicker, matching: find.text('按时间')),
         findsOneWidget);
-    await tester.tap(orderPicker);
+    expect(find.text('默认排序'), findsNothing);
+    await tester
+        .tap(find.descendant(of: orderPicker, matching: find.text('按时间')));
+    await tester.pumpAndSettle();
+    expect(find.text('时间序评论'), findsOneWidget);
+    expect(
+        tester.widget<ReplyOrderToggle>(orderPicker).order, DetailOrder.time);
+    expect(find.descendant(of: orderPicker, matching: find.text('按时间')),
+        findsOneWidget);
+    await tester
+        .tap(find.descendant(of: orderPicker, matching: find.text('按热度')));
     await tester.pumpAndSettle();
     expect(commentRequests.last, '/ajax/statuses/buildComments?flow=0');
     expect(find.text('查看 1 条回复'), findsOneWidget);
@@ -210,11 +213,11 @@ void main() {
               return {
                 'ok': 1,
                 'data': [
-                  {...row('7', '主评论', 20), 'total_number': 3},
+                  {...row('1', '主评论', 20), 'total_number': 3},
                 ],
               };
             }
-            expect(params['id'], '7');
+            expect(params['id'], '1');
             final cursor = params['max_id'];
             requests.add((params['flow'], cursor));
             return {
@@ -233,8 +236,8 @@ void main() {
     await tester.tap(expand);
     await tester.pumpAndSettle();
 
-    final thread = find.byKey(const ValueKey('inline-replies-7'));
-    final inlineOrder = find.byKey(const ValueKey('inline-reply-order-7'));
+    final thread = find.byKey(const ValueKey('inline-replies-1'));
+    final inlineOrder = find.byKey(const ValueKey('inline-reply-order-1'));
     Finder inThread(String text) =>
         find.descendant(of: thread, matching: find.text(text));
     double top(String text) => tester.getTopLeft(inThread(text)).dy;
@@ -242,7 +245,8 @@ void main() {
     expect(inThread('按热度'), findsOneWidget);
     await tester.ensureVisible(inlineOrder);
     await tester.pumpAndSettle();
-    await tester.tap(inlineOrder);
+    await tester
+        .tap(find.descendant(of: inlineOrder, matching: find.text('按时间')));
     await tester.pumpAndSettle();
     expect(inThread('按时间'), findsOneWidget);
     expect(top('新回复'), lessThan(top('旧回复')));
@@ -258,7 +262,8 @@ void main() {
 
     await tester.ensureVisible(inlineOrder);
     await tester.pumpAndSettle();
-    await tester.tap(inlineOrder);
+    await tester
+        .tap(find.descendant(of: inlineOrder, matching: find.text('按热度')));
     await tester.pumpAndSettle();
     expect(requests.last, ('0', null));
     expect(inThread('按热度'), findsOneWidget);
@@ -810,14 +815,15 @@ void main() {
     // Detail PostCard must not draw a bottom divider above the 3 tabs.
     final cardBox = tester.widget<DecoratedBox>(find
         .descendant(
-            of: find.byType(PostCard).first, matching: find.byType(DecoratedBox))
+            of: find.byType(PostCard).first,
+            matching: find.byType(DecoratedBox))
         .first);
     expect((cardBox.decoration as BoxDecoration).border, isNull);
 
-    // Sort cycle toggle sits inside detail-tabs when comments tab is active.
+    // Sort toggle sits inside detail-tabs when comments tab is active.
     final tabs = find.byKey(const ValueKey('detail-tabs'));
-    final sort = find.descendant(
-        of: tabs, matching: find.byType(AppCycleToggle<DetailOrder>));
+    final sort =
+        find.descendant(of: tabs, matching: find.byType(ReplyOrderToggle));
     expect(sort, findsOneWidget);
 
     // Switching to reposts hides the on-demand trailing sort control.
@@ -832,14 +838,14 @@ void main() {
 
     final likeBtn = find.byKey(const ValueKey('comment-like-999001'));
     expect(likeBtn, findsOneWidget);
-    expect(find.descendant(of: likeBtn, matching: find.text('2')),
-        findsOneWidget);
+    expect(
+        find.descendant(of: likeBtn, matching: find.text('2')), findsOneWidget);
 
     await tester.tap(likeBtn);
     await tester.pumpAndSettle();
     expect(likedCalls, [('999001', true)]);
-    expect(find.descendant(of: likeBtn, matching: find.text('3')),
-        findsOneWidget);
+    expect(
+        find.descendant(of: likeBtn, matching: find.text('3')), findsOneWidget);
   });
 
   testWidgets(
@@ -919,6 +925,20 @@ void main() {
                   },
                 ],
               },
+              {
+                'idstr': '104',
+                'text': '图文预览评论',
+                'user': {'idstr': '14', 'screen_name': '主评丁'},
+                'reply_count': 1,
+                'comments': [
+                  {
+                    'idstr': '205',
+                    'text': '带文字也有图',
+                    'pic': {'url': 'https://wx1.sinaimg.cn/large/subimg2.jpg'},
+                    'user': {'idstr': '25', 'screen_name': '戊子'},
+                  },
+                ],
+              },
             ],
             'max': 1,
           },
@@ -957,8 +977,8 @@ void main() {
       final singleThread = find.byKey(const ValueKey('inline-replies-101'));
       await tester.ensureVisible(singleThread);
       await tester.pumpAndSettle();
-      final singleAuthor = find.descendant(
-          of: singleThread, matching: find.text('甲子：'));
+      final singleAuthor =
+          find.descendant(of: singleThread, matching: find.text('甲子：'));
       final singleBody = find.descendant(
           of: singleThread,
           matching: find.byWidgetPredicate(
@@ -979,25 +999,24 @@ void main() {
       final wrapThread = find.byKey(const ValueKey('inline-replies-102'));
       await tester.ensureVisible(wrapThread);
       await tester.pumpAndSettle();
-      final wrapAuthor = find.descendant(
-          of: wrapThread, matching: find.text('乙子：'));
+      final wrapAuthor =
+          find.descendant(of: wrapThread, matching: find.text('乙子：'));
       final wrapBody = find.descendant(
           of: wrapThread,
-          matching: find.byWidgetPredicate((w) =>
-              w is EmojiText &&
-              w.text.startsWith('这是一条非常非常长')));
+          matching: find.byWidgetPredicate(
+              (w) => w is EmojiText && w.text.startsWith('这是一条非常非常长')));
       final wrapAuthorBox = tester.getRect(wrapAuthor);
       final wrapBodyBox = tester.getRect(wrapBody);
       expect(wrapBodyBox.height, greaterThan(wrapAuthorBox.height * 1.5));
-      expect((wrapAuthorBox.top - wrapBodyBox.top).abs(),
-          lessThanOrEqualTo(0.5));
+      expect(
+          (wrapAuthorBox.top - wrapBodyBox.top).abs(), lessThanOrEqualTo(0.5));
 
-      final emojiAuthor = find.descendant(
-          of: wrapThread, matching: find.text('丙子：'));
+      final emojiAuthor =
+          find.descendant(of: wrapThread, matching: find.text('丙子：'));
       final emojiBody = find.descendant(
           of: wrapThread,
-          matching: find.byWidgetPredicate(
-              (w) => w is EmojiText && w.text == '[2021]'));
+          matching: find
+              .byWidgetPredicate((w) => w is EmojiText && w.text == '[2021]'));
       expect(
         (tester.getCenter(emojiAuthor).dy - tester.getCenter(emojiBody).dy)
             .abs(),
@@ -1008,14 +1027,36 @@ void main() {
       final imgThread = find.byKey(const ValueKey('inline-replies-103'));
       await tester.ensureVisible(imgThread);
       await tester.pumpAndSettle();
-      final imgAuthor = find.descendant(
-          of: imgThread, matching: find.text('丁子：'));
+      final imgAuthor =
+          find.descendant(of: imgThread, matching: find.text('丁子：'));
       final imgChip = find.descendant(
           of: imgThread, matching: find.byType(CommentInlineImageChip));
       expect(
         (tester.getCenter(imgAuthor).dy - tester.getCenter(imgChip).dy).abs(),
         lessThanOrEqualTo(0.5),
       );
+
+      // 4. Text + image reply: image chip aligns left with body text, not author.
+      final textImgThread = find.byKey(const ValueKey('inline-replies-104'));
+      await tester.ensureVisible(textImgThread);
+      await tester.pumpAndSettle();
+      final textImgAuthor =
+          find.descendant(of: textImgThread, matching: find.text('戊子：'));
+      final textImgBody = find.descendant(
+          of: textImgThread,
+          matching: find
+              .byWidgetPredicate((w) => w is EmojiText && w.text == '带文字也有图'));
+      final textImgChip = find.descendant(
+          of: textImgThread, matching: find.byType(CommentInlineImageChip));
+      final textImgAuthorBox = tester.getRect(textImgAuthor);
+      final textImgBodyBox = tester.getRect(textImgBody);
+      final textImgChipBox = tester.getRect(textImgChip);
+      expect((textImgAuthorBox.top - textImgBodyBox.top).abs(),
+          lessThanOrEqualTo(0.5));
+      expect((textImgChipBox.left - textImgBodyBox.left).abs(),
+          lessThanOrEqualTo(0.5));
+      expect(textImgChipBox.left, greaterThan(textImgAuthorBox.left));
+      expect(textImgChipBox.top, greaterThanOrEqualTo(textImgBodyBox.bottom));
     }
 
     await pumpDetail(ReadingTextSize.large);

@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../l10n/app_localizations.dart';
-import '../l10n/copy.dart';
+import '../l10n/ui_text.dart';
 import '../ui/app_ui.dart';
 import '../widgets/auto_pagination.dart';
 import 'hot_search_api.dart';
@@ -16,10 +16,14 @@ class HotSearchFeed extends StatefulWidget {
       required this.onSearch,
       this.leading,
       this.scrollController,
-      this.tabController});
+      this.tabController,
+      this.initialCategory = HotSearchBoard.realtime,
+      this.onCategoryChanged});
   final Widget? leading;
   final ScrollController? scrollController;
   final TabPageController? tabController;
+  final HotSearchBoard initialCategory;
+  final ValueChanged<HotSearchBoard>? onCategoryChanged;
 
   final HotSearchApi api;
   final ValueChanged<String> onSearch;
@@ -37,7 +41,7 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
   final _rows = <HotSearchBoard, List<HotSearchEntry>>{};
   final _loading = <HotSearchBoard>{};
   final _errors = <HotSearchBoard, Object>{};
-  HotSearchBoard _selected = HotSearchBoard.realtime;
+  late HotSearchBoard _selected = widget.initialCategory;
   // Per-board request revision: a forced reload or an API swap supersedes
   // any request still in flight for that board.
   final _revisions = <HotSearchBoard, int>{};
@@ -76,6 +80,10 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
       oldWidget.tabController?.detach(this);
       _bindTab();
     }
+    if (oldWidget.initialCategory != widget.initialCategory &&
+        widget.initialCategory != _selected) {
+      _selected = widget.initialCategory;
+    }
     if (!identical(oldWidget.api, widget.api)) {
       // A different API (session) owns new data: drop everything the old one
       // produced and invalidate its in-flight requests.
@@ -91,6 +99,16 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
           if (mounted && !_rows.containsKey(_selected)) _load(_selected);
         });
       }
+    } else if (oldWidget.initialCategory != widget.initialCategory &&
+        !_rows.containsKey(_selected) &&
+        !_errors.containsKey(_selected)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            !_rows.containsKey(_selected) &&
+            !_errors.containsKey(_selected)) {
+          _load(_selected);
+        }
+      });
     }
   }
 
@@ -128,9 +146,22 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
       if (current()) setState(() => _rows[board] = rows);
     } catch (error) {
       if (current()) {
-        setState(() => _errors[board] = error is FeedException
+        final message = error is FeedException
             ? error.displayMessage
-            : Copy.searchFailedCheckYourConnectionAndTry);
+            : Copy.searchFailedCheckYourConnectionAndTry;
+        final cachedRows = _rows[board] ?? _boardCache[api]?[board]?.rows;
+        if (cachedRows != null && cachedRows.isNotEmpty) {
+          setState(() {
+            _rows[board] = cachedRows;
+            _errors.remove(board);
+          });
+          if (board == _selected) {
+            showAppToast(context, ui(context, message),
+                tone: AppToastTone.error);
+          }
+        } else {
+          setState(() => _errors[board] = message);
+        }
       }
     } finally {
       if (current()) setState(() => _loading.remove(board));
@@ -140,6 +171,7 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
   void _select(HotSearchBoard board) {
     if (board == _selected) return;
     setState(() => _selected = board);
+    widget.onCategoryChanged?.call(board);
     if (!_rows.containsKey(board) && !_errors.containsKey(board)) _load(board);
   }
 
@@ -223,21 +255,36 @@ class _HotSearchFeedState extends State<HotSearchFeed> {
                     loading: loading,
                     hasMore: false,
                     error: error,
-                    onRetry: () => _load(board),
-                    onLoadMore: () => _load(board),
+                    onRetry: () => _load(board, force: true),
+                    onLoadMore: () => _load(board, force: true),
                     endLabel: Copy.noResultsFound,
                   );
                 }
                 final item = rows[index];
-                return ListTile(
-                  dense: true,
-                  leading: Text('${item.rank}',
+                return AppRow(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: appPageGutter, vertical: 8),
+                  leading: SizedBox(
+                    width: 24,
+                    child: Text(
+                      '${item.rank}',
                       style: theme.textTheme.labelLarge?.copyWith(
-                          color: item.rank <= 3
-                              ? theme.colorScheme.primary
-                              : null)),
-                  title: SafeEmojiText(item.title),
-                  trailing: item.badge == null ? null : Text(item.badge!),
+                        color: item.rank <= 3
+                            ? theme.colorScheme.primary
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  titleWidget: SafeEmojiText(item.title),
+                  trailing: item.badge == null
+                      ? null
+                      : Text(
+                          item.badge!,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: theme.colorScheme.primary,
+                          ),
+                        ),
+                  showChevron: false,
                   onTap: () => widget.onSearch(item.query),
                 );
               },

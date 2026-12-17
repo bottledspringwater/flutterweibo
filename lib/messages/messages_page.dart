@@ -3,12 +3,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/rendering.dart' show ScrollDirection;
-import 'package:flutter/scheduler.dart';
 
 import '../feed/feed_list.dart' show ReadingFeedButton;
 import '../navigation/glass_bottom_navigation.dart';
 import '../reading/reading_position.dart';
+import '../reading/return_to_reading_controller.dart';
 import '../session/app_mutation_bus.dart';
+import '../ui/app_theme_data.dart' show appInputRadius;
 import '../ui/app_ui.dart';
 import '../l10n/app_localizations.dart';
 import '../navigation/home_board_navigation.dart';
@@ -48,6 +49,7 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
     required this.labelBuilder,
     this.selectedTabKey,
     this.markAllReadAction,
+    this.markingAllRead = false,
     this.page,
   });
 
@@ -60,6 +62,7 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
   final Widget Function(MessageKind?, Widget) labelBuilder;
   final GlobalKey? selectedTabKey;
   final Widget? markAllReadAction;
+  final bool markingAllRead;
   final ValueListenable<double?>? page;
 
   @override
@@ -72,11 +75,13 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
     return LayoutBuilder(builder: (context, constraints) {
       final kind = selected;
       final width = constraints.maxWidth;
-      final compact = markAllReadAction != null && width <= 400;
+      final narrow = width <= 400;
+      final hasMarkAction = markAllReadAction != null || markingAllRead;
+      final showCategory = kind != null && kind != MessageKind.likes;
       return HomeStyleTopBar(
         tabs: HomeStyleTabs<MessageKind?>(
           id: 'messages',
-          compact: compact,
+          compact: narrow,
           selected: kind,
           selectedTabKey: selectedTabKey,
           page: page,
@@ -91,12 +96,17 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
           onDoubleTapSelected: onDoubleTapSelected,
         ),
         actions: [
-          if (kind != null && kind != MessageKind.likes)
+          if (showCategory)
             Padding(
               padding: EdgeInsetsDirectional.only(
-                  end: markAllReadAction == null ? 8 : 0),
-              child: SizedBox(
-                width: compact ? 72 : (width * .25).clamp(76.0, 112.0),
+                end: hasMarkAction ? 0 : (narrow ? 4 : 8),
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: narrow
+                      ? (hasMarkAction ? 96 : 112)
+                      : (width * .28).clamp(88.0, 128.0),
+                ),
                 child: Align(
                   alignment: AlignmentDirectional.centerEnd,
                   child: NotificationCategorySelector(
@@ -108,10 +118,94 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
                 ),
               ),
             ),
-          if (markAllReadAction case final action?) action,
+          if (hasMarkAction)
+            Padding(
+              padding: EdgeInsetsDirectional.only(end: narrow ? 2 : 4),
+              child: _MarkAllReadActionHost(
+                action: markAllReadAction,
+                busy: markingAllRead,
+                compact: narrow,
+              ),
+            ),
         ],
       );
     });
+  }
+}
+
+class _MarkAllReadActionHost extends StatefulWidget {
+  const _MarkAllReadActionHost({
+    required this.action,
+    required this.busy,
+    required this.compact,
+  });
+
+  final Widget? action;
+  final bool busy;
+  final bool compact;
+
+  @override
+  State<_MarkAllReadActionHost> createState() => _MarkAllReadActionHostState();
+}
+
+class _MarkAllReadActionHostState extends State<_MarkAllReadActionHost> {
+  bool _inFlight = false;
+
+  void _invoke(VoidCallback callback) {
+    if (_inFlight) return;
+    final Object? result = (callback as dynamic)();
+    if (result is Future) {
+      setState(() => _inFlight = true);
+      unawaited(result.whenComplete(() {
+        if (mounted) setState(() => _inFlight = false);
+      }));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final action = widget.action;
+    final iconButton = action is IconButton ? action : null;
+    final clearing = widget.busy ||
+        _inFlight ||
+        (iconButton != null && iconButton.onPressed == null);
+    const spinner = SizedBox(
+      width: 18,
+      height: 18,
+      child: CircularProgressIndicator(strokeWidth: 2),
+    );
+    Widget built;
+    if (iconButton != null) {
+      final originalOnPressed = iconButton.onPressed;
+      built = IconButton(
+        key: iconButton.key,
+        tooltip: iconButton.tooltip,
+        style: iconButton.style,
+        onPressed: clearing || originalOnPressed == null
+            ? null
+            : () => _invoke(originalOnPressed),
+        icon: clearing ? spinner : iconButton.icon,
+      );
+    } else if (clearing) {
+      built = const IconButton(
+        onPressed: null,
+        icon: spinner,
+      );
+    } else {
+      built = action!;
+    }
+    if (!widget.compact) return built;
+    return IconButtonTheme(
+      data: IconButtonThemeData(
+        style: IconButton.styleFrom(
+          padding: const EdgeInsets.all(6),
+          minimumSize: const Size(34, 34),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+        ),
+      ),
+      child: built,
+    );
   }
 }
 
@@ -179,6 +273,7 @@ class MessagesPage extends StatefulWidget {
       this.embeddedCategory,
       this.initialCategory,
       this.onCategoryChanged,
+      this.onSynced,
       this.scroll,
       this.cache,
       this.cacheUid,
@@ -194,6 +289,7 @@ class MessagesPage extends StatefulWidget {
   final int? embeddedCategory;
   final int? initialCategory;
   final ValueChanged<int>? onCategoryChanged;
+  final void Function(Enum category)? onSynced;
   final bool allowRelogin;
   final bool enableReturnToReading;
   final int unreadCount;
@@ -212,17 +308,8 @@ class MessagesPage extends StatefulWidget {
   State<MessagesPage> createState() => _MessagesPageState();
 }
 
-class _MessageCategoryReadingState {
-  ReadingPosition? returnPosition;
-  ReadingPosition? upwardAnchor;
-  bool returnDismissed = false;
-  double? dismissedAtPixels;
-}
-
 class _MessagesPageState extends State<MessagesPage>
     with MessageSync<MessagesPage> {
-  static const _upwardReturnThreshold = 120.0;
-  static const _returnClearTolerance = 40.0;
   static const _autoSyncInterval = Duration(seconds: 90);
 
   String get _scope =>
@@ -251,10 +338,9 @@ class _MessagesPageState extends State<MessagesPage>
       _scroll.position.hasContentDimensions;
 
   final _readingViewport = ReadingViewport();
-  final _categoryReading = <Enum, _MessageCategoryReadingState>{};
+  final _categoryReading = <Enum, ReturnToReadingController>{};
   int _readingRevision = 0;
   bool _returning = false, _jumpingProgrammatically = false;
-  double? _lastScrollPixels;
 
   AppLocalizations _strings(BuildContext context) =>
       AppLocalizations.of(context) ??
@@ -264,8 +350,9 @@ class _MessagesPageState extends State<MessagesPage>
   bool get _supportsReadingMemory =>
       widget.enableReturnToReading && widget.kind == MessageKind.reposts;
 
-  _MessageCategoryReadingState _catState([Enum? category]) => _categoryReading
-      .putIfAbsent(category ?? _category, _MessageCategoryReadingState.new);
+  ReturnToReadingController _catState([Enum? category]) =>
+      _categoryReading.putIfAbsent(category ?? _category,
+          () => ReturnToReadingController(() => setState(() {})));
 
   String _entryViewportId(Enum category, String id) => '${category.name}:$id';
 
@@ -286,43 +373,25 @@ class _MessagesPageState extends State<MessagesPage>
     return _readingViewport.capture(_scroll, ids);
   }
 
-  void _refreshUpwardAnchor(Enum category, _MessageCategoryReadingState state) {
-    if (_returning ||
-        _jumpingProgrammatically ||
-        !_supportsReadingMemory ||
-        _category != category ||
-        state.returnPosition != null ||
-        state.returnDismissed ||
-        !_hasAttachedScroll) {
-      return;
+  void _handleScrollToTop() {
+    if (!_hasAttachedScroll) return;
+    final position = _scroll.position;
+    if (_supportsReadingMemory) {
+      _catState().beforeJump(position, _captureCurrentReadingPosition);
     }
-    final pixels =
-        math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
-    if (state.upwardAnchor == null ||
-        pixels >= state.upwardAnchor!.pixels - 20) {
-      final captured = _captureCurrentReadingPosition(category);
-      if (captured != null) {
-        state.upwardAnchor = captured;
-      } else if (SchedulerBinding.instance.schedulerPhase ==
-          SchedulerPhase.persistentCallbacks) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _refreshUpwardAnchor(category, state);
-        });
-      }
+    _readingRevision++;
+    _scroll.jumpTo(position.minScrollExtent);
+  }
+
+  void _clearReading() {
+    for (final state in _categoryReading.values) {
+      state.dispose();
     }
+    _categoryReading.clear();
   }
 
   void _dismissReturnToReading() {
-    unawaited(AppHaptics.selection(context));
-    final state = _catState();
-    setState(() {
-      state.returnPosition = null;
-      state.upwardAnchor = null;
-      state.returnDismissed = true;
-      state.dismissedAtPixels = _hasAttachedScroll
-          ? math.max(_scroll.position.pixels, _scroll.position.minScrollExtent)
-          : null;
-    });
+    _catState().dismiss();
   }
 
   Future<void> _returnToReading() async {
@@ -330,12 +399,13 @@ class _MessagesPageState extends State<MessagesPage>
     final category = _category;
     if (!_supportsReadingMemory || _returning) return;
     final state = _catState(category);
-    final saved = state.returnPosition;
+    final saved = state.target;
     if (saved == null) return;
     unawaited(AppHaptics.light(context));
     final revision = ++_readingRevision;
     setState(() => _returning = true);
-    final restored = await _readingViewport.restore(
+    state.dismiss();
+    await _readingViewport.restore(
       saved,
       _scroll,
       _itemViewportIds(category),
@@ -343,78 +413,7 @@ class _MessagesPageState extends State<MessagesPage>
           mounted && revision == _readingRevision && _category == category,
     );
     if (!mounted) return;
-    setState(() {
-      _returning = false;
-      if (restored && revision == _readingRevision) {
-        state.returnPosition = null;
-        state.upwardAnchor = null;
-        state.returnDismissed = false;
-        state.dismissedAtPixels = null;
-      }
-    });
-    if (restored && revision == _readingRevision && _hasAttachedScroll) {
-      _lastScrollPixels = _scroll.position.pixels;
-      state.upwardAnchor = _captureCurrentReadingPosition(category);
-    }
-  }
-
-  void _updateScrollState() {
-    if (!mounted || !_hasAttachedScroll) return;
-    final position = _scroll.position;
-    final pixels = position.pixels;
-    final prev = _lastScrollPixels;
-    _lastScrollPixels = pixels;
-    if (_returning ||
-        _jumpingProgrammatically ||
-        !_supportsReadingMemory ||
-        _controller.items.isEmpty) {
-      return;
-    }
-
-    final state = _catState();
-    final clampedPixels = math.max(pixels, position.minScrollExtent);
-    final saved = state.returnPosition;
-    if (saved != null) {
-      if (prev != null &&
-          pixels > prev &&
-          clampedPixels >= saved.pixels - _returnClearTolerance) {
-        setState(() {
-          state.returnPosition = null;
-          state.upwardAnchor = null;
-        });
-      }
-      return;
-    }
-
-    if (state.returnDismissed) {
-      final baseline = state.dismissedAtPixels;
-      if (baseline == null || clampedPixels < baseline) {
-        state.dismissedAtPixels = clampedPixels;
-      } else if (clampedPixels > baseline + 60) {
-        state.returnDismissed = false;
-        state.dismissedAtPixels = null;
-      }
-      return;
-    }
-
-    if (prev != null && pixels > prev + 1) {
-      if (state.upwardAnchor != null &&
-          clampedPixels > state.upwardAnchor!.pixels + 20) {
-        state.upwardAnchor = null;
-      }
-      return;
-    }
-
-    if (prev != null && pixels < prev) {
-      final anchor = state.upwardAnchor ??= _captureCurrentReadingPosition();
-      if (anchor != null &&
-          anchor.pixels - clampedPixels >= _upwardReturnThreshold) {
-        setState(() {
-          state.returnPosition = anchor;
-          state.upwardAnchor = null;
-        });
-      }
-    }
+    setState(() => _returning = false);
   }
 
   bool _onScroll(ScrollNotification notification) {
@@ -425,10 +424,8 @@ class _MessagesPageState extends State<MessagesPage>
               notification.direction != ScrollDirection.idle)) {
         _readingRevision++;
       }
-      if (notification is ScrollStartNotification ||
-          notification is ScrollEndNotification) {
-        final category = _category;
-        _refreshUpwardAnchor(category, _catState(category));
+      if (_supportsReadingMemory && !_returning && !_jumpingProgrammatically) {
+        _catState().observe(notification, _captureCurrentReadingPosition);
       }
     }
     return false;
@@ -446,8 +443,7 @@ class _MessagesPageState extends State<MessagesPage>
   }
 
   Widget _readingOverlay(BuildContext context) {
-    final returnPos =
-        _supportsReadingMemory ? _catState().returnPosition : null;
+    final returnPos = _supportsReadingMemory ? _catState().target : null;
     if (returnPos == null) {
       return const SizedBox.shrink();
     }
@@ -510,6 +506,11 @@ class _MessagesPageState extends State<MessagesPage>
                   : MentionCategory.posts);
           ensureCurrent();
           bus.recordSuccess(_scope);
+          if (page == 1 &&
+              _category == category &&
+              TickerMode.valuesOf(context).enabled) {
+            widget.onSynced?.call(category);
+          }
           return result;
         } on FeedException catch (error) {
           if (current() && error.rateLimited) bus.recordRateLimit(_scope);
@@ -519,10 +520,12 @@ class _MessagesPageState extends State<MessagesPage>
     );
   }
 
+  late final _topHandler = _handleScrollToTop;
+
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_updateScrollState);
+    registerScrollToTopHandler(_scroll, _topHandler);
     if (widget.cache != null) {
       startMessageSync(() {
         if (AppMutationBus.instance.isBackedOff(_scope)) {
@@ -584,6 +587,7 @@ class _MessagesPageState extends State<MessagesPage>
     super.didChangeDependencies();
     final visible = TickerMode.valuesOf(context).enabled;
     final becameVisible = visible && !_wasVisible;
+    if (!visible && _wasVisible) _clearReading();
     _wasVisible = visible;
     if (becameVisible) {
       _syncCategoryIfNeeded();
@@ -594,20 +598,23 @@ class _MessagesPageState extends State<MessagesPage>
   void didUpdateWidget(covariant MessagesPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.scroll != widget.scroll) {
-      (oldWidget.scroll ?? _ownedScroll)?.removeListener(_updateScrollState);
+      _clearReading();
+      final oldScroll = oldWidget.scroll ?? _ownedScroll;
+      if (oldScroll != null) {
+        unregisterScrollToTopHandler(oldScroll, _topHandler);
+      }
       if (widget.scroll != null) {
         _ownedScroll?.dispose();
         _ownedScroll = null;
       }
-      _scroll.addListener(_updateScrollState);
-      _lastScrollPixels = _hasAttachedScroll ? _scroll.position.pixels : null;
+      registerScrollToTopHandler(_scroll, _topHandler);
     }
     if (oldWidget.sessionListenable != widget.sessionListenable)
       _watchSession();
     if (oldWidget.enableReturnToReading != widget.enableReturnToReading &&
         !widget.enableReturnToReading) {
       _readingRevision++;
-      _categoryReading.clear();
+      _clearReading();
     }
     if (widget.unreadCount < oldWidget.unreadCount) {
       if (widget.unreadCount <= 0) {
@@ -649,7 +656,8 @@ class _MessagesPageState extends State<MessagesPage>
 
   @override
   void dispose() {
-    _scroll.removeListener(_updateScrollState);
+    unregisterScrollToTopHandler(_scroll, _topHandler);
+    _clearReading();
     _ownedScroll?.dispose();
     for (final controller in _controllers.values) {
       controller.dispose();
@@ -667,8 +675,7 @@ class _MessagesPageState extends State<MessagesPage>
 
   void _reset() {
     _readingRevision++;
-    _categoryReading.clear();
-    _lastScrollPixels = null;
+    _clearReading();
     _loaded.clear();
     _syncedUnread.clear();
     for (final controller in _controllers.values) {
@@ -688,11 +695,7 @@ class _MessagesPageState extends State<MessagesPage>
 
   Future<void> _refresh() {
     _checkSession();
-    final state = _catState();
-    state.returnPosition = null;
-    state.upwardAnchor = null;
-    state.returnDismissed = false;
-    state.dismissedAtPixels = null;
+    setState(_catState().reset);
     _loaded.add(_category);
     _syncedUnread[_category] = widget.unreadCount;
     return _controller.refresh();
@@ -701,6 +704,7 @@ class _MessagesPageState extends State<MessagesPage>
   void _select(int index) {
     _checkSession();
     _readingRevision++;
+    _categoryReading[_category]?.reset();
     _jumpingProgrammatically = true;
     setState(() => _selected = index);
     if (widget.embeddedCategory == null) widget.onCategoryChanged?.call(index);
@@ -710,12 +714,8 @@ class _MessagesPageState extends State<MessagesPage>
     } else if (TickerMode.valuesOf(context).enabled) {
       _syncCategoryIfNeeded();
     }
-    final targetCategory = _category;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _category == targetCategory) {
-        _lastScrollPixels = _hasAttachedScroll ? _scroll.position.pixels : null;
-      }
-      _jumpingProgrammatically = false;
+      if (mounted) _jumpingProgrammatically = false;
     });
   }
 
@@ -800,7 +800,7 @@ class _MessagesPageState extends State<MessagesPage>
         children: [
           if (target.images.firstOrNull case final image?) ...[
             ClipRRect(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(appMediaThumbRadius),
               child: CachedImage(
                 image.thumbnailUrl,
                 width: 44,
@@ -824,7 +824,8 @@ class _MessagesPageState extends State<MessagesPage>
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
         color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(10),
+        border: Border.fromBorderSide(appSurfaceBorder(colors)),
+        borderRadius: BorderRadius.circular(appInputRadius),
       ),
       child: content,
     );
@@ -952,6 +953,28 @@ class _MessagesPageState extends State<MessagesPage>
                               itemCount: items.length + 1,
                               itemBuilder: (context, index) {
                                 if (index == items.length) {
+                                  final needsLogin = widget.allowRelogin &&
+                                      _controller.needsSession;
+                                  if (needsLogin &&
+                                      !_controller.loading &&
+                                      _controller.error != null) {
+                                    return AppStateView(
+                                      title: _controller.error!,
+                                      diagnosticTag:
+                                          _controller.errorDiagnosticTag,
+                                      actions: [
+                                        FilledButton(
+                                          onPressed: _login,
+                                          child:
+                                              const UiText(Copy.logInToWeibo),
+                                        ),
+                                        TextButton(
+                                          onPressed: _controller.retry,
+                                          child: const UiText(Copy.retry),
+                                        ),
+                                      ],
+                                    );
+                                  }
                                   return PaginationFooter(
                                     loading: _controller.loading,
                                     hasMore: _controller.hasMore,
@@ -964,12 +987,12 @@ class _MessagesPageState extends State<MessagesPage>
                                         ? Copy.noNotificationsYet
                                         : Copy.youReAllCaughtUp,
                                     actions: [
-                                      if (widget.allowRelogin &&
-                                          _controller.needsSession)
-                                        TextButton(
-                                            onPressed: _login,
-                                            child:
-                                                const UiText(Copy.logInToWeibo))
+                                      if (needsLogin)
+                                        FilledButton(
+                                          onPressed: _login,
+                                          child:
+                                              const UiText(Copy.logInToWeibo),
+                                        ),
                                     ],
                                   );
                                 }
@@ -1021,13 +1044,12 @@ class _MessagesPageState extends State<MessagesPage>
                                                 CrossAxisAlignment.start,
                                             children: [
                                               if (!widget.embedded &&
-                                                  entry.time.isNotEmpty)
+                                                  entry.time.isNotEmpty) ...[
                                                 UiText(
                                                     formatWeiboTime(entry.time),
                                                     style: timeStyle),
-                                              SizedBox(
-                                                  height:
-                                                      widget.embedded ? 4 : 6),
+                                                const SizedBox(height: 6)
+                                              ],
                                               if (entry.systemText ||
                                                   body.text.isNotEmpty)
                                                 Builder(builder: (linkContext) {
@@ -1068,14 +1090,13 @@ class _MessagesPageState extends State<MessagesPage>
                                                           label == postImageLinkLabel && isPostImageLink(uri) ? () => unawaited(openInlineImageLink(linkContext, uri)) : null);
                                                 }),
                                               if (entry.images.isNotEmpty)
-                                                Padding(
-                                                  padding: EdgeInsets.only(
-                                                      top: body.text.isNotEmpty
-                                                          ? 6
-                                                          : 0),
-                                                  child: CommentImages(
-                                                      images: entry.images),
-                                                ),
+                                                CommentImages(
+                                                    padding: EdgeInsets.only(
+                                                        top:
+                                                            body.text.isNotEmpty
+                                                                ? 6
+                                                                : 0),
+                                                    images: entry.images),
                                               if (contextCard != null)
                                                 contextCard,
                                               if (entry.deleted ||
@@ -1120,11 +1141,12 @@ class _MessagesPageState extends State<MessagesPage>
             ],
           );
         });
+    final narrow = MediaQuery.sizeOf(context).width <= 400;
     if (widget.embedded) {
       return Column(children: [
         if (filters != null)
           Padding(
-            padding: const EdgeInsetsDirectional.only(end: 12),
+            padding: EdgeInsetsDirectional.only(end: narrow ? 6 : 12),
             child: Align(
                 alignment: AlignmentDirectional.centerEnd, child: filters),
           ),
@@ -1140,10 +1162,10 @@ class _MessagesPageState extends State<MessagesPage>
           actions: [
             if (filters != null)
               Padding(
-                padding: const EdgeInsetsDirectional.only(end: 12),
+                padding: EdgeInsetsDirectional.only(end: narrow ? 6 : 12),
                 child: Center(
                     child: SizedBox(
-                        width: 130,
+                        width: narrow ? 112 : 130,
                         child: Align(
                           alignment: AlignmentDirectional.centerEnd,
                           child: filters,

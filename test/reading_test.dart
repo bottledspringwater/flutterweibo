@@ -127,7 +127,8 @@ void main() {
     network = 'offline';
     await restarted.fillGap('4');
     expect(restarted.canFillGap('4'), true);
-    expect(restarted.error, isNotNull);
+    expect(restarted.gapError('4'), isNotNull);
+    expect(restarted.error, isNull);
     network = 'later';
     await restarted.fillGap('4');
     expect(restarted.hasGapBefore('4'), false);
@@ -367,6 +368,8 @@ void main() {
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('回到刚才'));
+    await tester.pump();
+    expect(find.text('回到刚才'), findsNothing);
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(find.text('Post 5')).dy, inInclusiveRange(0, 220));
 

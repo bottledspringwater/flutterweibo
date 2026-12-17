@@ -165,8 +165,9 @@ void main() {
                   store:
                       OriginalPostDraftStore(const FlutterSecureStorage(), '7'),
                   checkPhotoAccess: actions.checkPhotoAccess,
-                  sendOriginal: (draft) =>
-                      actions.publish(draft.text, photos: draft.photos),
+                  sendOriginal: (draft) => actions.publish(draft.text,
+                      photos: draft.photos,
+                      originalPhotos: draft.originalPhotos),
                 ),
               ));
             } else {
@@ -175,9 +176,12 @@ void main() {
                 actions: actions,
                 title: mode,
                 allowEmpty: mode == 'repost',
-                send: (text, file) => mode == 'comment'
-                    ? actions.comment('123', text, photo: file)
-                    : actions.repost('123', text, photo: file),
+                sendWithPhotoOptions: (text, file, originalPhotos) =>
+                    mode == 'comment'
+                        ? actions.comment('123', text,
+                            photo: file, originalPhotos: originalPhotos)
+                        : actions.repost('123', text,
+                            photo: file, originalPhotos: originalPhotos),
               );
             }
           },
@@ -219,20 +223,38 @@ void main() {
     });
   }
 
-  test('a valid ordinary JPEG at or above 5 MiB is rejected', () async {
+  test('ordinary JPEG staging enforces the 5 MiB and 25 MiB limits', () async {
     final directory = await Directory.systemTemp.createTemp('large-still-');
     addTearDown(() => directory.delete(recursive: true));
-    for (final size in [_limit, _limit + 1024]) {
+    final tooLarge = throwsA(isA<FeedException>().having(
+      (error) => error.displayMessage,
+      'message',
+      Copy.composerPhotoTooLarge,
+    ));
+    const limit = OriginalPostDraft.maxPhotoBytes;
+    const stagingLimit = OriginalPostDraft.maxOriginalPhotoBytes;
+    for (final size in [
+      limit,
+      limit + 1024,
+      stagingLimit,
+      stagingLimit + 1024
+    ]) {
       final source = await File('${directory.path}/normal.jpg')
           .writeAsBytes(_jpegAtSize(size));
+      final picked = XFile(source.path);
       await expectLater(
-        OriginalPostDraftStore.stagePhoto(XFile(source.path), directory),
-        throwsA(isA<FeedException>().having(
-          (error) => error.displayMessage,
-          'message',
-          Copy.composerPhotoTooLarge,
-        )),
+        OriginalPostDraftStore.stagePhoto(picked, directory),
+        tooLarge,
       );
+      for (final preserveOriginal in [false, true]) {
+        final staged = OriginalPostDraftStore.stagePhoto(picked, directory,
+            maxBytes: stagingLimit, preserveOriginal: preserveOriginal);
+        if (size >= stagingLimit) {
+          await expectLater(staged, tooLarge);
+        } else {
+          expect(await (await staged).length(), size);
+        }
+      }
     }
   });
 

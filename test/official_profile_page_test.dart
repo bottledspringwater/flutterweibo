@@ -103,6 +103,10 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(writes, 1);
+    ScaffoldMessenger.of(tester
+            .element(find.byKey(const ValueKey('profile-edit-description'))))
+        .clearSnackBars();
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('profile-edit-description')));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -136,6 +140,10 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(writes, 1);
+    ScaffoldMessenger.of(tester
+            .element(find.byKey(const ValueKey('profile-edit-description'))))
+        .clearSnackBars();
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('profile-edit-description')));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing);

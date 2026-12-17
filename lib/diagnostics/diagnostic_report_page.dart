@@ -185,9 +185,13 @@ class _DiagnosticReportPageState extends State<DiagnosticReportPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const UiText(Copy.reportAProblem)),
-        body: SafeArea(
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(
+            Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
+    return Scaffold(
+      appBar: AppBar(title: Text(strings.settingsRuntimeDiagnostics)),
+      body: SafeArea(
           top: false,
           child: ListView(
             padding: const EdgeInsets.all(20),
@@ -227,4 +231,5 @@ class _DiagnosticReportPageState extends State<DiagnosticReportPage> {
           ),
         ),
       );
+  }
 }

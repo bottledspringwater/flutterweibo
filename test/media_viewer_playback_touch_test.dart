@@ -79,6 +79,20 @@ Future<void> _open(WidgetTester tester, Widget viewer,
 }
 
 void main() {
+  void networkImageTest(String description, WidgetTesterCallback body) {
+    testWidgets(description, (tester) async {
+      debugNetworkImageHttpClientProvider = () => CoverImageClient();
+      try {
+        await body(tester);
+      } finally {
+        debugNetworkImageHttpClientProvider = null;
+        await tester.pumpWidget(const SizedBox.shrink());
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      }
+    });
+  }
+
   TestWidgetsFlutterBinding.ensureInitialized();
   late _Player player;
   setUp(() {
@@ -87,7 +101,8 @@ void main() {
     player = _Player();
     VideoPlayerPlatform.instance = player;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(MediaSystemControl.channel, (_) async => null);
+        .setMockMethodCallHandler(
+            MediaSystemControl.channel, (_) async => null);
     addTearDown(() async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(MediaSystemControl.channel, null);
@@ -244,19 +259,13 @@ void main() {
     expect(find.byType(VideoPlayer), findsNothing);
   });
 
-  testWidgets('holding Live Photo and moving a finger does not dismiss it',
+  networkImageTest('holding Live Photo and moving a finger does not dismiss it',
       (tester) async {
     const image = PostImage(
         thumbnailUrl: 'https://example.invalid/live.jpg',
         fullUrl: 'https://example.invalid/live.jpg',
         liveVideoUrl: 'https://f.video.weibocdn.com/live.mp4',
         mediaType: 'livephoto');
-    debugNetworkImageHttpClientProvider = () => CoverImageClient();
-    addTearDown(() {
-      debugNetworkImageHttpClientProvider = null;
-      PaintingBinding.instance.imageCache.clear();
-      PaintingBinding.instance.imageCache.clearLiveImages();
-    });
     await tester.pumpWidget(MaterialApp(
         home: Builder(
             builder: (context) => TextButton(
@@ -283,7 +292,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
+  networkImageTest(
       'a Live Photo is pre-warmed on its active page and replays without reloading',
       (tester) async {
     await _openLive(tester);
@@ -325,7 +334,8 @@ void main() {
     expect(player.disposed, [1]);
   });
 
-  testWidgets('a quick tap does not start Live Photo playback', (tester) async {
+  networkImageTest('a quick tap does not start Live Photo playback',
+      (tester) async {
     await _openLive(tester);
     await tester.tapAt(tester.getCenter(find.byType(InteractiveViewer)));
     await tester.pump(const Duration(milliseconds: 400));
@@ -333,7 +343,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('the corner pill spins while the network player initializes',
+  networkImageTest('the corner pill spins while the network player initializes',
       (tester) async {
     player.initialization = Completer<void>();
     await _openLive(tester);
@@ -388,12 +398,6 @@ Future<void> _openLive(WidgetTester tester) async {
       fullUrl: 'https://example.invalid/live.jpg',
       liveVideoUrl: 'https://f.video.weibocdn.com/live.mp4',
       mediaType: 'livephoto');
-  debugNetworkImageHttpClientProvider = () => CoverImageClient();
-  addTearDown(() {
-    debugNetworkImageHttpClientProvider = null;
-    PaintingBinding.instance.imageCache.clear();
-    PaintingBinding.instance.imageCache.clearLiveImages();
-  });
   await tester.pumpWidget(MaterialApp(
       home: Builder(
           builder: (context) => TextButton(

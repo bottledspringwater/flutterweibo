@@ -137,13 +137,15 @@ class _NewFollowersPageState extends State<NewFollowersPage> {
             if (_tips.isNotEmpty)
               Padding(padding: const EdgeInsets.all(16), child: Text(_tips)),
             for (final user in _users.values)
-              ListTile(
+              AppRow(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: appPageGutter, vertical: 8),
                 leading: CachedAvatar(
                   url: user.avatar,
                   child: const Icon(Icons.person_outline),
                 ),
-                title: UserName(name: user.name, identity: user.identity),
-                subtitle: user.description.isEmpty && user.source.isEmpty
+                titleWidget: UserName(name: user.name, identity: user.identity),
+                subtitleWidget: user.description.isEmpty && user.source.isEmpty
                     ? null
                     : SafeEmojiText([user.description, user.source]
                         .where((text) => text.isNotEmpty)

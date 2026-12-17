@@ -1,4 +1,3 @@
-import '../ui/app_theme_data.dart' show appInputRadius;
 import '../feed/media_save_button.dart';
 import '../feed/media_viewer_surface.dart';
 import '../reading/cached_image.dart';
@@ -21,6 +20,7 @@ import 'profile_section_controller.dart';
 import 'profile_cache.dart';
 import '../reading/reading_history.dart';
 import '../reading/reading_position.dart';
+import '../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import '../ui/app_ui.dart';
 
 enum _AlbumPreviewAction { original, fullImage }
@@ -182,7 +182,7 @@ List<Widget> profileSectionSlivers(BuildContext context,
                     final link = state.data.links[index];
                     final scheme = Theme.of(context).colorScheme;
                     final pill = AppPressable(
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(appCapsuleRadius),
                         onPressed: () =>
                             openProfileSectionLink(context, uid, link, getJson),
                         child: Container(
@@ -190,7 +190,8 @@ List<Widget> profileSectionSlivers(BuildContext context,
                                 horizontal: 14, vertical: 6),
                             decoration: BoxDecoration(
                                 color: scheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(16)),
+                                borderRadius:
+                                    BorderRadius.circular(appCapsuleRadius)),
                             child: SafeEmojiText(
                                 link.title.isEmpty
                                     ? strings.profileSectionMore
@@ -235,13 +236,14 @@ List<Widget> profileSectionSlivers(BuildContext context,
                 final images = state.data.images;
                 final image = images[index];
                 final tile = AppPressable(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(appMediaThumbRadius),
                     onPressed: () => _openAlbumImage(
                         Navigator.of(context), images, index, getJson),
                     onLongPress: () =>
                         _previewAlbumImage(context, images, index, getJson),
                     child: ClipRRect(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius:
+                            BorderRadius.circular(appMediaThumbRadius),
                         child: LivePhotoIndicator(
                             image: image,
                             showGif: true,
@@ -353,11 +355,17 @@ class _ProfileSectionPageViewState extends State<ProfileSectionPageView> {
                   onLoadMore: _state.more,
                   child: CustomScrollView(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      slivers: profileSectionSlivers(context,
-                          uid: widget.uid,
-                          state: _state,
-                          getJson: widget.getJson,
-                          section: widget.section))))));
+                      slivers: [
+                        ...profileSectionSlivers(context,
+                            uid: widget.uid,
+                            state: _state,
+                            getJson: widget.getJson,
+                            section: widget.section),
+                        SliverToBoxAdapter(
+                            child: SizedBox(
+                                height:
+                                    24 + MediaQuery.paddingOf(context).bottom)),
+                      ])))));
 }
 
 String profileSectionLabel(BuildContext context, ProfileSection section) {

@@ -1,14 +1,23 @@
+import '../../detail/detail_action_bar_settings.dart';
+import '../../feed/feed_actions_settings.dart';
+import '../../feed/feed_refresh_settings.dart';
+import '../../feed/ip_location_settings.dart';
 import '../../feed/keyword_filters.dart';
 import '../../feed/repost_grouping_settings.dart';
 import '../../feed/timeline_image_settings.dart';
+import '../../feed/video_playback_settings.dart';
+import '../../identity/identity_display_settings.dart';
 import '../../l10n/app_language.dart';
 import '../../navigation/app_theme.dart';
 import '../../navigation/home_top_bar_glass_settings.dart';
 import '../../navigation/tab_swipe_settings.dart';
+import '../../navigation/top_tab_double_tap_settings.dart';
 import '../../profile/subscription_store.dart';
 import '../../reading/reading_position_settings.dart';
 import '../../reading/reading_text_settings.dart';
 import '../../ui/app_haptics.dart';
+import '../background_blur_settings.dart';
+import '../photo_exif_settings.dart';
 import 'backup_payload.dart';
 
 enum BackupRestoreFailure { accountChanged, loginRequired, rollbackFailed }
@@ -30,8 +39,10 @@ class BackupSettings {
     required this.isCurrent,
     AppTheme? theme,
     AppLanguage? language,
+    IdentityDisplaySettings? identity,
   })  : theme = theme ?? AppTheme.instance,
-        language = language ?? AppLanguage.instance;
+        language = language ?? AppLanguage.instance,
+        identity = identity ?? IdentityDisplaySettings.instance;
 
   final SubscriptionStore? subscriptions;
   final KeywordFilters filters;
@@ -44,6 +55,7 @@ class BackupSettings {
   final bool Function() isCurrent;
   final AppTheme theme;
   final AppLanguage language;
+  final IdentityDisplaySettings identity;
 
   void _checkCurrent() {
     if (!isCurrent()) throw BackupRestoreFailure.accountChanged;
@@ -57,6 +69,7 @@ class BackupSettings {
       filters.initialize(),
       readingText.initialize(),
       images.initializePreferences(),
+      identity.restore(),
     ]);
     _checkCurrent();
     return BackupPayload.capture(
@@ -94,6 +107,25 @@ class BackupSettings {
         imagesMobile: images.enabled(TimelineImageNetwork.mobile),
         squareImage: images.squareSingleImage,
         timelinePages: readPageLimit(),
+        autoRefreshOnColdStart:
+            FeedRefreshSettings.autoRefreshOnColdStart.value,
+        refreshOrder: FeedRefreshSettings.refreshOrder.value,
+        showFeedActions: FeedActionsSettings.enabled.value,
+        longPressActions: FeedActionsSettings.longPressActions.value,
+        showIpLocation: IpLocationSettings.enabled.value,
+        showMembership: identity.showMembership,
+        topTabDoubleTap: TopTabDoubleTapSettings.mode.value,
+        detailActionBarSide: DetailActionBarSettings.side.value,
+        autoPlayVideo: VideoPlaybackSettings.autoPlayVideo.value,
+        muteVideo: VideoPlaybackSettings.muteVideo.value,
+        loopVideo: VideoPlaybackSettings.loopVideo.value,
+        muteLivePhoto: VideoPlaybackSettings.muteLivePhoto.value,
+        videoGestures: VideoPlaybackSettings.gesturesEnabled.value,
+        videoBackgroundExit:
+            VideoPlaybackSettings.backgroundExitBehavior.value,
+        videoPageExit: VideoPlaybackSettings.pageExitBehavior.value,
+        stripPhotoExif: PhotoExifSettings.enabled.value,
+        backgroundBlur: BackgroundBlurSettings.enabled.value,
       ),
     );
   }
@@ -146,14 +178,93 @@ class BackupSettings {
           () => readingText.select(old.readingText));
       await write(() => HomeTopBarGlassSettings.setEnabled(value.homeGlass),
           () => HomeTopBarGlassSettings.setEnabled(old.homeGlass));
-      if (value.tabHorizontalSwipe case final enabled?) {
-        await write(() => TabSwipeSettings.setEnabled(enabled),
-            () => TabSwipeSettings.setEnabled(old.tabHorizontalSwipe!));
-      }
+      final nextTabSwipe = value.tabHorizontalSwipe ?? true;
+      await write(() => TabSwipeSettings.setEnabled(nextTabSwipe),
+          () => TabSwipeSettings.setEnabled(old.tabHorizontalSwipe!));
       await write(() => AppHaptics.setMode(value.haptics),
           () => AppHaptics.setMode(old.haptics));
       await write(() => RepostGroupingSettings.setEnabled(value.groupReposts),
           () => RepostGroupingSettings.setEnabled(old.groupReposts));
+      await write(
+        () => FeedRefreshSettings.setAutoRefreshOnColdStart(
+            value.autoRefreshOnColdStart ?? true),
+        () => FeedRefreshSettings.setAutoRefreshOnColdStart(
+            old.autoRefreshOnColdStart!),
+      );
+      await write(
+        () => FeedRefreshSettings.setRefreshOrder(
+            value.refreshOrder ?? FeedRefreshOrder.newestFirst),
+        () => FeedRefreshSettings.setRefreshOrder(old.refreshOrder!),
+      );
+      await write(
+        () => FeedActionsSettings.setEnabled(value.showFeedActions ?? true),
+        () => FeedActionsSettings.setEnabled(old.showFeedActions!),
+      );
+      await write(
+        () => FeedActionsSettings.setLongPressActions(
+            value.longPressActions ?? false),
+        () => FeedActionsSettings.setLongPressActions(old.longPressActions!),
+      );
+      await write(
+        () => IpLocationSettings.setEnabled(value.showIpLocation ?? true),
+        () => IpLocationSettings.setEnabled(old.showIpLocation!),
+      );
+      await write(
+        () => identity.setShowMembership(value.showMembership ?? true),
+        () => identity.setShowMembership(old.showMembership!),
+      );
+      await write(
+        () => TopTabDoubleTapSettings.setMode(
+            value.topTabDoubleTap ?? TopTabDoubleTapMode.scrollAndRefresh),
+        () => TopTabDoubleTapSettings.setMode(old.topTabDoubleTap!),
+      );
+      await write(
+        () => DetailActionBarSettings.setSide(
+            value.detailActionBarSide ?? DetailActionBarSide.right),
+        () => DetailActionBarSettings.setSide(old.detailActionBarSide!),
+      );
+      await write(
+        () =>
+            VideoPlaybackSettings.setAutoPlayVideo(value.autoPlayVideo ?? true),
+        () => VideoPlaybackSettings.setAutoPlayVideo(old.autoPlayVideo!),
+      );
+      await write(
+        () => VideoPlaybackSettings.setMuteVideo(value.muteVideo ?? false),
+        () => VideoPlaybackSettings.setMuteVideo(old.muteVideo!),
+      );
+      await write(
+        () => VideoPlaybackSettings.setLoopVideo(value.loopVideo ?? false),
+        () => VideoPlaybackSettings.setLoopVideo(old.loopVideo!),
+      );
+      await write(
+        () => VideoPlaybackSettings.setMuteLivePhoto(
+            value.muteLivePhoto ?? false),
+        () => VideoPlaybackSettings.setMuteLivePhoto(old.muteLivePhoto!),
+      );
+      await write(
+        () => VideoPlaybackSettings.setGesturesEnabled(
+            value.videoGestures ?? true),
+        () => VideoPlaybackSettings.setGesturesEnabled(old.videoGestures!),
+      );
+      await write(
+        () => VideoPlaybackSettings.setBackgroundExitBehavior(
+            value.videoBackgroundExit ?? VideoExitBehavior.off),
+        () => VideoPlaybackSettings.setBackgroundExitBehavior(
+            old.videoBackgroundExit!),
+      );
+      await write(
+        () => VideoPlaybackSettings.setPageExitBehavior(
+            value.videoPageExit ?? VideoExitBehavior.off),
+        () => VideoPlaybackSettings.setPageExitBehavior(old.videoPageExit!),
+      );
+      await write(
+        () => PhotoExifSettings.setEnabled(value.stripPhotoExif ?? false),
+        () => PhotoExifSettings.setEnabled(old.stripPhotoExif!),
+      );
+      await write(
+        () => BackgroundBlurSettings.setEnabled(value.backgroundBlur ?? false),
+        () => BackgroundBlurSettings.setEnabled(old.backgroundBlur!),
+      );
       for (final (option, updated, prior) in [
         (ReadingPositionOption.home, value.readingHome, old.readingHome),
         (

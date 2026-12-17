@@ -40,7 +40,16 @@ String sanitizedMediaDiagnosticPath(Uri uri) {
   final dot = name.lastIndexOf('.');
   final suffix = dot > 0 ? name.substring(dot + 1) : '';
   final ext = const {
-    'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'avif', 'mp4', 'mov', 'm3u8',
+    'jpg',
+    'jpeg',
+    'png',
+    'gif',
+    'webp',
+    'heic',
+    'avif',
+    'mp4',
+    'mov',
+    'm3u8',
   }.contains(suffix)
       ? suffix
       : 'none';
@@ -206,7 +215,8 @@ class MediaCache {
           current.reportFraction,
           (file) => current.lease = store.retainMedia(file),
           () => current.active && store.isCurrent(uid, generation));
-      job.future = !video && !attachment ? _queueThumbnail(download) : download();
+      job.future =
+          !video && !attachment ? _queueThumbnail(download) : download();
     } else {
       job.consumers.add(consumer);
     }
@@ -313,11 +323,20 @@ class MediaCache {
       } on ArgumentError {
         hasVideoQueryHint = false;
       }
+      final genericMime = mime.isEmpty ||
+          mime == 'application/octet-stream' ||
+          mime == 'binary/octet-stream';
+      final imageOctet = !video &&
+          !attachment &&
+          genericMime &&
+          (RegExp(r'\.(?:jpg|jpeg|png|gif|webp|heic|avif|bmp)$')
+                  .hasMatch(lowerPath) ||
+              ((effectiveUri.host == 'sinaimg.cn' ||
+                      effectiveUri.host.endsWith('.sinaimg.cn')) &&
+                  RegExp(r'/[0-9a-f]{16,64}&\d+$', caseSensitive: false)
+                      .hasMatch(lowerPath)));
       final videoOctet = video &&
-          (mime.isEmpty ||
-              mime == 'application/octet-stream' ||
-              mime == 'binary/octet-stream' ||
-              mime == 'application/mp4') &&
+          (genericMime || mime == 'application/mp4') &&
           (lowerPath.endsWith('.mov') ||
               lowerPath.endsWith('.mp4') ||
               hasVideoQueryHint);
@@ -329,7 +348,9 @@ class MediaCache {
                 'application/javascript',
                 'text/javascript'
               }.contains(mime)
-          : !(mime.startsWith(video ? 'video/' : 'image/') || videoOctet)) {
+          : !(mime.startsWith(video ? 'video/' : 'image/') ||
+              videoOctet ||
+              imageOctet)) {
         DiagnosticLog.app.record(
           DiagnosticEvent.http,
           DiagnosticOutcome.invalidResponse,

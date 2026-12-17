@@ -248,13 +248,13 @@ void main() {
         for (final root in [text.textSpan as TextSpan, selectable.textSpan!]) {
           _expectStyledSpans(root, mixedText, [
             ('🗓', emojiFont, emojiFallback),
-            (' 2026/27 ', baseFontFamily, const []),
+            (' 2026/27 ', null, null),
             ('⚠', baseFontFamily, symbolFallback),
-            (' 2.0x ', baseFontFamily, const []),
+            (' 2.0x ', null, null),
             ('❤\uFE0E', baseFontFamily, symbolFallback),
-            (' 100 ', baseFontFamily, const []),
+            (' 100 ', null, null),
             ('🩵', emojiFont, emojiFallback),
-            (' 2026', baseFontFamily, const []),
+            (' 2026', null, null),
           ]);
         }
       });
@@ -279,11 +279,12 @@ void main() {
         controller.text = input;
         final mixed = controller.buildTextSpan(
             context: context, style: style, withComposing: false);
+        expect(mixed.style, style);
         _expectStyledSpans(mixed, input, [
           ('🗓', emojiFont, emojiFallback),
-          (' 2026/27 ', baseFontFamily, const []),
+          (' 2026/27 ', null, null),
           ('⚠', baseFontFamily, symbolFallback),
-          (' 2.0x', baseFontFamily, const []),
+          (' 2.0x', null, null),
         ]);
 
         // The calendar occupies two UTF-16 code units, followed by a space.
@@ -298,13 +299,12 @@ void main() {
               context: context, style: style, withComposing: true);
           expect(composing.toPlainText(), input);
           expect(composing.toPlainText().length, input.length);
+          expect(composing.style, style);
           final underlined = composing.children!.cast<TextSpan>().where(
               (span) => span.style?.decoration == TextDecoration.underline);
           expect(underlined.map((span) => span.text), [composingText]);
-          expect(underlined.single.style?.fontFamily, baseFontFamily);
-          expect(
-              listEquals(underlined.single.style?.fontFamilyFallback, const []),
-              isTrue);
+          expect(underlined.single.style?.fontFamily, isNull);
+          expect(underlined.single.style?.fontFamilyFallback, isNull);
         }
       });
     }
@@ -344,12 +344,14 @@ void main() {
           });
           expect(spans.map((span) => span.text), [emoji, ordinary],
               reason: '$name: $value');
-          final style = spans.last.style;
-          expect(style?.fontFamily, isNotNull, reason: '$name: $value');
-          expect(style?.fontFamily,
+          expect(spans.first.style?.fontFamily, isNotNull,
+              reason: '$name: $value');
+          final ordinaryStyle = spans.last.style;
+          expect(ordinaryStyle?.fontFamily,
               isNot(isIn(['NotoColorEmojiNew', 'Apple Color Emoji'])),
               reason: '$name: $value');
-          expect(listEquals(style?.fontFamilyFallback, const []), isTrue,
+          expect(ordinaryStyle?.fontFamily, isNull, reason: '$name: $value');
+          expect(ordinaryStyle?.fontFamilyFallback, isNull,
               reason: '$name: $value');
         }
       });
@@ -516,17 +518,17 @@ void main() {
               .where((span) => span.style?.fontFamily == emojiFont)
               .map((span) => span.text),
           ['📅', '🆚']);
-      final textFont = theme.textTheme.bodyMedium!.fontFamily;
-      expect(textFont, isNotNull);
-      expect(
-          spans
-              .singleWhere((span) => span.text!.contains('2026/27'))
-              .style!
-              .fontFamily,
-          textFont);
+      // DefaultTextStyle(style: TextStyle(fontSize: 16)) leaves fontFamily
+      // null (platform default); ordinary/link spans must preserve that null
+      // fontFamily instead of forcing Roboto / CupertinoSystemText.
+      expect(paragraph.text.style?.fontFamily, isNull);
+      final ordinarySpan =
+          spans.singleWhere((span) => span.text!.contains('2026/27'));
+      expect(ordinarySpan.style, isNull);
       for (final label in [_afcTopic, _afcLink]) {
         final span = spans.singleWhere((span) => span.text == label);
-        expect(span.style!.fontFamily, textFont);
+        expect(span.style!.fontFamily, isNull);
+        expect(span.style!.fontFamilyFallback, isNull);
         expect(span.style!.color, theme.colorScheme.primary);
         final start = _afcPost.indexOf(label);
         final boxes = paragraph.getBoxesForSelection(TextSelection(
@@ -552,14 +554,117 @@ void main() {
       ));
       final text = tester.widget<Text>(find.descendant(
           of: find.byType(EmojiText), matching: find.byType(Text)));
+      final richText = find.descendant(
+          of: find.byType(EmojiText), matching: find.byType(RichText));
+      final paragraph = tester.renderObject<RenderParagraph>(richText);
+      expect(paragraph.text.style?.fontFamily, 'Custom');
       final span = text.textSpan! as TextSpan;
       expect(span.toPlainText(), value);
       final children = span.children!.cast<TextSpan>();
       expect(children.first.text, '📅');
       expect(children.first.style!.fontFamily, appEmojiFontFamily);
       expect(children.last.text, value.substring('📅'.length));
-      expect(children.last.style!.fontFamily, 'Custom');
+      expect(children.last.style, isNull);
     }
+  });
+
+  testWidgets(
+      'ordinary CJK text keeps identical effective TextStyle across plain, '
+      'Weibo emoticon, and Unicode emoji posts and detail comments',
+      (tester) async {
+    final store = EmojiCatalogStore();
+    addTearDown(store.dispose);
+    await tester.runAsync(store.initialize);
+
+    const feedStyle = TextStyle(fontSize: 16, height: 1.5);
+    await tester.pumpWidget(EmojiScope(
+      store: store,
+      child: MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: Builder(
+          builder: (context) {
+            final commentStyle =
+                Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.45);
+            return Scaffold(
+              body: Column(
+                children: [
+                  const EmojiText('我经常梦到有猫被虐待',
+                      key: Key('feed-plain'), style: feedStyle),
+                  const EmojiText('都弗利萨打雅木茶[微笑]',
+                      key: Key('feed-weibo-emoji'), style: feedStyle),
+                  const EmojiText('维克多·冯·杜姆😅',
+                      key: Key('feed-unicode-emoji'), style: feedStyle),
+                  EmojiText('高柱我问你万一合同上压根没禁恋爱',
+                      key: const Key('detail-plain'), style: commentStyle),
+                  EmojiText('那些还在帮忙洗的😄',
+                      key: const Key('detail-unicode-emoji'),
+                      style: commentStyle),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    ));
+
+    TextStyle effectiveOrdinaryStyle(Key key, String needle) {
+      final rich =
+          find.descendant(of: find.byKey(key), matching: find.byType(RichText));
+      final root = tester.renderObject<RenderParagraph>(rich).text;
+      TextStyle? resolved;
+      void walk(InlineSpan span, TextStyle? inherited) {
+        if (span is! TextSpan) return;
+        final current =
+            inherited == null ? span.style : inherited.merge(span.style);
+        if (span.text != null && span.text!.contains(needle)) {
+          resolved = current;
+        }
+        for (final child in span.children ?? const <InlineSpan>[]) {
+          walk(child, current);
+        }
+      }
+
+      walk(root, null);
+      expect(resolved, isNotNull, reason: '$key ($needle)');
+      return resolved!;
+    }
+
+    final feedPlain = effectiveOrdinaryStyle(const Key('feed-plain'), '我经常');
+    final feedWeibo =
+        effectiveOrdinaryStyle(const Key('feed-weibo-emoji'), '都弗利萨');
+    final feedUnicode =
+        effectiveOrdinaryStyle(const Key('feed-unicode-emoji'), '维克多');
+    expect(feedWeibo.fontFamily, feedPlain.fontFamily);
+    expect(feedUnicode.fontFamily, feedPlain.fontFamily);
+    expect(
+        listEquals(feedWeibo.fontFamilyFallback, feedPlain.fontFamilyFallback),
+        isTrue);
+    expect(
+        listEquals(
+            feedUnicode.fontFamilyFallback, feedPlain.fontFamilyFallback),
+        isTrue);
+    expect(feedUnicode.fontWeight, feedPlain.fontWeight);
+    expect(feedUnicode.fontSize, feedPlain.fontSize);
+    expect(feedUnicode.height, feedPlain.height);
+
+    final detailPlain =
+        effectiveOrdinaryStyle(const Key('detail-plain'), '高柱我问你');
+    final detailUnicode =
+        effectiveOrdinaryStyle(const Key('detail-unicode-emoji'), '那些还在');
+    expect(detailUnicode.fontFamily, detailPlain.fontFamily);
+    expect(
+        listEquals(
+            detailUnicode.fontFamilyFallback, detailPlain.fontFamilyFallback),
+        isTrue);
+    expect(detailUnicode.fontWeight, detailPlain.fontWeight);
+    expect(detailUnicode.fontSize, detailPlain.fontSize);
+    expect(detailUnicode.height, detailPlain.height);
   });
 
   testWidgets('a hash keycap stays together beside and inside a topic',
@@ -739,15 +844,12 @@ void main() {
         home: Scaffold(body: EmojiText('你好[宇航员][未收录]')),
       ),
     ));
-    expect(
-        find.byWidgetPredicate((widget) {
-          if (widget is! Image) return false;
-          final provider = widget.image;
-          final inner =
-              provider is ResizeImage ? provider.imageProvider : provider;
-          return inner is AssetImage && inner.assetName == asset;
-        }),
-        findsOneWidget);
+    expect(find.byWidgetPredicate((widget) {
+      if (widget is! Image) return false;
+      final provider = widget.image;
+      final inner = provider is ResizeImage ? provider.imageProvider : provider;
+      return inner is AssetImage && inner.assetName == asset;
+    }), findsOneWidget);
     expect(find.textContaining('[未收录]', findRichText: true), findsOneWidget);
   });
 
@@ -919,7 +1021,7 @@ void _expectUnicodeRun(
 void _expectStyledSpans(
   TextSpan root,
   String value,
-  List<(String, String, List<String>)> expected,
+  List<(String, String?, List<String>?)> expected,
 ) {
   expect(root.toPlainText(), value);
   final spans = root.children!.cast<TextSpan>();

@@ -17,7 +17,7 @@ import '../l10n/ui_text.dart';
 import '../profile/profile_navigation.dart';
 import '../reading/cached_image.dart';
 import '../reading/reading_history.dart';
-import '../ui/app_theme_data.dart' show appSheetShape;
+import '../ui/app_theme_data.dart' show appInputRadius;
 import '../ui/app_ui.dart';
 import '../widgets/auto_pagination.dart';
 import 'comment_images.dart';
@@ -50,17 +50,31 @@ class SubCommentCacheSnapshot {
   final List<FeedCursor> seenCursors;
 
   factory SubCommentCacheSnapshot.empty(DetailEntry entry) =>
-      SubCommentCacheSnapshot(replies: const {}, hasMore: false,
-          order: DetailOrder.hot, totalCount: math.max(entry.replyCount ?? 0, entry.replies.length),
-          fetchedAt: DateTime.fromMillisecondsSinceEpoch(0), loaded: false);
+      SubCommentCacheSnapshot(
+          replies: const {},
+          hasMore: false,
+          order: DetailOrder.hot,
+          totalCount: math.max(entry.replyCount ?? 0, entry.replies.length),
+          fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),
+          loaded: false);
 
   SubCommentCacheSnapshot withCount(int count) => SubCommentCacheSnapshot(
-      rootEntry: rootEntry, replies: replies, cursor: cursor, hasMore: hasMore,
-      order: order, totalCount: count, fetchedAt: fetchedAt, loaded: loaded,
+      rootEntry: rootEntry,
+      replies: replies,
+      cursor: cursor,
+      hasMore: hasMore,
+      order: order,
+      totalCount: count,
+      fetchedAt: fetchedAt,
+      loaded: loaded,
       seenCursors: seenCursors);
 
-  SubCommentCacheSnapshot withPage(DetailEntry parent, DetailEntries page, {
-    required DetailOrder requestedOrder, bool more = false, bool merge = false,
+  SubCommentCacheSnapshot withPage(
+    DetailEntry parent,
+    DetailEntries page, {
+    required DetailOrder requestedOrder,
+    bool more = false,
+    bool merge = false,
   }) {
     final root = page.rootComment ?? rootEntry;
     var hydrated =
@@ -101,18 +115,23 @@ class SubCommentCacheSnapshot {
     final preserveTail = merge && loaded && seenCursors.isNotEmpty;
     final seen = more || preserveTail ? [...seenCursors] : <FeedCursor>[];
     final next = preserveTail ? cursor : page.cursor;
-    final hasNext = preserveTail ? hasMore :
-        page.hasMore && next != null && !seen.any(next.sameAs);
+    final hasNext = preserveTail
+        ? hasMore
+        : page.hasMore && next != null && !seen.any(next.sameAs);
     if (!preserveTail && hasNext) seen.add(next!);
     return SubCommentCacheSnapshot(
       rootEntry: hydrated,
       replies: Map.unmodifiable(updated),
-      hasMore: hasNext, cursor: hasNext ? next : null,
-      seenCursors: List.unmodifiable(seen), order: requestedOrder,
-      totalCount: math.max(updated.length, math.max(
-          math.max(parent.replyCount ?? 0, hydrated?.replyCount ?? 0),
-          math.max(page.totalNumber ?? 0, totalCount))),
-      fetchedAt: DateTime.now(), loaded: true,
+      hasMore: hasNext,
+      cursor: hasNext ? next : null,
+      seenCursors: List.unmodifiable(seen),
+      order: requestedOrder,
+      totalCount: math.max(
+          updated.length,
+          math.max(math.max(parent.replyCount ?? 0, hydrated?.replyCount ?? 0),
+              math.max(page.totalNumber ?? 0, totalCount))),
+      fetchedAt: DateTime.now(),
+      loaded: true,
     );
   }
 }
@@ -236,27 +255,42 @@ class ReplyOrderToggle extends StatelessWidget {
   final ValueChanged<DetailOrder>? onChanged;
 
   @override
-  Widget build(BuildContext context) => AppCycleToggle<DetailOrder>(
-        value: order,
-        options: [
-          (DetailOrder.hot, ui(context, Copy.top)),
-          (DetailOrder.time, ui(context, Copy.latest)),
-        ],
-        onChanged: onChanged,
+  Widget build(BuildContext context) => Opacity(
+        opacity: onChanged == null ? 0.5 : 1.0,
+        child: AppSegmentedControl<DetailOrder>(
+          compact: true,
+          value: order,
+          segments: {
+            DetailOrder.hot: ui(context, Copy.top),
+            DetailOrder.time: ui(context, Copy.latest),
+          },
+          onChanged: onChanged,
+        ),
       );
 }
 
 /// A fully expanded comment in either the inline thread or the drawer.
 class ThreadCommentRow extends StatelessWidget {
   const ThreadCommentRow({
-    super.key, required this.entry, required this.menuKey, required this.getJson,
-    required this.enabled, this.inline = false, this.root = false,
-    this.likedOverride, this.onLikeChanged, this.onReply, this.onViewChain,
-    this.canDelete = false, this.onDelete,
+    super.key,
+    required this.entry,
+    required this.menuKey,
+    required this.getJson,
+    required this.enabled,
+    this.postAuthorUid,
+    this.inline = false,
+    this.root = false,
+    this.likedOverride,
+    this.onLikeChanged,
+    this.onReply,
+    this.onViewChain,
+    this.canDelete = false,
+    this.onDelete,
   });
   final DetailEntry entry;
   final GlobalKey<CommentLikeMenuState> menuKey;
   final Future<Map<String, dynamic>> Function(Uri) getJson;
+  final String? postAuthorUid;
   final bool enabled, inline, root, canDelete;
   final bool? likedOverride;
   final ValueChanged<bool>? onLikeChanged;
@@ -267,82 +301,132 @@ class ThreadCommentRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final muted = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    final openAuthor = profileTap(context, uid: entry.uid, name: entry.author,
-        avatar: entry.avatar, getJson: getJson);
+    final muted = theme.textTheme.bodySmall
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    final openAuthor = profileTap(context,
+        uid: entry.uid,
+        name: entry.author,
+        avatar: entry.avatar,
+        getJson: getJson);
     void rowTap() => unawaited(menuKey.currentState?.openMenu());
     final embed = PostEmbedScope.of(context);
-    return FilteredContent(identity: 'reply:${entry.id}',
-      match: (filters) => filters.matchAccount(entry.uid) ?? filters.matchText(entry.text),
-      child: InkWell(onTap: rowTap, child: Padding(
-        padding: inline ? const EdgeInsets.symmetric(vertical: 6)
-            : const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          GestureDetector(onTap: openAuthor, behavior: HitTestBehavior.opaque,
-            child: CachedAvatar(url: entry.avatar, radius: root ? 16 : inline ? 10 : 12)),
-          const SizedBox(width: 8),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(child: GestureDetector(onTap: openAuthor, behavior: HitTestBehavior.opaque,
-                child: UserName(name: entry.author, identity: entry.identity, style: theme.textTheme.labelLarge))),
-            ]),
-            if (entry.text.isNotEmpty)
-              Padding(padding: const EdgeInsets.only(top: 2),
-                child: FilterableSelection(enableTranslation: true,
-                  child: GestureDetector(onTap: rowTap, child: EmojiText(entry.text,
-                    mentions: entry.mentionLinks, superTopicLinks: entry.superTopicLinks,
-                    observed: entry.emojiImages, webLinks: entry.webLinks,
-                    onOpenWeb: embed == null ? null : (uri) => embed.onOpenWeb(context, uri),
-                    imageLinkAction: (label, uri) => label == postImageLinkLabel && isPostImageLink(uri)
-                        ? () => unawaited(openInlineImageLink(context, uri)) : null,
-                    style: theme.textTheme.bodyMedium)))),
-            if (entry.images.isNotEmpty)
-              CommentImages(key: ValueKey(entry.id), images: entry.images,
-                  maxSingleWidth: inline ? 96 : 120, maxTwoWidth: inline ? 188 : 216,
-                  maxMultiWidth: inline ? 204 : 240),
-            Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  Expanded(
-                    child: EntryMetaLine(
-                      entry: entry,
-                      padding: EdgeInsets.zero,
-                      style: muted,
+    return FilteredContent(
+      identity: 'reply:${entry.id}',
+      match: (filters) =>
+          filters.matchAccount(entry.uid) ?? filters.matchText(entry.text),
+      child: InkWell(
+          onTap: rowTap,
+          child: Padding(
+            padding: inline
+                ? const EdgeInsets.symmetric(vertical: 6)
+                : const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              GestureDetector(
+                  onTap: openAuthor,
+                  behavior: HitTestBehavior.opaque,
+                  child: SizedBox(
+                      width: inline ? 20 : 32,
+                      child: Center(
+                          child: CachedAvatar(
+                              url: entry.avatar,
+                              radius: root
+                                  ? 16
+                                  : inline
+                                      ? 10
+                                      : 12)))),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Row(children: [
+                      Expanded(
+                          child: GestureDetector(
+                              onTap: openAuthor,
+                              behavior: HitTestBehavior.opaque,
+                              child: UserName(
+                                  name: entry.author,
+                                  isPostAuthor:
+                                      isSameWeiboUid(entry.uid, postAuthorUid),
+                                  compactAuthorBadge: inline,
+                                  identity: entry.identity,
+                                  style: theme.textTheme.labelLarge))),
+                    ]),
+                    if (entry.text.isNotEmpty)
+                      Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: FilterableSelection(
+                              enableTranslation: true,
+                              child: GestureDetector(
+                                  onTap: rowTap,
+                                  child: EmojiText(entry.text,
+                                      mentions: entry.mentionLinks,
+                                      superTopicLinks: entry.superTopicLinks,
+                                      observed: entry.emojiImages,
+                                      webLinks: entry.webLinks,
+                                      onOpenWeb: embed == null
+                                          ? null
+                                          : (uri) =>
+                                              embed.onOpenWeb(context, uri),
+                                      imageLinkAction: (label, uri) => label ==
+                                                  postImageLinkLabel &&
+                                              isPostImageLink(uri)
+                                          ? () => unawaited(
+                                              openInlineImageLink(context, uri))
+                                          : null,
+                                      style: theme.textTheme.bodyMedium)))),
+                    if (entry.images.isNotEmpty)
+                      CommentImages(
+                          key: ValueKey(entry.id),
+                          images: entry.images,
+                          maxSingleWidth: inline ? 96 : 120,
+                          maxTwoWidth: inline ? 188 : 216,
+                          maxMultiWidth: inline ? 204 : 240),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: EntryMetaLine(
+                              entry: entry,
+                              padding: EdgeInsets.zero,
+                              style: muted,
+                            ),
+                          ),
+                          CommentLikeMenu(
+                            key: menuKey,
+                            entry: entry,
+                            compact: true,
+                            enabled: enabled,
+                            showMenuButton: false,
+                            onReply: onReply,
+                            onOpenAuthor: openAuthor,
+                            onViewChain: onViewChain,
+                            likedOverride: likedOverride,
+                            onLikeChanged: onLikeChanged,
+                            canDelete: canDelete,
+                            onDelete: onDelete,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  CommentLikeMenu(
-                    key: menuKey,
-                    entry: entry,
-                    compact: true,
-                    enabled: enabled,
-                    showMenuButton: false,
-                    onReply: onReply,
-                    onOpenAuthor: openAuthor,
-                    onViewChain: onViewChain,
-                    likedOverride: likedOverride,
-                    onLikeChanged: onLikeChanged,
-                    canDelete: canDelete,
-                    onDelete: onDelete,
-                  ),
-                ],
-              ),
-            ),
-          ])),
-        ]),
-      )),
+                  ])),
+            ]),
+          )),
     );
   }
 }
 
-Future<void> showSubCommentSheet(BuildContext context, {
+Future<void> showSubCommentSheet(
+  BuildContext context, {
   required String postId,
   required String? postAuthorUid,
   required DetailEntry rootEntry,
   bool rootIsPlaceholder = false,
   required Future<Map<String, dynamic>> Function(Uri) getJson,
-  required Future<DetailEntries> Function(FeedCursor? cursor, DetailOrder order) loadReplies,
+  required Future<DetailEntries> Function(FeedCursor? cursor, DetailOrder order)
+      loadReplies,
   ValueListenable<Map<String, bool>>? likeOverrides,
   void Function(String id, bool liked)? onLikeChanged,
   ValueListenable<Set<String>>? deletedIds,
@@ -363,15 +447,11 @@ Future<void> showSubCommentSheet(BuildContext context, {
   final filters = KeywordFilterScope.of(context);
   final reading = ReadingScope.of(context);
   final embed = PostEmbedScope.of(context);
-  final theme = Theme.of(context);
-  await showModalBottomSheet<void>(context: context,
-    isScrollControlled: true, useSafeArea: true, showDragHandle: true,
-    backgroundColor: theme.colorScheme.surfaceContainerLow,
-    shape: theme.bottomSheetTheme.shape ?? appSheetShape,
-    clipBehavior: Clip.antiAlias,
-    sheetAnimationStyle: MediaQuery.disableAnimationsOf(context) ||
-        MediaQuery.accessibleNavigationOf(context) ? AnimationStyle.noAnimation : null,
-    builder: (sheetContext) {
+  await showAppBottomSheet<void>(
+    context,
+    safeAreaBottom: false,
+    guardDismissal: true,
+    builder: (_) {
       Widget child = SubCommentSheet(
         postId: postId,
         postAuthorUid: postAuthorUid,
@@ -396,23 +476,27 @@ Future<void> showSubCommentSheet(BuildContext context, {
         maxLocatePages: maxLocatePages,
       );
       if (embed != null) {
-        child = PostEmbedScope(onOpenWeb: embed.onOpenWeb, loadArticle: embed.loadArticle,
-            onOpenArticleWeb: embed.onOpenArticleWeb, resolveShortLink: embed.resolveShortLink,
-            sessionGeneration: embed.sessionGeneration, sessionChanges: embed.sessionChanges,
+        child = PostEmbedScope(
+            onOpenWeb: embed.onOpenWeb,
+            loadArticle: embed.loadArticle,
+            onOpenArticleWeb: embed.onOpenArticleWeb,
+            resolveShortLink: embed.resolveShortLink,
+            sessionGeneration: embed.sessionGeneration,
+            sessionChanges: embed.sessionChanges,
             child: child);
       }
       if (reading != null) child = ReadingScope(store: reading, child: child);
-      if (filters != null) child = KeywordFilterScope(filters: filters, child: child);
+      if (filters != null)
+        child = KeywordFilterScope(filters: filters, child: child);
       if (actions != null) child = PostActions(api: actions, child: child);
-      return Padding(padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
-        child: MediaQuery.removeViewInsets(context: sheetContext, removeBottom: true,
-          child: FractionallySizedBox(heightFactor: 0.86, child: child)));
+      return FractionallySizedBox(heightFactor: .86, child: child);
     },
   );
 }
 
 class SubCommentSheet extends StatefulWidget {
-  const SubCommentSheet({super.key,
+  const SubCommentSheet({
+    super.key,
     required this.postId,
     required this.postAuthorUid,
     required this.rootEntry,
@@ -440,7 +524,8 @@ class SubCommentSheet extends StatefulWidget {
   final DetailEntry rootEntry;
   final bool rootIsPlaceholder;
   final Future<Map<String, dynamic>> Function(Uri) getJson;
-  final Future<DetailEntries> Function(FeedCursor? cursor, DetailOrder order) loadReplies;
+  final Future<DetailEntries> Function(FeedCursor? cursor, DetailOrder order)
+      loadReplies;
   final ValueListenable<Map<String, bool>>? likeOverrides;
   final void Function(String id, bool liked)? onLikeChanged;
   final ValueListenable<Set<String>>? deletedIds;
@@ -465,11 +550,14 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
   late SubCommentCacheSnapshot _cache;
   final _menuKeys = <String, GlobalKey<CommentLikeMenuState>>{};
   final _focusKey = GlobalKey();
+  final _pageStorageBucket = PageStorageBucket();
+  final _allRepliesScroll = ScrollController();
   final _input = EmojiSafeTextEditingController();
   final _inputFocus = FocusNode();
   final _knownIds = <String>{};
   bool _loading = false, _silent = false, _sending = false;
-  bool _locating = false, _highlight = false, _fallback = false;
+  bool _locating = false, _locateExhausted = false;
+  bool _highlight = false, _fallback = false;
   bool _closing = false;
   DetailOrder? _pendingOrder, _retryOrder;
   Object? _error;
@@ -483,16 +571,20 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
   DetailEntry get _root => _cache.rootEntry ?? widget.rootEntry;
   DetailEntry get _effectiveReplyTarget => _replyTarget ?? _root;
   Set<String> get _deleted => widget.deletedIds?.value ?? const <String>{};
-  int get _count => math.max(0, _cache.totalCount - _knownIds.where(_deleted.contains).length);
+  int get _count => math.max(
+      0, _cache.totalCount - _knownIds.where(_deleted.contains).length);
   bool get _effectiveActionsEnabled =>
       widget.actionsEnabledListenable?.value ?? widget.actionsEnabled;
-  bool get _canReply => _effectiveActionsEnabled && PostActions.maybeOf(context) != null;
+  bool get _canReply =>
+      _effectiveActionsEnabled && PostActions.maybeOf(context) != null;
 
   @override
   void initState() {
     super.initState();
     final cached = widget.initialCache;
-    _cache = cached != null && cached.loaded ? cached : SubCommentCacheSnapshot.empty(widget.rootEntry);
+    _cache = cached != null && cached.loaded
+        ? cached
+        : SubCommentCacheSnapshot.empty(widget.rootEntry);
     _chainFocusId = widget.initialChainFocusId;
     _rememberIds();
     widget.likeOverrides?.addListener(_changed);
@@ -504,7 +596,8 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
       unawaited(_locate(widget.focusReplyId!));
     } else if (!_cache.loaded) {
       unawaited(_load());
-    } else if (DateTime.now().difference(_cache.fetchedAt) >= const Duration(seconds: 30)) {
+    } else if (DateTime.now().difference(_cache.fetchedAt) >=
+        const Duration(seconds: 30)) {
       unawaited(_load(merge: true, silent: true));
     }
     if (_deleted.contains(widget.rootEntry.id)) _closeDeletedRoot();
@@ -522,7 +615,8 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
     super.didChangeDependencies();
     final embed = PostEmbedScope.of(context);
     _openedSessionGeneration ??= embed?.sessionGeneration?.call();
-    _openedActionsGeneration ??= PostActions.maybeOf(context)?.generation?.call();
+    _openedActionsGeneration ??=
+        PostActions.maybeOf(context)?.generation?.call();
     final nextChanges = embed?.sessionChanges;
     if (!identical(_sessionChanges, nextChanges)) {
       _sessionChanges?.removeListener(_handleSessionChanged);
@@ -595,15 +689,20 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
     widget.deletedIds?.removeListener(_changed);
     widget.ownerUidListenable?.removeListener(_changed);
     widget.actionsEnabledListenable?.removeListener(_changed);
+    _allRepliesScroll.dispose();
     _input.dispose();
     _inputFocus.dispose();
     _timer?.cancel();
     super.dispose();
   }
 
-  Future<void> _load({bool more = false, bool merge = false, bool silent = false,
+  Future<void> _load(
+      {bool more = false,
+      bool merge = false,
+      bool silent = false,
       DetailOrder? order}) async {
-    if (_closing || (_loading && order == null && !merge) ||
+    if (_closing ||
+        (_loading && order == null && !merge) ||
         (more && !_cache.hasMore)) return;
     final requested = order ?? _cache.order;
     final version = ++_request;
@@ -615,7 +714,8 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
       _error = null;
     });
     try {
-      final result = await widget.loadReplies(more ? _cache.cursor : null, requested);
+      final result =
+          await widget.loadReplies(more ? _cache.cursor : null, requested);
       if (!mounted || version != _request) return;
       setState(() {
         _cache = _cache.withPage(widget.rootEntry, result,
@@ -626,26 +726,33 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
     } catch (error) {
       if (mounted && version == _request) {
         setState(() {
-          _error = error is FeedException ? error.displayMessage : Copy.retryLoadingReplies;
+          _error = error is FeedException
+              ? error.displayMessage
+              : Copy.retryLoadingReplies;
           _retryOrder = _pendingOrder;
         });
       }
     } finally {
       if (mounted && version == _request) {
-        setState(() { _loading = false; _pendingOrder = null; });
+        setState(() {
+          _loading = false;
+          _pendingOrder = null;
+        });
       }
     }
   }
 
   Future<void> _refresh() {
     _locating = false;
+    _locateExhausted = false;
     return _load(order: _cache.order);
   }
 
   Future<void> _locate(String id) async {
     // A seeded notification snapshot already contains the first page.
     var pages = _cache.loaded ? 1 : 0;
-    while (pages < widget.maxLocatePages && !_cache.replies.containsKey(id) &&
+    while (pages < widget.maxLocatePages &&
+        !_cache.replies.containsKey(id) &&
         (!_cache.loaded || _cache.hasMore)) {
       await _load(more: _cache.loaded);
       if (!mounted || !_locating || _error != null) break;
@@ -654,17 +761,23 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
     if (!mounted || !_locating) return;
     setState(() {
       _locating = false;
-      _fallback = !_cache.replies.containsKey(id) && widget.focusReplyFallback?.id == id;
-      _highlight = !_deleted.contains(id) && (_fallback || _cache.replies.containsKey(id));
+      _locateExhausted = !_cache.replies.containsKey(id);
+      _fallback = !_cache.replies.containsKey(id) &&
+          widget.focusReplyFallback?.id == id;
+      _highlight = !_deleted.contains(id) &&
+          (_fallback || _cache.replies.containsKey(id));
     });
     if (!_highlight) return;
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || !_highlight) return;
     final target = _focusKey.currentContext;
     if (target != null) {
-      await Scrollable.ensureVisible(target, alignment: 0.2,
-          duration: MediaQuery.disableAnimationsOf(context) || MediaQuery.accessibleNavigationOf(context)
-              ? Duration.zero : const Duration(milliseconds: 240));
+      await Scrollable.ensureVisible(target,
+          alignment: 0.2,
+          curve: Curves.easeOutCubic,
+          duration: appReduceMotion(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 240));
     }
     if (mounted) {
       _timer = Timer(const Duration(seconds: 2), () {
@@ -699,7 +812,10 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
   Future<void> _sendQuickReply() async {
     final actions = PostActions.maybeOf(context);
     final text = _input.text.trim();
-    if (_sending || !_effectiveActionsEnabled || actions == null || text.isEmpty) {
+    if (_sending ||
+        !_effectiveActionsEnabled ||
+        actions == null ||
+        text.isEmpty) {
       return;
     }
     final target = _effectiveReplyTarget;
@@ -709,15 +825,24 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
     try {
       await actions.reply(widget.postId, target.id, text,
           expectedUid: widget.ownerUidListenable?.value);
-      if (!mounted || (gen != null && actions.generation?.call() != gen)) return;
+      if (!mounted || (gen != null && actions.generation?.call() != gen))
+        return;
       _input.clear();
       _inputFocus.unfocus();
-      showAppToast(context, ui(context, Copy.replySent), tone: AppToastTone.success);
+      unawaited(AppHaptics.medium(context));
+      showAppToast(context, ui(context, Copy.replySent),
+          tone: AppToastTone.success);
       await _sent();
     } catch (error) {
       if (mounted) {
-        showAppToast(context, ui(context, error is FeedException ? error.displayMessage
-            : Copy.actionFailedCheckTheResultBeforeTrying), tone: AppToastTone.error);
+        showAppToast(
+            context,
+            ui(
+                context,
+                error is FeedException
+                    ? error.displayMessage
+                    : Copy.actionFailedCheckTheResultBeforeTrying),
+            tone: AppToastTone.error);
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -738,11 +863,31 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
     }
   }
 
+  Future<void> _requestClose(AppLocalizations strings) async {
+    if (ModalRoute.isCurrentOf(context) != true) return;
+    if (_input.text.trim().isNotEmpty) {
+      _inputFocus.unfocus();
+      final discard = await showAppConfirmDialog(context,
+          title: strings.composerDiscardTitle,
+          cancelLabel: strings.composerKeepEditing,
+          confirmLabel: strings.composerDiscard,
+          destructive: true);
+      if (!discard || !mounted || ModalRoute.isCurrentOf(context) != true)
+        return;
+    }
+    Navigator.of(context).pop();
+  }
+
   Widget _inputBar(AppLocalizations strings) {
+    final colors = Theme.of(context).colorScheme;
+    final border = OutlineInputBorder(
+        borderRadius: BorderRadius.circular(appComposerRadius),
+        borderSide: appSurfaceBorder(colors));
     const actionSize = Size(44, 44);
     final actionStyle = IconButton.styleFrom(
       minimumSize: actionSize,
       maximumSize: actionSize,
+      shape: const CircleBorder(),
       padding: EdgeInsets.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
@@ -755,16 +900,24 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
           const Divider(height: 1),
           if (_replyTarget case final target?)
             Padding(
-              padding: const EdgeInsetsDirectional.only(start: 12),
-              child: InputChip(
-                label: SafeEmojiText(strings.replyingToTarget(target.author)),
-                onDeleted: _sending
-                    ? null
-                    : () => setState(() => _replyTarget = null),
-              ),
+              padding: const EdgeInsetsDirectional.only(start: 16, end: 16),
+              child: Tooltip(
+                  message:
+                      MaterialLocalizations.of(context).deleteButtonTooltip,
+                  child: AppPillButton(
+                      compact: true,
+                      icon: Icons.close_rounded,
+                      label: SafeEmojiText(
+                          strings.replyingToTarget(target.author),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      onPressed: _sending
+                          ? null
+                          : () => setState(() => _replyTarget = null))),
             ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: EdgeInsetsDirectional.fromSTEB(
+                widget.onOpenFullComposerReply == null ? 16 : 8, 4, 8, 4),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -786,6 +939,14 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
                     textInputAction: TextInputAction.send,
                     onSubmitted: (_) => _sendQuickReply(),
                     decoration: InputDecoration(
+                      filled: true,
+                      fillColor: colors.surfaceContainerLow,
+                      border: border,
+                      enabledBorder: border,
+                      focusedBorder: border.copyWith(
+                          borderSide: BorderSide(
+                              color: colors.primary.withValues(alpha: .45))),
+                      disabledBorder: border,
                       hintText:
                           strings.replyInputHint(_effectiveReplyTarget.author),
                       isDense: true,
@@ -795,9 +956,10 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
                     ),
                   ),
                 ),
+                const SizedBox(width: 6),
                 ValueListenableBuilder<TextEditingValue>(
                   valueListenable: _input,
-                  builder: (_, value, __) => IconButton(
+                  builder: (_, value, __) => IconButton.filled(
                     key: const ValueKey('sub-comment-send'),
                     style: actionStyle,
                     tooltip: ui(context, Copy.send),
@@ -809,7 +971,7 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
                             dimension: 18,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Icon(Icons.send_rounded),
+                        : const Icon(Icons.arrow_upward_rounded, size: 22),
                   ),
                 ),
               ],
@@ -840,7 +1002,8 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
     return null;
   }
 
-  Widget _row(DetailEntry entry, {bool root = false, bool allowViewChain = true}) {
+  Widget _row(DetailEntry entry,
+      {bool root = false, bool allowViewChain = true}) {
     final delete = widget.onDeleteEntry;
     final enabled = _effectiveActionsEnabled && !_sending;
     final ownerUid = widget.ownerUidListenable?.value;
@@ -857,20 +1020,26 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
           deletedIds: _deleted,
         );
     return ThreadCommentRow(
-      menuKey: _menuKeys.putIfAbsent(entry.id, GlobalKey<CommentLikeMenuState>.new),
-      entry: entry, root: root, getJson: widget.getJson, enabled: enabled,
+      menuKey:
+          _menuKeys.putIfAbsent(entry.id, GlobalKey<CommentLikeMenuState>.new),
+      entry: entry,
+      root: root,
+      postAuthorUid: widget.postAuthorUid,
+      getJson: widget.getJson,
+      enabled: enabled,
       likedOverride: widget.likeOverrides?.value[entry.id],
       onLikeChanged: (liked) => widget.onLikeChanged?.call(entry.id, liked),
       onReply: _canReply ? () => _focusQuickReply(entry) : null,
-      onViewChain: canViewChain
-          ? () => setState(() => _chainFocusId = entry.id)
-          : null,
+      onViewChain:
+          canViewChain ? () => setState(() => _chainFocusId = entry.id) : null,
       canDelete: canDelete,
-      onDelete: delete == null ? null : () async {
-        final success = await delete(entry);
-        if (mounted && root && success) _closeDeletedRoot();
-        return success;
-      },
+      onDelete: delete == null
+          ? null
+          : () async {
+              final success = await delete(entry);
+              if (mounted && root && success) _closeDeletedRoot();
+              return success;
+            },
     );
   }
 
@@ -881,7 +1050,8 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
   ) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final muted = theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final muted =
+        theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
     final summary = node.summary;
     final hasSummary = !node.deleted &&
         summary != null &&
@@ -898,7 +1068,7 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
             color: colors.surfaceContainerHigh.withValues(alpha: 0.72),
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(appInputRadius),
           ),
           child: hasSummary
               ? Column(
@@ -912,15 +1082,29 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
                     ),
                     const SizedBox(height: 4),
                     if (summary.author.isNotEmpty)
-                      SafeEmojiText(
-                        summary.author,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                              child: SafeEmojiText(
+                            summary.author,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          )),
+                          if (isSameWeiboUid(
+                              summary.uid, widget.postAuthorUid)) ...[
+                            const SizedBox(width: 4),
+                            const PostAuthorBadge(compact: true),
+                          ],
+                        ],
                       ),
                     if (summary.text.isNotEmpty)
                       Padding(
-                        padding: EdgeInsets.only(top: summary.author.isNotEmpty ? 2 : 0),
+                        padding: EdgeInsets.only(
+                            top: summary.author.isNotEmpty ? 2 : 0),
                         child: EmojiText(
                           summary.text,
                           mentions: summary.mentionLinks,
@@ -930,10 +1114,12 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
                           onOpenWeb: embed == null
                               ? null
                               : (uri) => embed.onOpenWeb(context, uri),
-                          imageLinkAction: (label, uri) =>
-                              label == postImageLinkLabel && isPostImageLink(uri)
-                                  ? () => unawaited(openInlineImageLink(context, uri))
-                                  : null,
+                          imageLinkAction: (label, uri) => label ==
+                                      postImageLinkLabel &&
+                                  isPostImageLink(uri)
+                              ? () =>
+                                  unawaited(openInlineImageLink(context, uri))
+                              : null,
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall,
@@ -949,7 +1135,9 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
               : Row(
                   children: [
                     Icon(
-                      node.deleted ? Icons.delete_outline : Icons.link_off_rounded,
+                      node.deleted
+                          ? Icons.delete_outline
+                          : Icons.link_off_rounded,
                       size: 16,
                       color: colors.onSurfaceVariant,
                     ),
@@ -976,33 +1164,48 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
     final chainFocus = _resolveChainFocus();
-    final visible = _cache.replies.values.where((entry) => !_deleted.contains(entry.id));
-    final list = _cache.order == DetailOrder.time ? sortRepliesByTime(visible) : visible.toList();
+    final visible =
+        _cache.replies.values.where((entry) => !_deleted.contains(entry.id));
+    final list = _cache.order == DetailOrder.time
+        ? sortRepliesByTime(visible)
+        : visible.toList();
     final fallback = widget.focusReplyFallback;
-    final showFallback = _fallback && fallback != null &&
-        !_deleted.contains(fallback.id) && !_cache.replies.containsKey(fallback.id);
+    final showFallback = _fallback &&
+        fallback != null &&
+        !_deleted.contains(fallback.id) &&
+        !_cache.replies.containsKey(fallback.id);
     final rows = [if (showFallback) fallback, ...list];
     final count = math.max(_count, rows.length);
     Widget replyAt(int index) {
       final reply = rows[index];
       Widget row = _row(reply);
       if (reply.id == widget.focusReplyId) {
-        row = AnimatedContainer(key: _focusKey,
-          duration: MediaQuery.disableAnimationsOf(context) || MediaQuery.accessibleNavigationOf(context)
-              ? Duration.zero : const Duration(milliseconds: 280),
-          color: _highlight ? colors.primary.withValues(alpha: 0.16) : Colors.transparent,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (showFallback) Padding(padding: const EdgeInsetsDirectional.only(start: 16, top: 6),
-                child: Text(strings.detailFromNotification, style: theme.textTheme.labelSmall)),
-            row,
-          ]));
+        row = AnimatedContainer(
+            key: _focusKey,
+            duration: appReduceMotion(context)
+                ? Duration.zero
+                : const Duration(milliseconds: 280),
+            color: _highlight
+                ? colors.primary.withValues(alpha: 0.16)
+                : Colors.transparent,
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (showFallback)
+                Padding(
+                    padding:
+                        const EdgeInsetsDirectional.only(start: 16, top: 6),
+                    child: Text(strings.detailFromNotification,
+                        style: theme.textTheme.labelSmall)),
+              row,
+            ]));
       }
       return KeyedSubtree(key: ValueKey(reply.id), child: row);
     }
 
     // Lay out the prefix through the target so ensureVisible can find a distant reply.
-    final prefix = widget.focusReplyId == null ? 0 :
-        rows.indexWhere((e) => e.id == widget.focusReplyId) + 1;
+    final prefix = widget.focusReplyId == null
+        ? 0
+        : rows.indexWhere((e) => e.id == widget.focusReplyId) + 1;
     final chain = chainFocus == null
         ? null
         : buildStrongReplyChain(
@@ -1012,156 +1215,245 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
             deletedIds: _deleted,
             includeRoot: _cache.rootEntry != null || !widget.rootIsPlaceholder,
           );
-    return PopScope(
-      canPop: chain == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && _chainFocusId != null && mounted) {
-          setState(() => _chainFocusId = null);
-        }
-      },
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _input,
+      builder: (context, value, child) => PopScope(
+          canPop: chain == null && value.text.trim().isEmpty,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop || !mounted) return;
+            if (chain != null) {
+              setState(() => _chainFocusId = null);
+            } else {
+              unawaited(_requestClose(strings));
+            }
+          },
+          child: child!),
       child: Column(children: [
-        Padding(padding: EdgeInsetsDirectional.only(start: chain != null ? 4 : 16, end: 4),
-          child: Row(children: [
-            if (chain != null)
+        Padding(
+            padding: EdgeInsetsDirectional.only(
+                start: chain != null ? 4 : 16, end: 4),
+            child: Row(children: [
+              if (chain != null)
+                IconButton(
+                  key: const ValueKey('sub-comment-chain-back'),
+                  icon: const Icon(Icons.arrow_back_rounded),
+                  tooltip: strings.backToAllReplies,
+                  onPressed: () => setState(() => _chainFocusId = null),
+                ),
+              Expanded(
+                  child: Text(
+                      chain != null
+                          ? strings.replyChainTitle
+                          : strings.allRepliesSheetTitle(count),
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w600))),
               IconButton(
-                key: const ValueKey('sub-comment-chain-back'),
-                icon: const Icon(Icons.arrow_back_rounded),
-                tooltip: strings.backToAllReplies,
-                onPressed: () => setState(() => _chainFocusId = null),
-              ),
-            Expanded(child: Text(
-                chain != null ? strings.replyChainTitle : strings.allRepliesSheetTitle(count),
-                style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600))),
-            IconButton(key: const ValueKey('sub-comment-sheet-close'), icon: const Icon(Icons.close_rounded),
-                tooltip: strings.linkDialogClose, onPressed: () => Navigator.of(context).pop()),
-          ])),
-        Expanded(child: AppRefreshIndicator(onRefresh: _refresh,
-          child: AutoPagination(enabled: chain == null && _cache.loaded && _cache.hasMore && !_loading &&
-              !_locating && _error == null,
-            progress: (widget.rootEntry.id, _cache.order, _cache.cursor),
-            onLoadMore: () => _load(more: true),
-            child: chain != null
-                ? CustomScrollView(
-                    key: ValueKey('sub-comment-chain-${chain.focusId}'),
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    slivers: [
-                      SliverList.builder(
-                        itemCount: chain.nodes.length,
-                        itemBuilder: (_, index) {
-                          final node = chain.nodes[index];
-                          Widget item = switch (node) {
-                            LoadedReplyChainNode() => Container(
-                                color: node.isFocus
-                                    ? colors.primary.withValues(alpha: 0.10)
-                                    : null,
-                                child: _row(
-                                  node.entry,
-                                  root: node.isRoot,
-                                  allowViewChain: !node.isFocus,
-                                ),
-                              ),
-                            MissingReplyChainNode() =>
-                              _missingChainNode(context, node, strings),
-                          };
-                          if (index > 0) {
-                            item = Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsetsDirectional.only(start: 27),
-                                  child: Container(
-                                    width: 2,
-                                    height: 10,
-                                    color: colors.outlineVariant.withValues(alpha: 0.6),
+                  key: const ValueKey('sub-comment-sheet-close'),
+                  icon: const Icon(Icons.close_rounded),
+                  tooltip: strings.linkDialogClose,
+                  onPressed: () => _requestClose(strings)),
+            ])),
+        Expanded(
+            child: PageStorage(
+          bucket: _pageStorageBucket,
+          child: AppRefreshIndicator(
+            onRefresh: _refresh,
+            child: AutoPagination(
+              enabled: chain == null &&
+                  _cache.loaded &&
+                  _cache.hasMore &&
+                  !_loading &&
+                  !_locating &&
+                  !_locateExhausted &&
+                  _error == null,
+              progress: (widget.rootEntry.id, _cache.order, _cache.cursor),
+              onLoadMore: () => _load(more: true),
+              child: chain != null
+                  ? CustomScrollView(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      key: ValueKey('sub-comment-chain-${chain.focusId}'),
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        SliverList.builder(
+                          itemCount: chain.nodes.length,
+                          itemBuilder: (_, index) {
+                            final node = chain.nodes[index];
+                            Widget item = switch (node) {
+                              LoadedReplyChainNode() => Container(
+                                  color: node.isFocus
+                                      ? colors.primary.withValues(alpha: 0.10)
+                                      : null,
+                                  child: _row(
+                                    node.entry,
+                                    root: node.isRoot,
+                                    allowViewChain: !node.isFocus,
                                   ),
                                 ),
-                                item,
-                              ],
-                            );
-                          }
-                          return item;
-                        },
-                      ),
-                      SliverSafeArea(
-                        top: false,
-                        sliver: SliverToBoxAdapter(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                            child: Column(
-                              children: [
-                                if (chain.hasUnloadedAncestor && _cache.hasMore)
-                                  TextButton.icon(
-                                    key: const ValueKey('sub-comment-chain-load-more'),
-                                    onPressed: _loading ? null : () => _load(more: true),
-                                    icon: _loading
-                                        ? const SizedBox.square(
-                                            dimension: 14,
-                                            child: CircularProgressIndicator(strokeWidth: 2),
-                                          )
-                                        : const Icon(Icons.unfold_more_rounded, size: 18),
-                                    label: Text(strings.replyChainLoadMoreContext),
-                                  ),
-                                if (_error != null)
-                                  TextButton(
-                                    onPressed: () => _load(
-                                      order: _retryOrder,
-                                      more: _retryOrder == null && _cache.loaded && _cache.hasMore,
+                              MissingReplyChainNode() =>
+                                _missingChainNode(context, node, strings),
+                            };
+                            if (index > 0) {
+                              item = Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                        start: 31),
+                                    child: Container(
+                                      width: 2,
+                                      height: 10,
+                                      color: colors.outlineVariant
+                                          .withValues(alpha: 0.6),
                                     ),
-                                    child: UiText(Copy.retryLoadingReplies),
                                   ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  strings.replyChainFootnote,
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colors.onSurfaceVariant,
+                                  item,
+                                ],
+                              );
+                            }
+                            return item;
+                          },
+                        ),
+                        SliverSafeArea(
+                          top: false,
+                          bottom: !_canReply,
+                          sliver: SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                              child: Column(
+                                children: [
+                                  if (chain.hasUnloadedAncestor &&
+                                      _cache.hasMore)
+                                    TextButton.icon(
+                                      key: const ValueKey(
+                                          'sub-comment-chain-load-more'),
+                                      onPressed: _loading
+                                          ? null
+                                          : () => _load(more: true),
+                                      icon: _loading
+                                          ? const SizedBox.square(
+                                              dimension: 14,
+                                              child: CircularProgressIndicator(
+                                                  strokeWidth: 2),
+                                            )
+                                          : const Icon(
+                                              Icons.unfold_more_rounded,
+                                              size: 18),
+                                      label: Text(
+                                          strings.replyChainLoadMoreContext),
+                                    ),
+                                  if (_error != null)
+                                    TextButton(
+                                      onPressed: () => _load(
+                                        order: _retryOrder,
+                                        more: _retryOrder == null &&
+                                            _cache.loaded &&
+                                            _cache.hasMore,
+                                      ),
+                                      child: UiText(Copy.retryLoadingReplies),
+                                    ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    strings.replyChainFootnote,
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: colors.onSurfaceVariant,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  )
-                : NotificationListener<ScrollNotification>(onNotification: (notification) {
-                  if (notification.depth == 0 && notification is ScrollStartNotification &&
-                      notification.dragDetails != null) _locating = false;
-                  return false;
-                }, child: CustomScrollView(
-                  key: ValueKey('sub-comment-sheet-${widget.rootEntry.id}'),
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  slivers: [
-                    if (_cache.rootEntry != null || !widget.rootIsPlaceholder)
-                      SliverToBoxAdapter(child: _row(_root, root: true)),
-                    SliverToBoxAdapter(child: Column(children: [
-                      Container(height: 8, color: colors.surfaceContainerHighest.withValues(alpha: 0.45)),
-                      Padding(padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 8, 4),
-                        child: Row(children: [
-                          Expanded(child: Text(strings.repliesCountHeader(count), style: theme.textTheme.labelLarge)),
-                          if (count > 2) ReplyOrderToggle(order: _pendingOrder ?? _cache.order,
-                            onChanged: (order) {
-                              if (order == (_pendingOrder ?? _cache.order)) return;
-                              _locating = false;
-                              unawaited(_load(order: order));
-                            }),
-                        ])),
-                      if (_pendingOrder != null) const LinearProgressIndicator(minHeight: 2),
-                    ])),
-                    if (prefix > 0)
-                      SliverToBoxAdapter(child: Column(children: [for (var i = 0; i < prefix; i++) replyAt(i)])),
-                    SliverList.builder(itemCount: rows.length - prefix,
-                        itemBuilder: (_, index) => replyAt(index + prefix)),
-                    SliverSafeArea(top: false, sliver: SliverToBoxAdapter(child: PaginationFooter(
-                      loading: _loading && _pendingOrder == null && !_silent,
-                      hasMore: _cache.hasMore, error: _error,
-                      onLoadMore: () => _load(more: true),
-                      onRetry: () => _load(order: _retryOrder,
-                          more: _retryOrder == null && _cache.loaded && _cache.hasMore),
-                      endLabel: rows.isEmpty ? Copy.noRepliesAvailable : Copy.youReAllCaughtUp,
-                    ))),
-                  ],
-                )),
+                      ],
+                    )
+                  : NotificationListener<ScrollNotification>(
+                      onNotification: (notification) {
+                        if (notification.depth == 0 &&
+                            notification is ScrollStartNotification &&
+                            notification.dragDetails != null) {
+                          _locating = false;
+                          if (_locateExhausted) {
+                            setState(() => _locateExhausted = false);
+                          }
+                        }
+                        return false;
+                      },
+                      child: CustomScrollView(
+                        controller: _allRepliesScroll,
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        key: PageStorageKey<String>(
+                            'sub-comment-sheet-${widget.rootEntry.id}'),
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        slivers: [
+                          if (_cache.rootEntry != null ||
+                              !widget.rootIsPlaceholder)
+                            SliverToBoxAdapter(child: _row(_root, root: true)),
+                          SliverToBoxAdapter(
+                              child: Column(children: [
+                            Container(
+                                height: 8,
+                                color: colors.surfaceContainerHighest
+                                    .withValues(alpha: 0.45)),
+                            Padding(
+                                padding: const EdgeInsetsDirectional.fromSTEB(
+                                    16, 4, 8, 4),
+                                child: Row(children: [
+                                  Expanded(
+                                      child: Text(
+                                          strings.repliesCountHeader(count),
+                                          style: theme.textTheme.labelLarge)),
+                                  if (count > 2)
+                                    ReplyOrderToggle(
+                                        order: _pendingOrder ?? _cache.order,
+                                        onChanged: (order) {
+                                          if (order ==
+                                              (_pendingOrder ?? _cache.order))
+                                            return;
+                                          _locating = false;
+                                          _locateExhausted = false;
+                                          unawaited(_load(order: order));
+                                        }),
+                                ])),
+                            if (_pendingOrder != null)
+                              const LinearProgressIndicator(minHeight: 2),
+                          ])),
+                          if (prefix > 0)
+                            SliverToBoxAdapter(
+                                child: Column(children: [
+                              for (var i = 0; i < prefix; i++) replyAt(i)
+                            ])),
+                          SliverList.builder(
+                              itemCount: rows.length - prefix,
+                              itemBuilder: (_, index) =>
+                                  replyAt(index + prefix)),
+                          SliverSafeArea(
+                              top: false,
+                              bottom: !_canReply,
+                              sliver: SliverToBoxAdapter(
+                                  child: PaginationFooter(
+                                loading: _loading &&
+                                    _pendingOrder == null &&
+                                    !_silent,
+                                hasMore: _cache.hasMore,
+                                error: _error,
+                                onLoadMore: () {
+                                  _locateExhausted = false;
+                                  _load(more: true);
+                                },
+                                onRetry: () => _load(
+                                    order: _retryOrder,
+                                    more: _retryOrder == null &&
+                                        _cache.loaded &&
+                                        _cache.hasMore),
+                                endLabel: rows.isEmpty
+                                    ? Copy.noRepliesAvailable
+                                    : Copy.youReAllCaughtUp,
+                              ))),
+                        ],
+                      )),
+            ),
           ),
         )),
         if (_canReply) _inputBar(strings),

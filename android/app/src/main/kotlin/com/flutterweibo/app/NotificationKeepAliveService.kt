@@ -437,24 +437,43 @@ class NotificationKeepAliveService : Service() {
         false
     }
 
+    private fun isChineseLocale(): Boolean =
+        resources.configuration.locales.let { locales ->
+            !locales.isEmpty && locales[0].language == "zh"
+        }
+
     private fun ensureChannel() {
-        if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
+        val zh = isChineseLocale()
+        val channelName = if (zh) "后台通知检查" else "Background notification checks"
+        val channelDescription = if (zh) {
+            "在后台按需检查新的微博互动与私信提醒"
+        } else {
+            "Checks for new Weibo interactions and messages in the background"
+        }
+        val existing = notificationManager.getNotificationChannel(CHANNEL_ID)
+        if (existing == null) {
             notificationManager.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
-                    "Background notification checks",
+                    channelName,
                     NotificationManager.IMPORTANCE_MIN,
                 ).apply {
+                    description = channelDescription
                     setShowBadge(false)
                     setSound(null, null)
                     enableVibration(false)
                     lockscreenVisibility = Notification.VISIBILITY_SECRET
                 },
             )
+        } else if (existing.name != channelName || existing.description != channelDescription) {
+            existing.name = channelName
+            existing.description = channelDescription
+            notificationManager.createNotificationChannel(existing)
         }
     }
 
     private fun refreshNotification() {
+        ensureChannel()
         notificationManager.notify(NOTIFICATION_ID, buildNotification())
     }
 

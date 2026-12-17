@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
@@ -25,30 +26,13 @@ class ReadingCollectionFilters extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: TextField(
+            child: AppSearchField(
               controller: controller,
-              textAlignVertical: TextAlignVertical.center,
-              decoration: InputDecoration(
-                hintText: searchHint ?? s.readingLocalSearch,
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: controller.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: s.clear,
-                        style: IconButton.styleFrom(
-                          minimumSize: const Size(36, 36),
-                          maximumSize: const Size(36, 36),
-                          padding: EdgeInsets.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        icon: const Icon(Icons.close),
-                        onPressed: () {
-                          controller.clear();
-                          onChanged('', mediaOnly);
-                        },
-                      ),
-              ),
+              hintText: searchHint ?? s.readingLocalSearch,
+              clearTooltip: s.clear,
+              clearIcon: Icons.close,
               onChanged: (text) => onChanged(text, mediaOnly),
+              onSubmitted: (text) => onChanged(text, mediaOnly),
             ),
           ),
           const SizedBox(width: 8),
@@ -122,18 +106,44 @@ class ReadingCollectionEmpty extends StatelessWidget {
   final VoidCallback? onReset;
 
   @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(label),
-            if (onReset != null)
-              TextButton(
-                  onPressed: onReset,
-                  child:
-                      Text(AppLocalizations.of(context)!.readingResetSearch)),
-          ],
-        ),
-      );
+  Widget build(BuildContext context) => AppStateView(title: label, actions: [
+        if (onReset != null)
+          TextButton(
+              onPressed: onReset,
+              child: Text(AppLocalizations.of(context)!.readingResetSearch))
+      ]);
+}
+
+class SelectablePostRow extends StatelessWidget {
+  const SelectablePostRow(
+      {super.key,
+      required this.selected,
+      required this.semanticLabel,
+      required this.onToggle,
+      required this.child});
+  final bool selected;
+  final String semanticLabel;
+  final VoidCallback? onToggle;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    void toggle() {
+      unawaited(AppHaptics.selection(context));
+      onToggle!();
+    }
+
+    return MergeSemantics(
+        child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onToggle == null ? null : toggle,
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Padding(
+                  padding: const EdgeInsets.only(top: 11),
+                  child: Checkbox(
+                      semanticLabel: semanticLabel,
+                      value: selected,
+                      onChanged: onToggle == null ? null : (_) => toggle())),
+              Expanded(child: IgnorePointer(child: child))
+            ])));
+  }
 }

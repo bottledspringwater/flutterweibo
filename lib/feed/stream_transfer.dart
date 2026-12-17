@@ -92,21 +92,34 @@ class StreamTransfer {
       for (var redirects = 0; redirects <= 5; redirects++) {
         validate(current);
         if (!seen.add(current)) throw const HttpException('Redirect loop');
-        final request =
-            await client.getUrl(current).timeout(const Duration(seconds: 30));
-        request.followRedirects = false;
-        request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
-        request.headers
-            .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
-        request.headers
-            .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-        if (range != null) {
-          request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
-          request.headers.set(
-              HttpHeaders.rangeHeader, 'bytes=${range.start}-${range.end}');
+        // A pooled connection may have gone idle before this GET.
+        late final HttpClientResponse response;
+        for (var attempt = 0;; attempt++) {
+          try {
+            final request = await client
+                .getUrl(current)
+                .timeout(const Duration(seconds: 30));
+            request.followRedirects = false;
+            request.headers
+                .set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
+            request.headers
+                .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
+            request.headers.set(
+                HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
+            if (range != null) {
+              request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+              request.headers.set(
+                  HttpHeaders.rangeHeader, 'bytes=${range.start}-${range.end}');
+            }
+            response =
+                await request.close().timeout(const Duration(seconds: 30));
+            break;
+          } on SocketException {
+            if (customClient != null || attempt != 0) rethrow;
+          } on HttpException {
+            if (customClient != null || attempt != 0) rethrow;
+          }
         }
-        final response =
-            await request.close().timeout(const Duration(seconds: 30));
         var bodyClaimed = false;
         Future<void> discardBody() async {
           if (bodyClaimed) return;
@@ -122,11 +135,7 @@ class StreamTransfer {
             if (location == null || redirects == 5) {
               throw const HttpException('Invalid media redirect');
             }
-            var next = current.resolve(location);
-            if (next.scheme == 'http' &&
-                MediaCache.allowed(next.replace(scheme: 'https'))) {
-              next = next.replace(scheme: 'https');
-            }
+            final next = current.resolve(location);
             validate(next);
             current = next;
             continue;

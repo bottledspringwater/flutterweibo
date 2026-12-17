@@ -3,13 +3,18 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:ui' show PictureRecorder;
+import 'dart:ui' show ImageByteFormat, PictureRecorder;
 
 import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/rendering.dart' show RenderEditable, RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutterweibo/detail/action_composer.dart' show repostChainPrefix;
+import 'package:flutterweibo/detail/action_composer.dart'
+    show ActionComposer, repostChainPrefix;
 import 'package:flutterweibo/detail/comment_images.dart';
+import 'package:flutterweibo/detail/original_post_draft.dart'
+    show ComposerQuote, OriginalPostDraft;
+import 'package:flutterweibo/detail/photo_upload_processor.dart'
+    show NativePhotoCompressor;
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/sub_comment_sheet.dart';
@@ -27,6 +32,7 @@ import 'package:flutterweibo/feed/video_playback_settings.dart';
 import 'package:flutterweibo/feed/video_viewer.dart';
 import 'package:flutterweibo/identity/user_name.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_composer.dart';
 import 'package:flutterweibo/messages/chat_pages.dart';
@@ -48,7 +54,7 @@ import 'package:flutterweibo/text/mention_links.dart';
 import 'package:flutterweibo/ui/app_binary_controls.dart';
 import 'package:flutterweibo/ui/app_refresh_indicator.dart';
 import 'package:flutterweibo/ui/app_theme_data.dart';
-import 'package:flutterweibo/ui/app_ui.dart' show AppSwitchRow;
+import 'package:flutterweibo/ui/app_ui.dart' show AppSearchField, AppSwitchRow;
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart' show VideoPlayerController;
@@ -174,9 +180,10 @@ void main({bool expectNoAutoStart = true}) {
             final field = find.byType(TextField);
             final actions = [
               _key('chat-attachment-menu'),
-              find.widgetWithIcon(IconButton, Icons.mic_none_rounded),
               _key('chat-send'),
             ];
+            expect(find.widgetWithIcon(IconButton, Icons.mic_none_rounded),
+                findsNothing);
             await tester.enterText(field, '挺好看的');
             await _frames(tester);
             expect(input.text, '挺好看的');
@@ -246,7 +253,7 @@ void main({bool expectNoAutoStart = true}) {
             expect(tester.takeException(), isNull);
           });
 
-          testWidgets('Search banner is borderless and centers text',
+          testWidgets('Search banner has a filled capsule and centers text',
               (tester) async {
             await tester.pumpWidget(_app(
               SearchPage(
@@ -259,9 +266,18 @@ void main({bool expectNoAutoStart = true}) {
             ));
             await _frames(tester);
             final field = find.byType(TextField);
-            final pill =
-                find.ancestor(of: field, matching: find.byType(Row)).first;
-            _borderless(tester, field);
+            final pill = find
+                .ancestor(of: field, matching: find.byType(AppSearchField))
+                .first;
+            final decoration = tester.widget<TextField>(field).decoration!;
+            const outline = OutlineInputBorder(
+              borderRadius: BorderRadius.all(Radius.circular(appCapsuleRadius)),
+              borderSide: BorderSide.none,
+            );
+            expect(decoration.border, outline);
+            expect(decoration.enabledBorder, outline);
+            expect(decoration.focusedBorder, outline);
+            expect(decoration.filled, isTrue);
             final bounds = _centered(tester, field, pill,
                 tolerance: 1.6 * scale.clamp(1, 2));
             final icon =
@@ -337,8 +353,9 @@ void main({bool expectNoAutoStart = true}) {
         ));
         await _frames(tester);
         final field = find.byType(TextField);
-        final pill =
-            find.ancestor(of: field, matching: find.byType(Container)).first;
+        final pill = find
+            .ancestor(of: field, matching: find.byType(AppSearchField))
+            .first;
         final before = _centered(tester, field, pill, tolerance: 3.2);
         expect(before.height, greaterThan(36));
         await tester.enterText(field, '挺好看的');
@@ -853,8 +870,8 @@ void _emojiAndCommentTests() {
           for (final match in entry.key.allMatches(text)) {
             final reason = '"${entry.key}" at ${match.start} in "$text"';
             expect(
-              selectionWidth(boxesForSelection, match.start, entry.key.length,
-                  reason),
+              selectionWidth(
+                  boxesForSelection, match.start, entry.key.length, reason),
               closeTo(entry.value, 1.5),
               reason: reason,
             );
@@ -863,20 +880,26 @@ void _emojiAndCommentTests() {
       }
 
       for (final surface in emojiTexts) {
-        expectTokenWidths(surface.text,
-            paragraphFor(surface, surface.text).getBoxesForSelection, baselines);
+        expectTokenWidths(
+            surface.text,
+            paragraphFor(surface, surface.text).getBoxesForSelection,
+            baselines);
       }
       for (final surface in safeTexts) {
-        expectTokenWidths(surface.data,
-            paragraphFor(surface, surface.data).getBoxesForSelection, baselines);
+        expectTokenWidths(
+            surface.data,
+            paragraphFor(surface, surface.data).getBoxesForSelection,
+            baselines);
       }
-      expectTokenWidths(userName.name,
-          paragraphFor(userName, userName.name).getBoxesForSelection, baselines);
+      expectTokenWidths(
+          userName.name,
+          paragraphFor(userName, userName.name).getBoxesForSelection,
+          baselines);
       final afcParagraph = paragraphFor(afc, afcText);
       const cjk = '亚冠二级联赛';
       expect(
-          selectionWidth(afcParagraph.getBoxesForSelection, afcText.indexOf(cjk),
-              cjk.length, cjk),
+          selectionWidth(afcParagraph.getBoxesForSelection,
+              afcText.indexOf(cjk), cjk.length, cjk),
           greaterThan(40.0));
 
       RenderEditable editableFor(Widget surface) => tester
@@ -884,15 +907,19 @@ void _emojiAndCommentTests() {
           .renderEditable;
       final selectableEditable = editableFor(selectable);
       expect(selectableEditable.text!.toPlainText(), selectable.data);
-      expectTokenWidths(selectable.data, selectableEditable.getBoxesForSelection,
+      expectTokenWidths(
+          selectable.data,
+          selectableEditable.getBoxesForSelection,
           {...baselines, ' ': spaceWidth});
 
       final title = articleCard.article.title;
       final summary = articleCard.article.summary!;
-      expectTokenWidths(title,
+      expectTokenWidths(
+          title,
           paragraphFor(articleCard, title).getBoxesForSelection,
           {'2026/27': articleTitleWidth});
-      expectTokenWidths(summary,
+      expectTokenWidths(
+          summary,
           paragraphFor(articleCard, summary).getBoxesForSelection,
           {'2.0x': articleSummaryWidth});
 
@@ -1429,8 +1456,8 @@ void _historicalRegressionTests({required bool expectNoAutoStart}) {
           ..translateByDouble(-400.0, 0.0, 0.0, 1.0)
           ..scaleByDouble(deepScale, deepScale, 1.0, 1.0);
         await _frames(tester, 4);
-        expect(
-            tester.widget<InteractiveViewer>(canvasFinder).panAxis, PanAxis.free);
+        expect(tester.widget<InteractiveViewer>(canvasFinder).panAxis,
+            PanAxis.free);
         final pageView = tester.widget<PageView>(find.byType(PageView));
         expect(pageView.physics, isA<NeverScrollableScrollPhysics>());
         await tester.drag(find.byType(PageView), const Offset(-200, 0));
@@ -1489,8 +1516,8 @@ void _historicalRegressionTests({required bool expectNoAutoStart}) {
         'repost chain prefix, single-pipeline supertopic highlight, and DM mention safety (H08, H19)',
         (tester) async {
       const original = WeiboPost(id: '10', author: '原作者', text: '正文');
-      const retweet = WeiboPost(
-          id: '11', author: '作者B', text: '附言', retweet: original);
+      const retweet =
+          WeiboPost(id: '11', author: '作者B', text: '附言', retweet: original);
       expect(repostChainPrefix(original), isEmpty);
       expect(repostChainPrefix(retweet), '//@作者B:附言');
 
@@ -1593,8 +1620,8 @@ void _historicalRegressionTests({required bool expectNoAutoStart}) {
         'onboarding gating, Pixel AOSP capability detection, and Scheme A/C binary controls (H07, H16)',
         (tester) async {
       expect(Platform.isAndroid, isTrue);
-      final status =
-          (await tester.runAsync(NotificationKeepAliveBridge.instance.getStatus))!;
+      final status = (await tester
+          .runAsync(NotificationKeepAliveBridge.instance.getStatus))!;
       if (expectNoAutoStart) expect(status.hasAutoStart, isFalse);
 
       await tester.pumpWidget(_app(WelcomePage(
@@ -1649,6 +1676,102 @@ void _historicalRegressionTests({required bool expectNoAutoStart}) {
       expect(choiceVal, 2);
       expect(find.text('Choice 2'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'repost card pins above toolbar, original-photo toggle works, and Android native compressor scales cleanly (H21)',
+        (tester) async {
+      // 1. Repost quote card is pinned at the bottom directly above the toolbar.
+      await tester.pumpWidget(_app(ActionComposer(
+        title: Copy.repost,
+        interaction: true,
+        quoteBelow: true,
+        allowEmpty: true,
+        quote: const ComposerQuote(
+          author: 'Alice',
+          text: 'Bottom pinned body',
+        ),
+        send: (_) async {},
+      )));
+      await _frames(tester, 6);
+      final quoteRect = tester.getRect(_key('composer-quote'));
+      final toolbarDivider = find.byType(Divider).last;
+      expect(
+        (tester.getTopLeft(toolbarDivider).dy - quoteRect.bottom).abs(),
+        lessThanOrEqualTo(2.0),
+      );
+      expect(
+        quoteRect.top,
+        greaterThan(tester.getBottomLeft(find.byType(TextField)).dy + 40),
+      );
+
+      // 2. Native Android PhotoCompressor (ImageDecoder) & Original toggle pill.
+      final tempDir = await Directory.systemTemp.createTemp('weibo-h21-photo-');
+      final recorder = PictureRecorder();
+      Canvas(recorder).drawRect(
+        const Rect.fromLTWH(0, 0, 3200, 1600),
+        Paint()..color = const Color(0xFF2D6A4F),
+      );
+      final pic = recorder.endRecording();
+      final uiImg = await tester.runAsync(() => pic.toImage(3200, 1600));
+      pic.dispose();
+      final pngData = await tester
+          .runAsync(() => uiImg!.toByteData(format: ImageByteFormat.png));
+      uiImg?.dispose();
+      final pngFile = File('${tempDir.path}/sample_3200x1600.png');
+      await tester
+          .runAsync(() => pngFile.writeAsBytes(pngData!.buffer.asUint8List()));
+
+      try {
+        final compressed = await tester.runAsync(
+            () => NativePhotoCompressor.compressVisualLossless(pngFile));
+        expect(compressed, isNotNull,
+            reason: NativePhotoCompressor.lastDebugError);
+        expect(compressed!.format, 'jpg');
+        expect(compressed.width, 2560);
+        expect(compressed.height, 1280);
+        expect(compressed.bytes.length, greaterThan(100));
+        expect(compressed.bytes.length, lessThan(4718592));
+        expect(compressed.bytes[0], 0xFF);
+        expect(compressed.bytes[1], 0xD8);
+        expect(compressed.bytes[2], 0xFF);
+
+        OriginalPostDraft? submitted;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _frames(tester, 2);
+        await tester.pumpWidget(_app(ActionComposer(
+          key: const ValueKey('h21-original-composer'),
+          title: Copy.newPost,
+          original: OriginalPostDraft(photos: [pngFile]),
+          sendOriginal: (draft) async {
+            submitted = draft;
+          },
+        )));
+        await _frames(tester, 8);
+        final toggle = _key('composer-original-photo-toggle');
+        expect(toggle, findsOneWidget);
+        expect(
+          find.descendant(
+              of: toggle, matching: find.byIcon(Icons.radio_button_unchecked)),
+          findsOneWidget,
+        );
+        await tester.tap(toggle);
+        await _frames(tester, 4);
+        expect(
+          find.descendant(
+              of: toggle, matching: find.byIcon(Icons.check_circle)),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const Key('composer-send')));
+        await _frames(tester, 8);
+        expect(submitted?.originalPhotos, isTrue);
+        expect(submitted?.photos, hasLength(1));
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await _frames(tester, 2);
+        await tester.runAsync(() => tempDir.delete(recursive: true));
+      }
     });
   });
 }

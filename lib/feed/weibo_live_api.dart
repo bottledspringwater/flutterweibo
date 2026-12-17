@@ -2,8 +2,43 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../l10n/app_localizations.dart';
 import '../session/weibo_site.dart';
 import 'feed_data.dart';
+
+const weiboVideoTitleSentinel = '微博视频';
+const weiboLiveTitleSentinel = '微博直播';
+const _weiboLiveAuthorSuffix = '的微博直播';
+
+String localizeWeiboMediaTitle(
+  String rawTitle,
+  AppLocalizations strings, {
+  String? author,
+}) {
+  final trimmed = rawTitle.trim();
+  if (trimmed == weiboVideoTitleSentinel) {
+    return strings.weiboVideoFallbackTitle;
+  }
+  if (trimmed == weiboLiveTitleSentinel) {
+    return strings.weiboLiveFallbackTitle;
+  }
+  final cleanAuthor = author?.trim();
+  if (cleanAuthor != null &&
+      cleanAuthor.isNotEmpty &&
+      (trimmed == '$cleanAuthor$_weiboLiveAuthorSuffix' ||
+          trimmed == '$cleanAuthor $_weiboLiveAuthorSuffix')) {
+    return strings.weiboLiveAuthorTitle(cleanAuthor);
+  }
+  if (trimmed.endsWith(_weiboLiveAuthorSuffix)) {
+    final prefix = trimmed
+        .substring(0, trimmed.length - _weiboLiveAuthorSuffix.length)
+        .trim();
+    if (prefix.isNotEmpty) {
+      return strings.weiboLiveAuthorTitle(prefix);
+    }
+  }
+  return rawTitle;
+}
 
 enum WeiboLiveState { live, replay, restricted, ended, unavailable }
 
@@ -11,7 +46,7 @@ class WeiboLiveRoom {
   const WeiboLiveRoom({
     required this.liveId,
     required this.state,
-    this.title = '微博直播',
+    this.title = weiboLiveTitleSentinel,
     this.author,
     this.coverUrl,
     this.pageUrl,
@@ -42,9 +77,20 @@ class WeiboLiveRoom {
       (streamUrl != null || streamCandidates.isNotEmpty) &&
       (state == WeiboLiveState.live || state == WeiboLiveState.replay);
 
+  String localizedTitle(AppLocalizations strings) => localizeWeiboMediaTitle(
+        title.trim().isNotEmpty
+            ? title.trim()
+            : (author != null && author!.trim().isNotEmpty
+                ? '${author!.trim()}$_weiboLiveAuthorSuffix'
+                : weiboLiveTitleSentinel),
+        strings,
+        author: author,
+      );
+
   PostVideo toPostVideo() {
-    final normalizedTitle =
-        title.trim().isNotEmpty ? title.trim() : (author != null ? '$author的微博直播' : '微博直播');
+    final normalizedTitle = title.trim().isNotEmpty
+        ? title.trim()
+        : (author != null ? '$author的微博直播' : '微博直播');
     return PostVideo(
       title: normalizedTitle,
       pageUrl: pageUrl ?? 'https://weibo.com/l/wblive/p/show/$liveId',
@@ -155,8 +201,8 @@ class WeiboLiveApi {
     try {
       final request = await client.getUrl(uri).timeout(_timeout);
       request.followRedirects = false;
-      request.headers.set(
-          HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
+      request.headers
+          .set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
       request.headers
           .set(HttpHeaders.userAgentHeader, WeiboSite.desktopUserAgent);
       request.headers
@@ -191,8 +237,8 @@ class WeiboLiveApi {
     final status = integer(data['status']);
     final user = asMap(data['user']);
     final author = _cleanText(user['screenName'] ?? user['screen_name']);
-    final title = _cleanText(data['title']) ??
-        (author != null ? '$author的微博直播' : '微博直播');
+    final title =
+        _cleanText(data['title']) ?? (author != null ? '$author的微博直播' : '微博直播');
     final cover = imageUrl(data['cover']);
     final width = integer(data['width']);
     final height = integer(data['height']);
@@ -255,12 +301,11 @@ class WeiboLiveApi {
         (author != null ? '$author的微博直播' : '微博直播');
     final cover = imageUrl(item['cover']);
     final watchLimitInfo = asMap(item['watch_limit_info']);
-    final watchLimit = integer(
-            watchLimitInfo['watch_limit'] ?? item['watch_limit']) ??
-        0;
-    final payLiveStatus = integer(
-            watchLimitInfo['pay_live_status'] ?? item['pay_live_status']) ??
-        0;
+    final watchLimit =
+        integer(watchLimitInfo['watch_limit'] ?? item['watch_limit']) ?? 0;
+    final payLiveStatus =
+        integer(watchLimitInfo['pay_live_status'] ?? item['pay_live_status']) ??
+            0;
     final pull = asMap(asMap(item['stream_info'])['pull']);
     final liveCandidates = _collectStreamCandidates([
       pull['live_origin_hls_url'],

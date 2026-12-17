@@ -71,7 +71,8 @@ void main() {
     expect(find.text('收藏标签'), findsOneWidget);
     await tester.tap(find.text('全部收藏'));
     await tester.pumpAndSettle();
-    final rect = tester.getRect(find.byType(Tab).first);
+    final rect = tester.getRect(
+        find.byKey(const ValueKey('library-tab-AccountLibraryTab.favorites')));
     await tester.tapAt(Offset(rect.center.dx, rect.top + 2));
     await tester.pumpAndSettle();
     expect(find.text('收藏标签'), findsOneWidget);
@@ -446,22 +447,22 @@ void main() {
           ),
         );
 
-    await tester.pumpWidget(
-        host(visible: false, interval: const Duration(minutes: 5)));
+    await tester
+        .pumpWidget(host(visible: false, interval: const Duration(minutes: 5)));
     await tester.pumpAndSettle();
     expect(fetches, 0);
 
-    await tester.pumpWidget(
-        host(visible: true, interval: const Duration(minutes: 5)));
+    await tester
+        .pumpWidget(host(visible: true, interval: const Duration(minutes: 5)));
     await tester.pumpAndSettle();
     expect(fetches, 1);
     expect(find.text('赞列表第1版'), findsOneWidget);
 
-    await tester.pumpWidget(
-        host(visible: false, interval: const Duration(minutes: 5)));
+    await tester
+        .pumpWidget(host(visible: false, interval: const Duration(minutes: 5)));
     await tester.pumpAndSettle();
-    await tester.pumpWidget(
-        host(visible: true, interval: const Duration(minutes: 5)));
+    await tester
+        .pumpWidget(host(visible: true, interval: const Duration(minutes: 5)));
     await tester.pumpAndSettle();
     expect(fetches, 1);
 

@@ -331,10 +331,11 @@ void main() {
     final field = find.byType(TextField);
     for (final clear in [true, false]) {
       await tester.enterText(field, clear ? 'clear me' : 'submit me');
-      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pump(const Duration(milliseconds: 450));
       expect(suggestions, hasLength(clear ? 1 : 2));
       if (clear) {
-        await tester.enterText(field, '');
+        await tester.tap(find.byIcon(Icons.clear));
+        expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       } else {
         await tester.testTextInput.receiveAction(TextInputAction.search);
       }

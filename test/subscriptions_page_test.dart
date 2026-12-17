@@ -1,3 +1,4 @@
+import 'package:flutterweibo/ui/app_ui.dart' show AppRow;
 import 'dart:async';
 import 'package:flutterweibo/identity/identity_display_settings.dart';
 import 'package:flutterweibo/identity/user_identity.dart';
@@ -265,7 +266,7 @@ void main() {
     expect(find.text('同时看特别关注'), findsOneWidget);
     expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
     expect(tester.getBottomLeft(find.byType(Switch)).dy,
-        lessThan(tester.getTopLeft(find.widgetWithText(ListTile, '小林')).dy));
+        lessThan(tester.getTopLeft(find.widgetWithText(AppRow, '小林')).dy));
     await tester.tap(find.text('同时看特别关注'));
     await tester.pumpAndSettle();
     expect(reopened.includeSpecial, isFalse);
@@ -399,7 +400,7 @@ void main() {
     await openManagement(tester);
     for (final name in ['甲', '乙']) {
       await tester.tap(find.descendant(
-          of: find.widgetWithText(ListTile, name),
+          of: find.widgetWithText(AppRow, name),
           matching: find.widgetWithText(TextButton, '订阅')));
       await tester.pumpAndSettle();
     }
@@ -421,7 +422,7 @@ void main() {
     await refreshAccounts();
     expect(
         find.descendant(
-            of: find.widgetWithText(ListTile, '甲'),
+            of: find.widgetWithText(AppRow, '甲'),
             matching: find.byTooltip(strings.identityVipLevel(5))),
         findsNothing);
     verifiesFirstPage = true;

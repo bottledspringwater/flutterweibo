@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutterweibo/feed/media_save_button.dart';
+import 'package:flutterweibo/feed/saved_image_tracker.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/reading/media_cache.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
@@ -26,6 +27,7 @@ void main() {
   late ValueNotifier<String> resource;
 
   Future<void> mount(WidgetTester tester) async {
+    SavedImageTracker.instance.resetForTest();
     directory = (await tester.runAsync(
         () => Directory.systemTemp.createTemp('private-media-export-')))!;
     resource = ValueNotifier(_url);
@@ -107,7 +109,7 @@ void main() {
       'private gallery save and file share reuse authenticated owner cache',
       (tester) async {
     await mount(tester);
-    await tester.tap(find.byIcon(Icons.download_rounded));
+    await tester.tap(find.byIcon(Icons.save_outlined));
     await drain(
         tester,
         () =>
@@ -150,7 +152,7 @@ void main() {
         downloadGate = Completer<void>();
         await mount(tester);
         if (action == 'save') {
-          await tester.tap(find.byIcon(Icons.download_rounded));
+          await tester.tap(find.byIcon(Icons.save_outlined));
         } else {
           await share(tester);
         }
@@ -188,7 +190,7 @@ void main() {
       downloadGate = Completer<void>();
       await mount(tester);
       if (action == 'save') {
-        await tester.tap(find.byIcon(Icons.download_rounded));
+        await tester.tap(find.byIcon(Icons.save_outlined));
       } else {
         await share(tester);
       }

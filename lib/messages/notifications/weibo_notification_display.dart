@@ -74,8 +74,8 @@ class WeiboNotificationPreferencesSection extends StatelessWidget {
                       icon: const Icon(Icons.refresh))),
           if (p == null && !settings.loading)
             Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: appCardInnerHorizontal, vertical: 8),
                 child: Text(settings.owner() == null
                     ? s.notificationRemoteLogin
                     : s.notificationRemoteFailed)),
@@ -116,11 +116,11 @@ class WeiboNotificationPreferencesSection extends StatelessWidget {
               row(s.notificationRemoteGroupDisplay, mode(p.groups)),
             if (p.value('green_mode') == 1)
               Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(appCardInnerHorizontal),
                   child: Text(s.notificationRemoteProtected)),
             if (p.hasFollowingMode)
               Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(appCardInnerHorizontal),
                   child: Text(s.notificationRemoteFollowingNote,
                       style: Theme.of(context).textTheme.bodySmall)),
           ],

@@ -1,6 +1,7 @@
 import 'chat_composer.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:image_picker/image_picker.dart';
@@ -28,6 +29,7 @@ import '../feed/post_embed_cards.dart';
 import '../sharing/share_menu.dart';
 import '../session/app_mutation_bus.dart';
 import 'chat_api.dart';
+import 'chat_recall_settings.dart';
 import 'chat_links.dart';
 import 'chat_draft_store.dart';
 import 'chat_remote_api.dart';
@@ -41,6 +43,17 @@ import 'chat_voice_recorder.dart';
 import 'message_cache.dart';
 import 'message_sync.dart';
 import '../ui/app_ui.dart';
+import '../ui/app_theme_data.dart'
+    show appCapsuleRadius, appCardRadius, appInputRadius;
+
+ChatReplyRef _mergeReplyRef(ChatReplyRef? existing, ChatReplyRef incoming) {
+  if (existing == null || existing.id != incoming.id) return incoming;
+  return (
+    id: incoming.id,
+    sender: incoming.sender.isNotEmpty ? incoming.sender : existing.sender,
+    text: incoming.text.isNotEmpty ? incoming.text : existing.text,
+  );
+}
 
 const _chatFallbackSentinels = {
   '群聊',
@@ -69,8 +82,10 @@ class ChatInbox extends StatefulWidget {
     this.cache,
     this.draftStorage,
     this.remote,
+    this.onOpenSession,
     this.onSelected,
     this.onGroupUnreadObserved,
+    this.onConversationRead,
     this.sessionListenable,
     this.isSessionVerified,
     this.markReadRevision = 0,
@@ -81,21 +96,26 @@ class ChatInbox extends StatefulWidget {
     this.cache,
     this.draftStorage,
     this.remote,
+    this.onOpenSession,
     this.sessionListenable,
     this.isSessionVerified,
   })  : _requests = true,
         scroll = null,
         onSelected = null,
         onGroupUnreadObserved = null,
+        onConversationRead = null,
         leadingItems = const [],
         markReadRevision = 0,
         syncRevision = 0;
   final ChatApi api;
   final Future<void> Function(ChatConversation, ChatApi)? onSelected;
   final ValueChanged<int>? onGroupUnreadObserved;
+  final void Function(ChatConversation chat, int clearedUnread)?
+      onConversationRead;
   final MessageCache? cache;
   final FlutterSecureStorage? draftStorage;
   final ChatRemoteApi? remote;
+  final Future<void> Function()? onOpenSession;
   final ScrollController? scroll;
   final List<Widget> leadingItems;
   final bool _requests;
@@ -228,8 +248,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     // Reading the visibility subscribes this state to route/ticker changes,
     // which land here when a covering thread is popped.
     if (messageViewVisible && _syncAfterLoad) {
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => _flushPendingSync());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _flushPendingSync());
     }
   }
 
@@ -282,30 +301,23 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
 
   Widget _searchField(AppLocalizations strings) => Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: TextField(
-          controller: _search,
-          textAlignVertical: TextAlignVertical.center,
-          textInputAction: TextInputAction.search,
-          onChanged: _filter,
-          onSubmitted: (_) => FocusScope.of(context).unfocus(),
-          decoration: InputDecoration(
+        child: AppSearchField(
+            controller: _search,
+            onChanged: _filter,
+            onSubmitted: (_) => FocusScope.of(context).unfocus(),
             hintText: widget._requests
                 ? strings.chatSearchContacts
                 : strings.chatSearchContactsAndGroups,
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: _query.isEmpty
-                ? null
-                : IconButton(
-                    tooltip: strings.chatClearSearch,
-                    onPressed: () {
-                      _search.clear();
-                      _filter('');
-                    },
-                    icon: const Icon(Icons.close),
-                  ),
-          ),
-        ),
+            clearTooltip: strings.chatClearSearch,
+            clearIcon: Icons.close),
       );
+
+  void _observeGroupUnread(Iterable<ChatConversation> items) {
+    final groupUnread = items
+        .where((item) => item.group && item.unread > 0)
+        .fold<int>(0, (sum, item) => sum + item.unread);
+    widget.onGroupUnreadObserved?.call(groupUnread);
+  }
 
   Future<void> _openConversation(ChatConversation chat) async {
     final api = widget.api;
@@ -319,6 +331,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         remote = widget.remote;
     final left = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => ChatThread(
+            onOpenSession: widget.onOpenSession,
             api: api,
             chat: chat,
             cache: cache,
@@ -332,6 +345,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
       final key = (chat.group, chat.id);
       final currentItem = _items[key];
       if (currentItem != null && currentItem.unread > 0) {
+        final cleared = currentItem.unread;
         setState(() {
           _items[key] = (
             id: currentItem.id,
@@ -344,6 +358,10 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
             ext: currentItem.ext,
           );
         });
+        widget.onConversationRead?.call(currentItem, cleared);
+        if (currentItem.group && !widget._requests) {
+          _observeGroupUnread(_items.values);
+        }
         await _snapshot?.write(_items.values);
       }
     }
@@ -403,10 +421,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         _more = result.more && (reset || added);
       });
       if (reset && !widget._requests) {
-        final groupUnread = result.items
-            .where((item) => item.group && item.unread > 0)
-            .fold<int>(0, (sum, item) => sum + item.unread);
-        widget.onGroupUnreadObserved?.call(groupUnread);
+        _observeGroupUnread(result.items);
       }
       await _snapshot?.write(_items.values);
     } catch (error) {
@@ -437,6 +452,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         appBar: AppBar(title: const UiText(Copy.messageRequests)),
         body: SafeArea(
             child: ChatInbox._requests(
+                onOpenSession: widget.onOpenSession,
                 api: api,
                 cache: widget.cache,
                 draftStorage: widget.draftStorage,
@@ -472,6 +488,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
           progress: (_query, conversations.length),
           onLoadMore: _load,
           child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             key: PageStorageKey(
                 widget._requests ? 'chat-requests' : 'chat-inbox'),
             controller: widget.scroll,
@@ -481,9 +498,9 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
               _searchField(strings),
               for (final chat in conversations.take(2)) _conversationTile(chat),
               if (!widget._requests && !searching && widget.onSelected == null)
-                ListTile(
-                  leading:
-                      const CircleAvatar(child: Icon(Icons.person_outline)),
+                MessageListRow(
+                  body: const SizedBox.shrink(),
+                  avatar: const CircleAvatar(child: Icon(Icons.person_outline)),
                   title: const UiText(Copy.messageRequests),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: _openRequests,
@@ -500,20 +517,20 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
                   for (final chat in online) _conversationTile(chat),
                 ],
                 if (_onlineFailed)
-                  ListTile(
-                      title: Text(strings.chatSearchOnlineFailed),
-                      trailing: IconButton(
-                          tooltip: strings.retry,
-                          onPressed: _searchOnline,
-                          icon: const Icon(Icons.refresh))),
+                  AppStateView(title: strings.chatSearchOnlineFailed, actions: [
+                    IconButton(
+                        tooltip: strings.retry,
+                        onPressed: _searchOnline,
+                        icon: const Icon(Icons.refresh))
+                  ]),
               ],
               if (!_loading && _error == null && conversations.isEmpty)
-                ListTile(
+                AppStateView(
                     title: searching
-                        ? Text(_more
+                        ? (_more
                             ? strings.chatSearchNoLoadedMatches
                             : strings.chatSearchNoMatches)
-                        : UiText(_more
+                        : (_more
                             ? Copy.noConversationsOnThisPage
                             : Copy.noConversationsYet)),
               if (!searching)
@@ -561,12 +578,14 @@ class ChatThread extends StatefulWidget {
       this.cache,
       this.drafts,
       this.remote,
+      this.onOpenSession,
       this.picker});
   final ChatApi api;
   final ChatConversation chat;
   final MessageCache? cache;
   final ChatDraftStore? drafts;
   final ChatRemoteApi? remote;
+  final Future<void> Function()? onOpenSession;
   final ImagePicker? picker;
 
   @override
@@ -590,9 +609,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       widget.chat.requiresExplicitHistoryRead && !_serviceConnected;
   bool _syncStarted = false;
   bool _confirmingHistory = false;
-  late final Future<void> _cacheRestoration;
+  late Future<void> _cacheRestoration;
   bool _cacheRestored = false;
-  late final _snapshot = widget.cache?.thread(widget.api.uid, widget.chat);
+  bool _cacheContiguous = true;
+  MessageSnapshot<ChatMessage>? _snapshot;
   final _input = EmojiSafeTextEditingController();
   final _inputFocus = FocusNode();
   Timer? _draftTimer;
@@ -842,6 +862,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   }
 
   final _voice = ChatVoicePlayback();
+  final _scroll = ScrollController();
+  bool _awayFromLatest = false;
+  int _unreadWhileAway = 0;
+  int _jumpRevision = 0;
   bool _searching = false;
   String _query = '';
   List<ChatMessage> _messages = [];
@@ -850,10 +874,41 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   Object? _readError, _sendError;
   bool _retryOlder = false;
 
+  void _onScrollChanged() {
+    if (!_scroll.hasClients || _scroll.positions.length != 1) return;
+    final away = _scroll.offset > 480.0;
+    if (away != _awayFromLatest || (!away && _unreadWhileAway != 0)) {
+      setState(() {
+        _awayFromLatest = away;
+        if (!away) _unreadWhileAway = 0;
+      });
+    }
+  }
+
+  Future<void> _jumpToLatest() async {
+    setState(() {
+      _unreadWhileAway = 0;
+      _awayFromLatest = false;
+    });
+    if (!_scroll.hasClients || _scroll.positions.length != 1) return;
+    final target = _scroll.position.minScrollExtent;
+    if (appReduceMotion(context)) {
+      _scroll.jumpTo(target);
+    } else {
+      await _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScrollChanged);
     _input.addListener(_draftChanged);
+    _snapshot = widget.cache?.thread(widget.api.uid, widget.chat);
     _cacheRestoration = _restoreMessages();
     _draftRestoration = _restoreDraft();
     _draftRestoration.whenComplete(() {
@@ -892,8 +947,28 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       _groupMessageEnrichments.clear();
       _groupMessageReactions.clear();
       _groupEnrichAttempts.clear();
+      _webImNeedsSession = false;
+      _webImBannerDismissed = false;
+      _dmEnrichAttempts.clear();
+      _messageReplies.clear();
+      _messageRowKeys.clear();
+      _replyTarget = null;
+      _jumpRevision++;
+      _awayFromLatest = false;
+      _unreadWhileAway = 0;
+      _highlightTimer?.cancel();
+      _highlightedMessageId = null;
       _messageActions.clear();
       _locallyDeletedIds.clear();
+      _messages = [];
+      _cacheContiguous = true;
+      _older = true;
+      _ready = _loading = _retryOlder = _cacheRestored = false;
+      _readError = null;
+      _snapshot = widget.cache?.thread(widget.api.uid, widget.chat);
+      _cacheRestoration = _restoreMessages();
+      unawaited(_open());
+      if (widget.cache != null && !_explicitHistory) _startThreadSync();
     }
   }
 
@@ -921,6 +996,9 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           .catchError((Object _) {}));
     }
     _input.dispose();
+    _scroll.removeListener(_onScrollChanged);
+    _scroll.dispose();
+    _highlightTimer?.cancel();
     _inputFocus.dispose();
     if (!_sending) {
       unawaited(_deletePhotoDirectory(_photoDirectory));
@@ -932,26 +1010,35 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   }
 
   Future<void> _restoreMessages() async {
+    final thread = _threadIdentity;
     try {
       final snapshot = _snapshot;
       if (snapshot != null) {
-        final saved = await snapshot.read();
-        if (!mounted || !_current) return;
+        final savedState = await snapshot.readState();
+        if (!mounted || !_current || _threadIdentity != thread) return;
         if (_messages.isEmpty) {
-          setState(() => _messages = saved.reversed.toList());
-          unawaited(_enrichGroupMessages(_messages));
+          setState(() {
+            _cacheContiguous = _explicitHistory || savedState.contiguous;
+            _messages = savedState.items.reversed.toList();
+            for (final message in _messages) {
+              if (message.reply case final reply?)
+                _messageReplies[message.id] = reply;
+            }
+          });
+          unawaited(_enrichWebImDetails(_messages, force: false));
         }
       }
     } finally {
-      _cacheRestored = true;
+      if (mounted && _threadIdentity == thread) _cacheRestored = true;
     }
   }
 
   Future<void> _open() async {
+    final thread = _threadIdentity;
     if (!_cacheRestored) await _cacheRestoration;
-    if (!mounted || !_current) return;
+    if (!mounted || !_current || _threadIdentity != thread) return;
     if (!_explicitHistory) await _load(silent: _messages.isNotEmpty);
-    if (mounted) setState(() => _ready = true);
+    if (mounted && _threadIdentity == thread) setState(() => _ready = true);
   }
 
   Future<void> _requestHistory({bool older = false}) async {
@@ -1013,6 +1100,9 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       for (final item in batch) {
         if (_locallyDeletedIds.contains(item.id)) continue;
         final old = previous[item.id];
+        if (item.deleted || old?.deleted == true) {
+          _messageReplies.remove(item.id);
+        }
         incoming[item.id] = old != null && (item.deleted || old.deleted)
             ? (
                 id: old.id,
@@ -1025,15 +1115,65 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                 deleted: true,
                 links:
                     !old.deleted && old.links.isEmpty ? item.links : old.links,
+                reply: null,
                 reactions: const <ChatMessageReaction>[],
                 image: null,
                 attachment: null,
                 sentAt: old.sentAt ?? item.sentAt,
               )
-            : item;
+            : item.reply == null && old?.reply != null
+                ? _withEnrichments(item, reply: old!.reply)
+                : item;
       }
       final added = incoming.keys.any((id) => !previous.containsKey(id));
       final merged = older ? {...incoming, ...previous} : {...previous};
+      var hasOlder = older ? added : _older;
+      if (!older && !_explicitHistory) {
+        if (incoming.isEmpty) {
+          if (batch.isEmpty &&
+              (previous.isEmpty ||
+                  (userInitiated && _locallyDeletedIds.isEmpty))) {
+            merged.clear();
+            _cacheContiguous = true;
+            hasOlder = false;
+          }
+        } else {
+          BigInt? bound(Iterable<String> ids, {required bool minimum}) {
+            BigInt? result;
+            for (final id in ids) {
+              final value = BigInt.tryParse(id);
+              if (value == null) return null;
+              if (result == null ||
+                  (minimum ? value < result : value > result)) {
+                result = value;
+              }
+            }
+            return result;
+          }
+
+          final maxPreviousId = bound(previous.keys, minimum: false);
+          final minIncomingId = bound(incoming.keys, minimum: true);
+          final overlapsPrevious = previous.isEmpty ||
+              incoming.keys.any(previous.containsKey) ||
+              (minIncomingId != null &&
+                  maxPreviousId != null &&
+                  minIncomingId <= maxPreviousId);
+          if (userInitiated || !overlapsPrevious || !_cacheContiguous) {
+            // Unmarked snapshots may already contain disconnected history.
+            // Only trust cached rows within the latest numeric window.
+            if (userInitiated || !overlapsPrevious || minIncomingId == null) {
+              merged.clear();
+            } else {
+              merged.removeWhere((id, _) {
+                final value = BigInt.tryParse(id);
+                return value == null || value < minIncomingId;
+              });
+            }
+            _cacheContiguous = true;
+            hasOlder = true;
+          }
+        }
+      }
       merged.addAll(incoming);
       // A refreshed window can overlap the cached window or contain gaps.
       // Order the merged numeric Weibo message IDs chronologically.
@@ -1044,16 +1184,45 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       if (numericIds.values.every((id) => id != null)) {
         ordered.sort((a, b) => numericIds[a.id]!.compareTo(numericIds[b.id]!));
       }
+      var newPeerMessagesWhileAway = 0;
+      if (!older && previous.isNotEmpty && _awayFromLatest) {
+        BigInt? prevMax;
+        var allNumeric = true;
+        for (final id in previous.keys) {
+          final parsed = BigInt.tryParse(id);
+          if (parsed == null) {
+            allNumeric = false;
+            break;
+          }
+          if (prevMax == null || parsed > prevMax) prevMax = parsed;
+        }
+        for (final item in incoming.values) {
+          if (previous.containsKey(item.id) ||
+              item.mine ||
+              item.deleted ||
+              item.isNotice) {
+            continue;
+          }
+          if (allNumeric && prevMax != null) {
+            final parsed = BigInt.tryParse(item.id);
+            if (parsed != null && parsed <= prevMax) continue;
+          }
+          newPeerMessagesWhileAway++;
+        }
+      }
       setState(() {
         if (older || !_retryOlder) {
           _readError = null;
           _retryOlder = older;
         }
-        if (older) _older = added;
+        _older = hasOlder;
         _messages = ordered;
+        if (newPeerMessagesWhileAway > 0 && _awayFromLatest) {
+          _unreadWhileAway += newPeerMessagesWhileAway;
+        }
       });
-      unawaited(
-          _enrichGroupMessages(older ? batch : ordered, maxMid: boundary));
+      unawaited(_enrichWebImDetails(older ? batch : ordered,
+          maxBoundary: boundary, force: userInitiated || afterSend));
       await _persistMessages();
     } catch (error) {
       if (mounted &&
@@ -1063,11 +1232,14 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         setState(() => _readError = _errorText(error));
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && _threadIdentity == requestedThread)
+        setState(() => _loading = false);
     }
   }
 
   Future<void> _send() async {
+    final replyTarget = _replyTarget;
+    final remote = widget.remote;
     final sendingThread = _threadIdentity;
     final owner = widget.api.uid;
     final drafts = widget.drafts;
@@ -1080,6 +1252,15 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         _loading ||
         (text.isEmpty && photo == null && file == null) ||
         !_current) return;
+    if (file == null &&
+        photo == null &&
+        replyTarget != null &&
+        remote == null) {
+      final strings = AppLocalizations.of(context) ??
+          lookupAppLocalizations(Localizations.localeOf(context));
+      _messageFeedback(strings.chatReplyRequiresWebSession);
+      return;
+    }
     setState(() {
       _sending = true;
       _sendError = null;
@@ -1101,6 +1282,18 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         if (send == null)
           throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
         await send(widget.chat, file.file, file.name, text);
+      } else if (photo == null && replyTarget != null) {
+        final sentId = await remote!.sendStructuredReply(
+            group: widget.chat.group,
+            chatId: widget.chat.id,
+            text: text,
+            replyMessageId: replyTarget.id);
+        if (sentId != null &&
+            mounted &&
+            _current &&
+            _threadIdentity == sendingThread) {
+          setState(() => _messageReplies[sentId] = replyTarget);
+        }
       } else if (photo == null) {
         await widget.api.sendText(widget.chat, text);
       } else {
@@ -1109,7 +1302,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           throw const FeedException(Copy.composerPhotoUploadFailed);
         await send(widget.chat, photo, text);
       }
-      AppMutationBus.instance.markDirty(AppMutationDomain.chats, ownerUid: owner);
+      AppMutationBus.instance
+          .markDirty(AppMutationDomain.chats, ownerUid: owner);
       // The store is bound to the sending account and conversation and only
       // clears when it still holds exactly the sent draft, so run the cleanup
       // even if the route was popped or the account changed mid-send. Otherwise
@@ -1126,6 +1320,11 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         setState(() => _connectedThread = sendingThread);
         _startThreadSync();
       }
+      if ((file != null || photo != null) && replyTarget != null) {
+        final strings = AppLocalizations.of(context) ??
+            lookupAppLocalizations(Localizations.localeOf(context));
+        showAppToast(context, strings.chatAttachmentClearsReply);
+      }
       final directory = _photoDirectory;
       _photoRevision++;
       // Neither the revision-based restore nor dispose() may resurrect the
@@ -1133,6 +1332,11 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       _draftRevision++;
       _loadedDraft = const OriginalPostDraft();
       setState(() {
+        if (file == null &&
+            photo == null &&
+            _replyTarget?.id == replyTarget?.id) {
+          _replyTarget = null;
+        }
         _photo = null;
         _pickedFile = null;
         _photoDirectory = null;
@@ -1147,9 +1351,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       await _load(afterSend: true);
     } catch (error) {
       if (mounted && _current && _threadIdentity == sendingThread) {
-        setState(() => _sendError = error is FeedException
-            ? error.displayMessage
-            : Copy.deliveryCouldNotBeConfirmedRefreshThe);
+        setState(() => _sendError = _messageActionError(
+            error, Copy.deliveryCouldNotBeConfirmedRefreshThe));
       }
     } finally {
       if (mounted) {
@@ -1168,6 +1371,14 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   final _shortLinkResolutions = <String, Future<Uri?>>{};
   final _groupMessageEnrichments = <String, List<ChatLink>>{};
   final _groupMessageReactions = <String, List<ChatMessageReaction>>{};
+  final _messageReplies = <String, ChatReplyRef>{};
+  final _dmEnrichAttempts = <(String?, String)>{};
+  final _messageRowKeys = <String, GlobalKey>{};
+  bool _webImNeedsSession = false;
+  bool _webImBannerDismissed = false;
+  ChatReplyRef? _replyTarget;
+  String? _highlightedMessageId;
+  Timer? _highlightTimer;
   final _groupEnrichAttempts = <(String?, String)>{};
   final _messageActions = <String>{};
   final _locallyDeletedIds = <String>{};
@@ -1189,8 +1400,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   List<ChatMessageReaction> _effectiveReactions(ChatMessage message) =>
       _groupMessageReactions[message.id] ?? message.reactions;
 
-  ChatMessage _withReactions(
-          ChatMessage message, List<ChatMessageReaction> reactions) =>
+  ChatMessage _withEnrichments(ChatMessage message,
+          {List<ChatMessageReaction>? reactions, ChatReplyRef? reply}) =>
       (
         id: message.id,
         sender: message.sender,
@@ -1204,37 +1415,62 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         image: message.image,
         attachment: message.attachment,
         sentAt: message.sentAt,
-        reactions: reactions,
+        reply: message.deleted ? null : reply ?? message.reply,
+        reactions: reactions ?? message.reactions,
       );
 
   Future<void> _persistMessages() async {
     await _snapshot?.write(_messages.reversed.map((message) {
-      final enriched = _groupMessageReactions[message.id];
-      return enriched == null || message.deleted
+      if (message.deleted) return message;
+      final reactions = _groupMessageReactions[message.id];
+      final reply = _messageReplies[message.id];
+      return reactions == null && reply == null
           ? message
-          : _withReactions(message, enriched);
-    }));
+          : _withEnrichments(message, reactions: reactions, reply: reply);
+    }), contiguous: !_explicitHistory && _cacheContiguous);
   }
 
-  Future<void> _enrichGroupMessages(List<ChatMessage> items,
-      {String? maxMid}) async {
-    final remote = widget.remote;
-    if (!widget.chat.group || remote == null || items.isEmpty) return;
+  Future<void> _reverifyWebIm() async {
     final thread = _threadIdentity;
-    if (!_groupEnrichAttempts.add((maxMid, items.last.id))) return;
-    if (_groupEnrichAttempts.length > 64) {
-      _groupEnrichAttempts.remove(_groupEnrichAttempts.first);
-    }
+    await widget.onOpenSession!();
+    if (!mounted || !_current || _threadIdentity != thread) return;
+    setState(() => _webImNeedsSession = false);
+    await _enrichWebImDetails(_messages, force: true);
+  }
+
+  Future<void> _enrichWebImDetails(List<ChatMessage> items,
+      {String? maxBoundary, bool force = false}) async {
+    final remote = widget.remote;
+    if (remote == null || items.isEmpty || _explicitHistory) return;
+    final thread = _threadIdentity;
+    final group = widget.chat.group;
+    final attempts = group ? _groupEnrichAttempts : _dmEnrichAttempts;
+    final key = (maxBoundary, items.last.id);
+    if (force) attempts.remove(key);
+    if (!attempts.add(key)) return;
+    if (attempts.length > 64) attempts.remove(attempts.first);
     final previousReactions = Map.of(_groupMessageReactions);
     try {
-      final fetched = await remote.queryGroupMessageDetails(widget.chat.id,
-          maxMid: maxMid, count: 40);
+      final fetched = group
+          ? await remote.queryGroupMessageDetails(widget.chat.id,
+              maxMid: maxBoundary, count: 40)
+          : null;
+      final replies = fetched?.replies ??
+          await remote.queryDirectMessageReplies(widget.chat.id,
+              maxId: maxBoundary, count: 40);
       if (!mounted || !_current || _threadIdentity != thread) return;
-      if (fetched.links.isEmpty && fetched.reactions.isEmpty) return;
+      final hasGroupDetails = fetched != null &&
+          (fetched.links.isNotEmpty || fetched.reactions.isNotEmpty);
+      if (replies.isEmpty && !hasGroupDetails && !_webImNeedsSession) return;
       setState(() {
+        _webImNeedsSession = false;
         for (final message in _messages) {
           if (message.deleted) continue;
           final id = message.id;
+          if (replies[id] case final ref?) {
+            _messageReplies[id] = _mergeReplyRef(_messageReplies[id], ref);
+          }
+          if (fetched == null) continue;
           if (fetched.links[id] case final links? when message.links.isEmpty) {
             _groupMessageEnrichments[id] = links;
           }
@@ -1245,9 +1481,13 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           }
         }
       });
-      await _persistMessages();
-    } catch (_) {
-      // WebIM enrichment is best-effort and never blocks reading.
+      if (hasGroupDetails || replies.isNotEmpty) await _persistMessages();
+    } catch (error) {
+      if (!mounted || !_current || _threadIdentity != thread) return;
+      attempts.remove(key);
+      if (error is FeedException && error.needsSession) {
+        setState(() => _webImNeedsSession = true);
+      }
     }
   }
 
@@ -1303,7 +1543,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
               children: [
                 if (previewUrl != null && previewUrl.isNotEmpty) ...[
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(image != null ? 6 : 24),
+                    borderRadius: BorderRadius.circular(
+                        image != null ? appMediaThumbRadius : appCapsuleRadius),
                     child: CachedImage(previewUrl,
                         width: image != null ? 56 : 48,
                         height: image != null ? 56 : 48,
@@ -1600,9 +1841,9 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     return !_isRedundantCardText(trimmed, links);
   }
 
-  void _messageFeedback(Object message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: UiText(message)));
+  void _messageFeedback(Object message,
+      {AppToastTone tone = AppToastTone.error}) {
+    showAppToast(context, ui(context, message), tone: tone);
   }
 
   Object _messageActionError(Object error, Copy fallback) => switch (error) {
@@ -1611,13 +1852,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         _ => fallback,
       };
 
-  static const _quoteSeparator = '- - - - - - - - - - - - - - -';
-  static final _quotePrefix =
-      RegExp('^「[^\n]*」\n${RegExp.escape(_quoteSeparator)}\n');
-
-  void _replyToMessage(
+  String _messageSnippet(
       ChatMessage message, List<ChatLink> links, AppLocalizations strings) {
-    if (_sending) return;
     final link = links.firstOrNull;
     final snippet = (_showMessageText(message, links)
             ? _localizeChatFallback(context, message.text)
@@ -1626,15 +1862,202 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                 : (link.title.isEmpty ? link.url : link.title)))
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
-    final prefix =
-        !message.mine && message.sender.isNotEmpty ? '@${message.sender}:' : '';
+    if (snippet.isEmpty) return strings.chatQuoteAttachment;
     final chars = snippet.characters;
-    final compact = chars.length > 120 ? '${chars.take(120)}…' : snippet;
-    final draft = _input.text.replaceFirst(_quotePrefix, '');
-    final text = '「$prefix$compact」\n$_quoteSeparator\n$draft';
-    // The input controller listener schedules draft persistence.
-    setState(() => _input.value = TextEditingValue(
-        text: text, selection: TextSelection.collapsed(offset: text.length)));
+    return chars.length > 120 ? '${chars.take(119)}…' : snippet;
+  }
+
+  ChatReplyRef? _resolvedReplyRef(
+      ChatMessage message, AppLocalizations strings) {
+    final ref = _messageReplies[message.id] ?? message.reply;
+    if (ref == null || (ref.sender.isNotEmpty && ref.text.isNotEmpty))
+      return ref;
+    final source =
+        _messages.where((m) => m.id == ref.id && !m.deleted).firstOrNull;
+    return (
+      id: ref.id,
+      sender: ref.sender.isEmpty ? source?.sender ?? '' : ref.sender,
+      text: ref.text.isNotEmpty
+          ? ref.text
+          : source == null
+              ? strings.chatQuoteAttachment
+              : _messageSnippet(source, _effectiveLinks(source), strings),
+    );
+  }
+
+  GlobalKey _rowKeyFor(String id) =>
+      _messageRowKeys.putIfAbsent(id, () => GlobalKey());
+
+  void _highlightMessage(String id) {
+    _highlightTimer?.cancel();
+    setState(() => _highlightedMessageId = id);
+    _highlightTimer = Timer(const Duration(milliseconds: 1400), () {
+      if (mounted) setState(() => _highlightedMessageId = null);
+    });
+  }
+
+  Future<void> _waitNextFrame() {
+    final completer = Completer<void>();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!completer.isCompleted) completer.complete();
+    });
+    return completer.future;
+  }
+
+  void _scrollToMessage(String id) {
+    unawaited(_jumpToMessage(id));
+  }
+
+  Future<void> _locateInChat(String id) async {
+    _closeSearch();
+    await _waitNextFrame();
+    if (!mounted || !_current) return;
+    await _jumpToMessage(id);
+  }
+
+  Future<void> _jumpToMessage(String id) async {
+    final thread = _threadIdentity;
+    final jumpId = ++_jumpRevision;
+    bool active() =>
+        mounted &&
+        _current &&
+        _threadIdentity == thread &&
+        _jumpRevision == jumpId;
+
+    final immediate = _messageRowKeys[id]?.currentContext;
+    if (immediate != null && immediate.mounted) {
+      unawaited(Scrollable.ensureVisible(
+        immediate,
+        duration: appReduceMotion(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        alignment: 0.5,
+      ));
+      _highlightMessage(id);
+      return;
+    }
+
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+
+    var index = _messages.indexWhere((m) => m.id == id);
+    var loadedPages = 0;
+    while (index < 0 &&
+        loadedPages < 2 &&
+        active() &&
+        _older &&
+        !_loading &&
+        !_explicitHistory &&
+        _readError == null) {
+      final beforeFirst = _messages.firstOrNull?.id;
+      final beforeLen = _messages.length;
+      await _load(older: true);
+      loadedPages++;
+      if (!active()) return;
+      index = _messages.indexWhere((m) => m.id == id);
+      if (_messages.length == beforeLen &&
+          _messages.firstOrNull?.id == beforeFirst) {
+        break;
+      }
+    }
+    if (!active()) return;
+
+    if (index < 0 || _messages[index].deleted) {
+      showAppToast(
+        context,
+        strings.chatQuotedMessageNotFound,
+        tone: AppToastTone.neutral,
+      );
+      return;
+    }
+
+    if (!_scroll.hasClients || _scroll.positions.length != 1) {
+      await _waitNextFrame();
+      if (!active()) return;
+    }
+
+    var targetContext = _messageRowKeys[id]?.currentContext;
+    if ((targetContext == null || !targetContext.mounted) &&
+        _scroll.hasClients &&
+        _scroll.positions.length == 1) {
+      final pos = _scroll.position;
+      if (pos.hasContentDimensions && _messages.isNotEmpty) {
+        final reversedIndex = (_messages.length - 1) - index;
+        final fraction = _messages.length <= 1
+            ? 0.0
+            : (reversedIndex / (_messages.length - 1)).clamp(0.0, 1.0);
+        final estimated = (pos.maxScrollExtent * fraction)
+            .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+        _scroll.jumpTo(estimated);
+        await _waitNextFrame();
+        if (!active()) return;
+
+        for (var step = 0; step < 5; step++) {
+          targetContext = _messageRowKeys[id]?.currentContext;
+          if (targetContext != null && targetContext.mounted) break;
+          if (!_scroll.hasClients || _scroll.positions.length != 1) break;
+          final currentPos = _scroll.position;
+          if (!currentPos.hasContentDimensions) break;
+
+          int? minMounted;
+          int? maxMounted;
+          for (var i = 0; i < _messages.length; i++) {
+            final ctx = _messageRowKeys[_messages[i].id]?.currentContext;
+            if (ctx != null && ctx.mounted) {
+              minMounted ??= i;
+              maxMounted = i;
+            }
+          }
+          if (minMounted == null || maxMounted == null) break;
+          final stride = math.max(120.0, currentPos.viewportDimension * 0.75);
+          final double nextOffset;
+          if (index < minMounted) {
+            nextOffset = (currentPos.pixels + stride)
+                .clamp(currentPos.minScrollExtent, currentPos.maxScrollExtent);
+          } else if (index > maxMounted) {
+            nextOffset = (currentPos.pixels - stride)
+                .clamp(currentPos.minScrollExtent, currentPos.maxScrollExtent);
+          } else {
+            break;
+          }
+          if ((nextOffset - currentPos.pixels).abs() < 1.0) break;
+          _scroll.jumpTo(nextOffset);
+          await _waitNextFrame();
+          if (!active()) return;
+        }
+      }
+    }
+
+    targetContext = _messageRowKeys[id]?.currentContext;
+    if (targetContext != null && targetContext.mounted) {
+      await Scrollable.ensureVisible(
+        targetContext,
+        duration: appReduceMotion(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        alignment: 0.5,
+      );
+      if (!active()) return;
+      _highlightMessage(id);
+    } else {
+      showAppToast(
+        context,
+        strings.chatQuotedMessageNotFound,
+        tone: AppToastTone.neutral,
+      );
+    }
+  }
+
+  void _replyToMessage(
+      ChatMessage message, List<ChatLink> links, AppLocalizations strings) {
+    if (_sending) return;
+    setState(() => _replyTarget = (
+          id: message.id,
+          sender: message.sender,
+          text: _messageSnippet(message, links, strings)
+        ));
     if (_searching) _closeSearch();
     _inputFocus.requestFocus();
   }
@@ -1685,12 +2108,14 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         if (canRecall)
           AppSheetAction(
               value: _ChatMessageAction.recall,
+              destructive: true,
               label: strings.chatRecall,
               icon: Icons.undo_rounded),
-        AppSheetAction(
-            value: _ChatMessageAction.reply,
-            label: strings.reply,
-            icon: Icons.reply_rounded),
+        if (remote != null)
+          AppSheetAction(
+              value: _ChatMessageAction.reply,
+              label: strings.reply,
+              icon: Icons.reply_rounded),
         if (widget.chat.group && remote != null)
           AppSheetAction(
               value: _ChatMessageAction.react,
@@ -1719,7 +2144,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         case _ChatMessageAction.copy:
           await Clipboard.setData(ClipboardData(text: copyable));
           if (mounted && _current && _threadIdentity == thread) {
-            _messageFeedback(strings.chatCopied);
+            _messageFeedback(strings.chatCopied, tone: AppToastTone.success);
           }
         case _ChatMessageAction.reply:
           _replyToMessage(message, links, strings);
@@ -1736,6 +2161,21 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         case _ChatMessageAction.recall:
         case _ChatMessageAction.delete:
           final recall = action == _ChatMessageAction.recall;
+          if (recall && !ChatRecallSettings.hasConfirmedOnce) {
+            final confirmed = await showAppConfirmDialog(context,
+                title: strings.chatRecallConfirmTitle,
+                message: strings.chatRecallConfirmMessage,
+                cancelLabel: strings.cancel,
+                confirmLabel: strings.chatRecall,
+                destructive: true);
+            if (!confirmed ||
+                !mounted ||
+                !_current ||
+                _threadIdentity != thread) return;
+            unawaited(ChatRecallSettings.markConfirmed());
+          } else if (recall) {
+            unawaited(AppHaptics.medium(context));
+          }
           if (!recall &&
               !await showAppConfirmDialog(
                 context,
@@ -1777,7 +2217,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
         await remote.deleteMessage(
             group: chat.group, chatId: chat.id, messageId: id);
       }
-      AppMutationBus.instance.markDirty(AppMutationDomain.chats, ownerUid: owner);
+      AppMutationBus.instance
+          .markDirty(AppMutationDomain.chats, ownerUid: owner);
       if (!mounted || !_current || _threadIdentity != thread) return;
       setState(() {
         for (final item in _messages.where((item) => item.id == id)) {
@@ -1787,6 +2228,9 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
             _removePreview(sharedWeiboPostId(link.url));
           }
         }
+        _messageReplies.remove(id);
+        _messageRowKeys.remove(id);
+        if (_replyTarget?.id == id) _replyTarget = null;
         _groupMessageEnrichments.remove(id);
         _groupMessageReactions.remove(id);
         if (recall) {
@@ -1805,6 +2249,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                   isNotice: item.isNotice,
                   deleted: true,
                   links: const <ChatLink>[],
+                  reply: null,
                   reactions: const <ChatMessageReaction>[],
                   image: null,
                   attachment: null,
@@ -1819,7 +2264,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       if (recall) {
         final strings = AppLocalizations.of(context) ??
             lookupAppLocalizations(Localizations.localeOf(context));
-        _messageFeedback(strings.chatRecalled);
+        _messageFeedback(strings.chatRecalled, tone: AppToastTone.success);
       }
       await _persistMessages();
     } finally {
@@ -1877,14 +2322,12 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     VoidCallback? onTap,
   }) {
     final colors = Theme.of(context).colorScheme;
-    final shape = StadiumBorder(
-        side: BorderSide(
-            color: selected ? colors.primary : colors.outlineVariant));
+    const shape = StadiumBorder();
     return Semantics(
       selected: selected,
       button: onTap != null,
       child: Material(
-        color: selected ? colors.primaryContainer : colors.surfaceContainerLow,
+        color: selected ? colors.primaryContainer : colors.surfaceContainerHigh,
         shape: shape,
         child: InkWell(
           key: key,
@@ -1943,12 +2386,16 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           after[index] = reaction;
         }
       }
+      unawaited(AppHaptics.light(context));
       final saved = List<ChatMessageReaction>.unmodifiable(after);
       setState(() {
         _groupMessageReactions[id] = saved;
         _messages = [
           for (final item in _messages)
-            if (item.id == id) _withReactions(item, saved) else item,
+            if (item.id == id)
+              _withEnrichments(item, reactions: saved)
+            else
+              item,
         ];
       });
       await _persistMessages();
@@ -1961,7 +2408,71 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     }
   }
 
-  Widget _messageRow(BuildContext context, ChatMessage message) {
+  Widget _replyPreview(ChatReplyRef target, AppLocalizations strings) {
+    final theme = Theme.of(context);
+    return Material(
+      key: const Key('chat-reply-preview'),
+      color: theme.colorScheme.surfaceContainerHigh,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        child: Row(children: [
+          const Icon(Icons.reply_rounded, size: 16),
+          const SizedBox(width: 8),
+          Expanded(
+              child: SafeEmojiText(
+                  target.sender.isEmpty
+                      ? target.text
+                      : '${strings.chatReplyingTo(target.sender)}: ${target.text}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall)),
+          IconButton(
+              key: const Key('chat-reply-cancel'),
+              tooltip: strings.chatCancelReply,
+              onPressed:
+                  _sending ? null : () => setState(() => _replyTarget = null),
+              icon: const Icon(Icons.close_rounded, size: 18)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _replyPill(String id, ChatReplyRef ref) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    const shape = StadiumBorder();
+    return Material(
+      color: colors.surfaceContainerHigh,
+      shape: shape,
+      child: InkWell(
+        key: ValueKey('chat-reply-pill-$id'),
+        customBorder: shape,
+        onTap: () => _scrollToMessage(ref.id),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            CircleAvatar(
+                radius: 9,
+                backgroundColor: colors.surfaceContainerHighest,
+                child: Icon(Icons.north_rounded,
+                    size: 12, color: colors.onSurfaceVariant)),
+            const SizedBox(width: 6),
+            Flexible(
+                child: SafeEmojiText(
+                    ref.sender.isEmpty
+                        ? _localizeChatFallback(context, ref.text)
+                        : '${_localizeChatFallback(context, ref.sender)}: ${_localizeChatFallback(context, ref.text)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _messageRow(
+      BuildContext context, ChatMessage message, AppLocalizations strings) {
     final colors = Theme.of(context).colorScheme;
     final links =
         message.deleted ? const <ChatLink>[] : _effectiveLinks(message);
@@ -1991,37 +2502,57 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     final embed = links.isEmpty ? null : PostEmbedScope.of(context);
     final showText = _showMessageText(message, links);
     final trimmed = message.text.trim();
-    final card = Card(
-      color: message.mine ? colors.primaryContainer : colors.surfaceContainer,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (widget.chat.group && !message.mine && message.sender.isNotEmpty)
-              SafeEmojiText(_localizeChatFallback(context, message.sender),
-                  style: Theme.of(context).textTheme.labelSmall),
-            if (showText)
-              EmojiText(_localizeChatFallback(context, message.text)),
-            if (message.attachment case final attachment? when !message.deleted)
-              _attachmentBubble(message, attachment),
-            if (!message.deleted && message.image != null)
-              _messageImage(message.image!),
-            if (!message.deleted)
-              for (final link in links)
-                _sharedLink(link, embed,
-                    inlineText: !showText && trimmed == link.title.trim()
-                        ? message.text
-                        : null),
-            if (message.deleted) const DeletedMessageLabel(),
-          ],
-        ),
-      ),
-    );
+    final replyRef =
+        message.deleted ? null : _resolvedReplyRef(message, strings);
+    const radius = BorderRadius.all(Radius.circular(appCardRadius));
+    final card = AnimatedContainer(
+        key: ValueKey('chat-highlight-${message.id}'),
+        duration: appReduceMotion(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 280),
+        foregroundDecoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.fromBorderSide(_highlightedMessageId == message.id
+                ? BorderSide(
+                    color: colors.primary.withValues(alpha: .65), width: 2)
+                : appSurfaceBorder(colors))),
+        child: Card(
+          margin: EdgeInsets.zero,
+          shape: const RoundedRectangleBorder(borderRadius: radius),
+          color:
+              message.mine ? colors.primaryContainer : colors.surfaceContainer,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.chat.group &&
+                    !message.mine &&
+                    message.sender.isNotEmpty)
+                  SafeEmojiText(_localizeChatFallback(context, message.sender),
+                      style: Theme.of(context).textTheme.labelSmall),
+                if (showText)
+                  EmojiText(_localizeChatFallback(context, message.text)),
+                if (message.attachment case final attachment?
+                    when !message.deleted)
+                  _attachmentBubble(message, attachment),
+                if (!message.deleted && message.image != null)
+                  _messageImage(message.image!),
+                if (!message.deleted)
+                  for (final link in links)
+                    _sharedLink(link, embed,
+                        inlineText: !showText && trimmed == link.title.trim()
+                            ? message.text
+                            : null),
+                if (message.deleted) const DeletedMessageLabel(),
+              ],
+            ),
+          ),
+        ));
     final bubble = message.deleted
         ? card
-        : GestureDetector(
+        : AppLongPressDetector(
             key: ValueKey('chat-bubble-${message.id}'),
             behavior: HitTestBehavior.opaque,
             onLongPress: () => _openMessageMenu(context, message),
@@ -2033,7 +2564,9 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     final timestamp = message.sentAt == null
         ? null
         : ui(context, formatChatMessageTime(message.sentAt!));
-    final bubbleWithTimestamp = timestamp == null && reactions.isEmpty
+    final bubbleWithTimestamp = timestamp == null &&
+            reactions.isEmpty &&
+            replyRef == null
         ? bubble
         : Column(
             crossAxisAlignment: message.mine
@@ -2042,10 +2575,13 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
             mainAxisSize: MainAxisSize.min,
             children: [
               bubble,
+              if (replyRef != null)
+                Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+                    child: _replyPill(message.id, replyRef)),
               if (reactions.isNotEmpty)
                 Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
                   child: Wrap(
                     spacing: 4,
                     runSpacing: 4,
@@ -2067,7 +2603,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                 ),
               if (timestamp != null)
                 Padding(
-                  padding: const EdgeInsets.only(left: 8, right: 8, bottom: 4),
+                  padding: const EdgeInsets.all(4),
                   child: Text(
                     timestamp,
                     key: ValueKey('chat-time-${message.id}'),
@@ -2093,7 +2629,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsetsDirectional.only(top: 4, end: 4),
+          padding: const EdgeInsetsDirectional.only(end: 8),
           child: CachedAvatar(
             url: url,
             radius: 16,
@@ -2112,7 +2648,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           onTap: () => Navigator.of(context).push<void>(MediaViewerRoute<void>(
               builder: (_) => ImageViewer(images: [image], initialIndex: 0))),
           child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(appInputRadius),
               child: SizedBox(
                   width: 200,
                   height: 160,
@@ -2129,14 +2665,39 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     });
   }
 
+  Widget _webImSessionBanner(AppLocalizations strings) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: AppInlineBanner(
+        key: const Key('chat-webim-session-banner'),
+        message: strings.chatWebImSessionBanner,
+        trailing: widget.onOpenSession == null
+            ? null
+            : TextButton(
+                key: const Key('chat-webim-reverify'),
+                style:
+                    TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: _reverifyWebIm,
+                child: Text(strings.chatReverifySession),
+              ),
+        dismiss: IconButton(
+          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+          key: const Key('chat-webim-banner-dismiss'),
+          visualDensity: VisualDensity.compact,
+          onPressed: () => setState(() => _webImBannerDismissed = true),
+          icon: const Icon(Icons.close_rounded, size: 18),
+        ),
+      ));
   Widget _searchResults(BuildContext context, AppLocalizations strings) {
     final matches = _query.isEmpty
         ? const <ChatMessage>[]
-        : _messages.reversed.where((message) =>
-            message.text.toLowerCase().contains(_query) ||
-            _effectiveLinks(message).any((link) =>
-                link.title.toLowerCase().contains(_query) ||
-                link.url.toLowerCase().contains(_query)));
+        : _messages.reversed
+            .where((message) =>
+                !message.deleted &&
+                (message.text.toLowerCase().contains(_query) ||
+                    _effectiveLinks(message).any((link) =>
+                        link.title.toLowerCase().contains(_query) ||
+                        link.url.toLowerCase().contains(_query))))
+            .toList(growable: false);
     return AutoPagination(
         key: const ValueKey('chat-search-pagination'),
         enabled: !_explicitHistory &&
@@ -2145,7 +2706,12 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
             _readError == null &&
             _older &&
             _query.isNotEmpty,
-        progress: (_query, matches.length),
+        progress: (
+          _query,
+          matches.length,
+          _messages.firstOrNull?.id,
+          _messages.length,
+        ),
         onLoadMore: () => _load(older: true),
         child: ListView(
           key: const PageStorageKey('chat-thread-search'),
@@ -2153,14 +2719,43 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           padding: const EdgeInsets.all(12),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
-            for (final message in matches) _messageRow(context, message),
+            for (final message in matches)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Column(
+                  crossAxisAlignment: message.mine
+                      ? CrossAxisAlignment.end
+                      : CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _messageRow(context, message, strings),
+                    Padding(
+                      padding: EdgeInsetsDirectional.only(
+                        top: 2,
+                        start: message.mine
+                            ? 0
+                            : (message.showMemberAvatar ? 40 : 4),
+                        end: message.mine ? 4 : 0,
+                      ),
+                      child: AppPillButton(
+                        key: ValueKey('chat-search-locate-${message.id}'),
+                        compact: true,
+                        showBorder: false,
+                        icon: Icons.my_location_rounded,
+                        label: Text(strings.chatLocateInContext),
+                        onPressed: () => _locateInChat(message.id),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (!_loading && _query.isNotEmpty && matches.isEmpty)
-              ListTile(
-                  title: Text(_explicitHistory && _messages.isEmpty
+              AppStateView(
+                  title: _explicitHistory && _messages.isEmpty
                       ? strings.chatNoCachedHistory
                       : _older
                           ? strings.chatThreadSearchNoLoadedMatches
-                          : strings.chatThreadSearchNoMatches)),
+                          : strings.chatThreadSearchNoMatches),
             if (_query.isNotEmpty)
               PaginationFooter(
                 loading: _loading,
@@ -2271,51 +2866,83 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           child: _searching
               ? _searchResults(context, strings)
               : Column(children: [
+                  if (_webImNeedsSession && !_webImBannerDismissed)
+                    _webImSessionBanner(strings),
                   Expanded(
-                    child: AutoPagination(
-                        key: const ValueKey('chat-history-pagination'),
-                        enabled: !_explicitHistory &&
-                            _ready &&
-                            !_loading &&
-                            _readError == null &&
-                            _older &&
-                            _messages.isNotEmpty,
-                        progress: _messages.length,
-                        onLoadMore: () => _load(older: true),
-                        child: ListView(
-                          key: const PageStorageKey('chat-thread-messages'),
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          reverse: true,
-                          padding: const EdgeInsets.all(12),
-                          children: [
-                            for (final message in _messages.reversed)
-                              _messageRow(context, message),
-                            if (_explicitHistory && _messages.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 12),
-                                child: Text(strings.chatCachedHistory,
-                                    textAlign: TextAlign.center,
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall),
+                    child: Stack(
+                      children: [
+                        AutoPagination(
+                            key: const ValueKey('chat-history-pagination'),
+                            enabled: !_explicitHistory &&
+                                _ready &&
+                                !_loading &&
+                                _readError == null &&
+                                _older &&
+                                _messages.isNotEmpty,
+                            progress: _messages.length,
+                            onLoadMore: () => _load(older: true),
+                            child: ListView(
+                              controller: _scroll,
+                              keyboardDismissBehavior:
+                                  ScrollViewKeyboardDismissBehavior.onDrag,
+                              key: const PageStorageKey('chat-thread-messages'),
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              reverse: true,
+                              padding: const EdgeInsets.all(12),
+                              children: [
+                                for (final message in _messages.reversed)
+                                  KeyedSubtree(
+                                      key: _rowKeyFor(message.id),
+                                      child: _messageRow(
+                                          context, message, strings)),
+                                if (_explicitHistory && _messages.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 12),
+                                    child: Text(strings.chatCachedHistory,
+                                        textAlign: TextAlign.center,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall),
+                                  ),
+                                PaginationFooter(
+                                  loading: _loading,
+                                  hasMore: _older && _messages.isNotEmpty,
+                                  error: _readError,
+                                  onLoadMore: () => _explicitHistory
+                                      ? _requestHistory(older: true)
+                                      : _load(older: true),
+                                  onRetry: () => _explicitHistory
+                                      ? _requestHistory(older: _retryOlder)
+                                      : _load(older: _retryOlder),
+                                  endLabel: _messages.isEmpty
+                                      ? (_explicitHistory
+                                          ? strings.chatNoCachedHistory
+                                          : Copy.noMessagesYet)
+                                      : Copy.youReAllCaughtUp,
+                                ),
+                              ],
+                            )),
+                        if (_awayFromLatest)
+                          PositionedDirectional(
+                            end: 12,
+                            bottom: 12,
+                            child: AppPillButton(
+                              key: const ValueKey('chat-jump-to-latest'),
+                              compact: true,
+                              showBorder: false,
+                              selected: _unreadWhileAway > 0 ? true : null,
+                              icon: Icons.arrow_downward_rounded,
+                              label: Text(
+                                _unreadWhileAway > 0
+                                    ? strings
+                                        .chatNewMessagesCount(_unreadWhileAway)
+                                    : strings.chatJumpToLatest,
                               ),
-                            PaginationFooter(
-                              loading: _loading,
-                              hasMore: _older && _messages.isNotEmpty,
-                              error: _readError,
-                              onLoadMore: () => _explicitHistory
-                                  ? _requestHistory(older: true)
-                                  : _load(older: true),
-                              onRetry: () => _explicitHistory
-                                  ? _requestHistory(older: _retryOlder)
-                                  : _load(older: _retryOlder),
-                              endLabel: _messages.isEmpty
-                                  ? (_explicitHistory
-                                      ? strings.chatNoCachedHistory
-                                      : Copy.noMessagesYet)
-                                  : Copy.youReAllCaughtUp,
+                              onPressed: _jumpToLatest,
                             ),
-                          ],
-                        )),
+                          ),
+                      ],
+                    ),
                   ),
                   if (_pickedFile case final file?)
                     ListTile(
@@ -2341,8 +2968,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                                 child: Stack(children: [
                                   Positioned.fill(
                                       child: ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(12),
+                                          borderRadius: BorderRadius.circular(
+                                              appMediaThumbRadius),
                                           child: Image.file(photo,
                                               fit: BoxFit.cover,
                                               errorBuilder: (_, __, ___) =>
@@ -2359,6 +2986,8 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                                           icon: const Icon(Icons.close,
                                               size: 18))),
                                 ])))),
+                  if (_replyTarget case final target?)
+                    _replyPreview(target, strings),
                   if (_sendError case final message?)
                     Padding(
                         padding: const EdgeInsets.all(8),

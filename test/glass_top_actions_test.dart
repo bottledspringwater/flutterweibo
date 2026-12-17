@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -12,8 +11,6 @@ void main() {
   ]) {
     testWidgets('compact $name glass uses the theme and keeps actions separate',
         (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       final taps = <String>[];
       await _pump(
           tester, buildAppTheme(brightness, pureBlack: pureBlack), taps);
@@ -30,7 +27,7 @@ void main() {
           isA<LiquidOval>());
       for (final surface in surfaces) {
         expect(surface.quality, GlassQuality.standard);
-        expect(surface.settings?.glassColor, tint.withValues(alpha: .78));
+        expect(surface.settings?.glassColor, tint.withValues(alpha: .80));
       }
       expect(tester.getSize(find.byType(GlassCircleButton)),
           const Size.square(40));
@@ -59,7 +56,7 @@ void main() {
       expect(IconTheme.of(tester.element(find.byIcon(Icons.share))).color,
           foreground);
       expect(tester.takeException(), isNull);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 
   for (final (transparency, motion) in [(true, false), (false, true)]) {
@@ -77,7 +74,7 @@ void main() {
       );
       expect(circle, findsOneWidget);
       expect(tester.takeException(), isNull);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
 
   testWidgets('dark media overlay keeps light icons over a light theme',

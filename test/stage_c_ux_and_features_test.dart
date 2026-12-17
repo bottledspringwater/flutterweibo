@@ -5,6 +5,7 @@ import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/feed/feed_controller.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/feed/repost_grouping_settings.dart';
@@ -340,6 +341,10 @@ void main() {
       hasSession: true,
       onOpenSession: () {},
     ))));
+    final groupedCards = find.descendant(
+        of: find.byKey(const ValueKey('grouped-repost-1')),
+        matching: find.byType(PostCard));
+    expect(tester.widget<PostCard>(groupedCards).showBottomDivider, isFalse);
     expect(find.text('2 人连续转发了同一条微博'), findsOneWidget);
     expect(find.text('Comment 1'), findsOneWidget);
     expect(find.text('Comment 2'), findsOneWidget);
@@ -360,6 +365,12 @@ void main() {
     }
     await tester.tap(find.text('展开单看'));
     await tester.pump();
+    expect(groupedCards, findsNWidgets(2));
+    expect(
+        tester
+            .widgetList<PostCard>(groupedCards)
+            .map((card) => card.showBottomDivider),
+        everyElement(isFalse));
     expect(find.text('合并'), findsOneWidget);
     expect(find.byKey(const ValueKey('grouped-repost-4')), findsNothing);
     addTearDown(() => RepostGroupingSettings.setEnabled(true));
@@ -404,6 +415,8 @@ void main() {
     expect(bounds.bottom, lessThanOrEqualTo(490));
     expect(bounds.bottom, greaterThan(430));
     expect(find.byIcon(Icons.arrow_downward), findsOneWidget);
+    await tester.pump(const Duration(seconds: 8));
+    expect(returning, findsNothing);
   });
 
   testWidgets('U11 pull feedback occurs once at the armed threshold',
@@ -513,9 +526,9 @@ void main() {
     await tester.tap(find.text('特大'));
     await tester.pumpAndSettle();
     expect(textSettings.value.name, 'extraLarge');
-    await tester.enterText(find.widgetWithText(TextField, '搜索设置'), '图片自动加载');
+    await tester.enterText(find.widgetWithText(TextField, '搜索设置'), '自动加载高清大图');
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(AppRow, '图片自动加载'));
+    await tester.tap(find.widgetWithText(AppRow, '自动加载高清大图'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('仅 Wi-Fi'));
     await tester.pumpAndSettle();

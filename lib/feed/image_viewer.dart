@@ -7,11 +7,9 @@ import 'package:flutter/gestures.dart'
     show
         Drag,
         GestureDisposition,
-        LongPressGestureRecognizer,
         OneSequenceGestureRecognizer,
         VelocityTracker,
         computeHitSlop,
-        kLongPressTimeout,
         kMaxFlingVelocity,
         kMinFlingVelocity;
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
@@ -27,14 +25,24 @@ import '../reading/reading_history.dart';
 import '../reading/reading_store.dart';
 import '../sharing/media_share_menu.dart';
 import 'feed_data.dart';
+import 'floating_video_overlay.dart';
 import 'image_vision.dart';
 import 'live_photo_hint.dart';
 import 'live_photo_indicator.dart';
 import 'media_save_button.dart';
+import 'saved_image_tracker.dart';
 import 'media_system_control.dart';
 import 'media_viewer_surface.dart';
 import 'video_playback_settings.dart';
 import 'video_viewer.dart';
+
+export 'live_photo_indicator.dart' show LiveClipPill;
+
+bool _canUpdateLivePhotoAudioMix(bool mix) {
+  if (!mix) return true;
+  final session = FloatingVideoManager.instance.session;
+  return session == null || session.muted;
+}
 
 const _tabularFigures = [FontFeature.tabularFigures()];
 
@@ -120,8 +128,10 @@ Matrix4 clampImageTransform(Matrix4 matrix, Size imageSize, Size viewport) {
   }
 
   final translation = matrix.getTranslation();
-  final tx = clampAxis(translation.x, bounds.left, bounds.right, viewport.width);
-  final ty = clampAxis(translation.y, bounds.top, bounds.bottom, viewport.height);
+  final tx =
+      clampAxis(translation.x, bounds.left, bounds.right, viewport.width);
+  final ty =
+      clampAxis(translation.y, bounds.top, bounds.bottom, viewport.height);
   if ((tx - translation.x).abs() < 1e-4 && (ty - translation.y).abs() < 1e-4) {
     return matrix;
   }
@@ -296,6 +306,7 @@ class _ImageViewerState extends State<ImageViewer> {
   }
 
   List<Widget> _imageActions(PostImage image) {
+    final original = resolveOriginalImageUrl(image);
     final motion = image.isLivePhoto ? mediaUrl(image.liveVideoUrl) : null;
     final id = image.originPostId;
     final open = widget.onOpenPost;
@@ -326,7 +337,7 @@ class _ImageViewerState extends State<ImageViewer> {
         ),
       MediaSaveButton(
         key: _imageSave,
-        url: image.fullUrl,
+        url: original,
         livePhotoVideoUrl: motion,
         inGlassGroup: true,
       ),
@@ -347,7 +358,7 @@ class _ImageViewerState extends State<ImageViewer> {
       else
         MediaShareMenu(
           key: _imageMenu,
-          url: image.fullUrl,
+          url: original,
           isActive: () => !_chrome.closing,
           livePhotoVideoUrl: motion,
           onSave: () => _imageSave.currentState?.save(),
@@ -700,7 +711,8 @@ class _GalleryImageState extends State<_GalleryImage>
     final imageSize = _imageSize;
     final viewport = _viewport;
     if (!_zoomAnimation.isAnimating && imageSize != null && viewport != null) {
-      final clamped = clampImageTransform(_transform.value, imageSize, viewport);
+      final clamped =
+          clampImageTransform(_transform.value, imageSize, viewport);
       if (!identical(clamped, _transform.value)) {
         _clampingTransform = true;
         try {
@@ -804,7 +816,7 @@ class _GalleryImageState extends State<_GalleryImage>
         ..scaleByDouble(scale, scale, 1, 1);
     }
     unawaited(AppHaptics.light(context));
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (appReduceMotion(context)) {
       _transform.value = target;
       return;
     }
@@ -893,9 +905,11 @@ class _GalleryImageState extends State<_GalleryImage>
       lease?.release();
       return;
     }
-    _motionLease = lease;
     final muted = VideoPlaybackSettings.muteLivePhoto.value;
-    unawaited(MediaSystemControl.setAudioMixWithOthers(muted));
+    if (_canUpdateLivePhotoAudioMix(muted)) {
+      unawaited(MediaSystemControl.setAudioMixWithOthers(muted));
+    }
+    _motionLease = lease;
     final options = VideoPlayerOptions(mixWithOthers: muted);
     final controller = lease != null
         ? VideoPlayerController.file(lease.file, videoPlayerOptions: options)
@@ -910,8 +924,14 @@ class _GalleryImageState extends State<_GalleryImage>
         return;
       }
       await controller.setLooping(false);
-      await controller
-          .setVolume(VideoPlaybackSettings.muteLivePhoto.value ? 0.0 : 1.0);
+      final muteOnStart = VideoPlaybackSettings.muteLivePhoto.value;
+      await controller.setVolume(muteOnStart ? 0.0 : 1.0);
+      if (current() &&
+          _motion == controller &&
+          (muteOnStart || muted) &&
+          _canUpdateLivePhotoAudioMix(muteOnStart)) {
+        unawaited(MediaSystemControl.setAudioMixWithOthers(muteOnStart));
+      }
       await controller.seekTo(Duration.zero);
       if (!current() || _motion != controller) {
         if (_motion == controller) _releaseMotion();
@@ -934,7 +954,8 @@ class _GalleryImageState extends State<_GalleryImage>
         target: DiagnosticTarget.livePhoto,
         stage: lease != null ? DiagnosticStage.cache : DiagnosticStage.init,
         reason: classified.reason,
-        errorType: DiagnosticLog.sanitizeErrorType(error.runtimeType.toString()),
+        errorType:
+            DiagnosticLog.sanitizeErrorType(error.runtimeType.toString()),
         http: classified.http,
         path: url,
       );
@@ -978,7 +999,9 @@ class _GalleryImageState extends State<_GalleryImage>
 
   void _syncMotionVolume() {
     final muted = VideoPlaybackSettings.muteLivePhoto.value;
-    unawaited(MediaSystemControl.setAudioMixWithOthers(muted));
+    if (_canUpdateLivePhotoAudioMix(muted)) {
+      unawaited(MediaSystemControl.setAudioMixWithOthers(muted));
+    }
     final controller = _motion;
     if (controller == null || !_motionReady) return;
     final volume = muted ? 0.0 : 1.0;
@@ -1122,91 +1145,78 @@ class _GalleryImageState extends State<_GalleryImage>
     final isLive = widget.image.isLivePhoto;
     final showingUpgrade = canUpgrade && !_higherQuality && chromeVisible;
     return Stack(fit: StackFit.expand, children: [
-          MediaViewerGestureRegion(
-              controller: widget.chrome,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final previousViewport = _viewport;
-                  _viewport = constraints.biggest;
-                  if (previousViewport != null &&
-                      previousViewport != _viewport &&
-                      _isZoomed) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) _zoomChanged();
-                    });
+      MediaViewerGestureRegion(
+          controller: widget.chrome,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final previousViewport = _viewport;
+              _viewport = constraints.biggest;
+              if (previousViewport != null &&
+                  previousViewport != _viewport &&
+                  _isZoomed) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _zoomChanged();
+                });
+              }
+              if (widget.active &&
+                  _decoded != null &&
+                  !_appliedInitialFit &&
+                  !_userInteracted) {
+                _scheduleInitialFit();
+              }
+              return AppLongPressDetector(
+                key: ValueKey(isLive),
+                behavior: HitTestBehavior.opaque,
+                duration: isLive ? const Duration(milliseconds: 250) : null,
+                onLongPressStart: (_) {
+                  if (!widget.active) return;
+                  if (isLive) {
+                    _startMotion();
+                  } else {
+                    unawaited(AppHaptics.medium(context));
+                    widget.onShowOptions();
                   }
-                  if (widget.active &&
-                      _decoded != null &&
-                      !_appliedInitialFit &&
-                      !_userInteracted) {
-                    _scheduleInitialFit();
-                  }
-                  return RawGestureDetector(
-                  key: ValueKey(isLive),
+                },
+                onLongPressEnd: isLive ? (_) => _endMotion() : null,
+                onLongPressCancel: isLive ? _endMotion : null,
+                child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  gestures: {
-                    LongPressGestureRecognizer:
-                        GestureRecognizerFactoryWithHandlers<
-                            LongPressGestureRecognizer>(
-                      () => LongPressGestureRecognizer(
-                          duration: isLive
-                              ? const Duration(milliseconds: 250)
-                              : kLongPressTimeout),
-                      (recognizer) {
-                        recognizer
-                          ..onLongPressStart = (_) {
-                            if (!widget.active) return;
-                            if (isLive) {
-                              _startMotion();
-                            } else {
-                              unawaited(AppHaptics.medium(context));
-                              widget.onShowOptions();
-                            }
-                          }
-                          ..onLongPressEnd = isLive ? (_) => _endMotion() : null
-                          ..onLongPressCancel = isLive ? _endMotion : null;
-                      },
-                    ),
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: widget.chrome.toggleControls,
-                    onDoubleTapDown: _decoded == null
-                        ? null
-                        : (details) =>
-                            _doubleTapPosition = details.localPosition,
-                    onDoubleTap: _decoded == null
-                        ? null
-                        : () => _doubleTap(constraints.biggest),
-                    child: InteractiveViewer(
-                      transformationController: _transform,
-                      onInteractionStart: (_) {
-                        _userInteracted = true;
-                        _zoomAnimation.stop();
-                      },
-                      panEnabled: _isZoomed && widget.chrome.dragOffset == 0,
-                      panAxis:
-                          _canPanHorizontally ? PanAxis.free : PanAxis.vertical,
-                      minScale: 1,
-                      maxScale: imageMaxScale(_imageSize, constraints.biggest),
-                      child: RawGestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        gestures: {
-                          _GalleryHorizontalPageDragRecognizer:
-                              GestureRecognizerFactoryWithHandlers<
-                                  _GalleryHorizontalPageDragRecognizer>(
-                            () => _GalleryHorizontalPageDragRecognizer(
-                              canPage: _canProxyHorizontalPageDrag,
-                              onStartDrag: _startPageDrag,
-                            ),
-                            (recognizer) {
-                              recognizer
-                                ..canPage = _canProxyHorizontalPageDrag
-                                ..onStartDrag = _startPageDrag;
-                            },
+                  onTap: widget.chrome.toggleControls,
+                  onDoubleTapDown: _decoded == null
+                      ? null
+                      : (details) => _doubleTapPosition = details.localPosition,
+                  onDoubleTap: _decoded == null
+                      ? null
+                      : () => _doubleTap(constraints.biggest),
+                  child: InteractiveViewer(
+                    transformationController: _transform,
+                    onInteractionStart: (_) {
+                      _userInteracted = true;
+                      _zoomAnimation.stop();
+                    },
+                    panEnabled: _isZoomed && widget.chrome.dragOffset == 0,
+                    panAxis:
+                        _canPanHorizontally ? PanAxis.free : PanAxis.vertical,
+                    minScale: 1,
+                    maxScale: imageMaxScale(_imageSize, constraints.biggest),
+                    child: RawGestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      gestures: {
+                        _GalleryHorizontalPageDragRecognizer:
+                            GestureRecognizerFactoryWithHandlers<
+                                _GalleryHorizontalPageDragRecognizer>(
+                          () => _GalleryHorizontalPageDragRecognizer(
+                            canPage: _canProxyHorizontalPageDrag,
+                            onStartDrag: _startPageDrag,
                           ),
-                        },
-                        child: Stack(fit: StackFit.expand, children: [
+                          (recognizer) {
+                            recognizer
+                              ..canPage = _canProxyHorizontalPageDrag
+                              ..onStartDrag = _startPageDrag;
+                          },
+                        ),
+                      },
+                      child: Stack(fit: StackFit.expand, children: [
                         CachedImage(
                           _higherQuality
                               ? widget.image.fullUrl
@@ -1260,112 +1270,44 @@ class _GalleryImageState extends State<_GalleryImage>
                               ),
                             ),
                           ),
-                        ]),
-                      ),
+                      ]),
                     ),
                   ),
-                );
-                },
-              )),
-          if (isLive && widget.active)
-            PositionedDirectional(
-                start: 16,
-                end: 16,
-                bottom: MediaQuery.paddingOf(context).bottom +
-                    (showingUpgrade && widget.showHint ? 68 : 20),
-                child: Align(
-                  alignment: AlignmentDirectional.bottomEnd,
-                  child: LiveClipPill(
-                      loading: !_motionFailed &&
-                          (_motionLoading || (!_motionReady && _pressing)),
-                      visible: (!_motionFailed && _motionLoading) ||
-                          (chromeVisible && !_showMotion),
-                      showHint: widget.showHint),
-                )),
-          if (canUpgrade && chromeVisible)
-            Positioned(
-                left: 16,
-                right: 16,
-                bottom: MediaQuery.paddingOf(context).bottom + 16,
-                child: SizedBox(
-                  height: 48,
-                  child: _higherQuality
-                      ? null
-                      : TextButton(
-                          onPressed: () =>
-                              setState(() => _higherQuality = true),
-                          style: TextButton.styleFrom(
-                              foregroundColor: Colors.white),
-                          child: const UiText(Copy.viewOriginal),
-                        ),
-                )),
-        ]);
-  }
-}
-
-/// Discreet bottom-right state for a Live Photo clip: shows a tiny spinner
-/// while initializing, or the Live Photo icon and optional long-press hint once
-/// ready. Never takes pointers, so it cannot block swipes, taps or long presses.
-class LiveClipPill extends StatelessWidget {
-  const LiveClipPill({
-    super.key,
-    required this.loading,
-    required this.visible,
-    this.showHint = false,
-  });
-  final bool loading, visible, showHint;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = AppLocalizations.of(context);
-    final baseLabel = strings?.livePhotoLabel ?? 'LIVE';
-    final label = showHint && strings != null
-        ? '$baseLabel · ${strings.livePhotoPlaybackHint}'
-        : baseLabel;
-    return IgnorePointer(
-      child: AnimatedOpacity(
-        opacity: !visible ? 0 : (loading || showHint ? .9 : .72),
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 250),
-        child: Semantics(
-          label: label,
-          excludeSemantics: true,
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-                color: Color(0x99000000),
-                borderRadius: BorderRadius.all(Radius.circular(999))),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (loading) ...[
-                  const SizedBox.square(
-                      dimension: 12,
-                      child: CircularProgressIndicator(
-                          key: ValueKey('live-clip-progress'),
-                          strokeWidth: 1.5,
-                          color: Colors.white70)),
-                  const SizedBox(width: 6),
-                ] else ...[
-                  const LivePhotoSymbol(size: 16),
-                  const SizedBox(width: 5),
-                ],
-                Flexible(
-                  child: Text(label,
-                      key: const ValueKey('live-clip-label'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          fontFeatures: _tabularFigures)),
                 ),
-              ]),
-            ),
-          ),
-        ),
-      ),
-    );
+              );
+            },
+          )),
+      if (isLive && widget.active)
+        PositionedDirectional(
+            start: 16,
+            end: 16,
+            bottom: MediaQuery.paddingOf(context).bottom +
+                (showingUpgrade && widget.showHint ? 68 : 20),
+            child: Align(
+              alignment: AlignmentDirectional.bottomEnd,
+              child: LiveClipPill(
+                  loading: !_motionFailed &&
+                      (_motionLoading || (!_motionReady && _pressing)),
+                  visible: (!_motionFailed && _motionLoading) ||
+                      (chromeVisible && !_showMotion),
+                  showHint: widget.showHint),
+            )),
+      if (canUpgrade && chromeVisible)
+        Positioned(
+            left: 16,
+            right: 16,
+            bottom: MediaQuery.paddingOf(context).bottom + 16,
+            child: SizedBox(
+              height: 48,
+              child: _higherQuality
+                  ? null
+                  : TextButton(
+                      onPressed: () => setState(() => _higherQuality = true),
+                      style:
+                          TextButton.styleFrom(foregroundColor: Colors.white),
+                      child: const UiText(Copy.viewOriginal),
+                    ),
+            )),
+    ]);
   }
 }

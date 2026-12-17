@@ -75,9 +75,10 @@ class FeedException implements Exception {
         !needsSession) {
       return null;
     }
-    final kindLabel = errorType != null && effectiveKind == FeedErrorKind.parseError
-        ? '${effectiveKind.name} ($errorType)'
-        : effectiveKind.name;
+    final kindLabel =
+        errorType != null && effectiveKind == FeedErrorKind.parseError
+            ? '${effectiveKind.name} ($errorType)'
+            : effectiveKind.name;
     final parts = <String>[
       if (httpStatus != null) 'HTTP $httpStatus',
       if (weiboCode != null) 'code=$weiboCode',
@@ -123,6 +124,41 @@ class FeedCursor {
           .every((entry) => other.parameters[entry.key] == entry.value);
 }
 
+/// Upgrades known Weibo CDN thumbnails while preserving larger variants.
+String? upgradeWeiboImageToLarge(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      !(uri.host.endsWith('.sinaimg.cn') ||
+          uri.host.endsWith('.sinaimg.com'))) {
+    return null;
+  }
+  final List<String> segments;
+  try {
+    segments = uri.pathSegments;
+  } on FormatException {
+    return null;
+  } on ArgumentError {
+    return null;
+  }
+  if (segments.length < 2 ||
+      !const {
+        'thumb150',
+        'thumb180',
+        'thumbnail',
+        'small',
+        'square',
+        'orj360',
+        'orj480',
+        'bmiddle',
+        'mw690',
+        'wap360',
+        'wap720',
+      }.contains(segments.first)) {
+    return null;
+  }
+  return url.replaceFirst('/${segments.first}/', '/large/');
+}
+
 class PostImage {
   const PostImage(
       {required this.thumbnailUrl,
@@ -162,36 +198,8 @@ class PostImage {
     if (viewerUrl != thumbnailUrl || fullUrl != thumbnailUrl) {
       return this;
     }
-    final uri = Uri.tryParse(thumbnailUrl);
-    if (uri == null || !uri.host.endsWith('.sinaimg.cn')) {
-      return this;
-    }
-    final List<String> segments;
-    try {
-      segments = uri.pathSegments;
-    } on FormatException {
-      return this;
-    } on ArgumentError {
-      return this;
-    }
-    if (segments.length < 2 ||
-        !const {
-          'thumb150',
-          'thumb180',
-          'thumbnail',
-          'small',
-          'square',
-          'orj360',
-          'orj480',
-          'bmiddle',
-          'mw690',
-          'wap360',
-          'wap720',
-        }.contains(segments.first)) {
-      return this;
-    }
-    final large =
-        thumbnailUrl.replaceFirst('/${segments.first}/', '/large/');
+    final large = upgradeWeiboImageToLarge(thumbnailUrl);
+    if (large == null) return this;
     return PostImage(
       thumbnailUrl: thumbnailUrl,
       viewerUrl: large,
@@ -711,13 +719,13 @@ class WeiboPost {
     final webAnchors = <(int, int), String>{};
     final raw = json['text_raw'];
     final body = '${json['text'] ?? ''}';
-    final parsed = raw is! String ||
-            body.toLowerCase().contains(RegExp('<img|<a\\s'))
-        ? plainText(body,
-            emojiImages: emojiImages,
-            imageAnchors: imageAnchors,
-            webAnchors: webAnchors)
-        : '';
+    final parsed =
+        raw is! String || body.toLowerCase().contains(RegExp('<img|<a\\s'))
+            ? plainText(body,
+                emojiImages: emojiImages,
+                imageAnchors: imageAnchors,
+                webAnchors: webAnchors)
+            : '';
     final text = _labelShortLinks(raw is String ? raw : parsed, body, json,
         parsed: parsed,
         imageAnchors: imageAnchors,
@@ -1328,10 +1336,37 @@ String? unwrapWeiboInlineRedirectUrl(String? rawUrl) {
   return current;
 }
 
+final _missingSinaimgAsset =
+    RegExp(r'^(?:null|undefined)(?:[.&]|$)', caseSensitive: false);
+
+bool _isMalformedSinaimgUri(Uri uri) {
+  final host = uri.host.toLowerCase();
+  if (host != 'sinaimg.cn' &&
+      !host.endsWith('.sinaimg.cn') &&
+      host != 'sinaimg.com' &&
+      !host.endsWith('.sinaimg.com')) {
+    return false;
+  }
+  try {
+    final segments = uri.pathSegments;
+    if (segments.isEmpty || uri.path.endsWith('/')) return true;
+    final last = segments.last.trim();
+    return last.isEmpty ||
+        last.startsWith('&') ||
+        last.startsWith('.') ||
+        _missingSinaimgAsset.hasMatch(last);
+  } on FormatException {
+    return true;
+  } on ArgumentError {
+    return true;
+  }
+}
+
 bool isPostImageUrl(Uri uri) =>
-    uri.host == 'sinaimg.cn' ||
-    uri.host.endsWith('.sinaimg.cn') ||
-    _imageExtension.hasMatch(uri.path);
+    !_isMalformedSinaimgUri(uri) &&
+    (uri.host == 'sinaimg.cn' ||
+        uri.host.endsWith('.sinaimg.cn') ||
+        _imageExtension.hasMatch(uri.path));
 
 bool isPostImageLink(Uri uri) {
   if (uri.host == 't.cn' || isPostImageUrl(uri)) return true;
@@ -1362,8 +1397,7 @@ String? _resolveEntityInlineImageUrl(
   final picInfos = entity['pic_infos'];
   if (picInfos is Map) {
     for (final entry in picInfos.entries) {
-      final image =
-          _postImage(asMap(entry.value), picId: '${entry.key}');
+      final image = _postImage(asMap(entry.value), picId: '${entry.key}');
       if (image != null) return image.viewerUrl;
     }
   }
@@ -1533,7 +1567,8 @@ String? _resolveEntityInlineImageUrl(
   }
   output.write(text.substring(cursor));
   final value = output.toString();
-  void mergeAnchorMap(Map<(int, int), String> anchors, {bool imageOnly = false}) {
+  void mergeAnchorMap(Map<(int, int), String> anchors,
+      {bool imageOnly = false}) {
     for (final MapEntry(key: (start, end), value: url) in anchors.entries) {
       // HTML offsets can only be reused where the rendered prefix agrees.
       if (end <= value.length &&
@@ -1640,7 +1675,8 @@ bool isVideoStreamUrlExpired(
     if (rawExpires == null || rawExpires.isEmpty) return false;
     final epochSeconds = int.tryParse(rawExpires);
     if (epochSeconds == null || epochSeconds <= 0) return false;
-    final currentSeconds = (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
+    final currentSeconds =
+        (now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000;
     return epochSeconds <= currentSeconds + margin.inSeconds;
   } on FormatException {
     return false;
@@ -1650,7 +1686,8 @@ bool isVideoStreamUrlExpired(
 }
 
 bool _isGifUrl(String? url) =>
-    url != null && Uri.tryParse(url)?.path.toLowerCase().endsWith('.gif') == true;
+    url != null &&
+    Uri.tryParse(url)?.path.toLowerCase().endsWith('.gif') == true;
 
 bool _isVideoPage(String url) {
   final uri = Uri.parse(url);
@@ -1895,6 +1932,7 @@ String? imageUrl(Object? value) {
   final uri = Uri.tryParse(normalized);
   if (uri == null ||
       uri.host.isEmpty ||
+      _isMalformedSinaimgUri(uri) ||
       uri.userInfo.isNotEmpty ||
       !['http', 'https'].contains(uri.scheme)) return null;
   return uri.replace(scheme: 'https').toString();
@@ -1912,7 +1950,10 @@ String? _postImageAnchor(dom.Element anchor) {
     final direct = weiboImageFromPicId(attrPicId)?.viewerUrl;
     if (direct != null) return direct;
   }
-  for (final attr in [anchor.attributes['href'], anchor.attributes['data-url']]) {
+  for (final attr in [
+    anchor.attributes['href'],
+    anchor.attributes['data-url']
+  ]) {
     final rawUrl = webUrl(attr);
     if (rawUrl == null) continue;
     final unwrapped = unwrapWeiboInlineRedirectUrl(rawUrl) ?? rawUrl;
@@ -2043,8 +2084,7 @@ String plainText(String value,
       final adjustedStart = rawStart + leadTrim;
       final adjustedEnd = rawEnd - trailTrim;
       if (adjustedStart >= adjustedEnd) continue;
-      final start =
-          normalize(raw.substring(0, adjustedStart)).length - leading;
+      final start = normalize(raw.substring(0, adjustedStart)).length - leading;
       final end = normalize(raw.substring(0, adjustedEnd)).length - leading;
       if (start >= 0 &&
           start < end &&
@@ -2250,9 +2290,8 @@ String? articleIdFromUrl(Uri? uri) {
         final queryId = uri.queryParameters['id'];
         if (queryId != null) return _articleId(queryId);
         if (uri.path == '/ttarticle/x/m/show') {
-          return _articleId(
-              RegExp(r'^/?(?:.*&)?id=([0-9]+)(?:&|$)')
-                  .firstMatch(uri.fragment)?[1]);
+          return _articleId(RegExp(r'^/?(?:.*&)?id=([0-9]+)(?:&|$)')
+              .firstMatch(uri.fragment)?[1]);
         }
       }
     }
@@ -2284,7 +2323,8 @@ bool articleDetailIsLocked(Map<String, dynamic> data) {
           !payUnlocked) ||
       (weiboFlag(data['is_single_pay_new']) == true &&
           weiboFlag(data['single_pay_new_ispay']) != true) ||
-      (weiboFlag(data['is_svip']) == true && weiboFlag(data['is_svip_pay']) != true);
+      (weiboFlag(data['is_svip']) == true &&
+          weiboFlag(data['is_svip_pay']) != true);
 }
 
 /// Parses `#vplus_payread`'s `action-data` JSON payload if present.
@@ -2593,8 +2633,7 @@ class PostLive {
     final objectType = '${page['object_type'] ?? ''}'.trim().toLowerCase();
     final pageUrl = webUrl(page['page_url']);
     var liveId = weiboLiveIdFromUrl(pageUrl);
-    final isLivePage =
-        type == 'live' || objectType == 'live' || liveId != null;
+    final isLivePage = type == 'live' || objectType == 'live' || liveId != null;
     if (!isLivePage) return null;
     if (liveId == null) {
       for (final raw in [page['object_id'], page['page_id']]) {

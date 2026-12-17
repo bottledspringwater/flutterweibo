@@ -113,6 +113,40 @@ void main() {
         isFalse);
   });
 
+  for (final photo in [true, false]) {
+    test(
+        'desktop fills missing ${photo ? "Live Photo motion" : "video stream"}',
+        () async {
+      final mobile = {
+        'idstr': '123',
+        'text': 'mobile',
+        'liked': false,
+        'favorited': true,
+        'mix_media_info': {
+          'items': [
+            if (photo)
+              {
+                'type': 'pic',
+                'data': _photo('photo1', live: true)..remove('video')
+              }
+            else
+              {'type': 'video', 'data': _video(1)..remove('media_info')}
+          ]
+        }
+      };
+      final paths = <String>[];
+      final api = PostDetailApi(
+          canReadDesktopMedia: () => true,
+          getJson: (uri) async {
+            paths.add(uri.path);
+            return uri.path == '/ajax/statuses/show'
+                ? _desktop()
+                : {'ok': 1, 'data': mobile};
+          });
+      await api.fetchPost('123');
+      expect(paths, ['/statuses/show', '/ajax/statuses/show']);
+    });
+  }
   test('desktop detail fills the mobile cover slots for a thin entry point',
       () async {
     final requests = <String>[];

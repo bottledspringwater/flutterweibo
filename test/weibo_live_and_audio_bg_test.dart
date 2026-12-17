@@ -83,7 +83,8 @@ void main() {
     );
   }
 
-  test('weiboLiveIdFromUrl recognizes p/m/query live URLs and rejects invalid ones',
+  test(
+      'weiboLiveIdFromUrl recognizes p/m/query live URLs and rejects invalid ones',
       () {
     expect(
       weiboLiveIdFromUrl(
@@ -144,7 +145,8 @@ void main() {
     expect(isWeiboLiveUri(null), isFalse);
   });
 
-  test('WeiboLiveApi.fetchRoom resolves live, replay, restricted, and anchor fallback',
+  test(
+      'WeiboLiveApi.fetchRoom resolves live, replay, restricted, and anchor fallback',
       () async {
     final liveApi = WeiboLiveApi(
       getDesktopJson: (uri) async {
@@ -396,98 +398,104 @@ void main() {
     expect(fallbackOpened, 1);
   });
 
-  testWidgets(
-      'Audio-only mode keeps playback alive in background, suppresses autoPip, and hands off as audio pill',
-      (tester) async {
-    VideoPlaybackSettings.resetForTest(
-      muteVideo: true,
-      backgroundPlayback: false,
-      autoPipOnBackground: true,
-    );
-    const vod = PostVideo(
-      title: '电台视频',
-      streamUrl: 'https://f.video.weibocdn.com/radio.mp4',
-    );
-    final navKey = GlobalKey<NavigatorState>();
-    await tester.pumpWidget(
-      buildApp(
-        Scaffold(
-          body: Builder(
-            builder: (context) => Center(
-              child: GestureDetector(
-                onTap: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(builder: (_) => const VideoViewer(video: vod)),
+  for (final muted in [true, false]) {
+    testWidgets(
+        muted
+            ? 'Muted video pauses in the background and stays muted on exit'
+            : 'Audio-only mode keeps unmuted playback alive and hands off to the audio pill',
+        (tester) async {
+      VideoPlaybackSettings.resetForTest(
+        muteVideo: muted,
+        backgroundPlayback: false,
+        autoPipOnBackground: true,
+      );
+      const vod = PostVideo(
+        title: '电台视频',
+        streamUrl: 'https://f.video.weibocdn.com/radio.mp4',
+      );
+      final navKey = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        buildApp(
+          Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: GestureDetector(
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                        builder: (_) => const VideoViewer(video: vod)),
+                  ),
+                  child: const Text('打开视频'),
                 ),
-                child: const Text('打开视频'),
               ),
             ),
           ),
+          navKey: navKey,
         ),
-        navKey: navKey,
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('打开视频'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('打开视频'));
+      await tester.pumpAndSettle();
 
-    // Configure audio-only on both background exit and page exit via the three-dot menu.
-    await tester.tap(find.byIcon(Icons.more_horiz));
-    await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('退出到后台：'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('仅音频播放'));
-    await tester.pumpAndSettle();
+      // Configure audio-only on both background exit and page exit via the three-dot menu.
+      await tester.tap(find.byIcon(Icons.more_horiz));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('退出到后台：'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('仅音频播放'));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byIcon(Icons.more_horiz));
-    await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('退出到前一页：'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('仅音频播放'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.more_horiz));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('退出到前一页：'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('仅音频播放'));
+      await tester.pumpAndSettle();
 
-    expect(
-      mediaCalls
-          .where((c) => c.method == 'setBackgroundPlaybackEnabled')
-          .last
-          .arguments,
-      isTrue,
-    );
-    expect(
-      mediaCalls
-          .where((c) => c.method == 'setAutoPip')
-          .last
-          .arguments['enabled'],
-      isFalse,
-    );
+      expect(
+        mediaCalls
+            .where((c) => c.method == 'setBackgroundPlaybackEnabled')
+            .last
+            .arguments,
+        isTrue,
+      );
+      expect(
+        mediaCalls
+            .where((c) => c.method == 'setAutoPip')
+            .last
+            .arguments['enabled'],
+        isFalse,
+      );
 
-    final pausesBeforeBg = nativeVideo.pauseCount;
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pump();
-    expect(nativeVideo.pauseCount, pausesBeforeBg);
+      final pausesBeforeBg = nativeVideo.pauseCount;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(nativeVideo.pauseCount,
+          muted ? greaterThan(pausesBeforeBg) : equals(pausesBeforeBg));
+      expect(nativeVideo.volumes.last, muted ? 0.0 : 1.0);
 
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
 
-    // Return to previous page -> hands off as the compact audio pill, unmutes,
-    // and publishes Now Playing with background playback allowed.
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(nativeVideo.volumes.last, 1.0);
-    expect(find.byKey(const ValueKey('floating-audio-pill')), findsOneWidget);
-    expect(
-      mediaCalls
-          .where((c) => c.method == 'updateNowPlaying')
-          .last
-          .arguments['backgroundAllowed'],
-      isTrue,
-    );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(nativeVideo.volumes.last, muted ? 0.0 : 1.0);
+      expect(find.byKey(const ValueKey('floating-audio-pill')),
+          muted ? findsNothing : findsOneWidget);
+      if (!muted) {
+        expect(
+            mediaCalls
+                .lastWhere((c) => c.method == 'updateNowPlaying')
+                .arguments['backgroundAllowed'],
+            isTrue);
+      }
 
-    FloatingVideoManager.instance.close();
-    await tester
-        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
-    await tester.pump();
-  });
+      FloatingVideoManager.instance.close();
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    });
+  }
 
   testWidgets(
       'runWithCancelableLoading returns result on normal completion and null when user dismisses',

@@ -11,8 +11,10 @@ import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/profile/profile_api.dart';
 import 'package:flutterweibo/profile/profile_chrome.dart';
+import 'package:flutterweibo/profile/follow_groups.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
 import 'package:flutterweibo/profile/profile_people_page.dart';
+import 'package:flutterweibo/reading/cached_image.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
 import 'package:flutterweibo/navigation/tab_swipe_settings.dart';
@@ -367,7 +369,11 @@ void main() {
             };
           },
         ))));
-    await tester.tap(find.byType(ClipOval));
+    final avatar = find.descendant(
+        of: find.byType(PostCard), matching: find.byType(CachedAvatar));
+    expect(tester.getSize(avatar), const Size.square(42));
+    expect(find.descendant(of: avatar, matching: find.text('作')), findsOneWidget);
+    await tester.tap(avatar);
     await tester.pumpAndSettle();
     expect(openedPost, false);
     expect(find.byType(ProfilePage), findsOneWidget);
@@ -891,21 +897,139 @@ void _selfProfileTests() {
     final bannerRect = tester.getRect(banner);
     final headerRect = tester.getRect(headerStack.first);
     final followRect = tester.getRect(follow);
+    final followSurface =
+        find.descendant(of: follow, matching: find.byType(Material));
+    final paintedRect = tester.getRect(followSurface);
     final statsRect = tester.getRect(statsRow.first);
     final badgeRect = tester.getRect(badge);
 
     expect(bannerRect.height, 100.0 + topPadding);
     expect(tester.getSize(avatar), const Size.square(70));
-    expect(followRect.top, bannerRect.bottom + 2);
-    expect(followRect.height, 36.0);
+    expect(followRect.top, bannerRect.bottom - 4);
+    expect(followRect.height, 48.0);
+    expect(paintedRect.height, 36.0);
+    expect(paintedRect.top, bannerRect.bottom + 2);
     expect(followRect.bottom, lessThanOrEqualTo(headerRect.bottom));
     expect(follow.hitTestable(at: const Alignment(0, 0.98)), findsOneWidget);
+
+    final followMaterial = tester.widget<Material>(followSurface);
+    final colors = Theme.of(tester.element(follow)).colorScheme;
+    expect(followMaterial.color, colors.onSurface);
+    expect((followMaterial.shape as OutlinedBorder).side, BorderSide.none);
 
     final followers = find.bySemanticsLabel('粉丝 8');
     expect(tester.getRect(followers).right, lessThan(badgeRect.left));
     expect(badgeRect.right, headerRect.right - 16);
     expect(badgeRect.right, statsRect.right);
     expect(badgeRect.center.dy, statsRect.center.dy);
+  });
+
+  testWidgets('profile header action buttons use borderless solid tonal fills',
+      (tester) async {
+    Future<Map<String, dynamic>> otherProfile(Uri uri) async {
+      if (uri.path == '/api/config') {
+        return {
+          'ok': 1,
+          'data': {'uid': '7', 'login': true, 'st': 't'},
+        };
+      }
+      if (uri.host == 'weibo.com' ||
+          uri.queryParameters.containsKey('containerid')) {
+        return _selfJson(uri);
+      }
+      return {
+        'ok': 1,
+        'data': {
+          'userInfo': {
+            'id': 12,
+            'screen_name': '作者',
+            'following': true,
+            'follow_me': true,
+            'follow_count': 37,
+            'followers_count': 8,
+          },
+        },
+      };
+    }
+
+    Material buttonSurface(Key key) => tester.widget<Material>(
+          find.descendant(
+            of: find.byKey(key),
+            matching: find.byType(Material),
+          ),
+        );
+
+    final followGroups = FollowGroups(
+      owner: () => ('7', 1, 1),
+      hasDesktopCredential: () => true,
+      getJson: otherProfile,
+      guardedPostJson: (_, __, ___) async => {'ok': 1},
+    );
+    addTearDown(followGroups.dispose);
+    await tester.pumpWidget(PostActions(
+      api: PostActionsApi(
+        getJson: otherProfile,
+        postForm: (_, __) async => throw StateError('unexpected write'),
+      ),
+      child: FollowGroupsScope.value(
+        groups: followGroups,
+        child: ProfileDirectMessageScope(
+          onOpen: (_, __, ___, ____) async {},
+          child: _localized(ProfilePage(uid: '12', getJson: otherProfile)),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    final colors =
+        Theme.of(tester.element(find.byKey(const ValueKey('profile-follow'))))
+            .colorScheme;
+    for (final key in const [
+      ValueKey('profile-message'),
+      ValueKey('profile-set-group'),
+      ValueKey('profile-follow'),
+    ]) {
+      final surface = buttonSurface(key);
+      expect(surface.color, colors.surfaceContainerHigh);
+      expect((surface.shape as OutlinedBorder).side, BorderSide.none);
+      expect(
+        tester
+            .getSize(
+              find.descendant(
+                of: find.byKey(key),
+                matching: find.byType(Material),
+              ),
+            )
+            .height,
+        36.0,
+      );
+    }
+
+    await tester.pumpWidget(_localized(ProfilePage(
+      uid: '7',
+      getJson: _selfJson,
+      onEditProfile: () {},
+      selfTabs: const [ProfileSelfTab(id: ProfileSelfTab.posts, label: '微博')],
+    )));
+    await tester.pumpAndSettle();
+
+    final editSurface = buttonSurface(const ValueKey('profile-edit'));
+    final selfColors =
+        Theme.of(tester.element(find.byKey(const ValueKey('profile-edit'))))
+            .colorScheme;
+    expect(editSurface.color, selfColors.surfaceContainerHigh);
+    expect((editSurface.shape as OutlinedBorder).side, BorderSide.none);
+    expect(
+      tester
+          .getSize(
+            find.descendant(
+              of: find.byKey(const ValueKey('profile-edit')),
+              matching: find.byType(Material),
+            ),
+          )
+          .height,
+      36.0,
+    );
   });
 
   testWidgets(

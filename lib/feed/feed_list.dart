@@ -2,8 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import '../reading/reading_position.dart';
+import '../reading/return_to_reading_controller.dart';
 import '../reading/reading_position_settings.dart';
-import '../ui/app_theme_data.dart' show appCapsuleRadius, appDividerThickness;
 import '../widgets/auto_pagination.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import '../ui/app_ui.dart';
@@ -13,6 +13,7 @@ import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import 'package:material_ui/material_ui.dart';
 import 'feed_controller.dart';
+import 'feed_refresh_settings.dart';
 import 'post_card.dart';
 import 'grouped_repost_card.dart';
 import 'repost_grouping_settings.dart';
@@ -80,18 +81,25 @@ class _FeedListState extends State<FeedList>
   (List<WeiboPost>, int, bool, Set<String>)? _groupedInput;
   late _FeedRows _olderRows, _newerRows;
   late final _readingViewport = ReadingViewport(keys: _postKeys);
-  static const _upwardReturnThreshold = 120.0;
-  static const _returnClearTolerance = 40.0;
+  late final _returnOffer = ReturnToReadingController(() => setState(() {}));
 
-  ReadingPosition? _returnPosition;
-  ReadingPosition? _upwardAnchor;
-  double? _lastScrollPixels;
-  double? _lastReturnCheckPixels;
-  bool _returnDismissed = false;
-  double? _dismissedAtPixels;
   int _positionRevision = 0;
   bool _returning = false;
   bool _jumpingToNewest = false;
+  bool _revealingPrepended = false;
+  bool _userDragging = false;
+  String? _renderedTimelineHead;
+  ({
+    String owner,
+    double? oldMinExtent,
+    double? basePixels,
+    TimelinePrependKind kind,
+    String? boundaryId,
+    int prependRevision,
+  })? _pendingReveal;
+  int _userInteractionRevision = 0;
+  late int _handledPrependRevision = widget.controller.timelinePrependRevision;
+  FeedController? _observedController;
   bool _indicatorRefreshing = false;
   late int _renderedStandardRefreshRevision =
       widget.controller.standardRefreshRevision;
@@ -101,20 +109,24 @@ class _FeedListState extends State<FeedList>
   bool get _returnToReadingEnabled =>
       widget.enableReturnToReading && _homeReadingEnabled;
 
-  bool _hasReturnTarget() {
-    final saved = _returnPosition;
-    if (saved == null) return false;
-    if (_postIndexes.containsKey(saved.id)) return true;
-    return saved.neighbours.any(_postIndexes.containsKey);
-  }
+  String? _resolveReturnAnchor(ReadingPosition saved) => [
+        saved.id,
+        ...saved.neighbours
+      ].where(_postIndexes.containsKey).firstOrNull;
 
   void _onHomeReadingSettingChanged() {
     if (!mounted || _homeReadingEnabled) return;
     _positionRevision++;
+    _userInteractionRevision++;
+    _revealingPrepended = false;
+    _userDragging = false;
+    _pendingReveal = null;
     _resetReturnTracking();
     _returning = false;
     _jumpingToNewest = false;
-    if (widget.controller.readingOwner != null &&
+    if (FeedRefreshSettings.refreshOrder.value ==
+            FeedRefreshOrder.newestFirst &&
+        widget.controller.readingOwner != null &&
         widget.controller.posts.isNotEmpty &&
         _centerPost != widget.controller.posts.first.id) {
       if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
@@ -134,27 +146,10 @@ class _FeedListState extends State<FeedList>
     );
   }
 
-  void _resetReturnTracking() {
-    _returnPosition = null;
-    _upwardAnchor = null;
-    _lastScrollPixels = null;
-    _lastReturnCheckPixels = null;
-    _returnDismissed = false;
-    _dismissedAtPixels = null;
-  }
+  void _resetReturnTracking() => _returnOffer.reset();
 
   void _dismissReturnToReading() {
-    unawaited(AppHaptics.selection(context));
-    setState(() {
-      _returnPosition = null;
-      _upwardAnchor = null;
-      _lastReturnCheckPixels = null;
-      _returnDismissed = true;
-      _dismissedAtPixels = _scroll.hasClients &&
-              _scroll.position.hasContentDimensions
-          ? math.max(_scroll.position.pixels, _scroll.position.minScrollExtent)
-          : null;
-    });
+    _returnOffer.dismiss();
   }
 
   Future<void> _handleScrollToTop() async {
@@ -165,10 +160,8 @@ class _FeedListState extends State<FeedList>
       return _showNewest(haptic: false);
     }
     final position = _scroll.position;
-    if (_returnToReadingEnabled &&
-        position.pixels - position.minScrollExtent >= _upwardReturnThreshold) {
-      _returnDismissed = false;
-      _dismissedAtPixels = null;
+    if (_returnToReadingEnabled) {
+      _returnOffer.beforeJump(position, _captureCurrentReadingPosition);
     }
     if ((position.pixels - position.minScrollExtent).abs() >= 1) {
       _scroll.jumpTo(position.minScrollExtent);
@@ -182,28 +175,18 @@ class _FeedListState extends State<FeedList>
     final needsRecenter = widget.controller.readingOwner != null &&
         newestId != null &&
         _centerPost != newestId;
+    if (_returnToReadingEnabled) {
+      _returnOffer.beforeJump(position, _captureCurrentReadingPosition,
+          recenter: needsRecenter);
+    }
     if (!needsRecenter &&
         (position.pixels - position.minScrollExtent).abs() < 1) {
       return;
     }
     if (haptic) unawaited(AppHaptics.light(context));
-    _returnDismissed = false;
-    _dismissedAtPixels = null;
-    // Preserve the initial reading anchor across repeated taps or multi-chunk
-    // jumps; never overwrite an existing return position with an intermediate
-    // scroll/refresh node.
-    if (_returnToReadingEnabled && _returnPosition == null) {
-      final saved = _upwardAnchor ?? _captureCurrentReadingPosition();
-      if (saved != null &&
-          (saved.id != newestId ||
-              (position.pixels - position.minScrollExtent).abs() >= 1)) {
-        setState(() {
-          _returnPosition = saved;
-          _upwardAnchor = null;
-        });
-      }
-    }
     final revision = ++_positionRevision;
+    _revealingPrepended = false;
+    _pendingReveal = null;
     _jumpingToNewest = true;
     try {
       if (needsRecenter) {
@@ -240,23 +223,27 @@ class _FeedListState extends State<FeedList>
     } finally {
       if (revision == _positionRevision) {
         _jumpingToNewest = false;
-        if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
-          _lastScrollPixels = _scroll.position.pixels;
-        }
       }
     }
   }
 
   Future<void> _returnToReading() async {
     BottomTabTapGuardScope.maybeOf(context)?.call();
-    final saved = _returnPosition, controller = widget.controller;
+    final saved = _returnOffer.target, controller = widget.controller;
     if (saved == null || _returning) return;
     unawaited(AppHaptics.light(context));
+    _returnOffer.dismiss();
+    final anchorId = _resolveReturnAnchor(saved);
+    if (anchorId == null) {
+      final strings = AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('zh'));
+      showAppToast(context, strings.returnToReadingUpdated);
+      return;
+    }
     final owner = controller.readingOwner, revision = ++_positionRevision;
+    _pendingReveal = null;
     final readingRevision = controller.readingRevision;
-    final canRecenter = owner != null &&
-        _postIndexes.containsKey(saved.id) &&
-        _centerPost != saved.id;
+    final canRecenter = owner != null && _centerPost != anchorId;
     if (canRecenter &&
         _scroll.hasClients &&
         _scroll.position.hasContentDimensions) {
@@ -265,7 +252,7 @@ class _FeedListState extends State<FeedList>
     }
     setState(() {
       _returning = true;
-      if (canRecenter) _centerPost = saved.id;
+      if (canRecenter) _centerPost = anchorId;
     });
     final target = canRecenter
         ? ReadingPosition(
@@ -284,62 +271,101 @@ class _FeedListState extends State<FeedList>
             owner == controller.readingOwner &&
             readingRevision == controller.readingRevision);
     if (!mounted) return;
-    setState(() {
-      _returning = false;
-      if (restored && revision == _positionRevision) {
-        _returnPosition = null;
-        _upwardAnchor = null;
-        _lastReturnCheckPixels = null;
-        _returnDismissed = false;
-        _dismissedAtPixels = null;
-      }
-    });
+    setState(() => _returning = false);
     if (restored) {
-      if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
-        _lastScrollPixels = _scroll.position.pixels;
-        _upwardAnchor = _captureCurrentReadingPosition();
-      }
       _saveReadingPosition();
+    } else if (revision == _positionRevision &&
+        identical(controller, widget.controller) &&
+        owner == controller.readingOwner &&
+        readingRevision == controller.readingRevision &&
+        _resolveReturnAnchor(saved) == null) {
+      final strings = AppLocalizations.of(context) ??
+          lookupAppLocalizations(const Locale('zh'));
+      showAppToast(context, strings.returnToReadingUpdated);
     }
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
     if (notification.depth != 0) return false;
+    if (notification.metrics.axis == Axis.vertical) {
+      if ((notification is ScrollStartNotification &&
+              notification.dragDetails != null) ||
+          (notification is ScrollUpdateNotification &&
+              notification.dragDetails != null) ||
+          (notification is OverscrollNotification &&
+              notification.dragDetails != null)) {
+        _userDragging = true;
+      } else if (notification is ScrollEndNotification ||
+          (notification is ScrollUpdateNotification &&
+              notification.dragDetails == null) ||
+          (notification is UserScrollNotification &&
+              notification.direction == ScrollDirection.idle)) {
+        _userDragging = false;
+      }
+      if (_pendingReveal case final pending?) {
+        final metrics = notification.metrics;
+        final referenceMin = pending.oldMinExtent ?? metrics.minScrollExtent;
+        final movedAway = switch (pending.kind) {
+          TimelinePrependKind.refresh => metrics.pixels - referenceMin > 120,
+          TimelinePrependKind.gapFill =>
+            metrics.pixels > 120 || metrics.pixels < -80,
+        };
+        if (movedAway) _pendingReveal = null;
+      }
+    }
     if (notification is ScrollStartNotification &&
+            notification.dragDetails != null ||
+        notification is ScrollUpdateNotification &&
+            notification.dragDetails != null ||
+        notification is OverscrollNotification &&
+            notification.dragDetails != null ||
+        notification is ScrollEndNotification &&
             notification.dragDetails != null ||
         notification is UserScrollNotification &&
             notification.direction != ScrollDirection.idle) {
       _positionRevision++;
+      _userInteractionRevision++;
+      _revealingPrepended = false;
+      _jumpingToNewest = false;
     }
-    if (notification is ScrollStartNotification &&
-        _returnToReadingEnabled &&
-        !_returning &&
-        !_jumpingToNewest &&
-        _returnPosition == null &&
-        !_returnDismissed &&
-        _scroll.hasClients &&
-        _scroll.position.hasContentDimensions) {
-      final pixels =
-          math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
-      if (_upwardAnchor == null || pixels >= _upwardAnchor!.pixels - 20) {
-        _upwardAnchor = _captureCurrentReadingPosition();
-      }
-    }
-    if (notification is ScrollEndNotification &&
-        !_jumpingToNewest &&
-        !_returning) {
-      _saveReadingPosition();
-      if (_returnToReadingEnabled &&
-          _returnPosition == null &&
-          !_returnDismissed &&
-          _scroll.hasClients &&
-          _scroll.position.hasContentDimensions) {
-        final pixels =
-            math.max(_scroll.position.pixels, _scroll.position.minScrollExtent);
-        if (_upwardAnchor == null || pixels >= _upwardAnchor!.pixels - 20) {
-          _upwardAnchor = _captureCurrentReadingPosition();
+    if (!_userDragging && _pendingReveal != null) {
+      final pending = _pendingReveal!;
+      _pendingReveal = null;
+      final controller = widget.controller;
+      if (mounted &&
+          _hasDimensions &&
+          FeedRefreshSettings.refreshOrder.value ==
+              FeedRefreshOrder.oldestFirst &&
+          controller.readingOwner == pending.owner &&
+          !_returning &&
+          !_jumpingToNewest) {
+        final pos = _scroll.position;
+        final referenceMin = pending.oldMinExtent ?? pos.minScrollExtent;
+        final isGapFill = pending.kind == TimelinePrependKind.gapFill;
+        final valid = isGapFill
+            ? (pending.boundaryId == _centerPost &&
+                pos.pixels <= 120 &&
+                pos.pixels >= -80)
+            : (pos.pixels - referenceMin <= 120);
+        if (valid) {
+          final base = pending.basePixels ?? pos.minScrollExtent;
+          _startReveal(
+            controller: controller,
+            owner: pending.owner,
+            oldMinExtent: referenceMin,
+            basePixels: base,
+            isGapFill: isGapFill,
+            expectedHead: controller.posts.firstOrNull?.id,
+          );
         }
       }
+    }
+    if (!_returning && !_jumpingToNewest && !_revealingPrepended) {
+      if (_returnToReadingEnabled) {
+        _returnOffer.observe(notification, _captureCurrentReadingPosition,
+            reachedTarget: _hasScrolledDownToReturnTarget);
+      }
+      if (notification is ScrollEndNotification) _saveReadingPosition();
     }
     return false;
   }
@@ -382,8 +408,9 @@ class _FeedListState extends State<FeedList>
       final end = viewport.getOffsetToReveal(box, 1).offset -
           position.pixels +
           position.viewportDimension;
-      if (start >= position.viewportDimension || end <= 1 || start >= best)
-        continue;
+      if (start >= position.viewportDimension ||
+          end <= widget.topContentInset + 1 ||
+          start >= best) continue;
       visibleId = entry.key;
       best = start;
     }
@@ -392,28 +419,33 @@ class _FeedListState extends State<FeedList>
 
   Widget _timeline(BuildContext context, List<WeiboPost> posts) {
     final controller = widget.controller;
+    var triggerDeferredReveal = false;
     if (_renderedOwner != controller.readingOwner ||
         _renderedReadingRevision != controller.readingRevision) {
+      if (_renderedOwner != controller.readingOwner) {
+        _userInteractionRevision++;
+        _jumpingToNewest = false;
+        _userDragging = false;
+        _pendingReveal = null;
+        _renderedTimelineHead = null;
+      }
+      final prevHandled = _handledPrependRevision;
+      _revealingPrepended = false;
       _renderedReadingRevision = controller.readingRevision;
       _renderedOwner = controller.readingOwner;
       _positionRevision++;
       _resetReturnTracking();
       _returning = false;
-      _jumpingToNewest = false;
       _renderedStandardRefreshRevision = controller.standardRefreshRevision;
       _centerPost = _homeReadingEnabled ? controller.readingAnchor : null;
       _postKeys.clear();
-      // This build also rebuilds the overlay. Publish the reset afterwards
-      // so its previous builder is never marked dirty during the list build.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        if (_scroll.hasClients && _scroll.position.hasContentDimensions) {
-          _lastScrollPixels = _scroll.position.pixels;
-          if (_returnToReadingEnabled) {
-            _upwardAnchor ??= _captureCurrentReadingPosition();
-          }
-        }
-      });
+      triggerDeferredReveal = FeedRefreshSettings.refreshOrder.value ==
+              FeedRefreshOrder.oldestFirst &&
+          controller.timelinePrependRevision != prevHandled &&
+          controller.lastPrependKind == TimelinePrependKind.refresh &&
+          _centerPost != null &&
+          _centerPost == controller.lastPrependBoundaryId;
+      _handledPrependRevision = controller.timelinePrependRevision;
     }
     if (!identical(_indexedPosts, posts)) {
       _indexedPosts = posts;
@@ -422,14 +454,34 @@ class _FeedListState extends State<FeedList>
       };
       _postKeys.removeWhere((id, _) => !_postIndexes.containsKey(id));
     }
-    if (!_homeReadingEnabled || !_postIndexes.containsKey(_centerPost)) {
+    final keepSessionAnchor = _homeReadingEnabled ||
+        FeedRefreshSettings.refreshOrder.value == FeedRefreshOrder.oldestFirst;
+    if (!keepSessionAnchor || !_postIndexes.containsKey(_centerPost)) {
       _centerPost = posts.first.id;
     }
     final center = _postIndexes[_centerPost]!;
-    if (!_returnToReadingEnabled || !_hasReturnTarget()) {
-      _returnPosition = null;
-      _lastReturnCheckPixels = null;
+    if (triggerDeferredReveal && center > 0 && _renderedOwner != null) {
+      final deferredOwner = _renderedOwner!;
+      final expectedHead = posts.first.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            !identical(controller, widget.controller) ||
+            controller.readingOwner != deferredOwner ||
+            _userDragging ||
+            _returning ||
+            _jumpingToNewest ||
+            !_hasDimensions) return;
+        unawaited(_revealPrependedPosts(
+          controller: controller,
+          owner: deferredOwner,
+          oldMinExtent: 0.0,
+          basePixels: 0.0,
+          isGapFill: false,
+          expectedHead: expectedHead,
+        ));
+      });
     }
+    _renderedTimelineHead = posts.first.id;
     _updateRows(posts, center);
 
     return Stack(children: [
@@ -446,9 +498,13 @@ class _FeedListState extends State<FeedList>
                 : 0,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
-              if (center > 0 && inset > 0)
-                SliverToBoxAdapter(child: SizedBox(height: inset)),
-              _segment(_newerRows),
+              if (inset > 0)
+                SliverToBoxAdapter(
+                  key: const ValueKey('timeline-newer-inset'),
+                  child: SizedBox(height: center > 0 ? inset : 0),
+                ),
+              _segment(_newerRows,
+                  key: const ValueKey('timeline-newer-segment')),
               SliverMainAxisGroup(
                 key: _centerSliver,
                 slivers: [
@@ -469,7 +525,7 @@ class _FeedListState extends State<FeedList>
         }),
       ),
       if (_topRefreshBar(context, controller) case final bar?) bar,
-      if (_returnToReadingEnabled && _returnPosition != null)
+      if (_returnToReadingEnabled && _returnOffer.target != null)
         _returnOverlay(context),
     ]);
   }
@@ -511,15 +567,17 @@ class _FeedListState extends State<FeedList>
     return (items: items, indexes: indexes);
   }
 
-  SliverList _segment(_FeedRows rows) {
+  SliverList _segment(_FeedRows rows, {Key? key}) {
     final (:items, :indexes) = rows;
     return SliverList(
+      key: key,
       delegate: SliverChildBuilderDelegate(
         (context, index) {
           final row = items[index];
           final first = row.first;
-          Widget buildPost(WeiboPost post) =>
-              _card(post, key: _postKeys.putIfAbsent(post.id, GlobalKey.new));
+          Widget buildPost(WeiboPost post) => _card(post,
+              showBottomDivider: row.length == 1,
+              key: _postKeys.putIfAbsent(post.id, GlobalKey.new));
           final content = row.length == 1
               ? buildPost(first)
               : GroupedRepostCard(
@@ -554,20 +612,30 @@ class _FeedListState extends State<FeedList>
   Widget _gap(BuildContext context, String id) {
     final controller = widget.controller;
     final strings = AppLocalizations.of(context)!;
+    final failed = controller.hasGapError(id);
     return Padding(
       padding: const EdgeInsets.all(8),
       child: controller.canFillGap(id)
-          ? OutlinedButton.icon(
+          ? AppPillButton(
+              key: ValueKey('timeline-gap-$id'),
+              compact: true,
+              destructive: failed,
+              icon: failed ? Icons.refresh_rounded : Icons.expand_more,
+              label: Text(
+                failed
+                    ? strings.feedGapLoadFailedTapRetry
+                    : strings.continueTimelineGap,
+              ),
               onPressed: controller.loading || !widget.hasSession
                   ? null
                   : () => controller.fillGap(id),
-              icon: const Icon(Icons.expand_more),
-              label: Text(strings.continueTimelineGap))
+            )
           : Text(strings.timelineGapUnavailable),
     );
   }
 
-  Widget _card(WeiboPost post, {Key? key}) => Builder(builder: (context) {
+  Widget _card(WeiboPost post, {Key? key, required bool showBottomDivider}) =>
+      Builder(builder: (context) {
         final actions = PostActions.maybeOf(context);
         final canDislike = post.negativeFeedback != null &&
             widget.hasSession &&
@@ -576,6 +644,7 @@ class _FeedListState extends State<FeedList>
             actions.canSubmitNegativeFeedback;
         return PostCard(
           key: key ?? ValueKey(post.id),
+          showBottomDivider: showBottomDivider,
           post: post,
           footer: widget.postFooter?.call(context, post),
           timelineImages: true,
@@ -596,13 +665,21 @@ class _FeedListState extends State<FeedList>
       widget.scrollController ?? (_ownedScroll ??= ScrollController());
   @override
   bool get wantKeepAlive => true;
+  late final _topHandler = _handleScrollToTop;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!TickerMode.valuesOf(context).enabled) _resetReturnTracking();
+  }
+
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_updateScrollState);
+    _attachController();
     ReadingPositionSettings.enabled(ReadingPositionOption.home)
         .addListener(_onHomeReadingSettingChanged);
-    registerScrollToTopHandler(_scroll, _handleScrollToTop);
+    registerScrollToTopHandler(_scroll, _topHandler);
   }
 
   @override
@@ -611,39 +688,44 @@ class _FeedListState extends State<FeedList>
     if (oldWidget.controller != widget.controller ||
         oldWidget.storageKey != widget.storageKey) {
       _positionRevision++;
+      _userInteractionRevision++;
+      _handledPrependRevision = widget.controller.timelinePrependRevision;
+      _revealingPrepended = false;
+      _userDragging = false;
+      _pendingReveal = null;
+      _renderedTimelineHead = null;
+      if (oldWidget.controller != widget.controller) _attachController();
       _renderedOwner = null;
       _resetReturnTracking();
       _returning = false;
       _jumpingToNewest = false;
-      _renderedStandardRefreshRevision = widget.controller.standardRefreshRevision;
+      _renderedStandardRefreshRevision =
+          widget.controller.standardRefreshRevision;
       _postKeys.clear();
-    } else if (oldWidget.enableReturnToReading != widget.enableReturnToReading &&
+    } else if (oldWidget.enableReturnToReading !=
+            widget.enableReturnToReading &&
         !widget.enableReturnToReading) {
       _resetReturnTracking();
       _returning = false;
     }
     if (oldWidget.scrollController != widget.scrollController) {
+      _resetReturnTracking();
       final oldScroll = oldWidget.scrollController ?? _ownedScroll;
-      oldScroll?.removeListener(_updateScrollState);
       if (oldScroll != null) {
-        unregisterScrollToTopHandler(oldScroll, _handleScrollToTop);
+        unregisterScrollToTopHandler(oldScroll, _topHandler);
       }
-      _scroll.addListener(_updateScrollState);
-      registerScrollToTopHandler(_scroll, _handleScrollToTop);
+      registerScrollToTopHandler(_scroll, _topHandler);
     }
   }
 
   bool _hasScrolledDownToReturnTarget(
     ReadingPosition saved,
-    double prev,
     double pixels,
-    double clampedPixels,
   ) {
-    if (pixels <= prev) return false;
     if (widget.controller.readingOwner != null &&
         _postIndexes.containsKey(saved.id)) {
       if (_centerPost == saved.id) {
-        return clampedPixels >= saved.pixels - _returnClearTolerance;
+        return pixels >= saved.pixels;
       }
       final savedIndex = _postIndexes[saved.id]!;
       final box = _postKeys[saved.id]?.currentContext?.findRenderObject();
@@ -651,7 +733,7 @@ class _FeedListState extends State<FeedList>
         final viewport = RenderAbstractViewport.maybeOf(box);
         if (viewport != null) {
           final start = viewport.getOffsetToReveal(box, 0).offset - pixels;
-          return start <= saved.leading + _returnClearTolerance;
+          return start <= saved.leading;
         }
       }
       for (final entry in _postKeys.entries) {
@@ -664,92 +746,251 @@ class _FeedListState extends State<FeedList>
       }
       return false;
     }
-    return clampedPixels >= saved.pixels - _returnClearTolerance;
-  }
-
-  void _updateScrollState() {
-    if (!_scroll.hasClients) return;
-    final position = _scroll.position;
-    if (!position.hasContentDimensions) return;
-    final pixels = position.pixels;
-
-    final prev = _lastScrollPixels;
-    _lastScrollPixels = pixels;
-    if (!_returnToReadingEnabled ||
-        _returning ||
-        _jumpingToNewest ||
-        widget.controller.posts.isEmpty) {
-      return;
-    }
-
-    final clampedPixels = math.max(pixels, position.minScrollExtent);
-
-    final saved = _returnPosition;
-    if (saved != null) {
-      if (prev != null &&
-          pixels > prev &&
-          (_lastReturnCheckPixels == null ||
-              (clampedPixels - _lastReturnCheckPixels!).abs() >= 24.0)) {
-        _lastReturnCheckPixels = clampedPixels;
-        if (_hasScrolledDownToReturnTarget(saved, prev, pixels, clampedPixels)) {
-          setState(() {
-            _returnPosition = null;
-            _upwardAnchor = null;
-            _lastReturnCheckPixels = null;
-          });
-        }
-      }
-      return;
-    }
-
-    if (_returnDismissed) {
-      final baseline = _dismissedAtPixels;
-      if (baseline == null || clampedPixels < baseline) {
-        _dismissedAtPixels = clampedPixels;
-      } else if (clampedPixels > baseline + 60) {
-        _returnDismissed = false;
-        _dismissedAtPixels = null;
-      }
-      return;
-    }
-
-    // Scrolling downward (deeper into older posts): discard stale upward
-    // anchor so the next upward scroll captures the new reading position.
-    if (prev != null && pixels > prev + 1) {
-      if (_upwardAnchor != null && clampedPixels > _upwardAnchor!.pixels + 20) {
-        _upwardAnchor = null;
-      }
-      return;
-    }
-
-    // Scrolling upward (toward newer posts / top): allow returning to the
-    // prior reading position once the user has scrolled up meaningfully.
-    if (prev != null && pixels < prev) {
-      final anchor = _upwardAnchor ??= _captureCurrentReadingPosition();
-      if (anchor != null &&
-          anchor.pixels - clampedPixels >= _upwardReturnThreshold) {
-        setState(() {
-          _returnPosition = anchor;
-          _upwardAnchor = null;
-        });
-      }
-    }
+    return pixels >= saved.pixels;
   }
 
   @override
   void dispose() {
+    _observedController?.removeListener(_onControllerChanged);
+    _userInteractionRevision++;
     _positionRevision++;
     ReadingPositionSettings.enabled(ReadingPositionOption.home)
         .removeListener(_onHomeReadingSettingChanged);
-    _scroll.removeListener(_updateScrollState);
-    unregisterScrollToTopHandler(_scroll, _handleScrollToTop);
+    unregisterScrollToTopHandler(_scroll, _topHandler);
     _ownedScroll?.dispose();
+    _returnOffer.dispose();
     super.dispose();
+  }
+
+  void _attachController() {
+    _observedController?.removeListener(_onControllerChanged);
+    _observedController = widget.controller..addListener(_onControllerChanged);
+  }
+
+  bool get _hasDimensions =>
+      _scroll.hasClients && _scroll.position.hasContentDimensions;
+
+  void _onControllerChanged() {
+    final controller = widget.controller;
+    final owner = controller.readingOwner;
+    if (owner != null &&
+        owner == _renderedOwner &&
+        controller.readingRevision != _renderedReadingRevision) {
+      _handledPrependRevision = controller.timelinePrependRevision;
+      if (_hasDimensions) {
+        unawaited(_settleRecenterAfterRevision(
+            controller, owner, controller.readingRevision));
+      }
+      return;
+    }
+    if (controller.timelinePrependRevision == _handledPrependRevision) return;
+    if (FeedRefreshSettings.refreshOrder.value !=
+            FeedRefreshOrder.oldestFirst ||
+        owner == null) {
+      _handledPrependRevision = controller.timelinePrependRevision;
+      return;
+    }
+    if (owner != _renderedOwner || !_hasDimensions) return;
+    _handledPrependRevision = controller.timelinePrependRevision;
+    if (_returning || _jumpingToNewest) return;
+
+    // Capture the previous layout before the new slivers change the extent.
+    final pos = _scroll.position;
+    final oldMin = pos.minScrollExtent;
+    final clamped = pos.pixels.clamp(oldMin, pos.maxScrollExtent);
+    final kind = controller.lastPrependKind;
+    final double basePixels;
+    if (kind == TimelinePrependKind.refresh) {
+      if (clamped - oldMin > 120) return;
+      basePixels = oldMin;
+    } else if (kind == TimelinePrependKind.gapFill) {
+      if (controller.lastPrependBoundaryId != _centerPost ||
+          clamped > 120 ||
+          clamped < -80) return;
+      basePixels = 0;
+    } else {
+      return;
+    }
+    if (_userDragging) {
+      _pendingReveal = (
+        owner: owner,
+        oldMinExtent: oldMin,
+        basePixels: basePixels,
+        kind: kind!,
+        boundaryId: controller.lastPrependBoundaryId,
+        prependRevision: controller.timelinePrependRevision,
+      );
+      return;
+    }
+    _startReveal(
+      controller: controller,
+      owner: owner,
+      oldMinExtent: oldMin,
+      basePixels: basePixels,
+      isGapFill: kind == TimelinePrependKind.gapFill,
+      expectedHead: controller.posts.firstOrNull?.id,
+    );
+  }
+
+  void _startReveal({
+    required FeedController controller,
+    required String owner,
+    required double oldMinExtent,
+    required double basePixels,
+    required bool isGapFill,
+    String? expectedHead,
+  }) {
+    ScrollHoldController? activeHold;
+    if (!isGapFill && _hasDimensions) {
+      final pos = _scroll.position;
+      if (pos.pixels < oldMinExtent && pos.isScrollingNotifier.value) {
+        // Stop iOS overscroll-return spring velocity before prepended slivers
+        // make negative pixels in-range (otherwise BallisticScrollActivity's
+        // applyNewDimensions turns the upward spring velocity into a downward
+        // friction fling past 0).
+        activeHold = pos.hold(() {
+          activeHold = null;
+        });
+      }
+    }
+    void releaseHold() {
+      final hold = activeHold;
+      activeHold = null;
+      if (hold != null && mounted && _hasDimensions) {
+        hold.cancel();
+      }
+    }
+
+    unawaited(_revealPrependedPosts(
+      controller: controller,
+      owner: owner,
+      oldMinExtent: oldMinExtent,
+      basePixels: basePixels,
+      isGapFill: isGapFill,
+      expectedHead: expectedHead,
+      releaseHold: releaseHold,
+    ));
+  }
+
+  Future<void> _revealPrependedPosts({
+    required FeedController controller,
+    required String owner,
+    required double oldMinExtent,
+    required double basePixels,
+    required bool isGapFill,
+    String? expectedHead,
+    VoidCallback? releaseHold,
+  }) async {
+    final revision = ++_positionRevision;
+    final userInteractionBefore = _userInteractionRevision;
+    try {
+      ScrollPosition? settled;
+      for (var attempt = 0; attempt < 4; attempt++) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted ||
+            revision != _positionRevision ||
+            userInteractionBefore != _userInteractionRevision ||
+            _userDragging ||
+            !identical(controller, widget.controller) ||
+            controller.readingOwner != owner ||
+            !_hasDimensions) return;
+        final candidate = _scroll.position;
+        settled = candidate;
+        final builtExpected =
+            expectedHead == null || _renderedTimelineHead == expectedHead;
+        final extentGrew = isGapFill ||
+            candidate.minScrollExtent < oldMinExtent - 1 ||
+            candidate.minScrollExtent < basePixels - 1;
+        if (builtExpected && extentGrew) break;
+      }
+      if (settled == null || !settled.hasContentDimensions) return;
+      if (!isGapFill &&
+          settled.minScrollExtent >= oldMinExtent - 1 &&
+          settled.minScrollExtent >= basePixels - 1) return;
+      final reveal = math.min(112.0, settled.viewportDimension * 0.22);
+      final target = (basePixels - reveal)
+          .clamp(settled.minScrollExtent, settled.maxScrollExtent);
+      if (target >= basePixels - 1 ||
+          ((settled.pixels - target).abs() < 1 &&
+              !settled.isScrollingNotifier.value)) return;
+      _revealingPrepended = true;
+      try {
+        final reduceMotion = MediaQuery.disableAnimationsOf(context) ||
+            MediaQuery.accessibleNavigationOf(context) ||
+            !TickerMode.valuesOf(context).enabled;
+        if (reduceMotion) {
+          _scroll.jumpTo(target);
+        } else {
+          await _scroll.animateTo(target,
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic);
+        }
+      } finally {
+        if (revision == _positionRevision) _revealingPrepended = false;
+      }
+    } finally {
+      releaseHold?.call();
+    }
+  }
+
+  Future<void> _snapToTopWithoutReturn() async {
+    if (!_hasDimensions) return;
+    final controller = widget.controller;
+    final owner = controller.readingOwner;
+    final newestId = controller.posts.firstOrNull?.id;
+    if (owner == null || newestId == null) return;
+    final pos = _scroll.position;
+    final needsRecenter = _centerPost != newestId;
+    if (!needsRecenter && (pos.pixels - pos.minScrollExtent).abs() < 1) return;
+    await _settleRecenterAfterRevision(
+        controller, owner, controller.readingRevision,
+        joinedHead: newestId);
+  }
+
+  Future<void> _settleRecenterAfterRevision(
+      FeedController controller, String owner, int targetRevision,
+      {String? joinedHead}) async {
+    // A reading revision also changes _positionRevision during the next build.
+    final userInteractionBefore = _userInteractionRevision;
+    bool current() =>
+        mounted &&
+        identical(controller, widget.controller) &&
+        controller.readingOwner == owner &&
+        controller.readingRevision == targetRevision;
+    _jumpingToNewest = true;
+    _revealingPrepended = false;
+    _pendingReveal = null;
+    try {
+      final pos = _scroll.position;
+      _scroll.jumpTo(0.0.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+      if (joinedHead != null && _centerPost != joinedHead) {
+        setState(() => _centerPost = joinedHead);
+      }
+      await WidgetsBinding.instance.endOfFrame;
+      if (!current() ||
+          userInteractionBefore != _userInteractionRevision ||
+          !_hasDimensions) return;
+      if (joinedHead != null ||
+          (controller.posts.isNotEmpty &&
+              controller.readingAnchor == controller.posts.first.id) ||
+          (!_homeReadingEnabled &&
+              FeedRefreshSettings.refreshOrder.value ==
+                  FeedRefreshOrder.newestFirst)) {
+        final settled = _scroll.position;
+        if ((settled.pixels - settled.minScrollExtent).abs() >= 0.5) {
+          _scroll.jumpTo(settled.minScrollExtent);
+        }
+        if (joinedHead != null) controller.rememberPost(joinedHead);
+      }
+    } finally {
+      if (current()) _jumpingToNewest = false;
+    }
   }
 
   Future<void> _refresh() async {
     final controller = widget.controller;
     if (!mounted || widget.sessionPending) return;
+    final hadPosts = controller.posts.isNotEmpty;
     if (!controller.refreshing) {
       final allowed = await widget.onRefresh?.call();
       if (allowed == false ||
@@ -760,19 +1001,37 @@ class _FeedListState extends State<FeedList>
     final joining = controller.refreshing;
     setState(() {
       _indicatorRefreshing = true;
-      if (!joining &&
-          controller.readingOwner == null &&
-          (_returnPosition != null ||
-              _upwardAnchor != null ||
-              _returnDismissed)) {
-        _resetReturnTracking();
-      }
+      _resetReturnTracking();
     });
     try {
       if (joining) {
         await controller.waitForRefresh();
+        if (mounted &&
+            identical(controller, widget.controller) &&
+            FeedRefreshSettings.refreshOrder.value ==
+                FeedRefreshOrder.newestFirst &&
+            controller.readingOwner != null &&
+            controller.posts.isNotEmpty) {
+          await _snapToTopWithoutReturn();
+        }
       } else {
-        await controller.refresh();
+        final snapToNewest = FeedRefreshSettings.refreshOrder.value ==
+            FeedRefreshOrder.newestFirst;
+        await controller.refresh(snapToNewest: snapToNewest);
+      }
+      if (mounted &&
+          identical(controller, widget.controller) &&
+          (hadPosts || controller.posts.isNotEmpty)) {
+        if (controller.error case final error?) {
+          final message = ui(context, error.displayMessage).trim();
+          showAppToast(
+            context,
+            message.isEmpty
+                ? ui(context, Copy.unableToRefreshTryAgain)
+                : message,
+            tone: AppToastTone.error,
+          );
+        }
       }
     } finally {
       if (mounted) setState(() => _indicatorRefreshing = false);
@@ -802,6 +1061,7 @@ class _FeedListState extends State<FeedList>
     return AnimatedBuilder(
         animation: Listenable.merge([
           widget.controller,
+          FeedRefreshSettings.refreshOrder,
           RepostGroupingSettings.enabled,
           ReadingPositionSettings.enabled(ReadingPositionOption.home),
         ]),
@@ -843,9 +1103,8 @@ class _FeedListState extends State<FeedList>
             };
             _postKeys.removeWhere((id, _) => !_postIndexes.containsKey(id));
           }
-          if (!_returnToReadingEnabled || !_hasReturnTarget()) {
-            _returnPosition = null;
-            _lastReturnCheckPixels = null;
+          if (_returnOffer.target != null && posts.isEmpty) {
+            _returnOffer.reset();
           }
           _updateRows(posts, 0);
           return AutoPagination(
@@ -874,13 +1133,16 @@ class _FeedListState extends State<FeedList>
                         slivers: [
                           if (widget.topContentInset > 0)
                             SliverToBoxAdapter(
-                                child: SizedBox(height: widget.topContentInset)),
+                                child:
+                                    SizedBox(height: widget.topContentInset)),
                           if (widget.header case final header?)
                             SliverToBoxAdapter(child: header)
                           else
-                            const SliverToBoxAdapter(child: SizedBox(height: 12)),
+                            const SliverToBoxAdapter(
+                                child: SizedBox(height: 12)),
                           _segment(_olderRows),
-                          SliverToBoxAdapter(child: _footer(context, controller)),
+                          SliverToBoxAdapter(
+                              child: _footer(context, controller)),
                           SliverToBoxAdapter(
                               child: SizedBox(
                             height: 24 + MediaQuery.paddingOf(context).bottom,
@@ -890,7 +1152,7 @@ class _FeedListState extends State<FeedList>
                     ),
                     if (_topRefreshBar(context, controller) case final bar?)
                       bar,
-                    if (_returnToReadingEnabled && _returnPosition != null)
+                    if (_returnToReadingEnabled && _returnOffer.target != null)
                       _returnOverlay(context),
                   ])));
         });
@@ -904,21 +1166,21 @@ class _FeedListState extends State<FeedList>
 
   Widget _footer(BuildContext context, FeedController controller) {
     final empty = controller.posts.isEmpty;
-    if (controller.loading || (widget.sessionPending && empty))
+    if ((controller.loading && controller.loadingGapId == null) ||
+        (widget.sessionPending && empty))
       return PaginationFooter(
           loading: true, hasMore: false, onLoadMore: controller.loadMore);
     if (!widget.hasSession && !widget.canStartGuestSession && empty)
-      return _empty(
-          context,
-          Icons.language_rounded,
-          Copy.logInToViewPosts,
-          Copy.logInToSeeYourFollowingFeed,
-          Wrap(alignment: WrapAlignment.center, children: [
+      return AppStateView(
+          icon: Icons.language_rounded,
+          title: Copy.logInToViewPosts,
+          detail: Copy.logInToSeeYourFollowingFeed,
+          actions: [
             FilledButton.icon(
                 onPressed: widget.onOpenSession,
                 icon: const Icon(Icons.open_in_new_rounded, size: 18),
                 label: const UiText(Copy.logInToWeibo)),
-          ]));
+          ]);
     if (controller.error case final error?) {
       return PaginationFooter(
         loading: false,
@@ -936,140 +1198,24 @@ class _FeedListState extends State<FeedList>
       );
     }
     if (empty && !controller.hasMore)
-      return _empty(
-          context,
-          Icons.view_timeline_outlined,
-          controller.attempted ? widget.emptyTitle : Copy.readyToBrowse,
-          controller.attempted
+      return AppStateView(
+          icon: Icons.view_timeline_outlined,
+          title: controller.attempted ? widget.emptyTitle : Copy.readyToBrowse,
+          detail: controller.attempted
               ? Copy.noContentReturnedPullDownToRefresh
               : Copy.pullDownToLoadNewPosts,
-          TextButton.icon(
-              onPressed: controller.refresh,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const UiText(Copy.refresh)));
+          actions: [
+            TextButton.icon(
+                onPressed: controller.refresh,
+                icon: const Icon(Icons.refresh_rounded),
+                label: const UiText(Copy.refresh))
+          ]);
     return PaginationFooter(
         loading: controller.loading,
         hasMore: controller.hasMore,
         onLoadMore: controller.loadMore,
         endLabel: Copy.youReAllCaughtUp);
   }
-
-  Widget _empty(BuildContext context, IconData icon, Object title,
-          Object detail, Widget action) =>
-      Padding(
-          padding: const EdgeInsets.fromLTRB(32, 64, 32, 32),
-          child: Column(children: [
-            Icon(icon, size: 44, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(height: 20),
-            UiText(title, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 10),
-            UiText(detail,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                    height: 1.6,
-                    fontSize: 13,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant)),
-            const SizedBox(height: 20),
-            action,
-          ]));
 }
 
-class ReadingFeedButton extends StatelessWidget {
-  const ReadingFeedButton({
-    super.key,
-    required this.label,
-    required this.icon,
-    required this.onPressed,
-    this.buttonKey,
-    this.onDismiss,
-    this.dismissKey,
-    this.dismissTooltip,
-  });
-  final String label;
-  final IconData icon;
-  final VoidCallback? onPressed;
-  final Key? buttonKey;
-  final VoidCallback? onDismiss;
-  final Key? dismissKey;
-  final String? dismissTooltip;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final amoled = dark && colors.surface == Colors.black;
-    const radius = BorderRadius.all(Radius.circular(appCapsuleRadius));
-    final hasDismiss = onDismiss != null;
-    final actionButton = AppPressable(
-      key: buttonKey,
-      borderRadius: hasDismiss
-          ? const BorderRadius.horizontal(
-              left: Radius.circular(appCapsuleRadius),
-              right: Radius.circular(4),
-            )
-          : radius,
-      onPressed: onPressed,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 38),
-        child: Padding(
-          padding: hasDismiss
-              ? const EdgeInsetsDirectional.fromSTEB(14, 8, 6, 8)
-              : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          child: DefaultTextStyle.merge(
-            style: theme.textTheme.labelLarge?.copyWith(
-              color: colors.onSurface,
-              fontWeight: FontWeight.w500,
-            ),
-            child: IconTheme.merge(
-              data: IconThemeData(color: colors.onSurface, size: 16),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(icon, size: 16),
-                const SizedBox(width: 6),
-                Flexible(child: Text(label)),
-              ]),
-            ),
-          ),
-        ),
-      ),
-    );
-    return Material(
-      elevation: dark ? 1.5 : 2.5,
-      shadowColor: colors.shadow.withValues(alpha: dark ? .28 : .22),
-      surfaceTintColor: Colors.transparent,
-      color: colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: BorderSide(
-              color: amoled
-                  ? colors.outlineVariant
-                  : colors.outlineVariant
-                      .withValues(alpha: dark ? .45 : .60),
-              width: appDividerThickness)),
-      child: !hasDismiss
-          ? actionButton
-          : Row(mainAxisSize: MainAxisSize.min, children: [
-              Flexible(child: actionButton),
-              AppPressable(
-                key: dismissKey,
-                borderRadius: const BorderRadius.horizontal(
-                  left: Radius.circular(4),
-                  right: Radius.circular(appCapsuleRadius),
-                ),
-                onPressed: onDismiss,
-                child: Tooltip(
-                  message: dismissTooltip ?? '',
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 38),
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(6, 8, 12, 8),
-                      child: Icon(Icons.close_rounded,
-                          size: 16, color: colors.onSurfaceVariant),
-                    ),
-                  ),
-                ),
-              ),
-            ]),
-    );
-  }
-}
+typedef ReadingFeedButton = AppFloatingPill;

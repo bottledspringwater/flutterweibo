@@ -93,8 +93,9 @@ class _FollowGroupNameDialogState extends State<_FollowGroupNameDialog> {
     final strings = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
     return AppDialog(
-      title: Text(
-          widget.editing ? strings.followGroupsRename : strings.followGroupsCreate),
+      title: Text(widget.editing
+          ? strings.followGroupsRename
+          : strings.followGroupsCreate),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -106,7 +107,8 @@ class _FollowGroupNameDialogState extends State<_FollowGroupNameDialog> {
             maxLengthEnforcement: MaxLengthEnforcement.none,
             textInputAction: TextInputAction.done,
             onChanged: (value) {
-              if (_errorText != null || followGroupNameError(value) == FollowGroupNameError.tooLong) {
+              if (_errorText != null ||
+                  followGroupNameError(value) == FollowGroupNameError.tooLong) {
                 setState(() => _errorText = _validate(context, value));
               }
             },
@@ -118,18 +120,12 @@ class _FollowGroupNameDialogState extends State<_FollowGroupNameDialog> {
             ),
           ),
           const SizedBox(height: 8),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
+          AppSwitchRow(
+            padding: EdgeInsets.zero,
             value: _isPublic,
             onChanged: (value) => setState(() => _isPublic = value),
-            title: Text(strings.followGroupsPublicToggle),
-            subtitle: Text(
-              strings.followGroupsPublicHint,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodySmall
-                  ?.copyWith(color: colors.onSurfaceVariant),
-            ),
+            title: strings.followGroupsPublicToggle,
+            subtitle: strings.followGroupsPublicHint,
           ),
         ],
       ),
@@ -364,28 +360,9 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
         children: [
           if (_inlineError != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Material(
-                color: colors.errorContainer,
-                borderRadius: BorderRadius.circular(10),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline,
-                          size: 18, color: colors.onErrorContainer),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _inlineError!,
-                          style: TextStyle(color: colors.onErrorContainer),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: AppInlineBanner(
+                  message: _inlineError!, tone: AppInlineBannerTone.error),
             ),
           if (_loading)
             const Padding(
@@ -393,23 +370,9 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
               child: Center(child: CircularProgressIndicator()),
             )
           else if (_loadError != null)
-            Padding(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    followGroupErrorMessage(context, _loadError!),
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton(
-                    onPressed: _load,
-                    child: Text(ui(context, Copy.retry)),
-                  ),
-                ],
-              ),
-            )
+            AppStateView(
+                title: followGroupErrorMessage(context, _loadError!),
+                onRetry: _load)
           else
             Flexible(
               child: ListView(
@@ -418,14 +381,14 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
                 children: [
                   if (_specialFollow != null &&
                       widget.groups.canEditSpecialFollow)
-                    SwitchListTile.adaptive(
+                    AppSwitchRow(
                       key: const ValueKey('follow-group-special-toggle'),
                       value: _specialFollow!,
                       onChanged: _saving
                           ? null
                           : (v) => setState(() => _specialFollow = v),
-                      secondary: const Icon(Icons.star_outline_rounded),
-                      title: Text(strings.followGroupsSpecialFollow),
+                      icon: Icons.star_outline_rounded,
+                      title: strings.followGroupsSpecialFollow,
                     ),
                   if (_specialFollow != null &&
                       widget.groups.canEditSpecialFollow)
@@ -468,23 +431,7 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
                           ),
                           if (group.isPublic) ...[
                             const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: colors.secondaryContainer,
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                strings.followGroupsPublicBadge,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .labelSmall
-                                    ?.copyWith(
-                                      color: colors.onSecondaryContainer,
-                                    ),
-                              ),
-                            ),
+                            AppBadge(label: strings.followGroupsPublicBadge),
                           ],
                         ],
                       ),
@@ -708,50 +655,17 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: TextField(
-              controller: _search,
-              textAlignVertical: TextAlignVertical.center,
-              onChanged: (value) => setState(() => _query = value),
-              decoration: InputDecoration(
-                prefixIcon: const Icon(Icons.search),
+            child: AppSearchField(
+                controller: _search,
+                onChanged: (value) => setState(() => _query = value),
                 hintText: strings.followGroupsSearchFollowingHint,
-                isDense: true,
-                suffixIcon: _query.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          _search.clear();
-                          setState(() => _query = '');
-                        },
-                      ),
-              ),
-            ),
+                clearTooltip: strings.clear),
           ),
           if (_inlineError != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Material(
-                color: colors.errorContainer,
-                borderRadius: BorderRadius.circular(10),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  child: Row(
-                    children: [
-                      Icon(Icons.error_outline,
-                          size: 18, color: colors.onErrorContainer),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _inlineError!,
-                          style: TextStyle(color: colors.onErrorContainer),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              child: AppInlineBanner(
+                  message: _inlineError!, tone: AppInlineBannerTone.error),
             ),
           Expanded(
             child: AutoPagination(
@@ -759,6 +673,8 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
               progress: _nextPage,
               onLoadMore: _load,
               child: ListView.builder(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 itemCount: filtered.length + 1,
                 itemBuilder: (context, index) {
                   if (index == filtered.length) {
@@ -781,7 +697,9 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
                           _committedUids.contains(member.uid);
                   final checked =
                       alreadyIn || _selectedUids.contains(member.uid);
-                  return ListTile(
+                  return AppRow(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: appPageGutter, vertical: 8),
                     key: ValueKey('add-member-row-${member.uid}'),
                     onTap: alreadyIn || _saving
                         ? null
@@ -798,11 +716,11 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
                       url: member.avatar,
                       child: const Icon(Icons.person_outline),
                     ),
-                    title: UserName(
+                    titleWidget: UserName(
                       name: member.name,
                       identity: member.identity,
                     ),
-                    subtitle: member.bio.isEmpty
+                    subtitleWidget: member.bio.isEmpty
                         ? null
                         : SafeEmojiText(
                             member.bio,
@@ -849,8 +767,7 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
             child: Row(
               children: [
                 TextButton(
-                  onPressed:
-                      _saving ? null : () => Navigator.of(context).pop(),
+                  onPressed: _saving ? null : () => Navigator.of(context).pop(),
                   style: TextButton.styleFrom(
                       foregroundColor: colors.onSurfaceVariant),
                   child: Text(ui(context, Copy.cancel)),
@@ -858,8 +775,7 @@ class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
                 const Spacer(),
                 FilledButton(
                   key: const ValueKey('follow-group-add-submit'),
-                  onPressed:
-                      _saving || _selectedUids.isEmpty ? null : _submit,
+                  onPressed: _saving || _selectedUids.isEmpty ? null : _submit,
                   child: _saving
                       ? const SizedBox.square(
                           dimension: 16,

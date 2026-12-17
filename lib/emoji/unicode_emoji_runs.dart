@@ -4,10 +4,53 @@ enum UnicodeTextRunKind { ordinary, colorEmoji, isolatedSymbol }
 
 typedef UnicodeTextRun = ({String text, UnicodeTextRunKind kind});
 
+/// Splits [text] into unbroken Unicode grapheme clusters, coalescing any
+/// compound emoji + skin-tone modifier + ZWJ + gender/symbol + VS16 sequence
+/// so it can never split mid-sequence across adjacent spans.
+List<String> splitUnicodeClusters(String text) {
+  if (text.isEmpty) return const [];
+  final raw = text.characters.toList(growable: false);
+  if (raw.length <= 1) return raw;
+  final merged = <String>[];
+  var i = 0;
+  while (i < raw.length) {
+    var current = raw[i];
+    while (i + 1 < raw.length && _shouldJoinEmojiCluster(current, raw[i + 1])) {
+      current += raw[i + 1];
+      i++;
+    }
+    merged.add(current);
+    i++;
+  }
+  return merged;
+}
+
+bool _shouldJoinEmojiCluster(String left, String right) {
+  if (left.isEmpty || right.isEmpty) return false;
+  if (!left.runes.any(_isEmojiOrFuturePictograph)) return false;
+  if (left.endsWith('\u200D')) {
+    return _isEmojiOrFuturePictograph(right.runes.first) ||
+        _isZwjTrailingSymbol(right.runes.first);
+  }
+  final nextFirst = right.runes.first;
+  if (_isEmojiModifier(nextFirst) ||
+      nextFirst == 0xFE0F ||
+      nextFirst == 0x20E3) {
+    return true;
+  }
+  if (nextFirst == 0x200D) {
+    final afterZwj = right.runes.skip(1).firstOrNull;
+    return afterZwj != null &&
+        (_isEmojiOrFuturePictograph(afterZwj) ||
+            _isZwjTrailingSymbol(afterZwj));
+  }
+  return false;
+}
+
 /// Whether [text] contains a grapheme that needs a separate font run.
 bool needsEmojiFontIsolation(String text) {
   if (!_mayNeedEmojiFontIsolation(text)) return false;
-  return text.characters.any(
+  return splitUnicodeClusters(text).any(
     (cluster) => classifyUnicodeCluster(cluster) != UnicodeTextRunKind.ordinary,
   );
 }
@@ -15,7 +58,7 @@ bool needsEmojiFontIsolation(String text) {
 /// Whether [text] contains a grapheme with emoji presentation.
 bool hasUnicodeEmoji(String text) {
   if (!_mayNeedEmojiFontIsolation(text)) return false;
-  return text.characters.any(_isColorEmojiCluster);
+  return splitUnicodeClusters(text).any(_isColorEmojiCluster);
 }
 
 bool _mayNeedEmojiFontIsolation(String text) {
@@ -55,7 +98,7 @@ List<({String text, T kind})> _splitRuns<T>(
   var runStart = 0;
   var offset = 0;
   var runKind = initialKind;
-  for (final cluster in text.characters) {
+  for (final cluster in splitUnicodeClusters(text)) {
     final kind = classify(cluster);
     if (kind != runKind) {
       if (offset > runStart) {
@@ -84,9 +127,11 @@ UnicodeTextRunKind classifyUnicodeCluster(String cluster) {
   }
   if (cluster.contains('\u20E3') ||
       cluster.contains('\uFE0F') ||
+      _hasEmojiModifier(cluster) ||
       _hasEmojiPresentation(first) ||
       _isSmpEmoji(first) ||
-      (cluster.contains('\u200D') && _isEmojiCodePoint(first))) {
+      (cluster.contains('\u200D') &&
+          cluster.runes.any(_isEmojiOrFuturePictograph))) {
     return UnicodeTextRunKind.colorEmoji;
   }
   if (_isBmpTextDefaultEmoji(first) || _isFutureSmpEmojiBlock(first)) {
@@ -94,6 +139,22 @@ UnicodeTextRunKind classifyUnicodeCluster(String cluster) {
   }
   return UnicodeTextRunKind.ordinary;
 }
+
+bool _isEmojiModifier(int cp) => cp >= 0x1F3FB && cp <= 0x1F3FF;
+
+bool _hasEmojiModifier(String cluster) => cluster.runes.any(_isEmojiModifier);
+
+bool _isZwjTrailingSymbol(int cp) =>
+    cp == 0x2640 ||
+    cp == 0x2642 ||
+    cp == 0x2695 ||
+    cp == 0x2696 ||
+    cp == 0x26A7 ||
+    cp == 0x2708 ||
+    cp == 0x2764 ||
+    cp == 0x27A1 ||
+    cp == 0x2194 ||
+    cp == 0x2195;
 
 bool _hasEmojiPresentation(int cp) => _inRanges(cp, _emojiPresentationRanges);
 

@@ -11,3 +11,8 @@
 -keep class com.tekartik.sqflite.** { *; }
 -keep class com.dexterous.flutterlocalnotifications.** { *; }
 -keep class dev.fluttercommunity.workmanager.** { *; }
+
+# MediaPlaybackController reflects into the plugin to silence existing players.
+-keep class io.flutter.plugins.videoplayer.VideoPlayerPlugin { *; }
+-keep class io.flutter.plugins.videoplayer.VideoPlayerOptions { *; }
+-keep class io.flutter.plugins.videoplayer.VideoPlayer { *; }

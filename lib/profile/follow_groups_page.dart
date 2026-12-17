@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../detail/post_detail_api.dart';
 import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_controller.dart';
+import '../feed/feed_refresh_settings.dart';
 import '../feed/home_boards.dart';
 import '../feed/feed_list.dart';
 import '../identity/user_name.dart';
@@ -12,6 +13,7 @@ import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
 import '../reading/reading_store.dart';
+import '../ui/app_theme_data.dart' show appInputRadius;
 import '../ui/app_ui.dart';
 import '../widgets/auto_pagination.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
@@ -414,10 +416,10 @@ class _FollowGroupsListState extends State<_FollowGroupsList> {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Material(
                         color: colors.surfaceContainer,
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(appInputRadius),
                         child: Padding(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                              16, 4, 4, 4),
+                          padding:
+                              const EdgeInsetsDirectional.fromSTEB(16, 4, 4, 4),
                           child: Row(
                             children: [
                               Expanded(
@@ -430,20 +432,8 @@ class _FollowGroupsListState extends State<_FollowGroupsList> {
                               ),
                               if (item.isPublic) ...[
                                 const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: colors.secondaryContainer,
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    strings.followGroupsPublicBadge,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: colors.onSecondaryContainer,
-                                    ),
-                                  ),
-                                ),
+                                AppBadge(
+                                    label: strings.followGroupsPublicBadge),
                               ],
                               ReorderableDragStartListener(
                                 index: index,
@@ -694,7 +684,9 @@ class _TimelineBodyState extends State<_TimelineBody> {
       await _feed.restoreTimeline(widget.owner.$1).catchError((Object _) {});
       if (!mounted) return;
     }
-    await _feed.refresh();
+    await _feed.refresh(
+        snapToNewestIfAtTop: FeedRefreshSettings.refreshOrder.value ==
+            FeedRefreshOrder.newestFirst);
   }
 
   @override
@@ -713,7 +705,8 @@ class _TimelineBodyState extends State<_TimelineBody> {
           body: FeedList(
             scrollController: _scroll,
             controller: _feed,
-            storageKey: 'follow-group:${widget.owner}:${widget.group.board.key}',
+            storageKey:
+                'follow-group:${widget.owner}:${widget.group.board.key}',
             hasSession: true,
             onOpenSession: _feed.refresh,
             detailApi: widget.detailApi ??
@@ -951,8 +944,7 @@ class _MembersListState extends State<_MembersList> {
     try {
       final listId = await _ensureListId();
       if (!mounted || widget.groups.owner != opened) return;
-      await widget.groups
-          .removeMembersFromGroup(opened, listId, [member.uid]);
+      await widget.groups.removeMembersFromGroup(opened, listId, [member.uid]);
       if (!mounted || widget.groups.owner != opened) return;
       setState(() => _members.remove(member.uid));
       showAppToast(
@@ -1039,13 +1031,16 @@ class _MembersListState extends State<_MembersList> {
                 );
               }
               final member = members[index];
-              return ListTile(
+              return AppRow(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: appPageGutter, vertical: 8),
                 leading: CachedAvatar(
                   url: member.avatar,
                   child: const Icon(Icons.person_outline),
                 ),
-                title: UserName(name: member.name, identity: member.identity),
-                subtitle: member.bio.isEmpty
+                titleWidget:
+                    UserName(name: member.name, identity: member.identity),
+                subtitleWidget: member.bio.isEmpty
                     ? null
                     : SafeEmojiText(member.bio,
                         maxLines: 2, overflow: TextOverflow.ellipsis),
