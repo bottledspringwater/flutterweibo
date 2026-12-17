@@ -4,9 +4,10 @@ import '../detail/article_reader_page.dart';
 import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/cached_image.dart';
-import '../ui/app_theme_data.dart' show appInputRadius, appDividerThickness;
+import '../ui/app_theme_data.dart' show appDividerThickness, appInputRadius;
 import '../ui/app_ui.dart';
 import 'feed_data.dart';
+import 'weibo_live_api.dart' show localizeWeiboMediaTitle;
 
 class PostEmbedScope extends InheritedWidget {
   const PostEmbedScope({
@@ -72,7 +73,8 @@ class PostArticleCard extends StatelessWidget {
         children: [
           if (article.coverUrl case final cover?) ...[
             ClipRRect(
-              borderRadius: const BorderRadius.all(Radius.circular(8)),
+              borderRadius:
+                  const BorderRadius.all(Radius.circular(appMediaThumbRadius)),
               child: CachedImage(cover,
                   width: 70,
                   height: 70,
@@ -137,6 +139,11 @@ class PostLiveCard extends StatelessWidget {
         : isReplay
             ? strings.liveStatusReplay
             : strings.liveCardLabel;
+    final displayTitle = localizeWeiboMediaTitle(
+      live.title,
+      strings,
+      author: live.author,
+    );
     return _EmbedSurface(
       onPressed: scope != null && uri != null
           ? () => scope.onOpenWeb(context, uri)
@@ -145,7 +152,8 @@ class PostLiveCard extends StatelessWidget {
         children: [
           if (live.coverUrl case final cover?) ...[
             ClipRRect(
-              borderRadius: const BorderRadius.all(Radius.circular(8)),
+              borderRadius:
+                  const BorderRadius.all(Radius.circular(appMediaThumbRadius)),
               child: CachedImage(
                 cover,
                 width: 70,
@@ -164,7 +172,8 @@ class PostLiveCard extends StatelessWidget {
             DecoratedBox(
               decoration: BoxDecoration(
                 color: colors.surfaceContainerHigh,
-                borderRadius: const BorderRadius.all(Radius.circular(8)),
+                borderRadius: const BorderRadius.all(
+                    Radius.circular(appMediaThumbRadius)),
               ),
               child: SizedBox.square(
                 dimension: 52,
@@ -178,37 +187,21 @@ class PostLiveCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: isLive
-                        ? colors.errorContainer
-                        : colors.secondaryContainer,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    child: Text(
-                      statusLabel,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: isLive
-                            ? colors.onErrorContainer
-                            : colors.onSecondaryContainer,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
+                AppBadge(
+                    label: statusLabel,
+                    pill: true,
+                    backgroundColor: isLive ? colors.errorContainer : null,
+                    foregroundColor: isLive ? colors.onErrorContainer : null),
                 const SizedBox(height: 5),
                 SafeEmojiText(
-                  live.title,
+                  displayTitle,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall
                       ?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 if (live.author case final author?
-                    when author.isNotEmpty && !live.title.contains(author))
+                    when author.isNotEmpty && !displayTitle.contains(author))
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: SafeEmojiText(
@@ -230,12 +223,39 @@ class PostLiveCard extends StatelessWidget {
   }
 }
 
+class PostPollDetailScope extends InheritedWidget {
+  const PostPollDetailScope({
+    super.key,
+    this.detail = true,
+    required super.child,
+  });
+
+  final bool detail;
+
+  static bool isDetail(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<PostPollDetailScope>()
+          ?.detail ??
+      false;
+
+  @override
+  bool updateShouldNotify(PostPollDetailScope oldWidget) =>
+      detail != oldWidget.detail;
+}
+
 class PostPollCard extends StatelessWidget {
-  const PostPollCard({super.key, required this.poll});
+  const PostPollCard({
+    super.key,
+    required this.poll,
+    this.compact,
+  });
+
   final PostPoll poll;
+  final bool? compact;
 
   @override
   Widget build(BuildContext context) {
+    final effectiveCompact = compact ?? !PostPollDetailScope.isDetail(context);
     final scope = PostEmbedScope.of(context);
     final url = webUrl(poll.url);
     final uri = url == null ? null : Uri.parse(url);
@@ -267,6 +287,12 @@ class PostPollCard extends StatelessWidget {
     final voteTotal = allVotesKnown
         ? poll.options.fold(0, (sum, option) => sum + option.votes!)
         : 0;
+    final isUnvoted = poll.options.every(
+      (option) => (option.votes ?? 0) == 0 && (option.fraction ?? 0) == 0,
+    );
+    final isTruncated =
+        effectiveCompact && isUnvoted && poll.options.length > 4;
+    final visibleOptions = isTruncated ? poll.options.take(3) : poll.options;
     return _EmbedSurface(
       onPressed: canOpen ? () => scope.onOpenWeb(context, uri) : null,
       child: Column(
@@ -277,13 +303,24 @@ class PostPollCard extends StatelessWidget {
           SafeEmojiText(poll.title,
               style: theme.textTheme.titleSmall
                   ?.copyWith(fontWeight: FontWeight.w700)),
-          for (final option in poll.options)
+          for (final option in visibleOptions)
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: _PollOptionRow(
                 option: option,
                 fraction: option.fraction ??
                     (voteTotal > 0 ? option.votes! / voteTotal : null),
+              ),
+            ),
+          if (isTruncated)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                strings.pollMoreOptionsCount(poll.options.length),
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.primary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
           if (metadata.isNotEmpty ||
@@ -294,18 +331,11 @@ class PostPollCard extends StatelessWidget {
               padding: const EdgeInsets.only(top: 8),
               child: Wrap(spacing: 8, runSpacing: 3, children: [
                 if (ended || poll.ended == false || remaining != null)
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Text(
-                          ended ? strings.pollEnded : strings.pollOngoing,
-                          style: statusStyle),
-                    ),
-                  ),
+                  AppBadge(
+                      label: ended ? strings.pollEnded : strings.pollOngoing,
+                      pill: true,
+                      backgroundColor: colors.surfaceContainerHighest,
+                      foregroundColor: colors.onSurfaceVariant),
                 for (final label in metadata) Text(label, style: statusStyle),
               ]),
             ),
@@ -349,7 +379,8 @@ class _PollOptionRow extends StatelessWidget {
                 : 1)),
     ];
     return ClipRRect(
-      borderRadius: const BorderRadius.all(Radius.circular(8)),
+      borderRadius:
+          const BorderRadius.all(Radius.circular(appMediaThumbRadius)),
       child: ColoredBox(
         color: colors.surfaceContainerHigh,
         child: Stack(
@@ -364,7 +395,7 @@ class _PollOptionRow extends StatelessWidget {
                 ),
               ),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Row(
                 children: [
                   Expanded(

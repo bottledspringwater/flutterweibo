@@ -354,6 +354,13 @@ class PostDetailApi {
       (!post.hasStructuredMedia &&
           post.videos.isNotEmpty &&
           post.mediaItems.length > 1) ||
+      post.images.any((image) =>
+          image.mediaType?.toLowerCase() == 'livephoto' &&
+          webUrl(image.liveVideoUrl) == null) ||
+      post.videos.any((video) =>
+          !video.isLive &&
+          video.hasSource &&
+          video.effectiveStreamCandidates.isEmpty) ||
       (post.retweet != null && _mayHaveMoreMedia(post.retweet!));
 
   Future<WeiboPost?> _desktopPost(String id) async {

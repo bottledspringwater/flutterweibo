@@ -3,8 +3,10 @@ import '../diagnostics/diagnostic_log.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'original_post_draft.dart';
+import 'photo_upload_processor.dart';
 import 'post_visibility_actions.dart';
 export 'post_visibility_actions.dart';
 export 'post_pin_actions.dart';
@@ -14,6 +16,7 @@ import 'package:flutter/widgets.dart';
 import '../feed/feed_data.dart';
 import '../profile/profile_api.dart';
 import '../session/app_mutation_bus.dart';
+import '../settings/photo_exif_settings.dart';
 import '../identity/user_identity.dart';
 
 class PostActions extends InheritedWidget {
@@ -88,12 +91,23 @@ class PostActionsApi {
       this.guardedDesktopPost,
       this.desktopGeneration,
       this.uploadPostPhoto,
+      this.uploadPreparedPostPhoto,
+      this.uploadDesktopPhoto,
       this.uploadChatPhoto});
   final Future<Map<String, dynamic>> Function(Uri) getJson;
   final Future<Map<String, dynamic>> Function(Uri, Map<String, String>)
       postForm;
   final int Function()? generation;
   final Future<Map<String, dynamic>> Function(File, String)? uploadPostPhoto;
+  final Future<Map<String, dynamic>> Function(File, String,
+      {Uint8List? preparedBytes,
+      String? preparedFormat})? uploadPreparedPostPhoto;
+  final Future<Map<String, dynamic>> Function(File,
+      {required String uid,
+      bool original,
+      Uint8List? preparedBytes,
+      String? preparedFormat,
+      int maxBytes})? uploadDesktopPhoto;
   final Future<Map<String, dynamic>> Function(Uri)? desktopGetJson;
   final Future<Map<String, dynamic>> Function(Uri, Map<String, String>)?
       desktopPostForm;
@@ -452,6 +466,7 @@ class PostActionsApi {
     List<File> photos = const [],
     PostVisibility visibility = PostVisibility.everyone,
     String? expectedUid,
+    bool originalPhotos = false,
   }) async {
     if (photos.length > OriginalPostDraft.maxPhotos) {
       throw const FeedException(Copy.composerPhotoUploadFailed);
@@ -459,7 +474,8 @@ class PostActionsApi {
     final content =
         photos.isNotEmpty && text.trim().isEmpty ? '分享图片' : _text(text);
     if (visibility == PostVisibility.followers) {
-      return publishToFollowers(content, photos, expectedUid: expectedUid);
+      return publishToFollowers(content, photos,
+          expectedUid: expectedUid, originalPhotos: originalPhotos);
     }
     await _send(
       '/api/statuses/update',
@@ -471,20 +487,22 @@ class PostActionsApi {
       },
       mutation: AppMutationDomain.myPosts,
       photos: photos,
+      originalPhotos: originalPhotos,
       expectedUid: expectedUid,
     );
   }
 
   Future<void> comment(String id, String text,
-          {File? photo, String? expectedUid}) =>
+          {File? photo, String? expectedUid, bool originalPhotos = false}) =>
       _send('/api/comments/create', id,
           {'mid': id, 'content': _commentText(text, photo)},
           mutation: AppMutationDomain.myComments,
           photos: [if (photo != null) photo],
+          originalPhotos: originalPhotos,
           expectedUid: expectedUid);
 
   Future<void> reply(String id, String commentId, String text,
-      {File? photo, String? expectedUid}) {
+      {File? photo, String? expectedUid, bool originalPhotos = false}) {
     if (!RegExp(r'^[1-9]\d*$').hasMatch(commentId)) {
       throw const FeedException(Copy.invalidCommentId);
     }
@@ -492,6 +510,7 @@ class PostActionsApi {
         {'mid': id, 'cid': commentId, 'content': _commentText(text, photo)},
         mutation: AppMutationDomain.myComments,
         photos: [if (photo != null) photo],
+        originalPhotos: originalPhotos,
         expectedUid: expectedUid);
   }
 
@@ -499,11 +518,12 @@ class PostActionsApi {
       photo != null && text.trim().isEmpty ? '图片评论' : _text(text);
 
   Future<void> repost(String id, String text,
-          {File? photo, String? expectedUid}) =>
+          {File? photo, String? expectedUid, bool originalPhotos = false}) =>
       _send('/api/statuses/repost', id,
           {'mid': id, 'content': text.trim().isEmpty ? '转发微博' : text.trim()},
           mutation: AppMutationDomain.myPosts,
           photos: [if (photo != null) photo],
+          originalPhotos: originalPhotos,
           expectedUid: expectedUid);
 
   Future<void> setCommentLiked(String id, bool liked) async {
@@ -537,7 +557,8 @@ class PostActionsApi {
         needsSession: result['ok'] == -100);
   }
 
-  Future<void> deleteComment(String commentId, {required String expectedUid}) async {
+  Future<void> deleteComment(String commentId,
+      {required String expectedUid}) async {
     if (!RegExp(r'^[1-9]\d*$').hasMatch(commentId)) {
       throw const FeedException(Copy.invalidCommentId);
     }
@@ -546,7 +567,8 @@ class PostActionsApi {
     await _withPostingSession((token, uid, ensureCurrent) async {
       owner = uid;
       try {
-        await _submit('/comments/destroy', {'cid': commentId}, token, ensureCurrent);
+        await _submit(
+            '/comments/destroy', {'cid': commentId}, token, ensureCurrent);
       } on _ServerRejectedWrite catch (rejected) {
         throw rejected.error;
       } catch (error) {
@@ -576,7 +598,8 @@ class PostActionsApi {
           }
         }
         final res = await desktopPostJson!(
-            Uri.https('weibo.com', '/ajax/comments/destroy'), {'cid': commentId});
+            Uri.https('weibo.com', '/ajax/comments/destroy'),
+            {'cid': commentId});
         ensureCurrent(submitted: true);
         if (desktopGeneration?.call() != desktopBefore) {
           throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck);
@@ -793,48 +816,165 @@ class PostActionsApi {
         .markDirty(AppMutationDomain.myPosts, ownerUid: owner);
   }
 
-  Future<void> checkPhotoAccess({String? expectedUid}) =>
-      _withPostingSession((_, uid, ensureCurrent) async {
-        await _requirePhotoMembership(uid);
-        ensureCurrent();
-      }, expectedUid: expectedUid);
+  Future<void> checkPhotoAccess(
+      {String? expectedUid, bool commentAttachment = false}) {
+    final desktopBefore = desktopGeneration?.call();
+    return _withPostingSession((_, uid, ensureCurrent) async {
+      if (!commentAttachment) {
+        if (uploadDesktopPhoto == null &&
+            uploadPreparedPostPhoto == null &&
+            uploadPostPhoto == null) {
+          throw const FeedException(Copy.composerPhotoAccessUnknown);
+        }
+        return;
+      }
+      final failure = await _checkMobilePhotoMembership(uid);
+      ensureCurrent();
+      if (failure == null) return;
 
-  Future<void> _requirePhotoMembership(String uid) async {
-    if (uploadPostPhoto == null || !RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
-      throw const FeedException(Copy.composerPhotoAccessUnknown);
+      final readDesktop = desktopGetJson;
+      if (uploadDesktopPhoto != null &&
+          readDesktop != null &&
+          RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
+        final Map<String, dynamic> config;
+        try {
+          config = await readDesktop(
+              Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+        } on FeedException {
+          ensureCurrent();
+          throw failure;
+        }
+        ensureCurrent();
+        if (desktopGeneration?.call() != desktopBefore) {
+          throw const FeedException(Copy.yourLoginHasChangedTryAgain);
+        }
+        if ('${config['data']}' == uid) return;
+      }
+      throw failure;
+    }, expectedUid: expectedUid);
+  }
+
+  Future<FeedException?> _checkMobilePhotoMembership(String uid) async {
+    const unknown = FeedException(Copy.composerPhotoAccessUnknown);
+    if ((uploadPostPhoto == null && uploadPreparedPostPhoto == null) ||
+        !RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
+      return unknown;
     }
-    final response = await getJson(Uri.https('m.weibo.cn', '/api/users/show'));
-    requireSuccess(response);
+    final Map<String, dynamic> response;
+    try {
+      response = await getJson(Uri.https('m.weibo.cn', '/api/users/show'));
+      requireSuccess(response);
+    } on FeedException catch (error) {
+      if (uploadDesktopPhoto == null) rethrow;
+      return error;
+    }
     final profile = asMap(response['data']);
     final rank = int.tryParse('${profile['mbrank']}');
     final type = int.tryParse('${profile['mbtype']}');
-    if ('${profile['idstr'] ?? profile['id']}' != uid) {
-      throw const FeedException(Copy.composerPhotoAccessUnknown);
-    }
+    if ('${profile['idstr'] ?? profile['id']}' != uid) return unknown;
     if (rank == 0 || type == 0) {
-      throw const FeedException(Copy.composerPhotoMembersOnly);
+      return const FeedException(Copy.composerPhotoMembersOnly);
     }
-    if (rank == null || type == null || rank < 0 || type < 0) {
-      throw const FeedException(Copy.composerPhotoAccessUnknown);
-    }
+    if (rank == null || type == null || rank < 0 || type < 0) return unknown;
+    return null;
   }
 
-  Future<String> _uploadPhoto(File photo, String token) async {
+  static String _uploadedPhotoId(Map<String, dynamic> response) {
+    if (response['ok'] == -100 || response['ok'] == '-100') {
+      throw const FeedException(Copy.logInToContinue, needsSession: true);
+    }
+    final id = response['pic_id'] ?? response['pid'];
+    if ((response['ok'] == 0 ||
+            response['ok'] == '0' ||
+            response['ok'] == false) ||
+        id is! String ||
+        !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) {
+      final message =
+          plainText('${response['msg'] ?? response['message'] ?? ''}');
+      throw FeedException(
+          message.isEmpty ? Copy.composerPhotoUploadFailed : message);
+    }
+    return id;
+  }
+
+  Future<String> _uploadPhoto(
+    File photo,
+    String token,
+    String uid, {
+    required bool originalPhotos,
+    bool commentAttachment = false,
+    required void Function({bool submitted}) ensureCurrent,
+    required Future<bool> Function() checkDesktopOwnership,
+    required Future<FeedException?> Function() checkMobileMembership,
+  }) async {
+    final uploadMobile = uploadPostPhoto;
+    final uploadPrepared = uploadPreparedPostPhoto;
+    final uploadDesktop = uploadDesktopPhoto;
+    Future<void> checkMobileAccess() async {
+      final failure = await checkMobileMembership();
+      ensureCurrent();
+      if (failure != null) throw failure;
+    }
+
     try {
-      final response = await uploadPostPhoto!(photo, token);
-      if (response['ok'] == -100 || response['ok'] == '-100') {
-        throw const FeedException(Copy.logInToContinue, needsSession: true);
+      if (uploadPrepared == null && uploadDesktop == null) {
+        if (uploadMobile == null)
+          throw const FeedException(Copy.composerPhotoAccessUnknown);
+        if (commentAttachment) await checkMobileAccess();
+        ensureCurrent();
+        return _uploadedPhotoId(await uploadMobile(photo, token));
       }
-      final id = response['pic_id'];
-      if ((response['ok'] == 0 || response['ok'] == false) ||
-          id is! String ||
-          !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(id)) {
-        final message =
-            plainText('${response['msg'] ?? response['message'] ?? ''}');
-        throw FeedException(
-            message.isEmpty ? Copy.composerPhotoUploadFailed : message);
+      final stripExif = PhotoExifSettings.enabled.value;
+      final prepared = await PhotoUploadProcessor.prepareForUpload(photo,
+          original: originalPhotos, stripExif: stripExif);
+      ensureCurrent();
+      FeedException? desktopError;
+      if (uploadDesktop != null && await checkDesktopOwnership()) {
+        ensureCurrent();
+        try {
+          return _uploadedPhotoId(await uploadDesktop(photo,
+              uid: uid,
+              original: originalPhotos,
+              preparedBytes: prepared.bytes,
+              preparedFormat: prepared.format,
+              maxBytes: OriginalPostDraft.maxOriginalPhotoBytes));
+        } on FeedException catch (error) {
+          ensureCurrent();
+          if (error.rateLimited ||
+              (uploadPrepared == null && uploadMobile == null) ||
+              (originalPhotos && prepared.requiresDesktopChannel)) {
+            rethrow;
+          }
+          desktopError = error;
+        }
+      } else {
+        ensureCurrent();
+        if (uploadPrepared == null && uploadMobile == null) {
+          throw const FeedException(Copy.composerPhotoAccessUnknown);
+        }
       }
-      return id;
+
+      if (commentAttachment) await checkMobileAccess();
+      ensureCurrent();
+      var mobilePrepared = prepared;
+      if (prepared.requiresDesktopChannel) {
+        final compressed = originalPhotos
+            ? null
+            : await PhotoUploadProcessor.compressForMobileFallback(
+                photo, prepared,
+                stripExif: stripExif);
+        ensureCurrent();
+        if (compressed == null ||
+            compressed.size >= PhotoUploadProcessor.defaultMobileLimitBytes) {
+          throw desktopError ?? const FeedException(Copy.composerPhotoTooLarge);
+        }
+        mobilePrepared = compressed;
+      }
+      return _uploadedPhotoId(await (uploadPrepared != null
+          ? uploadPrepared(photo, token,
+              preparedBytes: mobilePrepared.bytes,
+              preparedFormat: mobilePrepared.format)
+          : uploadMobile!(photo, token)));
     } on FeedException {
       rethrow;
     } catch (_) {
@@ -894,8 +1034,7 @@ class PostActionsApi {
         // The desktop write must run as the same account as the mobile session.
         var owner = expectedUid;
         if (owner == null) {
-          final mobile =
-              await getJson(Uri.https('m.weibo.cn', '/api/config'));
+          final mobile = await getJson(Uri.https('m.weibo.cn', '/api/config'));
           checkCurrent();
           requireSuccess(mobile);
           final account = asMap(mobile['data']);
@@ -971,19 +1110,16 @@ class PostActionsApi {
     AppMutationDomain? mutation,
     List<File> photos = const [],
     String? expectedUid,
+    bool originalPhotos = false,
   }) async {
     if (id != null && !RegExp(r'^[1-9]\d*$').hasMatch(id))
       throw const FeedException(Copy.invalidPostId);
     await _withPostingSession((token, uid, ensureCurrent) async {
-      final ids = <String>[];
-      if (photos.isNotEmpty) {
-        await _requirePhotoMembership(uid);
-        ensureCurrent();
-        for (final photo in photos) {
-          ids.add(await _uploadPhoto(photo, token));
-          ensureCurrent();
-        }
-      }
+      final ids = await uploadPhotosForSession(
+          photos, token, uid, ensureCurrent,
+          commentAttachment:
+              path == '/api/comments/create' || path == '/api/comments/reply',
+          originalPhotos: originalPhotos);
       await _submit(
           path,
           {
@@ -1012,17 +1148,57 @@ class PostActionsApi {
   }
 
   Future<List<String>> uploadPhotosForSession(List<File> photos, String token,
-      String uid, void Function({bool submitted}) ensureCurrent) async {
+      String uid, void Function({bool submitted}) ensureCurrent,
+      {bool originalPhotos = false, bool commentAttachment = false}) async {
     if (photos.length > OriginalPostDraft.maxPhotos) {
       throw const FeedException(Copy.composerPhotoUploadFailed);
     }
     if (photos.isEmpty) return const [];
-    await _requirePhotoMembership(uid);
-    ensureCurrent();
+    final attachments = List<File>.of(photos);
+    final desktopBefore = desktopGeneration?.call();
+    void check({bool submitted = false}) {
+      ensureCurrent(submitted: submitted);
+      if (uploadDesktopPhoto != null &&
+          desktopGeneration?.call() != desktopBefore) {
+        throw const FeedException(Copy.yourLoginHasChangedTryAgain);
+      }
+    }
+
+    Future<bool>? desktopOwnership;
+    Future<bool> checkDesktopOwnership() {
+      if (desktopGetJson == null) return Future<bool>.value(true);
+      return desktopOwnership ??= () async {
+        try {
+          final desktopConfig = await desktopGetJson!(
+              Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+          check();
+          return weiboFlag(desktopConfig['ok']) == true &&
+              '${desktopConfig['data']}' == uid;
+        } on FeedException catch (error) {
+          check();
+          if (error.rateLimited) rethrow;
+          return false;
+        } catch (_) {
+          check();
+          return false;
+        }
+      }();
+    }
+
+    Future<FeedException?>? membership;
+    Future<FeedException?> checkMobileMembership() =>
+        membership ??= _checkMobilePhotoMembership(uid);
+
+    check();
     final ids = <String>[];
-    for (final photo in photos) {
-      ids.add(await _uploadPhoto(photo, token));
-      ensureCurrent();
+    for (final photo in attachments) {
+      ids.add(await _uploadPhoto(photo, token, uid,
+          originalPhotos: originalPhotos,
+          commentAttachment: commentAttachment,
+          ensureCurrent: check,
+          checkDesktopOwnership: checkDesktopOwnership,
+          checkMobileMembership: checkMobileMembership));
+      check();
     }
     return ids;
   }

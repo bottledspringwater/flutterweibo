@@ -110,7 +110,7 @@ class _OfficialBlockedPostsPage extends StatelessWidget {
           body: posts.isEmpty
               ? Center(child: Text(strings.officialFilterNoPosts))
               : ListView.separated(
-                  padding: const EdgeInsets.all(16),
+                  padding: appPagePadding(context),
                   itemCount: posts.length,
                   separatorBuilder: (_, __) => const Divider(
                     thickness: appDividerThickness,
@@ -119,6 +119,7 @@ class _OfficialBlockedPostsPage extends StatelessWidget {
                   itemBuilder: (_, index) {
                     final post = posts[index];
                     return AppRow(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
                       title: post.author ?? strings.officialFilterUnknownPost,
                       subtitle: post.summary,
                     );

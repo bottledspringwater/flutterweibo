@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../../l10n/app_localizations.dart';
-import '../../l10n/ui_text.dart';
+
 import '../../ui/app_ui.dart';
 import 'background_backoff.dart';
 import 'background_check_record.dart';
@@ -263,20 +263,14 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
           ),
         ],
         if (backoff != null && backoff.waiting(nowMs))
-          Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            color: theme.colorScheme.secondaryContainer,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Text(
-                (backoff.rateLimited
+          Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: AppInlineBanner(
+                message: (backoff.rateLimited
                         ? s.backgroundCheckRateLimitUntil
                         : s.backgroundCheckNetworkRetryAt)(
                     backgroundCheckTimestamp(context, backoff.retryAtMs)),
-                style: TextStyle(color: theme.colorScheme.onSecondaryContainer),
-              ),
-            ),
-          ),
+              )),
         FilledButton(
           onPressed: _checkingNow ? null : _checkNow,
           child: Text(s.backgroundCheckNow),
@@ -311,7 +305,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   Widget build(BuildContext context) {
     final s = AppLocalizations.of(context)!;
     return Scaffold(
-        appBar: AppBar(title: Text(s.notificationSettingsTitle)),
+        appBar: AppBar(title: Text(s.settingsBackgroundNotifications)),
         body: AnimatedBuilder(
             animation: widget.settings,
             builder: (context, _) {
@@ -319,12 +313,12 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
               if (prefs == null) {
                 if (_loadFailed)
                   return Center(
-                      child: TextButton(
-                          onPressed: () => unawaited(_refresh()),
-                          child: UiText(Copy.retry)));
+                      child: AppStateView(
+                          title: s.unableToLoadPleaseTryAgainLater,
+                          onRetry: () => unawaited(_refresh())));
                 return const Center(child: CircularProgressIndicator());
               }
-              return ListView(padding: const EdgeInsets.all(16), children: [
+              return ListView(padding: appPagePadding(context), children: [
                 if (widget.official case final official?) ...[
                   WeiboNotificationPreferencesSection(settings: official),
                   const SizedBox(height: 18),
@@ -348,16 +342,19 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                                 child: Text(s.notificationOpenSettings))),
                 ]),
                 const SizedBox(height: 18),
-                AppSection(children: [
-                  for (final kind in NotificationKind.values)
-                    AppSwitchRow(
-                        title: notificationKindLabel(s, kind),
-                        value: prefs.kinds.contains(kind),
-                        onChanged: _busy
-                            ? null
-                            : (v) =>
-                                _run(() => widget.settings.setKind(kind, v))),
-                ]),
+                Opacity(
+                  opacity: prefs.enabled ? 1.0 : 0.45,
+                  child: AppSection(children: [
+                    for (final kind in NotificationKind.values)
+                      AppSwitchRow(
+                          title: notificationKindLabel(s, kind),
+                          value: prefs.kinds.contains(kind),
+                          onChanged: _busy || !prefs.enabled
+                              ? null
+                              : (v) =>
+                                  _run(() => widget.settings.setKind(kind, v))),
+                  ]),
+                ),
                 const SizedBox(height: 18),
                 AppSection(children: [
                   AppSwitchRow(
@@ -437,7 +434,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                     ),
                 ]),
                 Padding(
-                    padding: const EdgeInsets.all(16),
+                    padding: appPagePadding(context),
                     child: Text(s.notificationBackgroundNote,
                         style: Theme.of(context).textTheme.bodySmall)),
               ]);

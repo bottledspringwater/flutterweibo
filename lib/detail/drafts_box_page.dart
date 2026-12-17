@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
+import '../ui/app_theme_data.dart' show appCapsuleRadius;
 import '../ui/app_ui.dart';
 import 'original_post_draft.dart';
 
@@ -64,19 +65,26 @@ class _DraftsBoxPageState extends State<DraftsBoxPage> {
     if (_busy || !_current) return;
     setState(() => _busy = true);
     try {
+      final confirmed = await showAppConfirmDialog(
+        context,
+        title: entry == null ? strings.draftClearTitle : strings.draftDelete,
+        message: entry == null
+            ? strings.draftClearMessage
+            : strings.draftDeleteMessage,
+        cancelLabel: strings.cancel,
+        confirmLabel: entry == null ? strings.draftClear : strings.draftDelete,
+        destructive: true,
+      );
+      if (!confirmed || !mounted || !_current) return;
       if (entry == null) {
-        final confirmed = await showAppConfirmDialog(
-          context,
-          title: strings.draftClearTitle,
-          message: strings.draftClearMessage,
-          cancelLabel: strings.cancel,
-          confirmLabel: strings.draftClear,
-          destructive: true,
-        );
-        if (!confirmed || !mounted || !_current) return;
         await widget.store.clear(widget.owner);
       } else {
         await widget.store.delete(widget.owner, entry.id);
+      }
+      if (mounted && _current) {
+        showAppToast(context,
+            entry == null ? strings.draftsCleared : strings.draftDeleted,
+            tone: AppToastTone.success);
       }
     } catch (_) {
       if (mounted && _current) {
@@ -107,7 +115,7 @@ class _DraftsBoxPageState extends State<DraftsBoxPage> {
     Widget badge(String label) => DecoratedBox(
           decoration: BoxDecoration(
             color: colors.surfaceContainerHigh,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(appCapsuleRadius),
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -174,7 +182,7 @@ class _DraftsBoxPageState extends State<DraftsBoxPage> {
                 if (entry.content.photos.firstOrNull case final photo?) ...[
                   const SizedBox(width: 8),
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(appMediaThumbRadius),
                     child: Image.file(
                       photo,
                       width: 46,
@@ -269,21 +277,13 @@ class _DraftsBoxPageState extends State<DraftsBoxPage> {
   Widget _empty(String message, String action, VoidCallback? onAction) =>
       Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.edit_note_outlined,
-                  size: 40,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant),
-              const SizedBox(height: 12),
-              Text(message, textAlign: TextAlign.center),
-              if (onAction != null) ...[
-                const SizedBox(height: 16),
-                FilledButton(onPressed: onAction, child: Text(action)),
-              ],
-            ],
-          ),
+          child: AppStateView(
+              icon: Icons.edit_note_outlined,
+              title: message,
+              actions: [
+                if (onAction != null)
+                  FilledButton(onPressed: onAction, child: Text(action))
+              ]),
         ),
       );
 }

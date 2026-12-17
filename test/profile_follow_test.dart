@@ -55,7 +55,9 @@ void main() {
     expect(writes, ['/api/friendships/create']);
     pending.complete();
     await tester.pumpAndSettle();
-    expect(find.text('已关注'), findsOneWidget);
+    expect(find.descendant(of: button, matching: find.text('已关注')),
+        findsOneWidget);
+    expect(find.widgetWithText(SnackBar, '已关注'), findsOneWidget);
     await tester.tap(button);
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);

@@ -173,6 +173,7 @@ void main() {
     await tester.pump();
     expect(find.text('Repost body'), findsNothing);
     expect(reveal, findsNothing);
+    await fixture.service.clearCache('11');
   });
 
   test('post pagination stops at a repeated cursor and a bounded page count',
@@ -193,7 +194,8 @@ void main() {
     expect(service.snapshot!.partialPosts, isTrue);
   });
 
-  test('syncAccount reuses fresh persisted cache within 6 hours without hitting network',
+  test(
+      'syncAccount reuses fresh persisted cache within 6 hours without hitting network',
       () async {
     final first = Fixture();
     addTearDown(first.service.dispose);
@@ -364,5 +366,6 @@ void main() {
     await tester.tap(posts);
     await tester.pumpAndSettle();
     expect(find.text('A & B'), findsNWidgets(2));
+    await fixture.service.clearCache('11');
   });
 }

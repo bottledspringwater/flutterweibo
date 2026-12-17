@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../emoji/safe_emoji_text.dart';
+import 'app_haptics.dart';
 import 'app_pressable.dart';
 import 'app_theme_data.dart';
 
@@ -13,49 +16,51 @@ class AppSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final card = Card(
+      margin: EdgeInsets.zero,
+      color: theme.colorScheme.surfaceContainerLow,
+      elevation: 0,
+      surfaceTintColor: Colors.transparent,
+      shape: Theme.of(context).cardTheme.shape ??
+          const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(appCardRadius)),
+          ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var index = 0; index < children.length; index++) ...[
+            if (index != 0)
+              const Divider(
+                height: appDividerThickness,
+                thickness: appDividerThickness,
+                indent: appCardInnerHorizontal,
+                endIndent: appCardInnerHorizontal,
+              ),
+            children[index],
+          ],
+        ],
+      ),
+    );
+    // A disclosure can contain Flexible content bounded by its parent.
+    if (title == null) return SizedBox(width: double.infinity, child: card);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (title != null)
-          Padding(
-            padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 14, 8),
-            child: Semantics(
-              header: true,
-              child: SafeEmojiText(
-                title!,
-                style: theme.textTheme.labelLarge?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(14, 0, 14, 8),
+          child: Semantics(
+            header: true,
+            child: SafeEmojiText(
+              title!,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ),
-        Card(
-          margin: EdgeInsets.zero,
-          color: theme.colorScheme.surfaceContainerLow,
-          elevation: 0,
-          surfaceTintColor: Colors.transparent,
-          shape: Theme.of(context).cardTheme.shape ??
-              const RoundedRectangleBorder(
-                borderRadius: BorderRadius.all(Radius.circular(appCardRadius)),
-              ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (var index = 0; index < children.length; index++) ...[
-                if (index != 0)
-                  const Divider(
-                    height: appDividerThickness,
-                    thickness: appDividerThickness,
-                    indent: 14,
-                    endIndent: 14,
-                  ),
-                children[index],
-              ],
-            ],
-          ),
         ),
+        card,
       ],
     );
   }
@@ -66,7 +71,10 @@ class AppRow extends StatelessWidget {
     super.key,
     this.icon,
     this.leading,
-    required this.title,
+    this.title,
+    this.titleWidget,
+    this.subtitleWidget,
+    this.crossAxisAlignment = CrossAxisAlignment.center,
     this.subtitle,
     this.value,
     this.trailing,
@@ -74,11 +82,15 @@ class AppRow extends StatelessWidget {
     this.showChevron,
     this.destructive = false,
     this.haptic = true,
-  });
+    this.padding,
+  }) : assert(title != null || titleWidget != null);
 
+  final EdgeInsetsGeometry? padding;
   final IconData? icon;
   final Widget? leading;
-  final String title;
+  final String? title;
+  final Widget? titleWidget, subtitleWidget;
+  final CrossAxisAlignment crossAxisAlignment;
   final String? subtitle;
   final String? value;
   final Widget? trailing;
@@ -95,10 +107,13 @@ class AppRow extends StatelessWidget {
       color: colors.onSurfaceVariant,
     );
     final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      padding: padding ??
+          const EdgeInsets.symmetric(
+              horizontal: appCardInnerHorizontal, vertical: 8),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 36),
         child: Row(
+          crossAxisAlignment: crossAxisAlignment,
           children: [
             if (leading != null) ...[
               leading!,
@@ -115,13 +130,20 @@ class AppRow extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SafeEmojiText(title,
-                      style: theme.textTheme.bodyLarge
-                          ?.copyWith(color: destructive ? colors.error : null)),
-                  if (subtitle != null)
+                  if (title != null)
+                    SafeEmojiText(title!,
+                        style: theme.textTheme.bodyLarge?.copyWith(
+                            color: destructive ? colors.error : null))
+                  else
+                    DefaultTextStyle.merge(
+                        style: theme.textTheme.bodyLarge, child: titleWidget!),
+                  if (subtitle != null || subtitleWidget != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: SafeEmojiText(subtitle!, style: secondaryStyle),
+                      child: subtitleWidget == null
+                          ? SafeEmojiText(subtitle!, style: secondaryStyle)
+                          : DefaultTextStyle.merge(
+                              style: secondaryStyle, child: subtitleWidget!),
                     ),
                 ],
               ),
@@ -163,12 +185,14 @@ class AppSwitchRow extends StatelessWidget {
   const AppSwitchRow({
     super.key,
     this.icon,
+    this.padding,
     required this.title,
     this.subtitle,
     required this.value,
     required this.onChanged,
   });
 
+  final EdgeInsetsGeometry? padding;
   final IconData? icon;
   final String title;
   final String? subtitle;
@@ -181,6 +205,7 @@ class AppSwitchRow extends StatelessWidget {
           toggled: value,
           enabled: onChanged != null,
           child: AppRow(
+            padding: padding,
             icon: icon,
             title: title,
             subtitle: subtitle,
@@ -198,7 +223,15 @@ class AppSwitchRow extends StatelessWidget {
 }
 
 class AppCheckboxRow extends StatelessWidget {
+  final EdgeInsetsGeometry contentPadding;
+  final Widget? secondary;
+  final ListTileControlAffinity controlAffinity;
+
   const AppCheckboxRow({
+    this.contentPadding =
+        const EdgeInsets.symmetric(horizontal: appCardInnerHorizontal),
+    this.secondary,
+    this.controlAffinity = ListTileControlAffinity.platform,
     super.key,
     required this.title,
     this.subtitle,
@@ -213,13 +246,18 @@ class AppCheckboxRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => CheckboxListTile(
-        contentPadding: EdgeInsets.zero,
+        contentPadding: contentPadding,
+        secondary: secondary,
+        controlAffinity: controlAffinity,
         title: SafeEmojiText(title),
         subtitle: subtitle == null ? null : SafeEmojiText(subtitle!),
         value: value,
         onChanged: onChanged == null
             ? null
-            : (checked) => onChanged!(checked ?? false),
+            : (checked) {
+                unawaited(AppHaptics.selection(context));
+                onChanged!(checked ?? false);
+              },
       );
 }
 
@@ -229,8 +267,12 @@ class AppDisclosure extends StatefulWidget {
     required this.title,
     required this.children,
     this.icon,
+    this.expanded,
+    this.onExpandedChanged,
   });
 
+  final bool? expanded;
+  final ValueChanged<bool>? onExpandedChanged;
   final String title;
   final List<Widget> children;
   final IconData? icon;
@@ -240,7 +282,14 @@ class AppDisclosure extends StatefulWidget {
 }
 
 class _AppDisclosureState extends State<AppDisclosure> {
-  bool _expanded = false;
+  bool _localExpanded = false;
+  bool get _expanded => widget.expanded ?? _localExpanded;
+
+  void _toggle() {
+    final next = !_expanded;
+    if (widget.expanded == null) setState(() => _localExpanded = next);
+    widget.onExpandedChanged?.call(next);
+  }
 
   @override
   Widget build(BuildContext context) => AppSection(children: [
@@ -251,7 +300,7 @@ class _AppDisclosureState extends State<AppDisclosure> {
             icon: widget.icon,
             title: widget.title,
             trailing: Icon(_expanded ? Icons.expand_less : Icons.expand_more),
-            onTap: () => setState(() => _expanded = !_expanded),
+            onTap: _toggle,
           ),
         ),
         if (_expanded) ...widget.children,

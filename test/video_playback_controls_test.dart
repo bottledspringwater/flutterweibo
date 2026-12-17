@@ -23,6 +23,14 @@ import 'video_viewer_test.dart' show TestVideoPlatform;
 
 class _RecordingVideoPlatform extends TestVideoPlatform {
   final volumes = <double>[];
+  final events = <String>[];
+
+  @override
+  Future<void> setMixWithOthers(bool mixWithOthers) async {
+    await super.setMixWithOthers(mixWithOthers);
+    events.add('mix:$mixWithOthers');
+  }
+
   final speeds = <double>[];
   final seeks = <Duration>[];
   int pauseCount = 0;
@@ -32,6 +40,7 @@ class _RecordingVideoPlatform extends TestVideoPlatform {
   @override
   Future<void> setVolume(int playerId, double volume) async {
     volumes.add(volume);
+    events.add('volume:$volume');
   }
 
   @override
@@ -48,6 +57,7 @@ class _RecordingVideoPlatform extends TestVideoPlatform {
   @override
   Future<void> play(int playerId) async {
     playCount++;
+    events.add('play');
     await super.play(playerId);
   }
 
@@ -86,6 +96,12 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(MediaSystemControl.channel, (call) async {
       mediaCalls.add(call);
+      if (call.method == 'setAudioMixWithOthers') {
+        nativeVideo.events.add('session:${call.arguments}');
+      } else if (call.method == 'updateNowPlaying' ||
+          call.method == 'clearNowPlaying') {
+        nativeVideo.events.add(call.method);
+      }
       if (call.method == 'getScreenBrightness') return 0.5;
       if (call.method == 'getSystemVolume') return 0.5;
       if (call.method == 'setScreenBrightness' ||
@@ -254,7 +270,43 @@ void main() {
     }
   });
 
-  testWidgets('default mute setting mutes video and mute button toggles volume',
+  for (final autoPlay in [true, false]) {
+    testWidgets('muted video configures audio before play (autoPlay=$autoPlay)',
+        (tester) async {
+      VideoPlaybackSettings.resetForTest(
+          muteVideo: true, autoPlayVideo: autoPlay);
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      expect(nativeVideo.mixWithOthersCalls, [true]);
+      expect(
+          nativeVideo.events,
+          containsAllInOrder([
+            'session:true',
+            'mix:true',
+            'volume:0.0',
+            'session:true',
+          ]));
+      expect(nativeVideo.playCount, autoPlay ? 1 : 0);
+      if (!autoPlay) {
+        await tester
+            .tap(find.byKey(const ValueKey('video-center-play-button')));
+        await tester.pumpAndSettle();
+      }
+      expect(nativeVideo.playCount, 1);
+      expect(
+          nativeVideo.events,
+          containsAllInOrder([
+            'volume:0.0',
+            'session:true',
+            'play',
+          ]));
+      expect(nativeVideo.volumes.last, 0.0);
+      expect(mediaCalls.where((c) => c.method == 'updateNowPlaying'), isEmpty);
+    });
+  }
+
+  testWidgets('mute button synchronizes volume, mixing and Now Playing',
       (tester) async {
     VideoPlaybackSettings.resetForTest(muteVideo: true);
     await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
@@ -268,6 +320,56 @@ void main() {
 
     expect(nativeVideo.volumes.last, 1.0);
     expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+    expect(
+        nativeVideo.events,
+        containsAllInOrder([
+          'mix:false',
+          'session:false',
+          'volume:1.0',
+          'updateNowPlaying',
+        ]));
+
+    nativeVideo.events.clear();
+    await tester.tap(find.byIcon(Icons.volume_up_rounded));
+    await tester.pumpAndSettle();
+    expect(nativeVideo.mixWithOthersCalls, [true, false, true]);
+    expect(
+        nativeVideo.events,
+        containsAllInOrder([
+          'volume:0.0',
+          'mix:true',
+          'session:true',
+          'clearNowPlaying',
+        ]));
+    expect(nativeVideo.events, isNot(contains('updateNowPlaying')));
+  });
+
+  testWidgets('raising the right-edge volume restores audio and Now Playing',
+      (tester) async {
+    VideoPlaybackSettings.resetForTest(muteVideo: true);
+    await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+    await tester.pumpAndSettle();
+    nativeVideo.events.clear();
+
+    final rect =
+        tester.getRect(find.byKey(const ValueKey('video-gesture-surface')));
+    final drag = await tester.startGesture(
+      Offset(rect.right - rect.width * .15, rect.center.dy),
+    );
+    await drag.moveBy(const Offset(0, -30));
+    await drag.moveBy(const Offset(0, -50));
+    await drag.up();
+    await tester.pumpAndSettle();
+
+    expect(
+        nativeVideo.events,
+        containsAllInOrder([
+          'mix:false',
+          'session:false',
+          'volume:1.0',
+          'updateNowPlaying',
+        ]));
+    expect(nativeVideo.mixWithOthersCalls, [true, false]);
   });
 
   testWidgets('disabling gesture controls blocks edge drags and 2x boost',
@@ -455,6 +557,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(nativeVideo.playCount, 0);
+    expect(nativeVideo.mixWithOthersCalls, [true]);
     expect(
       mediaCalls.where((c) =>
           c.method == 'updateNowPlaying' ||
@@ -469,6 +572,15 @@ void main() {
 
     expect(nativeVideo.playCount, 1);
     expect(centerPlay, findsNothing);
+    expect(nativeVideo.mixWithOthersCalls, [true, false]);
+    expect(
+        nativeVideo.events,
+        containsAllInOrder([
+          'mix:true',
+          'mix:false',
+          'session:false',
+          'play',
+        ]));
     expect(
       mediaCalls.where((c) => c.method == 'setAudioMixWithOthers'),
       isNotEmpty,

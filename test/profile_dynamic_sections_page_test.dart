@@ -11,6 +11,15 @@ Map<String, dynamic> post(String id, String text) => {
       'user': {'id': 12, 'screen_name': 'Alice'}
     };
 void main() {
+  Widget profile(Future<Map<String, dynamic>> Function(Uri) get) => MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates
+      ],
+      home: ProfilePage(uid: '12', getJson: get));
+
   testWidgets(
       'server tabs are scrollable, preserve per-section data and retain unknown destinations',
       (tester) async {
@@ -65,14 +74,7 @@ void main() {
       };
     }
 
-    await tester.pumpWidget(MaterialApp(
-        locale: const Locale('zh'),
-        supportedLocales: AppLocalizations.supportedLocales,
-        localizationsDelegates: [
-          AppLocalizations.delegate,
-          ...GlobalMaterialLocalizations.delegates
-        ],
-        home: ProfilePage(uid: '12', getJson: get)));
+    await tester.pumpWidget(profile(get));
     await tester.pumpAndSettle();
     expect(find.text('原微博列表'), findsOneWidget);
     expect(
@@ -138,8 +140,7 @@ void main() {
       };
     }
 
-    await tester
-        .pumpWidget(MaterialApp(home: ProfilePage(uid: '12', getJson: get)));
+    await tester.pumpWidget(profile(get));
     await tester.pumpAndSettle();
     await tester.tap(_profileTab('音频'));
     await tester.pump();

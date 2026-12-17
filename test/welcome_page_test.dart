@@ -143,7 +143,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('允许后台自动启动'), findsOneWidget);
-    expect(find.text('已前往'), findsNothing);
+    expect(find.text('已查看'), findsNothing);
 
     // AppDetails fallback (false) must NOT mark auto-start completed on resume.
     await tester.tap(find.text('允许后台自动启动'));
@@ -151,7 +151,7 @@ void main() {
     expect(openCount, 1);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(find.text('已前往'), findsNothing);
+    expect(find.text('已查看'), findsNothing);
     expect(await WelcomeOnboarding.isAutoStartOpened(), isFalse);
 
     // OEM launch (true) must NOT flip synchronously on tap; only on resumed.
@@ -159,13 +159,13 @@ void main() {
     await tester.tap(find.text('允许后台自动启动'));
     await tester.pumpAndSettle();
     expect(openCount, 2);
-    expect(find.text('已前往'), findsNothing);
+    expect(find.text('已查看'), findsNothing);
     expect(await WelcomeOnboarding.isAutoStartOpened(), isFalse);
 
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(find.text('已前往'), findsOneWidget);
-    expect(find.text('已前往系统自启动设置'), findsOneWidget);
+    expect(find.text('已查看'), findsOneWidget);
+    expect(find.text('已打开系统自启动设置'), findsOneWidget);
     expect(await WelcomeOnboarding.isAutoStartOpened(), isTrue);
 
     // Reopening from Settings retains persisted auto-start completion.
@@ -183,7 +183,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.text('已前往'), findsOneWidget);
+    expect(find.text('已查看'), findsOneWidget);
   });
 
   testWidgets(
@@ -503,7 +503,10 @@ void main() {
           initialKind: SearchKind.history,
           readingHistoryRevision: store.historyRevision,
           api: SearchApi(
-            getJson: (_) async => {'ok': 1, 'data': {'cards': []}},
+            getJson: (_) async => {
+              'ok': 1,
+              'data': {'cards': []}
+            },
             readHistory: () => store.history('1'),
           ),
           detailApi: detailApi,
@@ -514,8 +517,8 @@ void main() {
 
       const third = WeiboPost(id: '103', author: '作者C', text: '最新浏览第三条');
       await store.record('1', third);
-      await until(() =>
-          find.text('最新浏览第三条', findRichText: true).evaluate().isNotEmpty);
+      await until(
+          () => find.text('最新浏览第三条', findRichText: true).evaluate().isNotEmpty);
 
       // 3. Default global SearchPage without readHistory omits the Local tab.
       await tester.pumpWidget(MaterialApp(
@@ -527,7 +530,10 @@ void main() {
         supportedLocales: AppLocalizations.supportedLocales,
         home: SearchPage(
           api: SearchApi(
-            getJson: (_) async => {'ok': 1, 'data': {'cards': []}},
+            getJson: (_) async => {
+              'ok': 1,
+              'data': {'cards': []}
+            },
           ),
           detailApi: detailApi,
         ),

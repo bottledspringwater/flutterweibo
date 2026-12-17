@@ -3,6 +3,57 @@ import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/messages/unread_counts.dart';
 
 void main() {
+  test('read updates preserve unrelated counters and split mentions', () {
+    const counts = UnreadCounts(
+        comments: 2,
+        likes: 3,
+        mentions: 9,
+        mentionPosts: 4,
+        mentionComments: 5,
+        followers: 6,
+        direct: 7,
+        groups: 8);
+    for (final (result, expected) in [
+      (counts.withCommentsRead(), [0, 3, 9, 4, 5, 7]),
+      (counts.withLikesRead(), [2, 0, 9, 4, 5, 7]),
+      (counts.withMentionPostsRead(), [2, 3, 5, 0, 5, 7]),
+      (counts.withMentionCommentsRead(), [2, 3, 4, 4, 0, 7]),
+      (counts.withDirect(null), [2, 3, 9, 4, 5, null]),
+    ]) {
+      expect([
+        result.comments,
+        result.likes,
+        result.mentions,
+        result.mentionPosts,
+        result.mentionComments,
+        result.direct
+      ], expected);
+      expect((result.followers, result.groups, result.completeMentions),
+          (6, 8, true));
+    }
+  });
+
+  test('unknown mention counterpart stays incomplete until read', () {
+    const counts = UnreadCounts(mentions: 9, completeMentions: false);
+    for (final result in [
+      counts.withMentionPostsRead(),
+      counts.withMentionCommentsRead(),
+      counts.withCommentsRead(),
+      counts.withLikesRead(),
+      counts.withDirect(2)
+    ]) {
+      expect(result.completeMentions, isFalse);
+    }
+    expect(counts.withMentionPostsRead().mentions, 0);
+    expect(counts.withMentionCommentsRead().mentions, 0);
+    expect(
+        counts
+            .withMentionPostsRead()
+            .withMentionCommentsRead()
+            .completeMentions,
+        isTrue);
+  });
+
   test('clearing interaction badges preserves other categories', () {
     const before = UnreadCounts(
         comments: 2,
@@ -69,7 +120,8 @@ void main() {
     expect(counts.withGroups(9).direct, 2);
   });
 
-  test('withAllMessagesRead zeroes interactions, direct messages, and groups while preserving followers',
+  test(
+      'withAllMessagesRead zeroes interactions, direct messages, and groups while preserving followers',
       () {
     const before = UnreadCounts(
       comments: 2,

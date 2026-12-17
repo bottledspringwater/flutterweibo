@@ -94,8 +94,6 @@ void main() {
     testWidgets(
         'Android AppGlassBar uses sigma 12 at standard and downgrades to ColoredBox when adaptive scope is minimal',
         (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       GlassQualityAdapter.skipStaticProbeForTesting = true;
       GlassQualityAdapter.cooldownDuration = Duration.zero;
       GlassQualityAdapter.windowSize = 8;
@@ -143,12 +141,10 @@ void main() {
         ),
         findsOneWidget,
       );
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
     testWidgets('iOS preserves adaptive quality and sigma 18 on AppGlassBar',
         (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       GlassQualityAdapter.skipStaticProbeForTesting = true;
 
       await tester.pumpWidget(
@@ -170,7 +166,7 @@ void main() {
       expect(appGlassQuality(barContext), GlassQuality.premium);
       final blur = tester.widget<BackdropFilter>(find.byType(BackdropFilter));
       expect(blur.filter, ImageFilter.blur(sigmaX: 18, sigmaY: 18));
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
   });
 
   group('AppPressable', () {
@@ -213,8 +209,8 @@ void main() {
       );
 
       final before = tester.state(find.byType(_StatefulProbe));
-      final gesture =
-          await tester.startGesture(tester.getCenter(find.byType(_StatefulProbe)));
+      final gesture = await tester
+          .startGesture(tester.getCenter(find.byType(_StatefulProbe)));
       await tester.pump();
       expect(tester.state(find.byType(_StatefulProbe)), same(before));
       await gesture.up();
@@ -286,7 +282,8 @@ void main() {
           ),
         ),
       );
-      final resized = tester.widget<Image>(find.byType(Image)).image as ResizeImage;
+      final resized =
+          tester.widget<Image>(find.byType(Image)).image as ResizeImage;
       expect(resized.policy, ResizeImagePolicy.exact);
       expect(resized.width, 200);
       expect(resized.height, isNull);
@@ -382,7 +379,8 @@ void main() {
     });
   });
 
-  group('EmojiText optimizations, SuperTopicLinkScope & callback freshness', () {
+  group('EmojiText optimizations, SuperTopicLinkScope & callback freshness',
+      () {
     testWidgets(
         'passes bounded cacheWidth to asset and network emoji and handles SuperTopicLinkScope without TopicLinkScope',
         (tester) async {
@@ -419,7 +417,8 @@ void main() {
       // Expected cacheWidth: (16 * 1.25 * 3.0).round().clamp(24, 128) = 60.
       final assetImage = tester.widget<Image>(
         find.byWidgetPredicate(
-          (w) => w is Image && w.image is ResizeImage && w.semanticLabel == '[微笑]',
+          (w) =>
+              w is Image && w.image is ResizeImage && w.semanticLabel == '[微笑]',
         ),
       );
       expect((assetImage.image as ResizeImage).width, 60);
@@ -603,7 +602,8 @@ void main() {
       final controller = FeedController(
         load: (_) async => FeedPage(posts: [
           for (var i = 40; i > 0; i--)
-            WeiboPost(id: '$i', author: 'Author', text: 'Post $i\nLine 2\nLine 3')
+            WeiboPost(
+                id: '$i', author: 'Author', text: 'Post $i\nLine 2\nLine 3')
         ]),
       );
       await controller.refresh();
@@ -639,8 +639,8 @@ void main() {
       await tester.pump();
       expect(find.text('回到刚才'), findsOneWidget);
 
-      // Step >= 24px past saved position clears the return pill.
-      scroll.jumpTo(600);
+      // Reaching the saved row clears the offer even below 600 px.
+      scroll.jumpTo(500);
       await tester.pump();
       expect(find.text('回到刚才'), findsNothing);
     });

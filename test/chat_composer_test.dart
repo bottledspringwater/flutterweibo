@@ -47,12 +47,15 @@ void main() {
       final shell = find.byKey(const Key('chat-input-shell'));
       final attachment = find.byKey(const Key('chat-attachment-menu'));
       final send = find.byKey(const Key('chat-send'));
-      final mic = find.widgetWithIcon(IconButton, Icons.mic_none_rounded);
       final emojiButton = find.widgetWithIcon(
           IconButton, Icons.sentiment_satisfied_alt_outlined);
       final before = tester.getRect(shell);
+      expect(find.widgetWithIcon(IconButton, Icons.mic_none_rounded),
+          findsNothing);
       expect(before.height, closeTo(44, 0.5));
-      for (final action in [attachment, mic, send]) {
+      expect(tester.getRect(attachment).left, 12);
+      expect(tester.getRect(send).left - before.right, 6);
+      for (final action in [attachment, send]) {
         final rect = tester.getRect(action);
         expect(rect.height, closeTo(44, 0.5));
         expect(rect.center.dy, closeTo(before.center.dy, 0.5));
@@ -73,7 +76,7 @@ void main() {
         expect(after.top, lessThan(previousTop));
         previousTop = after.top;
         expect(after.bottom, closeTo(before.bottom, 1));
-        for (final action in [attachment, mic, send]) {
+        for (final action in [attachment, send]) {
           expect(tester.getRect(action).bottom, closeTo(after.bottom, 1));
         }
         expect(tester.getRect(emojiButton).bottom, closeTo(emojiBottom, 1));
@@ -98,11 +101,13 @@ void main() {
         onPickFile: () async {
           files++;
         },
+        onRecordVoice: (_) async {},
         onSend: () async {
           sends++;
         })));
     expect(find.byIcon(Icons.image_outlined), findsNothing);
     expect(find.byIcon(Icons.attach_file), findsNothing);
+    expect(find.byIcon(Icons.mic_none_rounded), findsNothing);
     await tester.tap(find.byTooltip('Add attachment'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Photo'));
@@ -117,6 +122,36 @@ void main() {
     expect(photos, 1);
     expect(files, 1);
     expect(sends, 0);
+    await tester.tap(find.byTooltip('Add attachment'));
+    await tester.pumpAndSettle();
+    expect(find.text('Photo'), findsOneWidget);
+    expect(find.text('File'), findsOneWidget);
+    expect(find.text('Record voice'), findsOneWidget);
+    await tester.tap(find.text('Record voice'));
+    await tester.pumpAndSettle();
+    expect(find.text('Record voice'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('plus menu shows voice option when only onRecordVoice is set',
+      (tester) async {
+    final input = TextEditingController();
+    addTearDown(input.dispose);
+    await tester.pumpWidget(app(ChatComposer(
+      controller: input,
+      enabled: true,
+      canSend: false,
+      onChanged: (_) {},
+      onRecordVoice: (_) async {},
+    )));
+    expect(find.byKey(const Key('chat-attachment-menu')), findsOneWidget);
+    expect(find.byIcon(Icons.mic_none_rounded), findsNothing);
+    await tester.tap(find.byTooltip('Add attachment'));
+    await tester.pumpAndSettle();
+    expect(find.text('Record voice'), findsOneWidget);
+    expect(find.text('Photo'), findsNothing);
+    expect(find.text('File'), findsNothing);
   });
 
   testWidgets(

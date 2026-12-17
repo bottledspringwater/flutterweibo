@@ -31,6 +31,8 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
   InAppWebViewController? _web;
   double _progress = 0;
   Timer? _checkTimer;
+  bool _checkingLogin = false;
+  bool _recheckLogin = false;
   bool _foreground = true;
   bool _pageLoaded = false;
   WebUri? _currentUrl;
@@ -325,8 +327,22 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
       _scheduleCheck();
       return;
     }
-    await _login.check();
-    _scheduleCheck();
+    // Navigation can invalidate an in-flight check just before onLoadStop.
+    // Coalesce those events and verify the current page without waiting 5s.
+    if (_checkingLogin) {
+      if (_login.status == LoginCompletionStatus.waiting) _recheckLogin = true;
+      return;
+    }
+    _checkingLogin = true;
+    try {
+      do {
+        _recheckLogin = false;
+        await _login.check();
+      } while (_recheckLogin && _canCheck && !_desktopLoginComplete);
+    } finally {
+      _checkingLogin = false;
+      _scheduleCheck();
+    }
   }
 
   @override

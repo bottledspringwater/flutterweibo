@@ -1,10 +1,8 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../l10n/ui_text.dart';
-import '../ui/app_toast.dart';
+import '../ui/app_state_view.dart';
 
 /// Shared by forward lists and reverse chat lists. In both cases extentAfter
 /// measures the remaining distance towards the next page.
@@ -153,20 +151,12 @@ class PaginationFooter extends StatelessWidget {
   final Object endLabel;
   final List<Widget> actions;
 
-  Future<void> _copyDiagnostic(BuildContext context, String tag) async {
-    final snippet = DiagnosticLog.app.formatRecentFailureSnippet(tag: tag);
-    await Clipboard.setData(
-        ClipboardData(text: snippet.isEmpty ? tag : snippet));
-    if (context.mounted) {
-      showAppToast(context, ui(context, Copy.errorDetailsCopied),
-          tone: AppToastTone.success);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final resolvedTag = diagnosticTag ??
-        (error is FeedException ? (error as FeedException).diagnosticTag : null);
+        (error is FeedException
+            ? (error as FeedException).diagnosticTag
+            : null);
     final colors = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
@@ -181,49 +171,16 @@ class PaginationFooter extends StatelessWidget {
               : error != null
                   ? Column(mainAxisSize: MainAxisSize.min, children: [
                       UiText(error!, textAlign: TextAlign.center),
-                      if (resolvedTag != null && resolvedTag.isNotEmpty) ...[
+                      if (!isRoutineSessionDiagnosticTag(resolvedTag)) ...[
                         const SizedBox(height: 4),
-                        Semantics(
-                          button: true,
-                          label: ui(context, Copy.copyErrorDetails),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(6),
-                            onTap: () => _copyDiagnostic(context, resolvedTag),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      resolvedTag,
-                                      textAlign: TextAlign.center,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: colors.onSurfaceVariant
-                                            .withValues(alpha: 0.75),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Icon(
-                                    Icons.copy_rounded,
-                                    size: 12,
-                                    color: colors.onSurfaceVariant
-                                        .withValues(alpha: 0.75),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
+                        DiagnosticTagChip(resolvedTag!),
+                      ],
+                      if (actions.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        ...actions,
                       ],
                       TextButton(
                           onPressed: onRetry, child: const UiText(Copy.retry)),
-                      ...actions,
                     ])
                   : hasMore
                       ? TextButton(

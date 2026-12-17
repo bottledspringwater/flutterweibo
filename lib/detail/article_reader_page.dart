@@ -11,10 +11,12 @@ import '../emoji/unicode_emoji_runs.dart' show needsEmojiFontIsolation;
 import '../feed/feed_data.dart';
 import '../feed/image_viewer.dart';
 import '../feed/keyword_filters.dart';
+import '../feed/media_viewer_surface.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
 import '../reading/reading_text_settings.dart';
+import '../ui/app_theme_data.dart' show appInputRadius;
 import '../ui/app_ui.dart';
 
 typedef ArticleHtmlLoader = Future<String?> Function(Uri);
@@ -88,7 +90,8 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
   Uri? get _articleUri {
     final article = widget.article;
     final target = Uri.tryParse(article.url ?? '');
-    final resolvedId = articleIdFromUrl(target) ?? _extractArticleId(article.id);
+    final resolvedId =
+        articleIdFromUrl(target) ?? _extractArticleId(article.id);
     return resolvedId == null
         ? null
         : Uri.https('weibo.com', '/ttarticle/p/show', {'id': resolvedId});
@@ -150,7 +153,7 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
 
   void _openImages(int index, List<PostImage> images) {
     if (!_current) return;
-    final route = MaterialPageRoute<void>(
+    final route = MediaViewerRoute<void>(
       builder: (_) => ImageViewer(images: images, initialIndex: index),
     );
     _imageRoute = route;
@@ -241,7 +244,8 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
                   Padding(
                     padding: const EdgeInsets.only(top: 16),
                     child: ClipRRect(
-                      borderRadius: const BorderRadius.all(Radius.circular(12)),
+                      borderRadius: const BorderRadius.all(
+                          Radius.circular(appInputRadius)),
                       child: AspectRatio(
                         aspectRatio: 16 / 9,
                         child: CachedImage(cover,
@@ -297,7 +301,9 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
                         ),
                     },
                   ),
-                if (!_loading && (locked || blocks.isEmpty) && (canRetry || canOpen))
+                if (!_loading &&
+                    (locked || blocks.isEmpty) &&
+                    (canRetry || canOpen))
                   Padding(
                     padding: const EdgeInsets.only(top: 20),
                     child: Column(
@@ -306,7 +312,7 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
                         DecoratedBox(
                           decoration: BoxDecoration(
                             color: theme.colorScheme.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(12),
+                            borderRadius: BorderRadius.circular(appInputRadius),
                             border: Border.all(
                               color: theme.colorScheme.outlineVariant
                                   .withValues(alpha: .55),
@@ -332,8 +338,8 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
                           runSpacing: 10,
                           children: [
                             if (canRetry)
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.refresh_rounded),
+                              AppPillButton(
+                                icon: Icons.refresh_rounded,
                                 label: Text(strings.articleRetryLoad),
                                 onPressed: _refresh,
                               ),
@@ -486,7 +492,7 @@ class _ArticleLinkTextState extends State<_ArticleLinkText> {
                 context,
                 span.text,
                 styles: fontStyles,
-                style: span.url == null ? widget.style : linkStyle,
+                style: span.url == null ? null : linkStyle,
                 recognizer:
                     span.url == null ? null : _recognizers[recognizerIndex++],
               ),
@@ -679,7 +685,8 @@ _ParsedArticle _parseArticle(String source) {
       coverUrl: imageUrl(asMap(cover['full_image'])['url']) ??
           imageUrl(asMap(cover['image'])['url']),
       publishedAt: _articleText(data['create_at']?.toString()),
-      region: _articleText(normalizeRegion(asMap(data['region_info'])['region_show'])),
+      region: _articleText(
+          normalizeRegion(asMap(data['region_info'])['region_show'])),
       locked: locked,
       lockNotice: locked ? _payNoticeFromMap(payInfo) : null,
     );
@@ -688,9 +695,9 @@ _ParsedArticle _parseArticle(String source) {
   final paywallEl = document.querySelector(
       '.paywall, .article-paywall, .artical_pay, .article_pay, .vip_article_pay, [data-paywall="true"]');
   final hasVplus = document.querySelector('#vplus_payread') != null;
-  final vplusData = hasVplus ? vplusPayreadData(document) : const <String, dynamic>{};
-  final vplusLocked =
-      hasVplus && weiboFlag(vplusData['pay_status']) != true;
+  final vplusData =
+      hasVplus ? vplusPayreadData(document) : const <String, dynamic>{};
+  final vplusLocked = hasVplus && weiboFlag(vplusData['pay_status']) != true;
   final locked = paywallEl != null || vplusLocked;
   final root = document
           .querySelector('.WB_editor_iframe, .WB_editor_iframe_new') ??
@@ -703,14 +710,16 @@ _ParsedArticle _parseArticle(String source) {
   final cover = document.querySelector('.main_toppic img');
   return _ParsedArticle(
     blocks: root != null ? _articleBlocks(root) : const [],
-    title: _articleText(document.querySelector('[node-type="articleTitle"]')?.text),
+    title: _articleText(
+        document.querySelector('[node-type="articleTitle"]')?.text),
     author: _articleText(authorInfo?.querySelector('.author1')?.text),
     coverUrl: cover == null ? null : _articleImageUrl(cover),
     publishedAt: _articleText(time?.split('发布于').first),
     region: authorRegion?[1] ??
         _editorRegion(document.querySelector('.main_editor')),
     locked: locked,
-    lockNotice: locked && vplusData.isNotEmpty ? _payNoticeFromMap(vplusData) : null,
+    lockNotice:
+        locked && vplusData.isNotEmpty ? _payNoticeFromMap(vplusData) : null,
   );
 }
 
@@ -803,7 +812,8 @@ List<_ArticleBlock> _articleBlocks(dom.Element root) {
           blocks.add(_ArticleBlock.image(url));
         }
       } else if (tag == 'a') {
-        final link = _resolveExternalLink(node.attributes['href']) ?? activeLink;
+        final link =
+            _resolveExternalLink(node.attributes['href']) ?? activeLink;
         for (final child in node.nodes) {
           inline(child, activeLink: link);
         }

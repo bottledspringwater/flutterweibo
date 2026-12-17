@@ -257,8 +257,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         .removeWhere((id, observed) => !identical(observed.saved, saved[id]));
     setState(() {});
     if (sourcesChanged) {
-      AppMutationBus.instance.markDirty(AppMutationDomain.subscriptions,
-          ownerUid: widget.api.uid);
+      AppMutationBus.instance
+          .markDirty(AppMutationDomain.subscriptions, ownerUid: widget.api.uid);
       if (_wasVisible && !_managing) unawaited(_runFeedRefresh());
     }
   }
@@ -496,7 +496,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       if (header != null) header,
       if (_query.isEmpty)
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: const EdgeInsets.symmetric(
+              horizontal: appPageGutter, vertical: 8),
           child: AppSection(children: [
             AppSwitchRow(
               title: strings.subscriptionIncludeSpecial,
@@ -520,6 +521,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
             progress: (_query, _accountPage, _followCursor, users.length),
             onLoadMore: _loadAccounts,
             child: ListView.builder(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 key: PageStorageKey(
                     'subscription-accounts:${widget.api.uid}:$listKey'),
                 controller: _managementScroll,
@@ -543,11 +546,14 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                                 : strings.noResultsFound)
                             : Copy.youReAllCaughtUp);
                   final user = users[index];
-                  return ListTile(
+                  return AppRow(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: appPageGutter, vertical: 8),
                       leading: CachedAvatar(
                           url: user.avatar,
                           child: const Icon(Icons.person_outline)),
-                      title: UserName(name: user.name, identity: user.identity),
+                      titleWidget:
+                          UserName(name: user.name, identity: user.identity),
                       trailing: _savingId == user.id
                           ? const SizedBox.square(
                               dimension: 22,
@@ -569,80 +575,64 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       edgeOffset: widget.topContentInset,
       child: Stack(children: [
         AutoPagination(
-          enabled: !_initializing &&
-              !_feed.loading &&
-              _feed.attempted &&
-              _feed.error == null &&
-              _feed.hasMore,
-          progress: (_feed.pages, _feed.posts.length),
-          onLoadMore: _feed.loadMore,
-          child: ListView.builder(
-              key: PageStorageKey('subscription-timeline:${widget.api.uid}'),
-              controller: _timelineScroll,
-              padding: _listPadding,
-              physics: const AlwaysScrollableScrollPhysics(),
-              itemCount: _feed.posts.length + (header == null ? 1 : 2),
-              itemBuilder: (context, index) {
-                if (header != null) {
-                  if (index == 0) return header;
-                  index--;
-                }
-                if (index < _feed.posts.length) {
-                  final post = _feed.posts[index];
-                  return PostCard(
-                      post: post,
-                      getJson: widget.api.getJson,
-                      showFullTextLink: true,
-                      timelineImages: true,
-                      onOpen: () => _openPost(post),
-                      onOpenRetweet: _openPost);
-                }
-                if (!_initializing &&
-                    !_feed.loading &&
-                    !_feed.attempted &&
-                    _initialError == null &&
-                    _feed.error == null &&
-                    _feed.posts.isEmpty) {
-                  return Padding(
-                    padding: const EdgeInsets.fromLTRB(32, 64, 32, 32),
-                    child: Column(children: [
-                      Icon(Icons.view_timeline_outlined,
-                          size: 44,
-                          color: Theme.of(context).colorScheme.primary),
-                      const SizedBox(height: 12),
-                      UiText(Copy.readyToBrowse,
-                          style: Theme.of(context).textTheme.titleMedium,
-                          textAlign: TextAlign.center),
-                      const SizedBox(height: 6),
-                      UiText(Copy.pullDownToLoadNewPosts,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
-                          textAlign: TextAlign.center),
-                      const SizedBox(height: 12),
-                      TextButton.icon(
-                        onPressed: _refreshTimeline,
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const UiText(Copy.refresh),
-                      ),
-                    ]),
-                  );
-                }
-                return PaginationFooter(
-                    loading: _initializing || _feed.loading,
-                    hasMore: _feed.hasMore,
-                    error: _initialError ?? _feed.error?.displayMessage,
-                    onLoadMore: _feed.loadMore,
-                    onRetry: _initialError == null ? _feed.retry : _initialize,
-                    endLabel: _feed.posts.isEmpty
-                        ? Copy.noPostsAvailable
-                        : Copy.youReAllCaughtUp);
-              })),
+            enabled: !_initializing &&
+                !_feed.loading &&
+                _feed.attempted &&
+                _feed.error == null &&
+                _feed.hasMore,
+            progress: (_feed.pages, _feed.posts.length),
+            onLoadMore: _feed.loadMore,
+            child: ListView.builder(
+                key: PageStorageKey('subscription-timeline:${widget.api.uid}'),
+                controller: _timelineScroll,
+                padding: _listPadding,
+                physics: const AlwaysScrollableScrollPhysics(),
+                itemCount: _feed.posts.length + (header == null ? 1 : 2),
+                itemBuilder: (context, index) {
+                  if (header != null) {
+                    if (index == 0) return header;
+                    index--;
+                  }
+                  if (index < _feed.posts.length) {
+                    final post = _feed.posts[index];
+                    return PostCard(
+                        post: post,
+                        getJson: widget.api.getJson,
+                        showFullTextLink: true,
+                        timelineImages: true,
+                        onOpen: () => _openPost(post),
+                        onOpenRetweet: _openPost);
+                  }
+                  if (!_initializing &&
+                      !_feed.loading &&
+                      !_feed.attempted &&
+                      _initialError == null &&
+                      _feed.error == null &&
+                      _feed.posts.isEmpty) {
+                    return AppStateView(
+                      icon: Icons.view_timeline_outlined,
+                      title: Copy.readyToBrowse,
+                      detail: Copy.pullDownToLoadNewPosts,
+                      actions: [
+                        TextButton.icon(
+                          onPressed: _refreshTimeline,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const UiText(Copy.refresh),
+                        ),
+                      ],
+                    );
+                  }
+                  return PaginationFooter(
+                      loading: _initializing || _feed.loading,
+                      hasMore: _feed.hasMore,
+                      error: _initialError ?? _feed.error?.displayMessage,
+                      onLoadMore: _feed.loadMore,
+                      onRetry:
+                          _initialError == null ? _feed.retry : _initialize,
+                      endLabel: _feed.posts.isEmpty
+                          ? Copy.noPostsAvailable
+                          : Copy.youReAllCaughtUp);
+                })),
         if (_feed.loading && _feed.posts.isNotEmpty && !_indicatorRefreshing)
           Positioned(
             top: widget.topContentInset,
@@ -658,35 +648,18 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       ]));
 
   Widget _searchField(AppLocalizations strings) {
-    final pillBorder = OutlineInputBorder(
-        borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-      child: TextField(
+      padding:
+          const EdgeInsets.symmetric(horizontal: appPageGutter, vertical: 8),
+      child: AppSearchField(
           controller: _search,
           focusNode: _searchFocus,
-          textAlignVertical: TextAlignVertical.center,
-          textInputAction: TextInputAction.search,
+          capsule: true,
           onChanged: _queryChanged,
           onSubmitted: (_) => _submitQuery(),
-          decoration: InputDecoration(
-              hintText: strings.subscriptionSearchHint,
-              prefixIcon: const Icon(Icons.search),
-              filled: true,
-              border: pillBorder,
-              enabledBorder: pillBorder,
-              focusedBorder: pillBorder,
-              contentPadding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              suffixIcon: _query.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: ui(context, Copy.clear),
-                      onPressed: () {
-                        _search.clear();
-                        _queryChanged('');
-                      },
-                      icon: const Icon(Icons.clear)))),
+          hintText: strings.subscriptionSearchHint,
+          clearTooltip: ui(context, Copy.clear),
+          clearIcon: Icons.clear),
     );
   }
 

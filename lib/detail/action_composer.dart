@@ -14,6 +14,7 @@ import '../feed/feed_data.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
+import '../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import '../ui/app_ui.dart';
 import 'composer_entity_picker.dart';
 import 'drafts_box_page.dart';
@@ -35,7 +36,9 @@ Future<bool?> openInteractionComposer(
   BuildContext context, {
   required PostActionsApi actions,
   required Object title,
-  required Future<void> Function(String, File?) send,
+  Future<void> Function(String, File?)? send,
+  Future<void> Function(String text, File? photo, bool originalPhotos)?
+      sendWithPhotoOptions,
   bool allowEmpty = false,
   ComposerQuote? quote,
   DraftTarget? target,
@@ -46,6 +49,7 @@ Future<bool?> openInteractionComposer(
   String initialText = '',
   bool cursorAtStart = false,
 }) async {
+  assert(send != null || sendWithPhotoOptions != null);
   final generation = actions.generation?.call();
   final scope = DraftsBoxScope.of(context);
   final uid = scope?.owner();
@@ -89,12 +93,20 @@ Future<bool?> openInteractionComposer(
       },
       checkPhotoAccess: () async {
         requireCurrentSession();
-        await actions.checkPhotoAccess();
+        await actions.checkPhotoAccess(commentAttachment: !quoteBelow);
       },
-      sendWithPhoto: (text, photo) {
-        requireCurrentSession();
-        return send(text, photo);
-      },
+      sendWithPhoto: send == null
+          ? null
+          : (text, photo) {
+              requireCurrentSession();
+              return send(text, photo);
+            },
+      sendWithPhotoOptions: sendWithPhotoOptions == null
+          ? null
+          : (text, photo, originalPhotos) {
+              requireCurrentSession();
+              return sendWithPhotoOptions(text, photo, originalPhotos);
+            },
     ),
   ));
 
@@ -142,6 +154,7 @@ class ActionComposer extends StatefulWidget {
       this.quoteBelow = false,
       this.send,
       this.sendWithPhoto,
+      this.sendWithPhotoOptions,
       this.checkPhotoAccess,
       this.getEntitySuggestions,
       this.original,
@@ -168,6 +181,7 @@ class ActionComposer extends StatefulWidget {
       this.onTextChanged})
       : assert(send != null ||
             sendWithPhoto != null ||
+            sendWithPhotoOptions != null ||
             (original != null && sendOriginal != null));
   final bool interaction, quoteBelow, cursorAtStart;
   final bool editingLivePhoto, recoveredMotionPhoto;
@@ -182,6 +196,8 @@ class ActionComposer extends StatefulWidget {
   final Object title;
   final Future<void> Function(String)? send;
   final Future<void> Function(String, File?)? sendWithPhoto;
+  final Future<void> Function(String text, File? photo, bool originalPhotos)?
+      sendWithPhotoOptions;
   final Future<void> Function()? checkPhotoAccess;
   final Future<Map<String, dynamic>> Function(Uri)? getEntitySuggestions;
   final OriginalPostDraft? original;
@@ -220,6 +236,9 @@ class _ActionComposerState extends State<ActionComposer> {
       OriginalPostDraft(text: widget.initialText);
   late final _text = EmojiSafeTextEditingController(text: _persisted.text);
   late var _photos = [..._persisted.photos];
+  late bool _originalPhotos = _persisted.originalPhotos;
+  int? _photosTotalBytes;
+  int _photoBytesRevision = 0;
   late var _visibility = _persisted.visibility;
   final _picker = ImagePicker();
   final _textFocus = FocusNode();
@@ -252,6 +271,7 @@ class _ActionComposerState extends State<ActionComposer> {
   @override
   void initState() {
     super.initState();
+    unawaited(_refreshPhotoBytes());
     if (widget.cursorAtStart &&
         widget.draftEntry == null &&
         _text.text.isNotEmpty) {
@@ -331,7 +351,32 @@ class _ActionComposerState extends State<ActionComposer> {
       throw const FileSystemException('Composer closed');
     }
     return OriginalPostDraftStore.stagePhoto(picked, directory,
+        maxBytes: OriginalPostDraft.maxOriginalPhotoBytes,
         onMotionPhotoStripped: onMotionPhotoStripped);
+  }
+
+  Future<void> _refreshPhotoBytes() async {
+    final revision = ++_photoBytesRevision;
+    _photosTotalBytes = null;
+    if (_photos.isEmpty) return;
+    final sizes = await Future.wait(_photos.map((photo) async {
+      try {
+        return await photo.length();
+      } on FileSystemException {
+        return null;
+      }
+    }));
+    if (!mounted || revision != _photoBytesRevision) return;
+    final available = sizes.whereType<int>();
+    if (available.isNotEmpty) {
+      setState(() => _photosTotalBytes = available.reduce((a, b) => a + b));
+    }
+  }
+
+  String _formatPhotoSize(int bytes) {
+    const mib = 1024 * 1024;
+    if (bytes >= mib) return '${(bytes / mib).toStringAsFixed(1)} MB';
+    return '${(bytes / 1024).toStringAsFixed(2)} KB';
   }
 
   bool get _canSend =>
@@ -344,13 +389,15 @@ class _ActionComposerState extends State<ActionComposer> {
   OriginalPostDraft get _draft => OriginalPostDraft(
       text: _text.text,
       visibility: _visibility,
-      photos: List.unmodifiable(_photos));
+      photos: List.unmodifiable(_photos),
+      originalPhotos: _originalPhotos);
 
   bool get _hasUnsavedInput =>
       _saveFailed ||
       _text.text != _persisted.text ||
       _visibility != _persisted.visibility ||
       !listEquals(_photos, _persisted.photos) ||
+      (_photos.isNotEmpty && _originalPhotos != _persisted.originalPhotos) ||
       widget.hasUnsavedOptions;
 
   void _draftChanged() {
@@ -421,6 +468,7 @@ class _ActionComposerState extends State<ActionComposer> {
           _persisted = saved.content;
           _photos = [..._persisted.photos];
         });
+        unawaited(_refreshPhotoBytes());
         unawaited(AppHaptics.medium(context));
       }
       return true;
@@ -473,8 +521,10 @@ class _ActionComposerState extends State<ActionComposer> {
         _text.selection = TextSelection.collapsed(offset: _text.text.length);
         _visibility = _persisted.visibility;
         _photos = [..._persisted.photos];
+        _originalPhotos = _persisted.originalPhotos;
         _error = null;
       });
+      unawaited(_refreshPhotoBytes());
     } finally {
       if (mounted) setState(() => _closing = false);
     }
@@ -545,14 +595,9 @@ class _ActionComposerState extends State<ActionComposer> {
         pickerPrepared = true;
       }
       if (!mounted || !_current) return;
-      // Android's picker preserves the Motion Photo only without resizing.
-      // The iOS plugin already re-encodes the still, so keep its size options.
       final picked = await _picker.pickMultiImage(
         limit: remaining,
         requestFullMetadata: false,
-        maxWidth: Platform.isIOS ? 2560 : null,
-        maxHeight: Platform.isIOS ? 2560 : null,
-        imageQuality: Platform.isIOS ? 90 : null,
       );
       if (!mounted || !_current) return;
       // An in-flight draft save may still prune the photo directory, so let it
@@ -565,6 +610,7 @@ class _ActionComposerState extends State<ActionComposer> {
           final photo = await (store == null || widget.draftsBox != null
               ? _stagePhoto(candidate, markStripped)
               : store.savePhoto(candidate,
+                  maxBytes: OriginalPostDraft.maxOriginalPhotoBytes,
                   onMotionPhotoStripped: markStripped));
           if (!mounted || !_current) return;
           staged.add(photo);
@@ -573,7 +619,9 @@ class _ActionComposerState extends State<ActionComposer> {
         }
       }
       if (staged.isNotEmpty) {
-        setState(() => _photos.addAll(staged.take(_maxPhotos - _photos.length)));
+        setState(
+            () => _photos.addAll(staged.take(_maxPhotos - _photos.length)));
+        unawaited(_refreshPhotoBytes());
         _draftChanged();
       }
     } on FeedException catch (error) {
@@ -643,7 +691,7 @@ class _ActionComposerState extends State<ActionComposer> {
             dimension: 90,
             child: Stack(fit: StackFit.expand, children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(appMediaThumbRadius),
                 child: Image.file(photo,
                     fit: BoxFit.cover,
                     cacheWidth: 240,
@@ -659,7 +707,13 @@ class _ActionComposerState extends State<ActionComposer> {
                   onPressed: !active
                       ? null
                       : () {
-                          setState(() => _photos.removeAt(index));
+                          setState(() {
+                            _photos.removeAt(index);
+                            if (_photos.isEmpty) {
+                              _originalPhotos = _persisted.originalPhotos;
+                            }
+                          });
+                          unawaited(_refreshPhotoBytes());
                           _draftChanged();
                         },
                 ),
@@ -736,6 +790,8 @@ class _ActionComposerState extends State<ActionComposer> {
       if (!mounted || !_current) return;
       if (widget.sendOriginal case final send?) {
         await send(draft);
+      } else if (widget.sendWithPhotoOptions case final send?) {
+        await send(text, _photos.firstOrNull, _originalPhotos);
       } else if (widget.sendWithPhoto case final send?) {
         await send(text, _photos.firstOrNull);
       } else {
@@ -789,7 +845,8 @@ class _ActionComposerState extends State<ActionComposer> {
           key: ValueKey(quote.image != null
               ? 'composer-quote-photo'
               : 'composer-quote-avatar'),
-          borderRadius: BorderRadius.circular(quote.image != null ? 10 : 24),
+          borderRadius: BorderRadius.circular(
+              quote.image != null ? appMediaThumbRadius : appCapsuleRadius),
           child: SizedBox.square(
               dimension: quote.image != null ? 52 : 42,
               child: image == null
@@ -878,15 +935,69 @@ class _ActionComposerState extends State<ActionComposer> {
     final panelHeight =
         (MediaQuery.sizeOf(context).height * .32).clamp(96.0, 260.0);
     return Padding(
+      key: const ValueKey('composer-toolbar'),
       padding: EdgeInsets.only(bottom: _showEmoji ? 0 : insets.bottom),
       child: SafeArea(
         top: false,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           const Divider(height: 1),
+          if (_photos.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Semantics(
+                  button: true,
+                  toggled: _originalPhotos,
+                  child: InkWell(
+                    key: const ValueKey('composer-original-photo-toggle'),
+                    borderRadius: BorderRadius.circular(appCapsuleRadius),
+                    onTap: active
+                        ? () {
+                            unawaited(AppHaptics.selection(context));
+                            setState(() => _originalPhotos = !_originalPhotos);
+                            _draftChanged();
+                          }
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(
+                          _originalPhotos
+                              ? Icons.check_circle
+                              : Icons.radio_button_unchecked,
+                          size: 18,
+                          color: _originalPhotos
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          _photosTotalBytes != null
+                              ? _strings.composerOriginalPhotoWithSize(
+                                  _formatPhotoSize(_photosTotalBytes!))
+                              : _strings.composerOriginalPhoto,
+                          style: theme.textTheme.labelLarge?.copyWith(
+                            color: _originalPhotos
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const Divider(height: 1),
+          ],
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
             child: Row(children: [
-              if (widget.original != null || widget.sendWithPhoto != null)
+              if (widget.original != null ||
+                  widget.sendWithPhoto != null ||
+                  widget.sendWithPhotoOptions != null)
                 IconButton(
                   tooltip: _strings.composerAddPhotos,
                   icon: const Icon(Icons.add_photo_alternate_outlined),
@@ -977,7 +1088,7 @@ class _ActionComposerState extends State<ActionComposer> {
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: colors.surfaceContainerHigh,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(appInputRadius),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -1001,8 +1112,7 @@ class _ActionComposerState extends State<ActionComposer> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-        canPop: widget.draftsBox == null &&
-            !_showEmoji &&
+        canPop: !_showEmoji &&
             !_sending &&
             !_picking &&
             !_closing &&
@@ -1043,47 +1153,68 @@ class _ActionComposerState extends State<ActionComposer> {
                   child: UiText(Copy.yourLoginHasChangedReopenTheComposer))
               : SafeArea(
                   bottom: false,
-                  child: ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      if (widget.editingLivePhoto)
-                        _livePhotoEditNotice(context),
-                      if (widget.quote != null && !widget.quoteBelow) ...[
-                        _quote(context),
-                        const Divider(height: 1),
-                        const SizedBox(height: 12)
+                  child: LayoutBuilder(builder: (context, constraints) {
+                    final pinQuoteBelow = widget.quote != null &&
+                        widget.quoteBelow &&
+                        constraints.maxHeight >= 180;
+                    final list = ListView(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (widget.editingLivePhoto)
+                          _livePhotoEditNotice(context),
+                        if (widget.quote != null && !widget.quoteBelow) ...[
+                          _quote(context),
+                          const Divider(height: 1),
+                          const SizedBox(height: 12)
+                        ],
+                        TextField(
+                            controller: _text,
+                            focusNode: _textFocus,
+                            autofocus: true,
+                            enabled: !_sending && !_closing,
+                            minLines: 5,
+                            maxLines: 10,
+                            onChanged: _textChanged,
+                            decoration: InputDecoration(
+                                hintText: ui(
+                                    context,
+                                    widget.allowEmpty
+                                        ? Copy.addACommentOptional
+                                        : Copy.writeSomething),
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                filled: false,
+                                contentPadding: EdgeInsets.zero)),
+                        if (_photos.isNotEmpty) _attachments(context),
+                        if (!pinQuoteBelow &&
+                            widget.quote != null &&
+                            widget.quoteBelow) ...[
+                          const Divider(height: 1),
+                          _quote(context)
+                        ],
+                        if (widget.extraOptions case final options?) options,
+                        if (_error != null)
+                          UiText(_error!,
+                              style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error)),
                       ],
-                      TextField(
-                          controller: _text,
-                          focusNode: _textFocus,
-                          autofocus: true,
-                          enabled: !_sending && !_closing,
-                          minLines: 5,
-                          maxLines: 10,
-                          onChanged: _textChanged,
-                          decoration: InputDecoration(
-                              hintText: ui(
-                                  context,
-                                  widget.allowEmpty
-                                      ? Copy.addACommentOptional
-                                      : Copy.writeSomething),
-                              border: InputBorder.none,
-                              enabledBorder: InputBorder.none,
-                              focusedBorder: InputBorder.none,
-                              filled: false,
-                              contentPadding: EdgeInsets.zero)),
-                      if (_photos.isNotEmpty) _attachments(context),
-                      if (widget.quote != null && widget.quoteBelow) ...[
+                    );
+                    if (!pinQuoteBelow) return list;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(child: list),
                         const Divider(height: 1),
-                        _quote(context)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: _quote(context),
+                        ),
                       ],
-                      if (widget.extraOptions case final options?) options,
-                      if (_error != null)
-                        UiText(_error!,
-                            style: TextStyle(
-                                color: Theme.of(context).colorScheme.error)),
-                    ],
-                  )),
+                    );
+                  })),
         ),
       );
 }

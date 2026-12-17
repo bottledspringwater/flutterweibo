@@ -9,10 +9,13 @@ import 'dart:math';
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'package:clock/clock.dart';
+import 'package:crypto/crypto.dart' show md5;
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html;
 
 import '../detail/original_post_draft.dart';
+import '../detail/photo_upload_processor.dart';
 import '../settings/photo_exif_settings.dart';
 
 import '../diagnostics/diagnostic_log.dart';
@@ -22,6 +25,88 @@ import 'weibo_site.dart';
 
 const _rateLimitStatuses = {403, 418, 429, 432};
 const _rateLimitCodes = {418, 429, 432, 100005, 100006, 20003};
+
+const _photoUploadMime = {
+  'jpg': 'image/jpeg',
+  'jpeg': 'image/jpeg',
+  'png': 'image/png',
+  'gif': 'image/gif',
+  'webp': 'image/webp',
+  'bmp': 'image/bmp',
+};
+
+Map<String, dynamic>? _desktopPhotoUploadJson(String body) {
+  final trimmed = body.trim();
+  try {
+    final decoded = jsonDecode(trimmed);
+    return decoded is Map<String, dynamic> ? decoded : null;
+  } on FormatException {
+    final start = trimmed.indexOf('{');
+    final end = trimmed.lastIndexOf('}');
+    if (start < 0 || end <= start) return null;
+    try {
+      final decoded = jsonDecode(trimmed.substring(start, end + 1));
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } on FormatException {
+      return null;
+    }
+  }
+}
+
+final _desktopPhotoPid = RegExp(r'^[A-Za-z0-9_-]+$');
+
+@visibleForTesting
+String? parseDesktopPicUploadPid(String body) =>
+    _desktopPhotoUploadPid(_desktopPhotoUploadJson(body));
+
+String? _desktopPhotoUploadPid(Map<String, dynamic>? json) {
+  if (json?['ret'] == false ||
+      json?['ok'] == 0 ||
+      json?['ok'] == '0' ||
+      json?['ok'] == false) {
+    return null;
+  }
+  Object? field(Object? map, String key) => map is Map ? map[key] : null;
+  final data = json?['data'];
+  final pics = field(data, 'pics');
+  for (final candidate in [
+    field(field(pics, 'pic_1'), 'pid'),
+    if (pics is Map)
+      for (final pic in pics.values) field(pic, 'pid'),
+    field(json?['pic'], 'pid'),
+    field(data, 'pid'),
+    json?['pid'],
+    json?['pic_id'],
+  ]) {
+    if (candidate is String && _desktopPhotoPid.hasMatch(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+final _desktopPhotoLoginResponse = RegExp(
+  r'\bA00006\b|(?:https?:)?//(?:passport\.weibo\.com|login\.sina\.com\.cn)(?:[/:?]|\b)|(?:https?:)?//weibo\.com/login\b',
+  caseSensitive: false,
+);
+
+(int, String) _desktopPhotoDigests(Uint8List bytes) =>
+    (photoUploadCrc32(bytes), md5.convert(bytes).toString());
+
+String _uploadPhotoType(
+  Uint8List bytes,
+  String? format, {
+  required int maxBytes,
+}) {
+  if (bytes.isEmpty || bytes.length >= maxBytes) {
+    throw const FeedException(Copy.composerPhotoTooLarge);
+  }
+  final extension = format ?? detectUploadPhotoFormat(bytes);
+  if (extension == null || !_photoUploadMime.containsKey(extension)) {
+    throw const FeedException(Copy.composerUnsupportedPhoto);
+  }
+  return extension;
+}
 
 const _favoriteTagFormPaths = {
   '/ajax/favorites/tags/update',
@@ -170,8 +255,8 @@ class _SessionTransportCoordinator {
   DateTime? _lastRequestAt;
   int _consecutiveRateLimits = 0;
   final _inFlight = <(int, String), Future<Map<String, dynamic>>>{};
-  final _identityCache =
-      <String, ({int generation, DateTime expiresAt, Map<String, dynamic> payload})>{};
+  final _identityCache = <String,
+      ({int generation, DateTime expiresAt, Map<String, dynamic> payload})>{};
 
   bool get isRateLimited =>
       _cooldownUntil != null && clock.now().isBefore(_cooldownUntil!);
@@ -201,7 +286,8 @@ class _SessionTransportCoordinator {
   void noteRateLimit([Duration? override]) {
     _consecutiveRateLimits++;
     final delay = override ??
-        rateLimitDelays[(_consecutiveRateLimits - 1).clamp(0, rateLimitDelays.length - 1)];
+        rateLimitDelays[
+            (_consecutiveRateLimits - 1).clamp(0, rateLimitDelays.length - 1)];
     final target = clock.now().add(delay);
     if (_cooldownUntil == null || target.isAfter(_cooldownUntil!)) {
       _cooldownUntil = target;
@@ -287,7 +373,8 @@ class _SessionTransportCoordinator {
   Map<String, dynamic>? readIdentity(String key, int generation) {
     final entry = _identityCache[key];
     if (entry == null) return null;
-    if (entry.generation != generation || !DateTime.now().isBefore(entry.expiresAt)) {
+    if (entry.generation != generation ||
+        !DateTime.now().isBefore(entry.expiresAt)) {
       _identityCache.remove(key);
       return null;
     }
@@ -303,8 +390,7 @@ class _SessionTransportCoordinator {
     if (json['ok'] != 1 && json['ok'] != true) return;
     final valid = switch (site) {
       WeiboSite.mobile => weiboFlag(asMap(json['data'])['login']) == true &&
-          RegExp(r'^[1-9]\d*$')
-              .hasMatch('${asMap(json['data'])['uid'] ?? ''}'),
+          RegExp(r'^[1-9]\d*$').hasMatch('${asMap(json['data'])['uid'] ?? ''}'),
       WeiboSite.desktop =>
         RegExp(r'^[1-9]\d*$').hasMatch('${json['data'] ?? ''}'),
     };
@@ -408,9 +494,18 @@ class WeiboTransport {
     return request;
   }
 
-  Future<HttpClientResponse> _closeRequest(HttpClientRequest request) async {
+  @visibleForTesting
+  static Duration photoUploadTimeout(int bytes, {Duration minimum = _timeout}) {
+    final scaled = Duration(seconds: 25 + bytes ~/ (384 * 1024));
+    const maximum = Duration(seconds: 90);
+    final capped = scaled > maximum ? maximum : scaled;
+    return minimum > capped ? minimum : capped;
+  }
+
+  Future<HttpClientResponse> _closeRequest(HttpClientRequest request,
+      {Duration? timeout}) async {
     try {
-      return await request.close().timeout(_timeout);
+      return await request.close().timeout(timeout ?? _timeout);
     } catch (_) {
       request.abort();
       rethrow;
@@ -462,8 +557,7 @@ class WeiboTransport {
     final coordinator = _coordinator;
     final identityKey =
         _SessionTransportCoordinator.identityCacheKey(session.site, uri);
-    final sourceName =
-        session.site == WeiboSite.mobile ? 'mobile' : 'desktop';
+    final sourceName = session.site == WeiboSite.mobile ? 'mobile' : 'desktop';
     final safePath = DiagnosticLog.sanitizePath(uri.path);
     if (bypassCache) {
       if (identityKey != null) coordinator.invalidateIdentityCache(identityKey);
@@ -780,7 +874,8 @@ class WeiboTransport {
       span?.finish(
         decoding ? DiagnosticOutcome.parseError : DiagnosticOutcome.failed,
         http: http,
-        reason: decoding ? DiagnosticReason.parseError : DiagnosticReason.unknown,
+        reason:
+            decoding ? DiagnosticReason.parseError : DiagnosticReason.unknown,
         stage: decoding ? DiagnosticStage.decode : DiagnosticStage.request,
         errorType: errType,
       );
@@ -850,7 +945,8 @@ class WeiboTransport {
               'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
           request.headers
               .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-          request.headers.set(HttpHeaders.refererHeader, 'https://s.weibo.com/');
+          request.headers
+              .set(HttpHeaders.refererHeader, 'https://s.weibo.com/');
           configuringSearch = null;
           final response = await _closeRequest(request);
           status = http = response.statusCode;
@@ -1149,8 +1245,8 @@ class WeiboTransport {
         weiboFlag(vplusPayreadData(document)['pay_status']) != true) {
       return false;
     }
-    final root =
-        document.querySelector('.WB_editor_iframe, .WB_editor_iframe_new') ??
+    final root = document
+            .querySelector('.WB_editor_iframe, .WB_editor_iframe_new') ??
         document.querySelector(
             '#article_content, .article-content, .article_content, .articalContent');
     return root != null && _hasReadableArticleContent(root);
@@ -1167,8 +1263,10 @@ class WeiboTransport {
 
   Future<String?> _getArticleDetailJson(
       String id, int generation, String userAgent, String cookieHeader) async {
-    final desktop = Uri.https('weibo.com', '/ttarticle/x/m/aj/detail', {'id': id});
-    final card = Uri.https('card.weibo.com', '/article/m/aj/detail', {'id': id});
+    final desktop =
+        Uri.https('weibo.com', '/ttarticle/x/m/aj/detail', {'id': id});
+    final card =
+        Uri.https('card.weibo.com', '/article/m/aj/detail', {'id': id});
     final attempts = [
       (desktop, cookieHeader),
       if (cookieHeader.isNotEmpty) (desktop, ''),
@@ -1184,9 +1282,11 @@ class WeiboTransport {
           ..set(HttpHeaders.acceptHeader,
               isCard ? 'application/json' : 'application/json, text/plain, */*')
           ..set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage)
-          ..set(HttpHeaders.refererHeader, isCard
-              ? 'https://card.weibo.com/article/m/show/id/$id'
-              : 'https://weibo.com/ttarticle/x/m/show')
+          ..set(
+              HttpHeaders.refererHeader,
+              isCard
+                  ? 'https://card.weibo.com/article/m/show/id/$id'
+                  : 'https://weibo.com/ttarticle/x/m/show')
           ..set('X-Requested-With', 'XMLHttpRequest');
         if (cookie.isNotEmpty) {
           request.headers.set(HttpHeaders.cookieHeader, cookie);
@@ -1225,16 +1325,270 @@ class WeiboTransport {
     return null;
   }
 
-  Future<Map<String, dynamic>> uploadPostPhoto(File photo, String token) {
+  Future<Map<String, dynamic>> uploadPostPhoto(
+    File photo,
+    String token, {
+    Uint8List? preparedBytes,
+    String? preparedFormat,
+  }) {
     if (token.isEmpty || token.contains(RegExp(r'[\r\n]'))) {
       throw const FeedException(Copy.logInToContinue, needsSession: true);
     }
     return _post(
-        Uri.https('m.weibo.cn', '/api/statuses/uploadPic'),
+      Uri.https('m.weibo.cn', '/api/statuses/uploadPic'),
+      {'st': token},
+      photo: photo,
+      preparedBytes: preparedBytes,
+      preparedFormat: preparedFormat,
+    );
+  }
+
+  Future<Map<String, dynamic>> uploadDesktopPostPhoto(
+    File photo, {
+    required String uid,
+    bool original = true,
+    Uint8List? preparedBytes,
+    String? preparedFormat,
+    int maxBytes = 25 * 1024 * 1024,
+  }) async {
+    if (session.site != WeiboSite.desktop) {
+      throw const FeedException(Copy.actionsCannotBeSubmittedToThisAddress);
+    }
+    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
+      throw const FeedException(Copy.logInToContinue, needsSession: true);
+    }
+    _checkOpen();
+    final generation = session.generation;
+    if (preparedBytes == null && await photo.length() >= maxBytes) {
+      throw const FeedException(Copy.composerPhotoTooLarge);
+    }
+    final bytes = preparedBytes ?? await photo.readAsBytes();
+    final extension = _uploadPhotoType(
+      bytes,
+      preparedFormat,
+      maxBytes: maxBytes,
+    );
+    final mime = _photoUploadMime[extension]!;
+    final (crc, rawMd5) = await decodeInBackground(
+      bytes,
+      _desktopPhotoDigests,
+      large: bytes.length >= largeJsonThreshold,
+    );
+    if (!session.isReadyForRequests) await session.restore();
+    _checkRestored(generation);
+    final coordinator = _coordinator;
+    await coordinator.acquire(checkCurrent: () => _checkGeneration(generation));
+    try {
+      _checkRestored(generation);
+      final ori = original ? '1' : '0';
+      final rawUri = Uri.https('picupload.weibo.com', '/interface/upload.php', {
+        'file_source': '1',
+        'cs': crc.toString(),
+        'ent': 'miniblog',
+        'appid': '339644097',
+        'uid': uid,
+        'raw_md5': rawMd5,
+        'ori': ori,
+        'mpos': '1',
+        'nick': '0',
+        'pri': 'null',
+        'request_id': DateTime.now().millisecondsSinceEpoch.toString(),
+        'file_size': bytes.length.toString(),
+      });
+      final (_, rawPid) = await _sendDesktopPhoto(
+        rawUri,
+        generation,
+        bytes,
+        contentType: 'application/octet-stream',
+      );
+      if (rawPid != null) {
+        return {
+          'ok': 1,
+          'pic_id': rawPid,
+          'channel': 'desktop',
+          'endpoint': rawUri.path,
+        };
+      }
+
+      _checkRestored(generation);
+      final multipartUri = Uri.https(
+        'picupload.weibo.com',
+        '/interface/pic_upload.php',
         {
-          'st': token,
+          'app': 'miniblog',
+          's': 'json',
+          'data': '1',
+          'ori': ori,
+          'mime': mime,
+          'marks': '0',
+          'logo': '',
         },
-        photo: photo);
+      );
+      final boundary = 'weibo-${Random.secure().nextInt(1 << 32)}-'
+          '${Random.secure().nextInt(1 << 32)}';
+      final (status, pid) = await _sendDesktopPhoto(
+        multipartUri,
+        generation,
+        bytes,
+        contentType: 'multipart/form-data; boundary=$boundary',
+        prefix: utf8.encode(
+          '--$boundary\r\n'
+          'Content-Disposition: form-data; name="pic1"; filename="photo.$extension"\r\n'
+          'Content-Type: $mime\r\n\r\n',
+        ),
+        suffix: utf8.encode('\r\n--$boundary--\r\n'),
+      );
+      if (pid == null) {
+        throw FeedException(
+          Copy.composerPhotoUploadFailed,
+          httpStatus: status,
+          endpoint: multipartUri.path,
+          source: DiagnosticSource.desktop.name,
+        );
+      }
+      return {
+        'ok': 1,
+        'pic_id': pid,
+        'channel': 'desktop',
+        'endpoint': multipartUri.path,
+      };
+    } finally {
+      coordinator.release();
+    }
+  }
+
+  Future<(int, String?)> _sendDesktopPhoto(
+    Uri uri,
+    int generation,
+    Uint8List bytes, {
+    required String contentType,
+    List<int> prefix = const [],
+    List<int> suffix = const [],
+  }) async {
+    const source = DiagnosticSource.desktop;
+    final path = DiagnosticLog.sanitizePath(uri.path);
+    final span = diagnostics?.begin(
+      DiagnosticEvent.http,
+      source: source,
+      path: path,
+    );
+    final coordinator = _coordinator;
+    HttpClientRequest? preparing;
+    int? status;
+    try {
+      final snapshot = session.snapshot;
+      final request = preparing = await _openRequest(
+        _client.postUrl(uri),
+        generation,
+      );
+      request.headers
+        ..set(HttpHeaders.cookieHeader, snapshot.cookieHeader)
+        ..set(HttpHeaders.userAgentHeader, snapshot.userAgent)
+        ..set(HttpHeaders.refererHeader, WeiboSite.desktop.origin)
+        ..set('Origin', 'https://weibo.com')
+        ..set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*')
+        ..set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage)
+        ..set(HttpHeaders.contentTypeHeader, contentType);
+      request.contentLength = prefix.length + bytes.length + suffix.length;
+      if (prefix.isNotEmpty) request.add(prefix);
+      request.add(bytes);
+      if (suffix.isNotEmpty) request.add(suffix);
+      preparing = null;
+      final response = await _closeRequest(request,
+          timeout: photoUploadTimeout(
+              prefix.length + bytes.length + suffix.length,
+              minimum: _timeout));
+      status = response.statusCode;
+      if (_closed || generation != session.generation) {
+        _discardResponse(response);
+      }
+      _checkGeneration(generation);
+      final authStatus = status == 401 || _isRedirect(status);
+      final rateStatus = _rateLimitStatuses.contains(status);
+      if (rateStatus) coordinator.noteRateLimit();
+      final String body;
+      if (authStatus || rateStatus) {
+        _discardResponse(response);
+        body = '';
+      } else {
+        body = await _readBody(response, limit: 1024 * 1024) ?? '';
+        _checkGeneration(generation);
+        await session.acceptResponseCookies(
+          response.cookies,
+          snapshot.generation,
+        );
+        _checkGeneration(generation);
+      }
+      final json = _desktopPhotoUploadJson(body);
+      final code = DiagnosticLog.numericCode(json?['errno']) ??
+          DiagnosticLog.numericCode(json?['error_code']) ??
+          DiagnosticLog.numericCode(json?['code']) ??
+          DiagnosticLog.numericCode(json?['ok']);
+      final needsSession = authStatus ||
+          code == -100 ||
+          _desktopPhotoLoginResponse.hasMatch(body.replaceAll(r'\/', '/'));
+      final rateLimited = rateStatus || _rateLimitCodes.contains(code);
+      if (needsSession) {
+        coordinator.invalidateIdentityCache();
+        session.reportAuthenticationRejection(generation);
+      }
+      if (rateLimited && !rateStatus) coordinator.noteRateLimit();
+      if (needsSession || rateLimited) {
+        throw FeedException(
+          Copy.composerPhotoUploadFailed,
+          needsSession: needsSession,
+          rateLimited: rateLimited,
+          kind: rateLimited
+              ? FeedErrorKind.rateLimited
+              : FeedErrorKind.sessionExpired,
+          httpStatus: status,
+          weiboCode: code,
+        );
+      }
+      final pid =
+          status >= 200 && status < 300 ? _desktopPhotoUploadPid(json) : null;
+      if (pid != null) coordinator.noteSuccess();
+      span?.finish(
+        pid == null ? DiagnosticOutcome.failed : DiagnosticOutcome.succeeded,
+        http: status,
+        code: code,
+      );
+      return (status, pid);
+    } on FeedException catch (error) {
+      span?.finish(
+        error.rateLimited
+            ? DiagnosticOutcome.rateLimited
+            : error.needsSession
+                ? DiagnosticOutcome.needsSession
+                : DiagnosticOutcome.failed,
+        http: status,
+        code: error.weiboCode,
+      );
+      throw error.withContext(endpoint: path, source: source.name);
+    } catch (error) {
+      final errorType = DiagnosticLog.sanitizeErrorType('${error.runtimeType}');
+      span?.finish(
+        error is TimeoutException
+            ? DiagnosticOutcome.timedOut
+            : DiagnosticOutcome.failed,
+        http: status,
+        errorType: errorType,
+      );
+      throw FeedException(
+        Copy.composerPhotoUploadFailed,
+        kind: error is TimeoutException
+            ? FeedErrorKind.timeout
+            : error is IOException
+                ? FeedErrorKind.network
+                : FeedErrorKind.unknown,
+        httpStatus: status,
+        endpoint: path,
+        source: source.name,
+        errorType: errorType,
+      );
+    } finally {
+      preparing?.abort();
+    }
   }
 
   Future<Map<String, dynamic>> uploadChatPhoto(
@@ -1297,6 +1651,8 @@ class WeiboTransport {
     Uri uri,
     Map<String, String> fields, {
     File? photo,
+    Uint8List? preparedBytes,
+    String? preparedFormat,
     Map<String, dynamic>? jsonFields,
     void Function()? beforeSend,
   }) async {
@@ -1357,7 +1713,8 @@ class WeiboTransport {
                         uri.userInfo.isEmpty &&
                         !uri.hasQuery &&
                         !uri.hasFragment &&
-                        const {'/profile/delMyblog', '/comments/destroy'}.contains(uri.path))) &&
+                        const {'/profile/delMyblog', '/comments/destroy'}
+                            .contains(uri.path))) &&
                 const {
                   '/profile/delMyblog',
                   '/comments/destroy',
@@ -1410,7 +1767,12 @@ class WeiboTransport {
     String? composerPhotoFormat;
     Uint8List? staticJpeg;
     try {
-      if (photo != null) {
+      if (photo != null && preparedBytes != null) {
+        composerPhotoFormat = _uploadPhotoType(preparedBytes, preparedFormat,
+            maxBytes: OriginalPostDraft.maxPhotoBytes);
+        photoSize = preparedBytes.length;
+        staticJpeg = preparedBytes;
+      } else if (photo != null) {
         try {
           final prepared =
               await OriginalPostDraftStore.inspectUploadPhoto(photo);
@@ -1494,14 +1856,8 @@ class WeiboTransport {
           if (chatUpload &&
               !const {'jpg', 'jpeg', 'png', 'gif'}.contains(extension))
             throw const FeedException(Copy.chatPhotoUnsupported);
-          final mime = switch (extension) {
-            'jpg' || 'jpeg' => 'image/jpeg',
-            'png' => 'image/png',
-            'gif' => 'image/gif',
-            'webp' => 'image/webp',
-            'bmp' => 'image/bmp',
-            _ => throw const FeedException(Copy.composerUnsupportedPhoto),
-          };
+          final mime = _photoUploadMime[extension] ??
+              (throw const FeedException(Copy.composerUnsupportedPhoto));
           final prefix = utf8.encode(
             [
               for (final entry in {
@@ -1557,7 +1913,10 @@ class WeiboTransport {
         );
       }
       preparing = null;
-      final response = await _closeRequest(request);
+      final response = await _closeRequest(request,
+          timeout: photo != null
+              ? photoUploadTimeout(photoSize ?? 0, minimum: _timeout)
+              : null);
       http = response.statusCode;
       if (_rateLimitStatuses.contains(http)) {
         coordinator.noteRateLimit();
@@ -1667,7 +2026,8 @@ class WeiboTransport {
   }
 }
 
-Map<String, dynamic> _decodeResponse((int, String, String?, String?) response) =>
+Map<String, dynamic> _decodeResponse(
+        (int, String, String?, String?) response) =>
     decodeWeiboJson(response.$1, response.$2,
         endpoint: response.$3, source: response.$4);
 

@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../l10n/app_localizations.dart';
 import 'media_saver.dart';
+import 'saved_image_tracker.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_history.dart';
 import '../ui/app_ui.dart';
@@ -12,10 +13,13 @@ class MediaSaveButton extends StatefulWidget {
   const MediaSaveButton(
       {super.key,
       required this.url,
+      this.saverForTest,
       this.video = false,
       this.livePhotoVideoUrl,
       this.rowLabel,
       this.inGlassGroup = false});
+  @visibleForTesting
+  final MediaSaver? saverForTest;
   final String url;
   final bool video, inGlassGroup;
   final String? livePhotoVideoUrl, rowLabel;
@@ -44,11 +48,8 @@ class MediaSaveButtonState extends State<MediaSaveButton> {
   Future<void> save() async {
     if (!mounted || _saving) return;
     final attempt = ++_attempt;
-    setState(() {
-      _saving = true;
-      _publishing = false;
-      _progress = null;
-    });
+    final url = widget.url;
+    final video = widget.video;
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
     String message;
@@ -56,18 +57,34 @@ class MediaSaveButtonState extends State<MediaSaveButton> {
         mounted &&
         attempt == _attempt &&
         ModalRoute.of(context)?.isCurrent != false;
-    final saver = MediaSaver(
-        store: ReadingScope.of(context),
-        isActive: active,
-        onPublishing: () {
-          if (active()) setState(() => _publishing = true);
-        },
-        onProgress: (value) {
-          if (active()) setState(() => _progress = value <= 0 ? null : value);
-        });
+    if (!video && SavedImageTracker.instance.hasSavedSync(url)) {
+      final confirmed = await showAppConfirmDialog(context,
+          title: strings.mediaAlreadySaved,
+          message: strings.mediaAlreadySavedMessage,
+          cancelLabel: strings.cancel,
+          confirmLabel: strings.mediaSaveAgain);
+      if (!confirmed || !active()) return;
+    }
+    setState(() {
+      _saving = true;
+      _publishing = false;
+      _progress = null;
+    });
+    final saver = widget.saverForTest ??
+        MediaSaver(
+            store: ReadingScope.of(context),
+            isActive: active,
+            onPublishing: () {
+              if (active()) setState(() => _publishing = true);
+            },
+            onProgress: (value) {
+              if (active())
+                setState(() => _progress = value <= 0 ? null : value);
+            });
     try {
-      final result = await saver.save(widget.url,
-          video: widget.video, livePhotoVideoUrl: widget.livePhotoVideoUrl);
+      final result = await saver.save(url,
+          video: video, livePhotoVideoUrl: widget.livePhotoVideoUrl);
+      if (!video) unawaited(SavedImageTracker.instance.recordSaved(url));
       message = switch (result) {
         MediaSaveResult.standard => strings.mediaSavedToPhotos,
         MediaSaveResult.livePhoto => strings.mediaLivePhotoSaved,

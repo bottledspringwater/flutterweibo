@@ -172,7 +172,8 @@ void main() {
       ScrollController? mentionsScroll;
 
       final refreshes = <String>[];
-      Widget list(ScrollController? scroll, String label) => AppRefreshIndicator(
+      Widget list(ScrollController? scroll, String label) =>
+          AppRefreshIndicator(
             onRefresh: () async => refreshes.add(label),
             child: ListView.builder(
               controller: scroll,
@@ -273,6 +274,9 @@ void main() {
       await tester.pumpAndSettle();
 
       final searchField = find.byType(TextField);
+      await tester.enterText(searchField, '双击');
+      await tester.pumpAndSettle();
+      expect(find.text('轻点当前底栏图标'), findsOneWidget);
       await tester.enterText(searchField, '顶部导航栏');
       await tester.pumpAndSettle();
 
@@ -435,7 +439,9 @@ void main() {
       await tester.drag(scrollView, const Offset(0, -600));
       await tester.pumpAndSettle();
       final scrollable = tester.state<ScrollableState>(
-        find.descendant(of: scrollView, matching: find.byType(Scrollable)).first,
+        find
+            .descendant(of: scrollView, matching: find.byType(Scrollable))
+            .first,
       );
       expect(scrollable.position.pixels, greaterThan(100));
 

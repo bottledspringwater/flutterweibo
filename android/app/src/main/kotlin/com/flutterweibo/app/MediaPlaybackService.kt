@@ -146,18 +146,36 @@ class MediaPlaybackService : Service() {
         stopSelf()
     }
 
+    private fun isChineseLocale(): Boolean =
+        resources.configuration.locales.let { locales ->
+            !locales.isEmpty && locales[0].language == "zh"
+        }
+
     private fun ensureChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Video Playback",
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = "Background video playback controls"
-            setShowBadge(false)
+        val zh = isChineseLocale()
+        val channelName = if (zh) "视频与音频后台播放" else "Video & audio background playback"
+        val channelDescription = if (zh) {
+            "后台播放视频与直播音频时的媒体控制通知"
+        } else {
+            "Background video and audio playback controls"
         }
-        manager.createNotificationChannel(channel)
+        val existing = manager.getNotificationChannel(CHANNEL_ID)
+        if (existing == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                channelName,
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = channelDescription
+                setShowBadge(false)
+            }
+            manager.createNotificationChannel(channel)
+        } else if (existing.name != channelName || existing.description != channelDescription) {
+            existing.name = channelName
+            existing.description = channelDescription
+            manager.createNotificationChannel(existing)
+        }
     }
 
     private fun actionPendingIntent(action: String, requestCode: Int): PendingIntent {
@@ -194,9 +212,10 @@ class MediaPlaybackService : Service() {
             actionPendingIntent(MediaPlaybackController.ACTION_MEDIA_REWIND, 101),
         ).build()
 
+        val zh = isChineseLocale()
         val playPauseAction = Notification.Action.Builder(
             if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
-            if (isPlaying) "Pause" else "Play",
+            if (isPlaying) (if (zh) "暂停" else "Pause") else (if (zh) "播放" else "Play"),
             actionPendingIntent(MediaPlaybackController.ACTION_MEDIA_TOGGLE, 102),
         ).build()
 
@@ -208,7 +227,7 @@ class MediaPlaybackService : Service() {
 
         val stopAction = Notification.Action.Builder(
             android.R.drawable.ic_menu_close_clear_cancel,
-            "Stop",
+            if (zh) "关闭" else "Stop",
             actionPendingIntent(MediaPlaybackController.ACTION_MEDIA_STOP, 104),
         ).build()
 

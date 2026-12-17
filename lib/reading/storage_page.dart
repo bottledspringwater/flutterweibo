@@ -27,10 +27,12 @@ class _StoragePageState extends State<StoragePage> {
     unawaited(widget.store.refreshStorage().catchError((Object _) {}));
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(Future<void> Function() action, {String? success}) async {
     setState(() => _busy = true);
     try {
       await action();
+      if (mounted && success != null)
+        showAppToast(context, success, tone: AppToastTone.success);
     } catch (error) {
       if (mounted)
         showAppToast(
@@ -48,7 +50,7 @@ class _StoragePageState extends State<StoragePage> {
   Widget build(BuildContext context) {
     final s = AppLocalizations.of(context)!;
     return Scaffold(
-        appBar: AppBar(title: Text(s.settingsStorage)),
+        appBar: AppBar(title: Text(s.settingsStorageCache)),
         body: AnimatedBuilder(
             animation:
                 Listenable.merge([widget.store.usage, widget.store.categories]),
@@ -63,13 +65,13 @@ class _StoragePageState extends State<StoragePage> {
                 'media': s.offlineStorageMedia,
                 'messages': s.offlineStorageMessages,
                 'downloads': s.offlineStorageDownloads,
-                'pending': s.offlineStoragePending
+                'pending': s.settingsPendingOfflineSaves
               };
               String limitLabel(int mb) =>
                   mb == 1024 ? s.offlineStorageOneGb : s.offlineStorageMb(mb);
               final categories = widget.store.categories.value;
               return ListView(
-                padding: const EdgeInsets.all(16),
+                padding: appPagePadding(context),
                 children: [
                   AppSection(children: [
                     AppRow(
@@ -116,11 +118,28 @@ class _StoragePageState extends State<StoragePage> {
                         icon: Icons.cleaning_services_outlined,
                         title: s.offlineClearCache,
                         subtitle: s.offlineKeepSaved,
-                        onTap:
-                            _busy ? null : () => _run(widget.store.clearAll)),
+                        destructive: true,
+                        showChevron: false,
+                        onTap: _busy
+                            ? null
+                            : () async {
+                                final confirmed = await showAppConfirmDialog(
+                                    context,
+                                    title: s.offlineClearCache,
+                                    message: s.offlineClearCacheMessage,
+                                    cancelLabel: s.cancel,
+                                    confirmLabel: s.clear,
+                                    destructive: true);
+                                if (mounted && confirmed && !_busy) {
+                                  await _run(widget.store.clearAll,
+                                      success: s.offlineCacheCleared);
+                                }
+                              }),
                     if (widget.onClearSearchHistory case final clear?)
                       AppRow(
                         icon: Icons.history,
+                        destructive: true,
+                        showChevron: false,
                         title: s.settingsClearLocalSearch,
                         onTap: _busy
                             ? null
@@ -134,7 +153,8 @@ class _StoragePageState extends State<StoragePage> {
                                   destructive: true,
                                 );
                                 if (mounted && confirmed && !_busy)
-                                  await _run(clear);
+                                  await _run(clear,
+                                      success: s.settingsLocalSearchCleared);
                               },
                       ),
                     if (widget.onLibrary != null)

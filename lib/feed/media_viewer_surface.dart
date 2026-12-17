@@ -24,7 +24,7 @@ class MediaViewerRoute<T> extends PageRoute<T>
   @override
   Widget buildTransitions(BuildContext context, Animation<double> animation,
       Animation<double> secondaryAnimation, Widget child) {
-    if (MediaQuery.disableAnimationsOf(context)) return child;
+    if (appReduceMotion(context)) return child;
     return dragDismissed
         ? child
         : super.buildTransitions(context, animation, secondaryAnimation, child);
@@ -251,7 +251,7 @@ class _MediaViewerScaffoldState extends State<MediaViewerScaffold>
     _from = widget.controller.dragOffset;
     _to = 0;
     if (_from == 0) return;
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (appReduceMotion(context)) {
       widget.controller._offset(0);
       return;
     }
@@ -269,7 +269,7 @@ class _MediaViewerScaffoldState extends State<MediaViewerScaffold>
       final route = ModalRoute.of(context);
       if (route is MediaViewerRoute) route.dragDismissed = true;
       c._close();
-      if (MediaQuery.disableAnimationsOf(context)) {
+      if (appReduceMotion(context)) {
         unawaited(Navigator.of(context).maybePop());
         return;
       }
@@ -424,8 +424,7 @@ class _MediaViewerChrome extends StatelessWidget {
           excluding: !visible,
           child: AnimatedOpacity(
             opacity: visible ? 1 : 0,
-            duration: MediaQuery.disableAnimationsOf(context) ||
-                    MediaQuery.accessibleNavigationOf(context)
+            duration: appReduceMotion(context)
                 ? Duration.zero
                 : const Duration(milliseconds: 160),
             child: child,

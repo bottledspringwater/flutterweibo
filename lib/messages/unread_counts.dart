@@ -32,40 +32,51 @@ class UnreadCounts {
         NotificationKind.groups: groups
       };
 
-  UnreadCounts withFollowers(int? visibleFollowers) => UnreadCounts(
-        comments: comments,
-        likes: likes,
-        mentions: mentions,
-        mentionPosts: mentionPosts,
-        mentionComments: mentionComments,
-        followers: visibleFollowers,
-        direct: direct,
-        groups: groups,
-        completeMentions: completeMentions,
+  UnreadCounts withFollowers(int? value) => _copy(followers: (value,));
+  UnreadCounts withGroups(int? value) => _copy(groups: (value,));
+  UnreadCounts withDirect(int? value) => _copy(direct: (value,));
+
+  UnreadCounts withCommentsRead() => _copy(comments: 0);
+  UnreadCounts withLikesRead() => _copy(likes: 0);
+  UnreadCounts withMentionPostsRead() => _copy(
+      mentionPosts: 0,
+      mentions: mentionComments ?? 0,
+      completeMentions: mentionComments != null);
+  UnreadCounts withMentionCommentsRead() => _copy(
+      mentionComments: 0,
+      mentions: mentionPosts ?? 0,
+      completeMentions: mentionPosts != null);
+
+  // A wrapped null explicitly resets a count to unknown.
+  UnreadCounts _copy(
+          {int? comments,
+          int? likes,
+          int? mentions,
+          int? mentionPosts,
+          int? mentionComments,
+          bool? completeMentions,
+          (int?,)? followers,
+          (int?,)? direct,
+          (int?,)? groups}) =>
+      UnreadCounts(
+        comments: comments ?? this.comments,
+        likes: likes ?? this.likes,
+        mentions: mentions ?? this.mentions,
+        mentionPosts: mentionPosts ?? this.mentionPosts,
+        mentionComments: mentionComments ?? this.mentionComments,
+        followers: followers == null ? this.followers : followers.$1,
+        direct: direct == null ? this.direct : direct.$1,
+        groups: groups == null ? this.groups : groups.$1,
+        completeMentions: completeMentions ?? this.completeMentions,
       );
 
-  UnreadCounts withGroups(int? value) => UnreadCounts(
-        comments: comments,
-        likes: likes,
-        mentions: mentions,
-        mentionPosts: mentionPosts,
-        mentionComments: mentionComments,
-        followers: followers,
-        direct: direct,
-        groups: value,
-        completeMentions: completeMentions,
-      );
-
-  UnreadCounts withNotificationsRead() => UnreadCounts(
-        comments: 0,
-        likes: 0,
-        mentions: 0,
-        mentionPosts: 0,
-        mentionComments: 0,
-        followers: followers,
-        direct: direct,
-        groups: groups,
-      );
+  UnreadCounts withNotificationsRead() => _copy(
+      comments: 0,
+      likes: 0,
+      mentions: 0,
+      mentionPosts: 0,
+      mentionComments: 0,
+      completeMentions: true);
 
   UnreadCounts withAllMessagesRead() => UnreadCounts(
         comments: 0,

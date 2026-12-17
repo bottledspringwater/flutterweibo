@@ -88,8 +88,8 @@ void main() {
       expect(reads, contains('/ajax/statuses/config'));
       expect(writes, 0);
       if (page is OfficialSettingsPage) {
-        expect(find.text('Official privacy & watermarks'), findsOneWidget);
-        expect(find.text('Blocked keywords'), findsNothing);
+        expect(find.text('Weibo privacy & watermarks'), findsOneWidget);
+        expect(find.text('Weibo muted keywords'), findsNothing);
       }
     }
   });

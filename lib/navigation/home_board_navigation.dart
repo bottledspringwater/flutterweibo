@@ -3,17 +3,20 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/physics.dart' show SpringSimulation;
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassAccessibilityData;
+    show GlassQuality;
 import 'package:material_ui/material_ui.dart';
 
 import '../emoji/safe_emoji_text.dart';
+import '../feed/feed_refresh_settings.dart';
 import '../feed/home_boards.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 
+import '../ui/app_theme_data.dart' show appInputRadius;
 import '../ui/app_ui.dart';
 import '../ui/app_glass.dart';
 import 'home_top_bar_glass_settings.dart';
@@ -22,7 +25,8 @@ import 'top_tab_double_tap_settings.dart';
 class SnappyPageScrollPhysics extends PageScrollPhysics {
   const SnappyPageScrollPhysics({super.parent});
 
-  static final SpringDescription defaultSpring = SpringDescription.withDampingRatio(
+  static final SpringDescription defaultSpring =
+      SpringDescription.withDampingRatio(
     mass: 0.5,
     stiffness: 620.0,
     ratio: 1.0,
@@ -34,6 +38,25 @@ class SnappyPageScrollPhysics extends PageScrollPhysics {
 
   @override
   SpringDescription get spring => defaultSpring;
+}
+
+const snappySpringDuration = Duration(milliseconds: 260);
+const snappySpringCurve = SnappySpringCurve();
+
+class SnappySpringCurve extends Curve {
+  const SnappySpringCurve();
+
+  static final _simulation =
+      SpringSimulation(SnappyPageScrollPhysics.defaultSpring, 0.0, 1.0, 0.0);
+
+  @override
+  double transformInternal(double t) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    return _simulation
+        .x(t * (snappySpringDuration.inMilliseconds / 1000.0))
+        .clamp(0.0, 1.0);
+  }
 }
 
 String homeBoardLabel(BuildContext context, HomeBoard board) {
@@ -178,8 +201,9 @@ class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
         : rawPage.clamp(0.0, (entries.length - 1).toDouble());
     final isSettled = currentPage == null ||
         (currentPage - currentPage.round()).abs() < 0.001;
-    final slidingCenterX =
-        isSettled || entries.length < 2 ? null : _slidingCenter(entries, currentPage);
+    final slidingCenterX = isSettled || entries.length < 2
+        ? null
+        : _slidingCenter(entries, currentPage);
 
     return SizedBox(
       height: kToolbarHeight,
@@ -278,8 +302,7 @@ class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
           constraints:
               BoxConstraints(minWidth: widget.compact ? 60 : 64, maxWidth: 168),
           child: Padding(
-            padding:
-                EdgeInsets.symmetric(horizontal: widget.compact ? 9 : 13),
+            padding: EdgeInsets.symmetric(horizontal: widget.compact ? 9 : 13),
             child: Stack(
               alignment: Alignment.center,
               children: [
@@ -358,8 +381,7 @@ class HomeStyleTopBar extends StatelessWidget implements PreferredSizeWidget {
 
   static bool usesGlass(BuildContext context) =>
       HomeTopBarGlassSettings.enabled.value &&
-      !GlassAccessibilityData.of(context).reduceTransparency &&
-      !appGlassReduceMotion(context);
+      appGlassQuality(context) != GlassQuality.minimal;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
@@ -417,7 +439,7 @@ class HomeBoardPanel extends StatelessWidget {
   final String? defaultBoard;
   final ValueChanged<String>? onDefaultBoard;
 
-  static const _tileRadius = BorderRadius.all(Radius.circular(12));
+  static const _tileRadius = BorderRadius.all(Radius.circular(appInputRadius));
   static const _tileGap = 8.0;
 
   @override
@@ -480,6 +502,39 @@ class HomeBoardPanel extends StatelessWidget {
                     ),
                     const SizedBox(height: 10),
                   ],
+                  _section(
+                    context,
+                    strings.settingsFeedRefreshOrder,
+                    ValueListenableBuilder<FeedRefreshOrder>(
+                      valueListenable: FeedRefreshSettings.refreshOrder,
+                      builder: (context, order, _) =>
+                          AppSegmentedControl<FeedRefreshOrder>(
+                        compact: true,
+                        value: order,
+                        segments: {
+                          FeedRefreshOrder.newestFirst:
+                              strings.feedRefreshOrderNewestFirst,
+                          FeedRefreshOrder.oldestFirst:
+                              strings.feedRefreshOrderOldestFirst,
+                        },
+                        onChanged: (picked) {
+                          unawaited(
+                            FeedRefreshSettings.setRefreshOrder(picked)
+                                .catchError((Object _) {
+                              if (context.mounted) {
+                                showAppToast(
+                                  context,
+                                  strings.settingsSaveFailed,
+                                  tone: AppToastTone.error,
+                                );
+                              }
+                            }),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   _section(context, strings.homeBoardsDefault,
                       defaults.isEmpty ? null : _grid(context, defaults)),
                   const SizedBox(height: 4),
@@ -610,16 +665,21 @@ class HomeBoardPanel extends StatelessWidget {
     return Column(children: [
       for (var start = 0; start < boards.length; start += columns) ...[
         if (start > 0) const SizedBox(height: _tileGap),
-        Row(children: [
-          for (var column = 0; column < columns; column++) ...[
-            if (column > 0) const SizedBox(width: _tileGap),
-            Expanded(
-              child: start + column < boards.length
-                  ? _tile(context, boards[start + column])
-                  : const SizedBox.shrink(),
-            ),
-          ],
-        ]),
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var column = 0; column < columns; column++) ...[
+                if (column > 0) const SizedBox(width: _tileGap),
+                Expanded(
+                  child: start + column < boards.length
+                      ? _tile(context, boards[start + column])
+                      : const SizedBox.shrink(),
+                ),
+              ],
+            ],
+          ),
+        ),
       ],
     ]);
   }
@@ -638,7 +698,7 @@ class HomeBoardPanel extends StatelessWidget {
         onPressed: () => onBoardPressed(board.key),
         child: Container(
           constraints: const BoxConstraints(minHeight: 42),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
           decoration: BoxDecoration(
             color: isSelected
                 ? colors.primary.withValues(alpha: .14)
@@ -656,11 +716,14 @@ class HomeBoardPanel extends StatelessWidget {
               Flexible(
                 child: SafeEmojiText(
                   homeBoardLabel(context, board),
-                  maxLines: 1,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
                   overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelLarge?.copyWith(
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontSize: 13,
+                    height: 1.18,
                     color: foreground,
-                    fontWeight: isSelected ? FontWeight.w600 : null,
+                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
                   ),
                 ),
               ),

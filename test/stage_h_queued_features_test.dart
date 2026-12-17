@@ -598,9 +598,7 @@ void main() {
       },
     )));
     await tester.pumpAndSettle();
-    expect(
-        tester.widget<PageView>(find.byType(PageView)).controller!.initialPage,
-        1);
+    expect(tester.widget<PageView>(find.byType(PageView)).controller!.page, 1);
     expect(built, {100});
     expect(selected.whereType<int>(), [100]);
   });
@@ -701,7 +699,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
-    final toggle = find.text('Liquid glass top bars');
+    final toggle = find.text('Translucent glass top bar');
     await tester.ensureVisible(toggle);
     await Scrollable.ensureVisible(tester.element(toggle), alignment: .5);
     await tester.pumpAndSettle();

@@ -1,3 +1,4 @@
+import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import 'dart:async';
 import 'dart:math' as math;
@@ -7,6 +8,25 @@ import 'package:material_ui/material_ui.dart';
 import 'emoji_catalog_store.dart';
 import 'emoji_text.dart';
 import '../ui/app_ui.dart';
+
+String _localizeEmojiCategory(BuildContext context, String? category) {
+  if (category == null) return ui(context, Copy.recent);
+  final strings = AppLocalizations.of(context);
+  final trimmed = category.trim();
+  if (strings != null) {
+    switch (trimmed) {
+      case '默认':
+        return strings.emojiCategoryDefault;
+      case '热门':
+        return strings.emojiCategoryPopular;
+      case '心情':
+        return strings.emojiCategoryMood;
+      case '动漫':
+        return strings.emojiCategoryAnime;
+    }
+  }
+  return ui(context, trimmed);
+}
 
 class EmojiPickerButton extends StatelessWidget {
   const EmojiPickerButton({
@@ -91,6 +111,7 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
       _category = activeCategory;
       _userSelectedCategory = true;
     }
+    unawaited(AppHaptics.tap(context));
     widget.controller.value = next;
     widget.onChanged(next.text);
     unawaited(widget.store.recordUse(token));
@@ -118,7 +139,9 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
               return const Center(child: CircularProgressIndicator());
             }
             final catalog = widget.store.catalog;
-            final groups = catalog.pickerGroups;
+            final locale = Localizations.maybeLocaleOf(context);
+            final groups =
+                catalog.pickerGroupsFor(languageCode: locale?.languageCode);
             final recent = widget.store.recentTokens
                 .where((token) => catalog.entries[token]?.visible == true)
                 .toList();
@@ -144,7 +167,7 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
                     Padding(
                       padding: const EdgeInsetsDirectional.only(end: 8),
                       child: AppPillButton(
-                        label: UiText(category ?? Copy.recent),
+                        label: Text(_localizeEmojiCategory(context, category)),
                         selected: selected == category,
                         onPressed: () => setState(() {
                           _category = category;

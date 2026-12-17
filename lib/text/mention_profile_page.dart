@@ -1,3 +1,4 @@
+import '../ui/app_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../detail/post_detail_api.dart';
@@ -116,14 +117,9 @@ class _MentionProfilePageState extends State<MentionProfilePage> {
       body: Center(
           child: _loading
               ? const CircularProgressIndicator()
-              : Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    if (_error != null)
-                      UiText(_error!, textAlign: TextAlign.center),
-                    TextButton(
-                        onPressed: _resolve, child: const UiText(Copy.retry)),
-                  ]))),
+              : AppStateView(
+                  title: _error ?? Copy.unableToLoadPleaseTryAgainLater,
+                  onRetry: _resolve)),
     );
   }
 }

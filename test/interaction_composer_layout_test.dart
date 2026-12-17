@@ -1,4 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,6 +50,16 @@ void main() {
       expect(find.byIcon(Icons.alternate_email), findsOneWidget);
       await tester.enterText(field, 'hello');
       await tester.pump();
+      if (repost) {
+        final toolbar = find.byKey(const ValueKey('composer-toolbar'));
+        expect(tester.getBottomLeft(quote).dy,
+            closeTo(tester.getTopLeft(toolbar).dy, 2));
+        tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pump();
+        expect(tester.getBottomLeft(quote).dy,
+            closeTo(tester.getTopLeft(toolbar).dy, 2));
+      }
       expect(
           tester
               .widget<FilledButton>(find.byKey(const Key('composer-send')))
@@ -142,6 +156,55 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a staged photo can be sent as original', (tester) async {
+    final directory = Directory.systemTemp.createTempSync('composer-original-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final photo = File('${directory.path}/photo.gif')
+      ..writeAsBytesSync(base64Decode(
+          'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'));
+    const picker = MethodChannel('plugins.flutter.io/image_picker');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (_) async => [photo.path]);
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+    OriginalPostDraft? sent;
+    await open(
+      tester,
+      ActionComposer(
+        title: 'Compose',
+        original: const OriginalPostDraft(),
+        sendOriginal: (draft) async {
+          sent = draft;
+        },
+      ),
+    );
+    final toggle = find.byKey(const ValueKey('composer-original-photo-toggle'));
+    expect(toggle, findsNothing);
+    await tester.tap(find.byTooltip('Add photos'));
+    final label = find.text('Original (0.04 KB)');
+    for (var i = 0; i < 200 && label.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await tester.pump();
+    }
+    expect(toggle, findsOneWidget);
+    expect(label, findsOneWidget);
+    expect(
+        find.descendant(
+            of: toggle, matching: find.byIcon(Icons.radio_button_unchecked)),
+        findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(
+        find.descendant(of: toggle, matching: find.byIcon(Icons.check_circle)),
+        findsOneWidget);
+    await tester.tap(find.byKey(const Key('composer-send')));
+    await tester.pumpAndSettle();
+    expect(sent?.originalPhotos, isTrue);
+    expect(sent?.photos, hasLength(1));
+    expect(find.byType(ActionComposer), findsNothing);
+  });
 
   testWidgets('close and back confirm before discarding unsaved input',
       (tester) async {

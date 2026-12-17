@@ -370,20 +370,30 @@ void main() {
     await tester.pumpAndSettle();
     final sheet = find.byType(BottomSheet);
     expect(sheet, findsOneWidget);
-    expect(find.descendant(of: sheet, matching: find.text('删除评论')), findsNothing);
-    expect(find.descendant(of: sheet, matching: find.text('查看图片')), findsNothing);
+    expect(
+        find.descendant(of: sheet, matching: find.text('删除评论')), findsNothing);
+    expect(
+        find.descendant(of: sheet, matching: find.text('查看图片')), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     // Own image comment shows quoted preview card, 查看图片, and 删除评论.
-    await tester.ensureVisible(find.text('我的带图评论'));
+    await Scrollable.ensureVisible(
+      tester.element(find.text('我的带图评论')),
+      alignment: 0.4,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('我的带图评论'));
     await tester.pumpAndSettle();
     expect(sheet, findsOneWidget);
-    expect(find.descendant(of: sheet, matching: find.text('我自己')), findsOneWidget);
-    expect(find.descendant(of: sheet, matching: find.text('我的带图评论')), findsOneWidget);
-    expect(find.descendant(of: sheet, matching: find.text('查看图片')), findsOneWidget);
-    expect(find.descendant(of: sheet, matching: find.text('删除评论')), findsOneWidget);
+    expect(
+        find.descendant(of: sheet, matching: find.text('我自己')), findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('我的带图评论')),
+        findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('查看图片')),
+        findsOneWidget);
+    expect(find.descendant(of: sheet, matching: find.text('删除评论')),
+        findsOneWidget);
 
     await tester.tap(find.descendant(of: sheet, matching: find.text('查看图片')));
     await tester.pumpAndSettle();
@@ -400,7 +410,9 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '删除评论'));
     await tester.pumpAndSettle();
 
-    expect(writes.any((w) => w.$1 == '/comments/destroy' && w.$2['cid'] == '501'), isTrue);
+    expect(
+        writes.any((w) => w.$1 == '/comments/destroy' && w.$2['cid'] == '501'),
+        isTrue);
     expect(
         desktopWrites.any(
             (w) => w.$1 == '/ajax/comments/destroy' && w.$2['cid'] == '501'),
@@ -601,11 +613,12 @@ void main() {
     expect(sheetOrderToggle, findsOneWidget);
     await tester.tap(sheetOrderToggle);
     await tester.pump();
-    expect(
-        find.descendant(of: sheetOrderToggle, matching: find.text('按时间')),
+    expect(find.descendant(of: sheetOrderToggle, matching: find.text('按时间')),
         findsOneWidget);
     expect(find.text('热序回复1'), findsOneWidget);
-    expect(find.descendant(of: sheet, matching: find.byType(LinearProgressIndicator)),
+    expect(
+        find.descendant(
+            of: sheet, matching: find.byType(LinearProgressIndicator)),
         findsOneWidget);
     pendingTime.complete({
       'ok': 1,
@@ -747,7 +760,8 @@ void main() {
     expect(find.text('兜底展示的通知回复'), findsOneWidget);
   });
 
-  testWidgets('CommentLikeMenu like button stays active after rebuild while menu is open',
+  testWidgets(
+      'CommentLikeMenu like button stays active after rebuild while menu is open',
       (tester) async {
     var likes = 0;
     final actions = PostActionsApi(
@@ -928,14 +942,15 @@ void main() {
 
     final chainView = find.byKey(const ValueKey('sub-comment-chain-703'));
     expect(chainView, findsOneWidget);
-    expect(find.text('对话链'), findsOneWidget);
+    expect(find.text('评论对话'), findsOneWidget);
     expect(find.text('独立子评论无强关联'), findsNothing);
     expect(
       find.descendant(of: chainView, matching: find.text('主评论700')),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('missing-chain-node-702')), findsOneWidget);
-    expect(find.text('原评论未加载 · 回复摘要'), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('missing-chain-node-702')), findsOneWidget);
+    expect(find.text('原评论暂未加载'), findsOneWidget);
     expect(find.text('未加载父评论摘要'), findsOneWidget);
     expect(
       find.descendant(of: chainView, matching: find.text('直接下级子回复')),
@@ -943,7 +958,8 @@ void main() {
     );
 
     // 3. Loading more context upgrades the missing ancestor summary to the real comment.
-    final loadContext = find.byKey(const ValueKey('sub-comment-chain-load-more'));
+    final loadContext =
+        find.byKey(const ValueKey('sub-comment-chain-load-more'));
     await tester.ensureVisible(loadContext);
     await tester.tap(loadContext);
     await tester.pumpAndSettle();
@@ -1061,7 +1077,7 @@ void main() {
     expect(find.byType(SubCommentSheet), findsOneWidget);
     final chainView = find.byKey(const ValueKey('sub-comment-chain-902'));
     expect(chainView, findsOneWidget);
-    expect(find.text('对话链'), findsOneWidget);
+    expect(find.text('评论对话'), findsOneWidget);
     expect(
       find.descendant(of: chainView, matching: find.text('小楼根评论')),
       findsOneWidget,

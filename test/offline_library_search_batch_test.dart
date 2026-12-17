@@ -10,6 +10,7 @@ import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/reading/reading_collection_controls.dart';
 import 'package:flutterweibo/widgets/auto_pagination.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
 import 'package:flutterweibo/reading/reading_query.dart';
 
@@ -216,8 +217,10 @@ void main() {
       await tester.pumpWidget(page('1'));
       await _until(
           tester, () => find.text('Separate copies').evaluate().isNotEmpty);
+      expect(tester.widget<PostCard>(find.byType(PostCard)).footer, isNotNull);
       await tester.tap(find.text('选择'));
       await tester.pump();
+      expect(tester.widget<PostCard>(find.byType(PostCard)).footer, isNull);
       await tester.tap(find.byType(Checkbox));
       await tester.pump();
       await tester.tap(find.text('移除所选'));

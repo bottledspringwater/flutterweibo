@@ -169,6 +169,7 @@ class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
               FavoriteTag(id: id, name: name, count: tag.count),
             ]);
           case _View.delete:
+            unawaited(AppHaptics.heavy(context));
             await api.deleteTag(uid, tag!.id);
             onWritten(tag.id, const []);
           case _View.assign:
@@ -225,6 +226,7 @@ class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
           controller: _name,
           label: label,
           enabled: _canEdit,
+          onSubmitted: (_) => _submit(),
           onChanged: (_) {
             if (_error != null) setState(() => _error = null);
           },
@@ -251,6 +253,7 @@ class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
           progress: (_catalog.uid, _catalog.next?.parameters['page']),
           onLoadMore: _catalog.loadMore,
           child: ListView.builder(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             key: PageStorageKey(_view),
             itemCount: rows.length + 2,
             itemBuilder: (context, index) {
@@ -454,15 +457,11 @@ class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
                     onPressed: _canEdit ? _submit : null,
                   ),
                 if (delete)
-                  AppSection(children: [
-                    AppRow(
+                  AppPillButton(
                       key: const ValueKey('confirm-delete-favorite-tag'),
-                      title: strings.favoriteTagDelete,
+                      label: Text(strings.favoriteTagDelete),
                       destructive: true,
-                      showChevron: false,
-                      onTap: _canEdit ? _submit : null,
-                    ),
-                  ]),
+                      onPressed: _canEdit ? _submit : null),
               ],
             ),
           ),

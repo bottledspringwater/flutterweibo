@@ -21,6 +21,13 @@ class EmojiScope extends InheritedNotifier<EmojiCatalogStore> {
       context.dependOnInheritedWidgetOfExactType<EmojiScope>()?.notifier;
 }
 
+/// Matches Weibo emoticon shortcodes, `@mentions`, and `#topics#` while
+/// skipping `#` followed by emoji variation selectors or keycap marks.
+final RegExp weiboInlineTokenPattern = RegExp(
+  r'\[[^\[\]\r\n]{1,32}\]|→_→|@[\p{L}\p{N}_\-·]+|#(?![\uFE0F\u20E3])(?:[^#\n]|#(?=[\uFE0F\u20E3]))+#(?![\uFE0F\u20E3])',
+  unicode: true,
+);
+
 /// The stored text still contains the exact Weibo shortcodes.
 class EmojiText extends StatefulWidget {
   const EmojiText(this.text,

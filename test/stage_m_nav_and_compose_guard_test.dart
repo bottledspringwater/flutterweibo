@@ -26,7 +26,7 @@ import 'package:flutterweibo/ui/app_glass.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 
 const _guardKey = 'weibo.appearance.long_press_to_compose';
-const _hint = '误点了新微博？可开启“长按才打开新微博”';
+const _hint = '误点了发微博？可开启“长按底栏加号发微博”';
 const _messagesLayout = {'weibo.appearance.message_layout': 'notifications'};
 const _homePages = ValueKey('home-board-pages');
 const _messagePages = ValueKey('messages-tab-pages');
@@ -324,6 +324,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '标签页');
+    await tester.pumpAndSettle();
     final title = find.text('标签页左右滑动切换');
     await tester.scrollUntilVisible(title, 120,
         scrollable: find.byType(Scrollable).first);
@@ -391,7 +393,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
-    final label = find.text('长按才打开新微博');
+    await tester.enterText(find.byType(TextField), '长按底栏');
+    await tester.pumpAndSettle();
+    final label = find.text('长按底栏加号发微博');
     await tester.scrollUntilVisible(label, 180,
         scrollable: find.byType(Scrollable).first);
     await tester.ensureVisible(label);
@@ -510,13 +514,16 @@ void main() {
           : const SizedBox.shrink(),
     );
 
-    await tester.drag(find.byType(ListView), const Offset(0, -100));
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
     await tester.pumpAndSettle();
+    final list = tester.widget<ListView>(find.byType(ListView));
+    expect(list.controller!.offset, greaterThanOrEqualTo(120));
 
     await tester.tap(_bottomTab('首页'));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
 
+    expect(list.controller!.offset, list.controller!.position.minScrollExtent);
     await tester.tap(find.text('回到刚才触发'));
     await tester.pumpAndSettle();
 
@@ -557,6 +564,8 @@ void main() {
 
     expect(find.text('信息流长按点赞'), findsNothing);
 
+    await tester.enterText(find.byType(TextField), '转评赞');
+    await tester.pumpAndSettle();
     final actionsTitle = find.text('长按才触发转评赞');
     await tester.scrollUntilVisible(actionsTitle, 180,
         scrollable: find.byType(Scrollable).first);

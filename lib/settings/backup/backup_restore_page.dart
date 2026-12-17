@@ -126,6 +126,7 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
               onTap: () => Navigator.of(sheet).pop(BackupRestoreMode.merge),
             ),
             AppRow(
+              destructive: true,
               title: strings.backupOverwrite,
               subtitle: strings.backupOverwriteDescription,
               onTap: () => Navigator.of(sheet).pop(BackupRestoreMode.overwrite),
@@ -185,6 +186,7 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
           );
           if (!mounted || !confirmed) return;
           await _cloud!.deleteSnapshot(snapshot.id);
+          _success(strings.backupDeleted);
           await _loadCloud();
         }
       });
@@ -200,9 +202,16 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
     final strings = _strings;
     final cloud = _cloud;
     return Scaffold(
-      appBar: AppBar(title: Text(strings.backupSettings)),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
-        if (_busy) const LinearProgressIndicator(),
+      appBar: AppBar(
+        title: Text(strings.backupSettings),
+        bottom: _busy
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(2),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            : null,
+      ),
+      body: ListView(padding: appPagePadding(context), children: [
         AppSection(title: strings.backupFiles, children: [
           AppRow(
               icon: Icons.upload_file_outlined,
@@ -215,7 +224,7 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
               onTap: _busy ? null : _import),
         ]),
         if (cloud != null) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: appSectionGap),
           AppSection(title: cloud.label, children: [
             if (_availability == BackupAvailability.available) ...[
               AppRow(

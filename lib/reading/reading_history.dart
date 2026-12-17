@@ -11,6 +11,7 @@ import '../l10n/ui_text.dart';
 import 'reading_store.dart';
 import 'reading_query.dart';
 import 'reading_collection_controls.dart';
+import '../ui/app_theme_data.dart' show appCapsuleRadius;
 import '../ui/app_ui.dart';
 
 class ReadingScope extends InheritedWidget {
@@ -188,75 +189,33 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
     final colors = theme.colorScheme;
     final mediaOnly = _query.mediaOnly;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
       child: Row(
         children: [
           Expanded(
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 36),
-              decoration: BoxDecoration(
-                color: colors.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(18),
-              ),
-              padding: const EdgeInsetsDirectional.only(start: 10, end: 4),
-              child: Row(
-                children: [
-                  Icon(Icons.search, size: 18, color: colors.onSurfaceVariant),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: TextField(
-                      controller: _search,
-                      style: theme.textTheme.bodyMedium,
-                      textAlignVertical: TextAlignVertical.center,
-                      textInputAction: TextInputAction.search,
-                      decoration: InputDecoration(
-                        hintText: s.readingLocalSearch,
-                        hintStyle: theme.textTheme.bodyMedium
-                            ?.copyWith(color: colors.onSurfaceVariant),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 7),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                      ),
-                      onChanged: (text) => _filter(text, mediaOnly),
-                    ),
-                  ),
-                  if (_search.text.isNotEmpty)
-                    IconButton(
-                      tooltip: s.clear,
-                      style: IconButton.styleFrom(
-                        minimumSize: const Size(28, 28),
-                        maximumSize: const Size(28, 28),
-                        padding: EdgeInsets.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      iconSize: 16,
-                      icon: const Icon(Icons.close),
-                      onPressed: () {
-                        _search.clear();
-                        _filter('', mediaOnly);
-                      },
-                    ),
-                ],
-              ),
-            ),
+            child: AppSearchField(
+                controller: _search,
+                hintText: s.readingLocalSearch,
+                capsule: true,
+                clearTooltip: s.clear,
+                clearIcon: Icons.close,
+                onChanged: (text) => _filter(text, mediaOnly),
+                onSubmitted: (text) => _filter(text, mediaOnly)),
           ),
           const SizedBox(width: 6),
           Tooltip(
             message: mediaOnly ? s.readingFilterAll : s.readingFilterMedia,
             child: AppPressable(
               onPressed: () => _filter(_search.text, !mediaOnly),
-              borderRadius: BorderRadius.circular(18),
+              borderRadius: BorderRadius.circular(appCapsuleRadius),
               child: Container(
-                height: 36,
-                width: 36,
+                height: 44,
+                width: 44,
                 decoration: BoxDecoration(
                   color: mediaOnly
                       ? colors.primary.withValues(alpha: 0.16)
                       : colors.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(appCapsuleRadius),
                 ),
                 alignment: Alignment.center,
                 child: Icon(
@@ -264,8 +223,7 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
                       ? Icons.photo_library_rounded
                       : Icons.photo_library_outlined,
                   size: 18,
-                  color:
-                      mediaOnly ? colors.primary : colors.onSurfaceVariant,
+                  color: mediaOnly ? colors.primary : colors.onSurfaceVariant,
                 ),
               ),
             ),
@@ -274,8 +232,7 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
             TextButton(
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 36),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                minimumSize: const Size(44, 44),
               ),
               onPressed: _busy
                   ? null
@@ -288,8 +245,7 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
             IconButton(
               tooltip: s.clearReadingHistoryQuestion,
               padding: EdgeInsets.zero,
-              constraints:
-                  const BoxConstraints.tightFor(width: 36, height: 36),
+              constraints: const BoxConstraints.tightFor(width: 44, height: 44),
               iconSize: 20,
               onPressed: _busy ? null : () => _remove(),
               icon: const Icon(Icons.delete_outline),
@@ -364,56 +320,59 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
         final body = !active
             ? const SizedBox.shrink()
             : Column(children: [
-                  if (widget.embedded)
-                    _compactToolbar(
-                      context,
-                      s: s,
-                      active: active,
-                      hasHistory: history.isNotEmpty,
-                      hasPosts: posts.isNotEmpty,
-                      selecting: selecting,
-                    )
-                  else
-                    ReadingCollectionFilters(
-                        controller: _search,
-                        mediaOnly: _query.mediaOnly,
-                        onChanged: _filter),
-                  Expanded(
-                      child: snapshot.connectionState != ConnectionState.done &&
-                              !snapshot.hasData
-                          ? const Center(child: CircularProgressIndicator())
-                          : snapshot.hasError
-                              ? Center(
-                                  child: TextButton(
-                                      onPressed: () => setState(() {
-                                            _history = _readHistory();
-                                          }),
-                                      child: UiText(Copy
-                                          .unableToLoadPleaseTryAgainLater)))
-                              : posts.isEmpty
-                                  ? Center(
-                                      child: ReadingCollectionEmpty(
-                                      label: _query.active
-                                          ? s.readingNoMatches
-                                          : s.noReadingHistory,
-                                      onReset: !_query.active
-                                          ? null
-                                          : () {
-                                              _search.clear();
-                                              _filter('', false);
-                                            },
-                                    ))
-                                  : AppRefreshIndicator(
-                                      onRefresh: () async {
-                                        final reload = _readHistory();
-                                        if (mounted) {
-                                          setState(() {
-                                            _history = reload;
-                                          });
-                                        }
-                                        await reload;
-                                      },
-                                      child: ListView.builder(
+                if (widget.embedded)
+                  _compactToolbar(
+                    context,
+                    s: s,
+                    active: active,
+                    hasHistory: history.isNotEmpty,
+                    hasPosts: posts.isNotEmpty,
+                    selecting: selecting,
+                  )
+                else
+                  ReadingCollectionFilters(
+                      controller: _search,
+                      mediaOnly: _query.mediaOnly,
+                      onChanged: _filter),
+                Expanded(
+                    child: snapshot.connectionState != ConnectionState.done &&
+                            !snapshot.hasData
+                        ? const Center(child: CircularProgressIndicator())
+                        : snapshot.hasError
+                            ? Center(
+                                child: TextButton(
+                                    onPressed: () => setState(() {
+                                          _history = _readHistory();
+                                        }),
+                                    child: UiText(
+                                        Copy.unableToLoadPleaseTryAgainLater)))
+                            : posts.isEmpty
+                                ? Center(
+                                    child: ReadingCollectionEmpty(
+                                    label: _query.active
+                                        ? s.readingNoMatches
+                                        : s.noReadingHistory,
+                                    onReset: !_query.active
+                                        ? null
+                                        : () {
+                                            _search.clear();
+                                            _filter('', false);
+                                          },
+                                  ))
+                                : AppRefreshIndicator(
+                                    onRefresh: () async {
+                                      final reload = _readHistory();
+                                      if (mounted) {
+                                        setState(() {
+                                          _history = reload;
+                                        });
+                                      }
+                                      await reload;
+                                    },
+                                    child: ListView.builder(
+                                      keyboardDismissBehavior:
+                                          ScrollViewKeyboardDismissBehavior
+                                              .onDrag,
                                       primary: false,
                                       physics:
                                           const AlwaysScrollableScrollPhysics(),
@@ -428,30 +387,20 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
                                           getJson: widget.api.getJson,
                                         );
                                         if (selecting) {
-                                          return Row(
-                                            key: ValueKey(post.id),
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Checkbox(
-                                                semanticLabel:
-                                                    s.readingSelectPost,
-                                                value:
-                                                    selected.contains(post.id),
-                                                onChanged: _busy
-                                                    ? null
-                                                    : (_) => setState(() {
-                                                          if (!selected
-                                                              .remove(post.id))
-                                                            selected
-                                                                .add(post.id);
-                                                        }),
-                                              ),
-                                              Expanded(
-                                                  child: IgnorePointer(
-                                                      child: card)),
-                                            ],
-                                          );
+                                          return SelectablePostRow(
+                                              key: ValueKey(post.id),
+                                              semanticLabel:
+                                                  s.readingSelectPost,
+                                              selected:
+                                                  selected.contains(post.id),
+                                              onToggle: _busy
+                                                  ? null
+                                                  : () => setState(() {
+                                                        if (!selected
+                                                            .remove(post.id))
+                                                          selected.add(post.id);
+                                                      }),
+                                              child: card);
                                         }
                                         return Column(
                                           key: ValueKey(post.id),
@@ -474,7 +423,7 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
                                         );
                                       },
                                     ))),
-                ]);
+              ]);
         if (widget.omitAppBar) {
           return Column(children: [
             Expanded(child: body),

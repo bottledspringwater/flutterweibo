@@ -3,12 +3,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../navigation/home_board_navigation.dart' show HomeStyleTabs;
 import '../navigation/tab_swipe_pages.dart';
+import '../ui/app_theme_data.dart'
+    show appCapsuleRadius, appCardDividerColor, appCardDividerThickness;
 import '../ui/app_ui.dart';
 
 export '../navigation/tab_swipe_pages.dart'
     show SliverHorizontalSlide, TabSwipeDetector;
 
-/// Shared Android top-bar action button that jumps the active profile view back to the top.
+/// Scrolls the active profile to the top on platforms without the iOS status-bar gesture.
 class ProfileBackToTopAction extends StatelessWidget {
   const ProfileBackToTopAction({
     super.key,
@@ -69,7 +71,7 @@ class ProfileTabStrip extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final showPinnedControl = onPinnedBack == null &&
-        theme.platform == TargetPlatform.android &&
+        theme.platform != TargetPlatform.iOS &&
         pinnedProgress != null &&
         canScroll != null &&
         onBackToTop != null;
@@ -88,7 +90,9 @@ class ProfileTabStrip extends StatelessWidget {
                   builder: (context, progress, _) {
                     final show = progress > 0.45;
                     return AnimatedContainer(
-                      duration: const Duration(milliseconds: 140),
+                      duration: appReduceMotion(context)
+                          ? Duration.zero
+                          : const Duration(milliseconds: 140),
                       curve: Curves.easeOutCubic,
                       width: show ? 36 : 0,
                       height: 36,
@@ -103,18 +107,15 @@ class ProfileTabStrip extends StatelessWidget {
                                 child: AppPressable(
                                   key: const ValueKey('profile-pinned-back'),
                                   onPressed: onPinnedBack,
-                                  borderRadius: BorderRadius.circular(18),
+                                  borderRadius:
+                                      BorderRadius.circular(appCapsuleRadius),
                                   child: Container(
                                     decoration: BoxDecoration(
                                       color: colors.surfaceContainerHigh,
                                       shape: BoxShape.circle,
                                     ),
                                     alignment: Alignment.center,
-                                    child: Icon(
-                                      Icons.arrow_back_ios_new_rounded,
-                                      size: 16,
-                                      color: colors.onSurface,
-                                    ),
+                                    child: const BackButtonIcon(),
                                   ),
                                 ),
                               ),
@@ -149,7 +150,9 @@ class ProfileTabStrip extends StatelessWidget {
                             final show = pinnedProgress!.value > 0.45 &&
                                 canScroll!.value;
                             return AnimatedContainer(
-                              duration: const Duration(milliseconds: 140),
+                              duration: appReduceMotion(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 140),
                               curve: Curves.easeOutCubic,
                               width: show ? (trailing != null ? 38 : 32) : 0,
                               height: 32,
@@ -167,8 +170,8 @@ class ProfileTabStrip extends StatelessWidget {
                                             key: const ValueKey(
                                                 'profile-pinned-scroll-to-top'),
                                             onPressed: onBackToTop,
-                                            borderRadius:
-                                                BorderRadius.circular(16),
+                                            borderRadius: BorderRadius.circular(
+                                                appCapsuleRadius),
                                             child: Container(
                                               width: 32,
                                               height: 32,
@@ -198,7 +201,10 @@ class ProfileTabStrip extends StatelessWidget {
                 ),
             ],
           ),
-          Divider(height: 1, thickness: 1, color: colors.outlineVariant),
+          Divider(
+              height: appCardDividerThickness,
+              thickness: appCardDividerThickness,
+              color: appCardDividerColor(theme)),
         ],
       ),
     );
@@ -244,4 +250,107 @@ class _ProfileTabSwipeDetectorState extends State<ProfileTabSwipeDetector> {
         progress: widget.pageProgress ?? _internalProgress,
         child: widget.child,
       );
+}
+
+class ProfileMetricEntry {
+  const ProfileMetricEntry({
+    required this.child,
+    required this.estimatedWidth,
+  });
+
+  final Widget child;
+  final double estimatedWidth;
+}
+
+/// Renders inline profile metrics separated by [separatorText] within each
+/// visual row so line wraps never leave a trailing or leading separator dot.
+class ProfileStatsWrap extends StatelessWidget {
+  const ProfileStatsWrap({
+    super.key,
+    required this.entries,
+    this.separatorText = ' · ',
+    this.separatorStyle,
+    this.runSpacing = 2,
+  });
+
+  final List<ProfileMetricEntry> entries;
+  final String separatorText;
+  final TextStyle? separatorStyle;
+  final double runSpacing;
+
+  static double measureTextWidth(
+    BuildContext context,
+    String text,
+    TextStyle? style,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      maxLines: 1,
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (entries.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxWidth = constraints.maxWidth;
+        final sepWidth =
+            measureTextWidth(context, separatorText, separatorStyle);
+        final rows = <List<Widget>>[];
+        var currentRow = <Widget>[];
+        var currentWidth = 0.0;
+        for (final entry in entries) {
+          final itemWidth = entry.estimatedWidth;
+          if (currentRow.isEmpty) {
+            currentRow.add(entry.child);
+            currentWidth = itemWidth;
+            continue;
+          }
+          if (!maxWidth.isFinite ||
+              currentWidth + sepWidth + itemWidth + 0.5 <= maxWidth) {
+            currentRow.add(entry.child);
+            currentWidth += sepWidth + itemWidth;
+          } else {
+            rows.add(currentRow);
+            currentRow = <Widget>[entry.child];
+            currentWidth = itemWidth;
+          }
+        }
+        if (currentRow.isNotEmpty) rows.add(currentRow);
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var r = 0; r < rows.length; r++) ...[
+              if (r > 0) SizedBox(height: runSpacing),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  for (var i = 0; i < rows[r].length; i++) ...[
+                    if (i > 0) Text(separatorText, style: separatorStyle),
+                    if (rows[r].length == 1)
+                      Flexible(child: rows[r][i])
+                    else
+                      rows[r][i],
+                  ],
+                ],
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
 }

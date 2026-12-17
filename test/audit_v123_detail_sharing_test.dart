@@ -222,7 +222,9 @@ void main() {
         ),
       ));
       await tester.pumpAndSettle();
-      expect(find.text('旧'), findsOneWidget);
+      expect(find.byKey(const ValueKey('edit-history-diff-text-0')),
+          findsOneWidget);
+      expect(find.textContaining('旧'), findsOneWidget);
       expect(find.text('新'), findsOneWidget);
       expect(store.entriesFor('8101'), isEmpty);
 

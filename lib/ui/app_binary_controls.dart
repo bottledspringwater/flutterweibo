@@ -62,7 +62,7 @@ class AppCycleToggle<T> extends StatelessWidget {
                 onChanged!(nextValue);
               },
         child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: compact ? 32 : 36),
+          constraints: const BoxConstraints(minHeight: 44),
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: compact ? 8 : 10,
@@ -199,8 +199,9 @@ Future<T?> showAppChoiceMenu<T>(
                     fontWeight: option.value == value
                         ? FontWeight.w600
                         : FontWeight.w400,
-                    color:
-                        option.value == value ? colors.primary : colors.onSurface,
+                    color: option.value == value
+                        ? colors.primary
+                        : colors.onSurface,
                   ),
                 ),
               ),
@@ -295,49 +296,48 @@ class AppChoiceMenuButton<T> extends StatelessWidget {
                     onChanged!(picked);
                   }
                 },
-          child: Container(
-            height: compact ? 32 : 36,
-            padding: EdgeInsetsDirectional.fromSTEB(
-              compact ? 10 : 12,
-              0,
-              compact ? 6 : 8,
-              0,
-            ),
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: capsule,
-              border: !ghost && !highlighted && colors.surface == Colors.black
-                  ? Border.all(
-                      color: colors.outlineVariant,
-                      width: appDividerThickness,
-                    )
-                  : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: Text(
-                    resolvedLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: (compact
-                            ? theme.textTheme.labelMedium
-                            : theme.textTheme.labelLarge)
-                        ?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: foreground,
+          child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Container(
+                    height: compact ? 32 : 36,
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      compact ? 10 : 12,
+                      0,
+                      compact ? 6 : 8,
+                      0,
                     ),
-                  ),
-                ),
-                Icon(
-                  Icons.arrow_drop_down_rounded,
-                  size: 18,
-                  color: chevronColor,
-                ),
-              ],
-            ),
-          ),
+                    decoration: BoxDecoration(
+                      color: background,
+                      borderRadius: capsule,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            resolvedLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: (compact
+                                    ? theme.textTheme.labelMedium
+                                    : theme.textTheme.labelLarge)
+                                ?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: foreground,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.arrow_drop_down_rounded,
+                          size: 18,
+                          color: chevronColor,
+                        ),
+                      ],
+                    ),
+                  ))),
         ),
       ),
     );

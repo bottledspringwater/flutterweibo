@@ -1,3 +1,4 @@
+import '../ui/app_ui.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -61,6 +62,7 @@ class ComposerEntityPicker extends StatefulWidget {
 }
 
 class _ComposerEntityPickerState extends State<ComposerEntityPicker> {
+  final _search = TextEditingController();
   Timer? _debounce;
   int _revision = 0;
   String? _name;
@@ -70,6 +72,7 @@ class _ComposerEntityPickerState extends State<ComposerEntityPicker> {
 
   @override
   void dispose() {
+    _search.dispose();
     _debounce?.cancel();
     super.dispose();
   }
@@ -113,53 +116,51 @@ class _ComposerEntityPickerState extends State<ComposerEntityPicker> {
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
-    return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: FractionallySizedBox(
-        heightFactor: .78,
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(
-              children: [
-                TextField(
-                  autofocus: true,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    prefixIcon: const Icon(Icons.search),
-                    labelText: widget.entity == ComposerEntity.mention
-                        ? strings.composerMentionSearch
-                        : strings.composerTopicSearch,
-                  ),
-                  onChanged: _changed,
-                ),
-                if (_loading) const LinearProgressIndicator(),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      if (_name case final name?)
-                        TextButton(
-                          onPressed: () => _choose(name),
-                          child: Text(strings
-                              .composerInsertTyped(widget.entity.token(name))),
-                        ),
-                      for (final suggestion in _suggestions)
-                        ListTile(
-                          title: SafeEmojiText(widget.entity.token(suggestion)),
-                          onTap: () => _choose(suggestion),
-                        ),
-                      if (_failed)
-                        const ListTile(
-                          title: UiText(
-                              Copy.searchFailedCheckYourConnectionAndTry),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
+    return FractionallySizedBox(
+      heightFactor: .78,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Column(
+          children: [
+            AppSearchField(
+                controller: _search,
+                autofocus: true,
+                hintText: widget.entity == ComposerEntity.mention
+                    ? strings.composerMentionSearch
+                    : strings.composerTopicSearch,
+                onChanged: _changed,
+                onSubmitted: (text) {
+                  final name = widget.entity.name(text);
+                  if (name != null) _choose(name);
+                },
+                clearTooltip: strings.clear),
+            if (_loading) const LinearProgressIndicator(),
+            Expanded(
+              child: ListView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                children: [
+                  if (_name case final name?)
+                    TextButton(
+                      onPressed: () => _choose(name),
+                      child: Text(strings
+                          .composerInsertTyped(widget.entity.token(name))),
+                    ),
+                  for (final suggestion in _suggestions)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: SafeEmojiText(widget.entity.token(suggestion)),
+                      onTap: () => _choose(suggestion),
+                    ),
+                  if (_failed)
+                    const ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: UiText(Copy.searchFailedCheckYourConnectionAndTry),
+                    ),
+                ],
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );

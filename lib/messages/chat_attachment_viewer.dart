@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 import '../emoji/safe_emoji_text.dart';
 import '../feed/floating_video_overlay.dart';
+import '../feed/media_system_control.dart';
 import '../feed/video_playback_settings.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
@@ -33,6 +34,7 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
   ReadingStore? _store;
   File? _file;
   VideoPlayerController? _player;
+  bool _videoMuted = false;
   bool _started = false,
       _loading = true,
       _exporting = false,
@@ -92,6 +94,14 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
     }
   }
 
+  Future<void> _play(VideoPlayerController player) async {
+    bool current() => _current && _foreground && identical(_player, player);
+    if (widget.attachment.kind == ChatAttachmentKind.video) {
+      await syncVideoAudioMix(_videoMuted, current);
+    }
+    if (current()) await player.play();
+  }
+
   Future<void> _load() async {
     final revision = ++_loadRevision;
     bool active() => revision == _loadRevision && _current;
@@ -131,14 +141,31 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
       final file = lease.file;
       setState(() => _file = file);
       if (playback) {
-        final player = VideoPlayerController.file(file);
+        final isVideo = widget.attachment.kind == ChatAttachmentKind.video;
+        final muted = isVideo && VideoPlaybackSettings.muteVideo.value;
+        final autoPlay = isVideo && VideoPlaybackSettings.autoPlayVideo.value;
+        if (muted || autoPlay) {
+          await MediaSystemControl.setAudioMixWithOthers(muted);
+          if (!active()) return;
+        }
+        _videoMuted = muted;
+        final player = VideoPlayerController.file(
+          file,
+          videoPlayerOptions: isVideo
+              ? VideoPlayerOptions(mixWithOthers: muted || !autoPlay)
+              : null,
+        );
         _player = player;
         try {
           await player.initialize();
           if (!active()) return;
-          if (_foreground &&
-              widget.attachment.kind == ChatAttachmentKind.video &&
-              VideoPlaybackSettings.autoPlayVideo.value) {
+          if (muted) {
+            await player.setVolume(0.0);
+            if (!active()) return;
+            await MediaSystemControl.setAudioMixWithOthers(true);
+            if (!active()) return;
+          }
+          if (_foreground && autoPlay) {
             await player.play();
           }
           if (active()) setState(() {});
@@ -215,12 +242,8 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
             child: _loading && _file == null
                 ? const CircularProgressIndicator()
                 : _error != null
-                    ? Column(mainAxisSize: MainAxisSize.min, children: [
-                        UiText(_error!),
-                        if (_current)
-                          TextButton(
-                              onPressed: _load, child: Text(strings.retry))
-                      ])
+                    ? AppStateView(
+                        title: _error!, onRetry: _current ? _load : null)
                     : player != null &&
                             player.value.isInitialized &&
                             !_playbackError &&
@@ -243,7 +266,7 @@ class _ChatAttachmentViewerState extends State<ChatAttachmentViewer>
                                               : strings.chatPlay,
                                           onPressed: () => value.isPlaying
                                               ? player.pause()
-                                              : player.play(),
+                                              : _play(player),
                                           icon: Icon(
                                               value.isPlaying
                                                   ? Icons.pause_circle_outline

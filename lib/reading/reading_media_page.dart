@@ -18,11 +18,11 @@ class ReadingMediaPage extends StatelessWidget {
       body: ValueListenableBuilder(
         valueListenable: settings,
         builder: (context, size, _) => ListView(
-          padding: const EdgeInsets.all(16),
+          padding: appPagePadding(context),
           children: [
             AppSection(title: strings.readingTextPreview, children: [
               Padding(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(appCardInnerHorizontal),
                 child: Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: EmojiText(strings.readingTextSample,

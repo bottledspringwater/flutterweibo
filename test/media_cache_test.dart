@@ -40,8 +40,8 @@ void main() {
 
   test('a media HTTP 404 records only the sanitized path', () async {
     final transfer = StreamTransfer(client: _MissingMediaClient.new);
-    await expectLater(transfer.fetch(Uri.parse(privateUrl)),
-        throwsA(isA<HttpException>()));
+    await expectLater(
+        transfer.fetch(Uri.parse(privateUrl)), throwsA(isA<HttpException>()));
     final event = Map.of(DiagnosticLog.app.snapshot().last)..remove('atMs');
     expect(event, {
       'event': 'http',
@@ -50,6 +50,35 @@ void main() {
       'path': '/media/wx4/orj360/jpg',
       'http': 404,
     });
+  });
+
+  test('generic image MIME requires an image extension or legacy Sina path',
+      () async {
+    const legacy =
+        'https://ss1.sinaimg.cn/large/0123456789abcdef0123456789abcdef&690';
+    const jpg = 'https://wx1.sinaimg.cn/large/photo.jpg';
+    var index = 0;
+    for (final mime in [
+      'application/octet-stream',
+      '',
+      'binary/octet-stream',
+      'text/html',
+      'application/json'
+    ]) {
+      final cache = MediaCache(store,
+          fetch: (_) async => MediaResponse(
+              bytes: Stream.value([1, 2, 3]), contentType: mime, length: 3));
+      for (final path in [jpg, legacy, 'https://wx1.sinaimg.cn/large/photo']) {
+        final result = cache.obtain('1', '$path?case=${index++}');
+        if ((path == jpg || path == legacy) &&
+            mime != 'text/html' &&
+            mime != 'application/json') {
+          expect(await (await result)!.readAsBytes(), [1, 2, 3]);
+        } else {
+          await expectLater(result, throwsFormatException);
+        }
+      }
+    }
   });
 
   test('an invalid MIME type records only the sanitized effective path',

@@ -5,6 +5,48 @@ import '../l10n/app_localizations.dart';
 import 'user_identity.dart';
 import 'identity_display_settings.dart';
 
+bool isSameWeiboUid(String? a, String? b) {
+  final left = a?.trim() ?? '';
+  final right = b?.trim() ?? '';
+  return left.isNotEmpty && left == right;
+}
+
+class PostAuthorBadge extends StatelessWidget {
+  const PostAuthorBadge({super.key, this.compact = false});
+
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('zh'));
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final colors = theme.colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: colors.primary.withValues(alpha: dark ? 0.17 : 0.13),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      padding: compact
+          ? const EdgeInsets.symmetric(horizontal: 5, vertical: 1)
+          : const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
+      child: Text(
+        strings.postAuthorBadge,
+        maxLines: 1,
+        textScaler: TextScaler.linear(
+            (MediaQuery.textScalerOf(context).scale(10) / 10).clamp(1.0, 1.3)),
+        style: TextStyle(
+          color: colors.primary,
+          fontSize: compact ? 9.5 : 10.0,
+          height: 1.2,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
 /// Keeps names and account marks on one baseline without reserving empty space.
 class UserName extends StatelessWidget {
   const UserName(
@@ -12,11 +54,15 @@ class UserName extends StatelessWidget {
       required this.name,
       this.identity = const UserIdentity(),
       this.style,
-      this.includeMembership = true});
+      this.includeMembership = true,
+      this.isPostAuthor = false,
+      this.compactAuthorBadge = false});
   final String name;
   final UserIdentity identity;
   final TextStyle? style;
   final bool includeMembership;
+  final bool isPostAuthor;
+  final bool compactAuthorBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -30,13 +76,18 @@ class UserName extends StatelessWidget {
   Widget _buildName(BuildContext context, bool showMembership) {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('zh'));
+    final displayName = switch (name.trim()) {
+      '微博用户' => strings.weiboUser,
+      '群聊' => strings.groupChat,
+      _ => name,
+    };
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     final height = 14 * scale.clamp(1.0, 1.5);
     final member = showMembership ? identity.membership : null;
     final verification = identity.verification;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Flexible(
-          child: SafeEmojiText(name,
+          child: SafeEmojiText(displayName,
               style: style, maxLines: 1, overflow: TextOverflow.ellipsis)),
       if (verification != null) ...[
         const SizedBox(width: 4),
@@ -78,6 +129,10 @@ class UserName extends StatelessWidget {
             },
             child:
                 ExcludeSemantics(child: _membership(context, member, height))),
+      ],
+      if (isPostAuthor) ...[
+        const SizedBox(width: 4),
+        PostAuthorBadge(compact: compactAuthorBadge),
       ],
     ]);
   }

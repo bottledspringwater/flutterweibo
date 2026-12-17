@@ -1,3 +1,4 @@
+import 'package:flutterweibo/ui/app_ui.dart' show AppRow;
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -110,7 +111,7 @@ void main() {
     expect(find.text('Bob'), findsOneWidget);
     final aliceButton = find.descendant(
         of: find.ancestor(
-            of: find.text('Alice'), matching: find.byType(ListTile)),
+            of: find.text('Alice'), matching: find.byType(AppRow)),
         matching: find.text('Unblock'));
     await tester.tap(aliceButton);
     await tester.pumpAndSettle();

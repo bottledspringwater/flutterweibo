@@ -1,6 +1,9 @@
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../l10n/app_localizations.dart';
+import '../ui/app_ui.dart';
+
 /// Official advanced editor shares the existing native WebView cookie jar.
 /// No session reset, credential extraction or automatic account writes.
 class OfficialProfileWebPage extends StatelessWidget {
@@ -14,17 +17,21 @@ class OfficialProfileWebPage extends StatelessWidget {
   final String userAgent;
   @override
   Widget build(BuildContext context) {
-    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(
+            Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
     return Scaffold(
-        appBar: AppBar(title: Text(zh ? '官网资料编辑' : 'Official profile editor')),
+        appBar: AppBar(title: Text(strings.officialProfileWebTitle)),
         body: SafeArea(
             child: ListenableBuilder(
                 listenable: identity,
                 builder: (context, _) {
-                  if (!isCurrent())
-                    return Center(
-                        child: Text(
-                            zh ? '账号已变化，请返回。' : 'Account changed. Go back.'));
+                  if (!isCurrent()) {
+                    return AppStateView(
+                      title: strings.officialProfileAccountChangedTitle,
+                      detail: strings.officialProfileAccountChangedBody,
+                    );
+                  }
                   return InAppWebView(
                       initialUrlRequest: URLRequest(
                           url: WebUri('https://weibo.com/set/index')),

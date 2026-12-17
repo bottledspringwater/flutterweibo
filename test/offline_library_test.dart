@@ -301,4 +301,41 @@ void main() {
     expect(await store.media.cached('1', secondUrl), isNull);
     expect(await library.downloadState('1', '102'), OfflineDownloadState.none);
   });
+
+  test(
+      'mixed downloads upgrade motion URLs and select the first allowed stream',
+      () async {
+    const second = 'https://wx1.sinaimg.cn/large/two.jpg';
+    const stream = 'https://f.video.weibocdn.com/clip.mp4';
+    final fetched = <String>[];
+    final library = OfflineLibrary(store,
+        media: MediaCache(store, fetch: (uri) async {
+          fetched.add(uri.toString());
+          return MediaResponse(
+              bytes: Stream.value([1, 2, 3]),
+              contentType:
+                  uri.path.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg');
+        }));
+    addTearDown(library.dispose);
+    await library.download(
+        '1',
+        const WeiboPost(id: '77', author: 'A', text: '', mediaItems: [
+          PostMediaImage(PostImage(thumbnailUrl: url, fullUrl: url)),
+          PostMediaVideo(PostVideo(
+              title: 'Clip',
+              streamUrl: 'https://example.org/no.mp4',
+              streamCandidates: [
+                stream,
+                'https://f.video.weibocdn.com/other.mp4'
+              ])),
+          PostMediaImage(PostImage(
+              thumbnailUrl: second,
+              fullUrl: second,
+              mediaType: 'livephoto',
+              liveVideoUrl: 'http://f.video.weibocdn.com/live.mp4')),
+        ]));
+    expect(fetched, [url, stream, second, live]);
+    expect((await library.entries('1')).single.state,
+        OfflineDownloadState.complete);
+  });
 }

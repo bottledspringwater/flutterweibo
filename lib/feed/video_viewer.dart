@@ -18,12 +18,14 @@ import '../reading/reading_store.dart';
 import '../session/weibo_site.dart';
 import '../sharing/media_share_menu.dart';
 import '../ui/app_ui.dart';
+import 'live_stream_badge.dart';
 import 'feed_data.dart';
 import 'floating_video_overlay.dart';
 import 'media_save_button.dart';
 import 'media_system_control.dart';
 import 'media_viewer_surface.dart';
 import 'video_playback_settings.dart';
+import 'weibo_live_api.dart' show localizeWeiboMediaTitle;
 
 Map<String, String> videoHttpHeaders({required bool isLive}) => {
       'Referer': isLive ? 'https://weibo.com/' : 'https://m.weibo.cn/',
@@ -463,6 +465,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   bool _lastSyncedPlaying = false;
   DateTime? _playbackStartedAt;
   bool _clearedQuickMuteStreak = false;
+  AppLocalizations _cachedStrings = lookupAppLocalizations(const Locale('zh'));
 
   AppLocalizations get _strings =>
       AppLocalizations.of(context) ??
@@ -472,8 +475,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   bool get _isLive => _video.isLive;
   bool get _canLockBoost => _boosting && _baseSpeed != 2.0;
   bool get _effectiveBackgroundAudio =>
+      !_muted &&
       VideoPlaybackSettings.backgroundExitBehavior.value ==
-      VideoExitBehavior.audioOnly;
+          VideoExitBehavior.audioOnly;
   bool get _effectiveAutoPip =>
       VideoPlaybackSettings.backgroundExitBehavior.value ==
       VideoExitBehavior.floatingWindow;
@@ -636,9 +640,19 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (player == null || !_canPlay) return;
     setState(() => _muted = !_muted);
     unawaited(AppHaptics.selection(context));
-    await _applyVideoChange(() => player.setVolume(_muted ? 0.0 : 1.0));
-    unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
-    if (_muted) {
+    await _applyMute(player, _muted);
+  }
+
+  Future<void> _applyMute(VideoPlayerController player, bool muted) async {
+    bool current() =>
+        mounted && _canPlay && _controller == player && _muted == muted;
+    if (muted) {
+      await _applyVideoChange(() => player.setVolume(0.0));
+      if (!current()) return;
+    }
+    await syncVideoAudioMix(muted, current);
+    if (!current()) return;
+    if (muted) {
       unawaited(MediaSystemControl.clearNowPlaying(owner: _keepScreenOnOwner));
       if (_effectiveAutoPip) {
         _syncAutoPip();
@@ -668,6 +682,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         VideoPlaybackSettings.resetQuickMuteStreak();
       }
     } else {
+      await _applyVideoChange(() => player.setVolume(1.0));
+      if (!current()) return;
       VideoPlaybackSettings.resetQuickMuteStreak();
       _syncNowPlaying(force: true);
     }
@@ -684,9 +700,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (mounted) {
       showAppToast(
         context,
-        next
-            ? _strings.videoLoopEnabledToast
-            : _strings.videoLoopDisabledToast,
+        next ? _strings.videoLoopEnabledToast : _strings.videoLoopDisabledToast,
       );
     }
   }
@@ -708,9 +722,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     }
     final audioOnly = behavior == VideoExitBehavior.audioOnly;
     if (audioOnly && _muted) {
-      _muted = false;
-      unawaited(_applyVideoChange(() => player.setVolume(1.0)));
-      unawaited(MediaSystemControl.setAudioMixWithOthers(false));
+      return false;
     }
     _endBoost();
     _finishLevelDrag();
@@ -723,6 +735,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       _brightnessAdjusted = false;
       unawaited(MediaSystemControl.restoreScreenBrightness());
     }
+    FloatingVideoManager.instance.updateLocalizations(_cachedStrings);
     FloatingVideoManager.instance.minimize(
       FloatingVideoSession(
         video: _video,
@@ -780,14 +793,20 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     // Refresh from real hardware so the first drag aligns with actual OS level.
     if (edge == _VideoEdge.left) {
       unawaited(MediaSystemControl.getScreenBrightness().then((live) {
-        if (mounted && live != null && _dragEdge == _VideoEdge.left && _levelHud == null) {
+        if (mounted &&
+            live != null &&
+            _dragEdge == _VideoEdge.left &&
+            _levelHud == null) {
           _brightness = live;
           _dragLevel = live;
         }
       }));
     } else {
       unawaited(MediaSystemControl.getSystemVolume().then((live) {
-        if (mounted && live != null && _dragEdge == _VideoEdge.right && _levelHud == null) {
+        if (mounted &&
+            live != null &&
+            _dragEdge == _VideoEdge.right &&
+            _levelHud == null) {
           _volume = live;
           _dragLevel = live;
         }
@@ -817,7 +836,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         _volume = _dragLevel;
         if (_muted && _volume > 0) {
           _muted = false;
-          unawaited(_applyVideoChange(() => player.setVolume(1.0)));
+          unawaited(_applyMute(player, false));
         }
       }
     });
@@ -912,10 +931,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           .map(webUrl)
           .whereType<String>()
           .toList();
-      final url =
-          candidates.isNotEmpty && _candidateIndex < candidates.length
-              ? candidates[_candidateIndex]
-              : null;
+      final url = candidates.isNotEmpty && _candidateIndex < candidates.length
+          ? candidates[_candidateIndex]
+          : null;
       final classified = classifyPlaybackFailure(
         null,
         description: value.errorDescription,
@@ -1027,6 +1045,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       _lastPosition = value.position;
     }
     final playing = value.isPlaying;
+    // Loop, seek and volume changes can notify listeners before manual play.
+    if (!playing && _playbackStartedAt == null && !_lastSyncedPlaying) return;
     if (playing) {
       _playbackStartedAt ??= clock.now();
       _checkUnmutedWatchStreak();
@@ -1082,8 +1102,10 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     final value = player.value;
     _lastNowPlayingSync = DateTime.now();
     _lastSyncedPlaying = value.isPlaying;
+    final localizedTitle =
+        localizeWeiboMediaTitle(_video.title, _cachedStrings);
     unawaited(MediaSystemControl.updateNowPlaying(
-      title: _video.title.isNotEmpty ? _video.title : 'FlutterWeibo',
+      title: localizedTitle.isNotEmpty ? localizedTitle : 'FlutterWeibo',
       isPlaying: value.isPlaying,
       position: value.position,
       duration: value.duration,
@@ -1105,8 +1127,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     }
     switch (command.action) {
       case MediaRemoteAction.play:
-        unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
-        unawaited(_applyVideoChange(() => player.play()));
+        if (!player.value.isPlaying) {
+          unawaited(_toggle(allowBackground: true));
+        }
       case MediaRemoteAction.pause:
         unawaited(_applyVideoChange(() => player.pause()));
       case MediaRemoteAction.togglePlayPause:
@@ -1229,6 +1252,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _cachedStrings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(
+            Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
     final mediaStore = ReadingScope.of(context);
     final routeTicking = TickerMode.valuesOf(context).enabled;
     final routeCurrent = ModalRoute.isCurrentOf(context) != false;
@@ -1282,6 +1308,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     _localVideo = session.localLease;
     _baseSpeed = session.speed;
     _muted = session.muted;
+    unawaited(MediaSystemControl.setAudioMixWithOthers(_muted));
     _candidateIndex = session.candidateIndex;
     _runtimeRecoveries = session.runtimeRecoveries;
     _lastPosition = session.lastPosition;
@@ -1415,9 +1442,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       setState(() => _error = Copy.thisVideoCanOnlyBeViewedOn);
       return;
     }
-    final activeIndex = source != null
-        ? 0
-        : candidateIndex.clamp(0, candidates.length - 1);
+    final activeIndex =
+        source != null ? 0 : candidateIndex.clamp(0, candidates.length - 1);
     _candidateIndex = activeIndex;
     final url = source != null ? null : candidates[activeIndex];
     VideoPlayerController? controller;
@@ -1440,7 +1466,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         return;
       }
       final autoPlay = VideoPlaybackSettings.autoPlayVideo.value;
-      if (autoPlay) {
+      if (autoPlay || _muted) {
         await MediaSystemControl.setAudioMixWithOthers(_muted);
         if (!_isCurrent(attempt)) {
           local?.release();
@@ -1448,7 +1474,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         }
       }
       final options = VideoPlayerOptions(
-        mixWithOthers: _muted,
+        mixWithOthers: _muted || !autoPlay,
         allowBackgroundPlayback: true,
         preventsDisplaySleepDuringVideoPlayback: false,
       );
@@ -1486,11 +1512,14 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         }
       }
       await created.setVolume(_muted ? 0.0 : 1.0);
-      if (_isCurrent(attempt) &&
-          _foreground &&
-          _routeTicking &&
-          !_webFallbackOpen &&
-          autoPlay) {
+      if (!_isCurrent(attempt)) return;
+      if (_muted) {
+        // The ExoPlayer only exists after initialize. Disable its audio track
+        // before play can start a silent AudioTrack.
+        await MediaSystemControl.setAudioMixWithOthers(true);
+        if (!_isCurrent(attempt)) return;
+      }
+      if (_foreground && _routeTicking && !_webFallbackOpen && autoPlay) {
         await created.play();
         _playbackStartedAt = clock.now();
         _clearedQuickMuteStreak = false;
@@ -1675,7 +1704,12 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
         }
         if (_isCurrent(attempt) &&
             (_foreground || allowBackground || _effectiveBackgroundAudio)) {
-          await MediaSystemControl.setAudioMixWithOthers(_muted);
+          if (_muted) {
+            await MediaSystemControl.setAudioMixWithOthers(true);
+          } else {
+            await syncVideoAudioMix(
+                false, () => _isCurrent(attempt) && !_muted);
+          }
           if (_isCurrent(attempt) &&
               (_foreground || allowBackground || _effectiveBackgroundAudio)) {
             await controller.play();
@@ -1786,7 +1820,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           }
           return MediaViewerScaffold(
               controller: _chrome,
-              title: SafeEmojiText(_video.title,
+              title: SafeEmojiText(
+                  localizeWeiboMediaTitle(_video.title, _strings),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 16)),
@@ -1811,7 +1846,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   GlassTopAction(
                     tooltip: _strings.moreOptions,
                     icon: const Icon(Icons.more_horiz),
-                    onPressed: () => unawaited(showVideoMoreOptionsSheet(context)),
+                    onPressed: () =>
+                        unawaited(showVideoMoreOptionsSheet(context)),
                   ),
                 ],
               ],
@@ -1858,35 +1894,38 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
               canDismiss: (start, size) =>
                   !gesturesOn ||
                   (!_boosting && _edge(start.dx, size.width) == null),
-              child: GestureDetector(
-                key: const ValueKey('video-gesture-surface'),
+              child: AppLongPressDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: _chrome.toggleControls,
-                onDoubleTapDown: gesturesOn
-                    ? (event) => _seekStart = event.localPosition.dx
-                    : null,
-                onDoubleTap:
-                    gesturesOn ? () => _seek(_edge(_seekStart, width)) : null,
                 onLongPressStart: gesturesOn ? (_) => _boostSpeed() : null,
                 onLongPressMoveUpdate: gesturesOn ? _updateBoostLock : null,
                 onLongPressEnd:
                     gesturesOn ? (_) => _endBoost(allowLock: true) : null,
                 onLongPressCancel: gesturesOn ? () => _endBoost() : null,
-                dragStartBehavior: DragStartBehavior.down,
-                onVerticalDragStart: gesturesOn
-                    ? (event) =>
-                        _startLevelDrag(_edge(event.localPosition.dx, width))
-                    : null,
-                onVerticalDragUpdate: gesturesOn
-                    ? (event) => _changeLevel(event.primaryDelta ?? 0, height)
-                    : null,
-                onVerticalDragEnd:
-                    gesturesOn ? (_) => _finishLevelDrag() : null,
-                onVerticalDragCancel: gesturesOn ? _finishLevelDrag : null,
-                child: Stack(fit: StackFit.expand, children: [
-                  _canvas(value, true),
-                  IgnorePointer(child: _gestureHud()),
-                ]),
+                child: GestureDetector(
+                  key: const ValueKey('video-gesture-surface'),
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _chrome.toggleControls,
+                  onDoubleTapDown: gesturesOn
+                      ? (event) => _seekStart = event.localPosition.dx
+                      : null,
+                  onDoubleTap:
+                      gesturesOn ? () => _seek(_edge(_seekStart, width)) : null,
+                  dragStartBehavior: DragStartBehavior.down,
+                  onVerticalDragStart: gesturesOn
+                      ? (event) =>
+                          _startLevelDrag(_edge(event.localPosition.dx, width))
+                      : null,
+                  onVerticalDragUpdate: gesturesOn
+                      ? (event) => _changeLevel(event.primaryDelta ?? 0, height)
+                      : null,
+                  onVerticalDragEnd:
+                      gesturesOn ? (_) => _finishLevelDrag() : null,
+                  onVerticalDragCancel: gesturesOn ? _finishLevelDrag : null,
+                  child: Stack(fit: StackFit.expand, children: [
+                    _canvas(value, true),
+                    IgnorePointer(child: _gestureHud()),
+                  ]),
+                ),
               ),
             ),
             if (!value.isPlaying && !value.isBuffering)
@@ -1904,8 +1943,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   Widget _boostLockHintPill() {
     final armed = _boostLockArmed;
-    final disableAnimations =
-        MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final disableAnimations = appReduceMotion(context);
     return AnimatedContainer(
       key: const ValueKey('video-boost-lock-hint'),
       duration:
@@ -2124,7 +2162,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           decoration: BoxDecoration(
               color: Colors.black54, borderRadius: BorderRadius.circular(12)),
           child: Padding(
-            padding: EdgeInsets.fromLTRB(8, _isLive ? 6 : 0, 8, _isLive ? 6 : 0),
+            padding:
+                EdgeInsets.fromLTRB(8, _isLive ? 6 : 0, 8, _isLive ? 6 : 0),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               if (!_isLive && _controller != null)
                 VideoProgressIndicator(_controller!,
@@ -2157,33 +2196,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   child: _isLive
                       ? Align(
                           alignment: AlignmentDirectional.centerStart,
-                          child: DecoratedBox(
-                            key: const ValueKey('video-live-badge'),
-                            decoration: BoxDecoration(
-                              color: Colors.redAccent.withValues(alpha: .88),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.circle,
-                                      size: 7, color: Colors.white),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    _strings.liveStatusLive,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
+                          child: LiveStreamBadge(
+                              key: const ValueKey('video-live-badge'),
+                              label: _strings.liveStatusLive),
                         )
                       : Text(
                           '${videoTime(value.position)} / ${videoTime(value.duration)}',

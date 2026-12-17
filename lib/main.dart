@@ -1,3 +1,4 @@
+import 'update/app_updater.dart';
 import 'navigation/home_top_bar_glass_settings.dart';
 import 'navigation/tab_swipe_settings.dart';
 import 'navigation/top_tab_double_tap_settings.dart';
@@ -12,6 +13,7 @@ import 'performance/background_work.dart';
 import 'reading/reading_position_settings.dart';
 import 'settings/official_profile_page.dart';
 import 'feed/repost_grouping_settings.dart';
+import 'feed/saved_image_tracker.dart';
 import 'feed/feed_actions_settings.dart';
 import 'feed/feed_refresh_settings.dart';
 import 'feed/ip_location_settings.dart';
@@ -67,6 +69,7 @@ import 'l10n/ui_text.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, visibleForTesting;
@@ -87,6 +90,7 @@ import 'messages/messages_api.dart';
 import 'messages/messages_page.dart';
 import 'messages/message_cache.dart';
 import 'messages/chat_api.dart';
+import 'messages/chat_recall_settings.dart';
 import 'messages/chat_remote_api.dart';
 import 'messages/webim_transport.dart';
 import 'messages/chat_attachment_loader.dart';
@@ -99,7 +103,6 @@ import 'profile/new_followers_api.dart';
 import 'profile/new_followers_seen_store.dart';
 import 'profile/profile_people_page.dart';
 import 'profile/weibo_official_filters.dart';
-import 'profile/weibo_official_settings.dart';
 import 'profile/follow_groups.dart';
 import 'profile/follow_groups_page.dart';
 import 'profile/subscriptions_page.dart';
@@ -108,7 +111,6 @@ import 'navigation/client_shell.dart';
 import 'navigation/glass_bottom_navigation.dart' show wrapWithAppLiquidGlass;
 import 'navigation/app_theme.dart';
 import 'ui/app_ui.dart';
-import 'ui/system_long_press.dart';
 import 'search/search_api.dart';
 import 'search/search_history_store.dart';
 import 'search/search_page.dart';
@@ -173,6 +175,7 @@ Future<void> main() async {
   configureStartupImageCache();
   registerStreamMuxerLicenses();
   await AppPreferencesStore.instance.preload();
+  await SavedImageTracker.instance.preload();
   final loadedSecondaryEarly = AppPreferencesStore.instance.hasPersistedFile;
   final shellPreferences = ClientShellPreferences.load();
   await Future.wait([
@@ -180,6 +183,7 @@ Future<void> main() async {
     AppTheme.instance.restore(),
     HomeTopBarGlassSettings.load(),
     FeedRefreshSettings.load(),
+    ChatRecallSettings.load(),
     if (loadedSecondaryEarly) _loadSecondaryPreferences(),
   ]);
   final notifications = NotificationRuntime();
@@ -244,15 +248,16 @@ Future<T?> runWithCancelableLoading<T>(
   var cancelled = false;
   var dismissedByCaller = false;
   var dialogOpen = true;
-  final dialogFuture = showDialog<void>(
-    context: context,
+  final colors = Theme.of(context).colorScheme;
+  final dialogFuture = showAppDialog<void>(
+    context,
     barrierDismissible: true,
     builder: (dialogContext) => PopScope(
       canPop: true,
       child: Center(
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: Colors.black.withValues(alpha: .78),
+            color: colors.inverseSurface,
             borderRadius: BorderRadius.circular(14),
           ),
           child: Padding(
@@ -260,18 +265,19 @@ Future<T?> runWithCancelableLoading<T>(
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const SizedBox.square(
+                SizedBox.square(
                   dimension: 20,
                   child: CircularProgressIndicator(
                     strokeWidth: 2.2,
-                    color: Colors.white,
+                    color: colors.onInverseSurface,
                   ),
                 ),
                 if (message != null && message.isNotEmpty) ...[
                   const SizedBox(width: 12),
                   Text(
                     message,
-                    style: const TextStyle(color: Colors.white, fontSize: 14),
+                    style:
+                        TextStyle(color: colors.onInverseSurface, fontSize: 14),
                   ),
                 ],
               ],
@@ -437,6 +443,8 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
       getJson: _actionTransport.getJson,
       postForm: _actionTransport.postForm,
       uploadPostPhoto: _actionTransport.uploadPostPhoto,
+      uploadPreparedPostPhoto: _actionTransport.uploadPostPhoto,
+      uploadDesktopPhoto: _blockTransport.uploadDesktopPostPhoto,
       uploadChatPhoto: _actionTransport.uploadChatPhoto,
       desktopGetJson: _blockTransport.getJson,
       desktopPostForm: _blockTransport.postForm,
@@ -598,7 +606,8 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
         return;
       }
     }
-    if (unwrapWeiboInlineRedirectUrl(resolved.toString()) case final unwrapped?) {
+    if (unwrapWeiboInlineRedirectUrl(resolved.toString())
+        case final unwrapped?) {
       final parsed = Uri.tryParse(unwrapped);
       if (parsed != null) resolved = parsed;
     }
@@ -762,8 +771,7 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
       child: content,
     );
     content = TopicLinkScope(
-      onOpen: (topic) =>
-          _feedPageKey.currentState?._openSearch(topic, false),
+      onOpen: (topic) => _feedPageKey.currentState?._openSearch(topic, false),
       child: content,
     );
     content = MentionLinkScope(
@@ -963,10 +971,6 @@ class _FeedProbePageState extends State<FeedProbePage>
           : null;
   bool get _hasDesktopCredential => _desktopSession.loginFingerprint != null;
 
-  late final _officialSettings = WeiboOfficialSettings(
-      owner: () => _officialOwner,
-      hasDesktopCredential: () => _hasDesktopCredential,
-      getJson: _getJson);
   late final _officialFilters = WeiboOfficialFilters(
       owner: () => _officialOwner,
       hasDesktopCredential: () => _hasDesktopCredential,
@@ -1014,7 +1018,6 @@ class _FeedProbePageState extends State<FeedProbePage>
       guardedPostJson: (uri, fields, beforeSend) =>
           _desktopTransport.postJson(uri, fields, beforeSend: beforeSend));
   void _officialAccountChanged() {
-    _officialSettings.accountChanged();
     _followGroups.accountChanged();
     if (!_startupServicesPending && widget.filters != null) {
       unawaited(_officialFilters.syncAccount());
@@ -1164,6 +1167,152 @@ class _FeedProbePageState extends State<FeedProbePage>
     );
   }
 
+  void _onChatConversationRead(
+      String uid, int generation, ChatConversation chat, int cleared) {
+    if (!mounted ||
+        _changingSession ||
+        !_account.isLoggedIn ||
+        _account.verifiedUid != uid ||
+        _session.generation != generation) return;
+    setState(() {
+      _unreadRevision++;
+      _unread = chat.group
+          ? _unread.withGroups(math.max(0, (_unread.groups ?? 0) - cleared))
+          : _unread.withDirect(math.max(0, (_unread.direct ?? 0) - cleared));
+    });
+    unawaited(_refreshUnread());
+  }
+
+  void _onNotificationCategorySynced(MessageKind kind, Enum category) {
+    if (!mounted ||
+        _changingSession ||
+        !_account.isLoggedIn ||
+        _markingNotificationsRead) return;
+    final uid = _account.uid;
+    final mobile = _session.generation;
+    final desktop = _desktopSession.generation;
+    final fingerprint = _session.loginFingerprint;
+    if (uid == null) return;
+
+    final update = switch ((kind, category)) {
+      (MessageKind.comments, CommentCategory.received)
+          when (_unread.comments ?? 0) > 0 =>
+        (
+          cleared: _unread.withCommentsRead(),
+          mask: const UnreadCounts(
+              comments: 1,
+              likes: 0,
+              mentions: 0,
+              mentionPosts: 0,
+              mentionComments: 0)
+        ),
+      (MessageKind.likes, _) when (_unread.likes ?? 0) > 0 => (
+          cleared: _unread.withLikesRead(),
+          mask: const UnreadCounts(
+              comments: 0,
+              likes: 1,
+              mentions: 0,
+              mentionPosts: 0,
+              mentionComments: 0)
+        ),
+      (MessageKind.reposts, MentionCategory.posts)
+          when !_unread.completeMentions ||
+              (_unread.mentionPosts ?? _unread.mentions ?? 0) > 0 =>
+        (
+          cleared: _unread.withMentionPostsRead(),
+          mask: const UnreadCounts(
+              comments: 0,
+              likes: 0,
+              mentions: 1,
+              mentionPosts: 1,
+              mentionComments: 0)
+        ),
+      (MessageKind.reposts, MentionCategory.comments)
+          when !_unread.completeMentions ||
+              (_unread.mentionComments ?? _unread.mentions ?? 0) > 0 =>
+        (
+          cleared: _unread.withMentionCommentsRead(),
+          mask: const UnreadCounts(
+              comments: 0,
+              likes: 0,
+              mentions: 1,
+              mentionPosts: 0,
+              mentionComments: 1)
+        ),
+      _ => null,
+    };
+    if (update == null) return;
+    final revision = ++_unreadRevision;
+    setState(() => _unread = update.cleared);
+
+    bool current() =>
+        mounted &&
+        !_changingSession &&
+        !_markingNotificationsRead &&
+        _account.isLoggedIn &&
+        _account.verifiedUid == uid &&
+        _session.generation == mobile &&
+        _session.loginFingerprint == fingerprint;
+    void observe(UnreadCounts counts) {
+      if (widget.notifications case final runtime? when fingerprint != null) {
+        unawaited(runtime
+            .observeForeground(counts,
+                uid: uid,
+                fingerprint: fingerprint,
+                isCurrent: () =>
+                    revision == _unreadRevision &&
+                    _canReadNotificationBaseline(uid, fingerprint, mobile))
+            .catchError((Object _) {}));
+      }
+    }
+
+    unawaited(() async {
+      observe(update.cleared);
+      if (_desktopSession.isReadyForRequests &&
+          _desktopSession.hasCookies &&
+          _desktopSession.generation == desktop &&
+          !_desktopTransport.isRateLimited) {
+        try {
+          await _messagesApi.clearNotificationReminders(
+              (uri, fields) => _desktopTransport.postForm(uri, {
+                    for (final e in fields.entries) e.key: '${e.value}'
+                  }, beforeSend: () {
+                    if (!current() || _desktopSession.generation != desktop) {
+                      throw const FeedException(Copy.yourAccountHasChanged);
+                    }
+                  }),
+              current: update.mask);
+        } catch (_) {}
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      if (!current() || revision != _unreadRevision || _transport.isRateLimited)
+        return;
+      try {
+        final refreshed = await UnreadCounts.fetch(
+            (uri) => _transport.getJson(uri, background: true), uid);
+        if (!current() || revision != _unreadRevision) return;
+        final seen = _followerSeenFor(uid, mobile);
+        await seen.ready;
+        if (!current() || revision != _unreadRevision || !seen.isCurrent())
+          return;
+        observe(_applyUnreadCounts(refreshed, seen));
+      } catch (_) {}
+    }());
+  }
+
+  UnreadCounts _applyUnreadCounts(
+      UnreadCounts result, NewFollowersSeenSession seen) {
+    final merged = result.groups == null && _unread.groups != null
+        ? result.withGroups(_unread.groups)
+        : result;
+    setState(() {
+      seen.observeCount(merged.followers);
+      _unread = merged;
+    });
+    _newFollowersUnread.value = seen.visibleCount;
+    return merged;
+  }
+
   Future<void> _refreshUnread() async {
     final uid = _account.uid;
     final generation = _session.generation;
@@ -1197,14 +1346,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       _unreadRetryAfter = null;
       await seen.ready;
       if (seen.isCurrent() && unreadRevision == _unreadRevision) {
-        final merged = result.groups == null && _unread.groups != null
-            ? result.withGroups(_unread.groups)
-            : result;
-        setState(() {
-          seen.observeCount(merged.followers);
-          _unread = merged;
-        });
-        _newFollowersUnread.value = seen.visibleCount;
+        final merged = _applyUnreadCounts(result, seen);
         if (runtime != null && fingerprint != null && epoch != null)
           unawaited(runtime
               .observeForeground(merged,
@@ -1310,7 +1452,11 @@ class _FeedProbePageState extends State<FeedProbePage>
         try {
           final page2 = await chatApi.conversations(2);
           if (!current()) {
-            return (attempted: true, clearedDirect: false, clearedGroups: false);
+            return (
+              attempted: true,
+              clearedDirect: false,
+              clearedGroups: false
+            );
           }
           for (final chat in page2.items) {
             if (chat.unread > 0) merged[(chat.group, chat.id)] = chat;
@@ -1320,7 +1466,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     } catch (_) {}
 
     for (final chat in [...cachedInbox, ...cachedRequests]) {
-      if (chat.unread > 0) merged.putIfAbsent((chat.group, chat.id), () => chat);
+      if (chat.unread > 0)
+        merged.putIfAbsent((chat.group, chat.id), () => chat);
     }
     if (!current()) {
       return (attempted: true, clearedDirect: false, clearedGroups: false);
@@ -1333,11 +1480,17 @@ class _FeedProbePageState extends State<FeedProbePage>
     final clearRequests = (previous.direct ?? 1) > 0 || hasUnreadRequests;
     final clearGroupNotices = (previous.groups ?? 1) > 0 || hasUnreadGroups;
 
-    ({int attempted, int cleared, bool rateLimited, bool needsSession})? remoteResult;
+    ({
+      int attempted,
+      int cleared,
+      bool rateLimited,
+      bool needsSession
+    })? remoteResult;
     if (desktopReady && _desktopSession.generation == desktopGeneration) {
       final remote = ChatRemoteApi(
         uid: uid,
-        isCurrent: () => current() && _desktopSession.generation == desktopGeneration,
+        isCurrent: () =>
+            current() && _desktopSession.generation == desktopGeneration,
         get: (_, __) async => throw StateError('unused'),
         post: (path, fields) => _webIm.post(
           path,
@@ -1470,7 +1623,11 @@ class _FeedProbePageState extends State<FeedProbePage>
         }
       }
 
-      late ({bool attempted, bool clearedDirect, bool clearedGroups}) chatOutcome;
+      late ({
+        bool attempted,
+        bool clearedDirect,
+        bool clearedGroups
+      }) chatOutcome;
       await Future.wait([
         () async {
           if (!desktopReady) return;
@@ -1593,9 +1750,9 @@ class _FeedProbePageState extends State<FeedProbePage>
     var counts = await UnreadCounts.fetch(_getJson, identity.uid);
     if (counts.groups == null && current()) {
       final runtime = widget.notifications;
-      final prefs = await runtime?.store
-          .read()
-          .then<NotificationPreferences?>((v) => v, onError: (Object _) => null);
+      final prefs = await runtime?.store.read().then<NotificationPreferences?>(
+          (v) => v,
+          onError: (Object _) => null);
       if (prefs != null &&
           prefs.kinds.contains(NotificationKind.groups) &&
           current()) {
@@ -1945,6 +2102,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       throw desktopError;
     }
   }
+
   Future<FeedPage> _loadLatest(FeedCursor? cursor) async {
     final uid = _account.uid;
     final mobile = _session.generation, desktop = _desktopSession.generation;
@@ -2070,11 +2228,8 @@ class _FeedProbePageState extends State<FeedProbePage>
             final board = _boards[id];
             if (board == null)
               throw const FeedException(Copy.thisHomeFeedIsNoLongerAvailable);
-            final owner = (
-              _account.uid,
-              _session.generation,
-              _desktopSession.generation
-            );
+            final owner =
+                (_account.uid, _session.generation, _desktopSession.generation);
             void checkOwner() {
               if (!mounted ||
                   _changingSession ||
@@ -2188,8 +2343,8 @@ class _FeedProbePageState extends State<FeedProbePage>
         addUnique(board);
       }
     } else if (canReadDesktop) {
-      for (final board in _boards.values
-          .where((b) => b.key.startsWith('desktop-group:'))) {
+      for (final board
+          in _boards.values.where((b) => b.key.startsWith('desktop-group:'))) {
         addUnique(board);
       }
     }
@@ -2198,8 +2353,8 @@ class _FeedProbePageState extends State<FeedProbePage>
         addUnique(board);
       }
     } else {
-      for (final board in _boards.values
-          .where((b) => b.key.startsWith('mobile-group:'))) {
+      for (final board
+          in _boards.values.where((b) => b.key.startsWith('mobile-group:'))) {
         addUnique(board);
       }
     }
@@ -2272,6 +2427,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      unawaited(_appUpdater.maybeCheckInBackground());
       widget.filters?.bindOfficial(_officialFilters);
     });
     _officialNotificationSettings.addListener(_officialNotificationChanged);
@@ -2395,11 +2551,10 @@ class _FeedProbePageState extends State<FeedProbePage>
             enableNotifications: notifications == null
                 ? null
                 : () => notifications.settings.setEnabled(true),
-            openNotificationSettings:
-                notifications?.delivery is NotificationPlatform
-                    ? (notifications!.delivery as NotificationPlatform)
-                        .openSettings
-                    : null,
+            openNotificationSettings: notifications?.delivery
+                    is NotificationPlatform
+                ? (notifications!.delivery as NotificationPlatform).openSettings
+                : null,
           ),
         ),
       );
@@ -2451,12 +2606,11 @@ class _FeedProbePageState extends State<FeedProbePage>
       {required bool returnToHome, required bool reuseAccount}) async {
     final attempt = ++_restoreAttempt;
     final span = DiagnosticLog.app.begin(DiagnosticEvent.sessionRestore);
-    _restoring = true;
+    if (!_restoring) setState(() => _restoring = true);
     final identity = _offlineMessageUid == null
         ? _readMessageOwner(attempt)
         : Future<void>.value();
-    final welcomeFlags =
-        _welcomeChecked ? null : WelcomeOnboarding.readFlags();
+    final welcomeFlags = _welcomeChecked ? null : WelcomeOnboarding.readFlags();
     if (reuseAccount) {
       await identity;
     } else {
@@ -2606,9 +2760,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
   }
 
-  Future<void> _prepareOfflineLanding(
-      int attempt,
-      Future<void> identity,
+  Future<void> _prepareOfflineLanding(int attempt, Future<void> identity,
       Future<({bool seen, bool inProgress})?>? welcomeFlags) async {
     await identity;
     if (!mounted ||
@@ -2856,6 +3008,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     if (_restoring || _changingSession) return;
     final feed = _boardFeed(index);
     if (!(_boardHasSession(index) || _boardAllowsGuest(index))) return;
+    final newestFirst =
+        FeedRefreshSettings.refreshOrder.value == FeedRefreshOrder.newestFirst;
     if (!feed.attempted) {
       if (_coldStartFeedPending) {
         _coldStartFeedPending = false;
@@ -2864,12 +3018,14 @@ class _FeedProbePageState extends State<FeedProbePage>
           return;
         }
         _skippedColdStartFeed = null;
-        await feed.refresh(snapToNewestIfAtTop: _isBoardNearTop(index));
+        await feed.refresh(
+            snapToNewestIfAtTop: newestFirst && _isBoardNearTop(index));
       } else if (_skippedColdStartFeed == index) {
         return;
       } else {
         _skippedColdStartFeed = null;
-        await feed.refresh();
+        await feed.refresh(
+            snapToNewestIfAtTop: newestFirst && _isBoardNearTop(index));
       }
     } else {
       if (_skippedColdStartFeed == index) _skippedColdStartFeed = null;
@@ -2878,7 +3034,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           !feed.loading &&
           feed.isRefreshStale(_boardAutoRefreshInterval) &&
           _isBoardNearTop(index)) {
-        await feed.refresh();
+        await feed.refresh(snapToNewest: newestFirst);
       }
     }
   }
@@ -3266,7 +3422,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           onDraftCleanupFailure: () => cleanupFailed = true,
           quoteBelow: repost,
           allowEmpty: repost,
-          send: (text, photo) {
+          sendWithPhotoOptions: (text, photo, originalPhotos) {
             requireCurrent();
             if (uid == null) {
               throw const FeedException(Copy.logInToContinue,
@@ -3274,13 +3430,15 @@ class _FeedProbePageState extends State<FeedProbePage>
             }
             if (repost)
               return actions.repost(target.postId, text,
-                  photo: photo, expectedUid: uid);
+                  photo: photo,
+                  originalPhotos: originalPhotos,
+                  expectedUid: uid);
             if (target.commentId case final commentId?) {
               return actions.reply(target.postId, commentId, text,
-                  photo: photo);
+                  photo: photo, originalPhotos: originalPhotos);
             }
             return actions.comment(target.postId, text,
-                photo: photo, expectedUid: uid);
+                photo: photo, originalPhotos: originalPhotos, expectedUid: uid);
           },
         );
         if (sent == true && !cleanupFailed && current()) {
@@ -3308,6 +3466,7 @@ class _FeedProbePageState extends State<FeedProbePage>
             if (!current()) return false;
             try {
               photos.add(await store.savePhoto(photo,
+                  maxBytes: OriginalPostDraft.maxOriginalPhotoBytes,
                   onMotionPhotoStripped: () => recoveredMotionPhoto = true));
             } catch (_) {
               // Restore the usable files.
@@ -3360,6 +3519,7 @@ class _FeedProbePageState extends State<FeedProbePage>
             }
             await actions.publish(draft.text,
                 photos: draft.photos,
+                originalPhotos: draft.originalPhotos,
                 visibility: draft.visibility,
                 expectedUid: uid);
             if (mounted) {
@@ -3837,12 +3997,15 @@ class _FeedProbePageState extends State<FeedProbePage>
     final generation = services.generation;
     final fingerprint = _session.loginFingerprint;
     return ChatInbox(
+      onOpenSession: _openSession,
       key: ValueKey((uid, generation)),
       markReadRevision: _chatReadRevision,
       syncRevision: _chatSyncRevision,
       sessionListenable: _account,
       isSessionVerified: _isMessageSessionVerified,
       onSelected: onSelected,
+      onConversationRead: (chat, cleared) =>
+          _onChatConversationRead(uid, generation, chat, cleared),
       onGroupUnreadObserved: (count) {
         if (!mounted ||
             _changingSession ||
@@ -3862,8 +4025,8 @@ class _FeedProbePageState extends State<FeedProbePage>
                 UnreadCounts(groups: count),
                 uid: uid,
                 fingerprint: fingerprint,
-                isCurrent: () => _canReadNotificationBaseline(
-                    uid, fingerprint, generation),
+                isCurrent: () =>
+                    _canReadNotificationBaseline(uid, fingerprint, generation),
               )
               .catchError((Object _) {}));
         }
@@ -3990,6 +4153,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     );
     await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => ChatThread(
+            onOpenSession: _openSession,
             api: services.api,
             chat: chat,
             cache: _messageCache,
@@ -4081,6 +4245,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       initialCategory: initialCategory,
       onCategoryChanged: onCategoryChanged,
       enableReturnToReading: enableReturnToReading,
+      onSynced: (category) => _onNotificationCategorySynced(kind, category),
       syncRevision: _notificationSyncRevisions[kind] ?? 0,
       unreadCount: switch (kind) {
         MessageKind.reposts => _unread.mentions ?? 0,
@@ -4162,7 +4327,6 @@ class _FeedProbePageState extends State<FeedProbePage>
       _searchHistory.clear(uid),
       _followerSeenStore.clear(uid),
       _followGroups.clearCache(uid),
-      _officialSettings.clearCache(uid),
       _officialFilters.clearCache(uid),
       _messageCache.clear(owner: uid),
       if (widget.reading case final store?) store.clearAccount(uid),
@@ -4223,6 +4387,7 @@ class _FeedProbePageState extends State<FeedProbePage>
 
   @override
   void dispose() {
+    _appUpdater.dispose();
     _myCommentsScroll.dispose();
     _resumeWork.cancel();
     for (final timer in _startupTimers) {
@@ -4235,7 +4400,6 @@ class _FeedProbePageState extends State<FeedProbePage>
     _officialNotificationSettings.dispose();
     _officialPreferences.dispose();
     _officialBlocking.dispose();
-    _officialSettings.dispose();
     _officialFilters.dispose();
     _followGroups.dispose();
     _searchHistory.dispose();
@@ -4264,13 +4428,21 @@ class _FeedProbePageState extends State<FeedProbePage>
     super.dispose();
   }
 
+  final _appUpdater = AppUpdateController();
+
   @override
   Widget build(BuildContext context) => !_landingReady
       ? const Scaffold(body: Center(child: CircularProgressIndicator()))
       : ClientShell(
+          appUpdater: _appUpdater,
           preferences: widget.shellPreferences,
           themeMode: widget.themeMode,
           onThemeChanged: widget.onThemeChanged,
+          accountRestoring:
+              _account.status == AccountStatus.restoring || _restoring,
+          accountUnavailable: _account.status == AccountStatus.unavailable,
+          onRetryVerify: () =>
+              unawaited(_restore(returnToHome: false, reuseAccount: false)),
           accountStatus: switch (_account.status) {
             AccountStatus.restoring => Copy.restoringLogin,
             AccountStatus.authenticated => Copy.loggedIn,
@@ -4317,7 +4489,8 @@ class _FeedProbePageState extends State<FeedProbePage>
           onClearSearchHistory: _searchHistory.clearAll,
           onNotificationSettings:
               widget.notifications == null ? null : _openNotificationSettings,
-          onOpenSetupWizard: () => unawaited(_openWelcomeWizard(fromSettings: true)),
+          onOpenSetupWizard: () =>
+              unawaited(_openWelcomeWizard(fromSettings: true)),
           notificationFeedBuilder: _buildNotificationFeed,
           chatsBuilder: _buildChats,
           onMentions: () => _openShellMessages(MessageKind.reposts),
@@ -4380,57 +4553,62 @@ class _FeedProbePageState extends State<FeedProbePage>
                 if (!mounted || uid != _messageUid || _changingSession) return;
               }
               _refreshFollowedTopics(index);
-              await _boardFeed(index).refresh();
+              final newestFirst = FeedRefreshSettings.refreshOrder.value ==
+                  FeedRefreshOrder.newestFirst;
+              await _boardFeed(index).refresh(snapToNewest: newestFirst);
             }
           },
           feedBuilder: (index, scroll) {
             _feedScrolls[index] = scroll;
             return Builder(builder: (feedContext) {
-            final topContentInset = ClientShell.homeFeedTopInsetOf(feedContext);
-            final bottomContentInset =
-                ClientShell.homeFeedBottomInsetOf(feedContext);
-            if (index == subscriptionsHomeBoardId) {
-              final page = _subscriptionsPage(
-                scrollController: scroll,
+              final topContentInset =
+                  ClientShell.homeFeedTopInsetOf(feedContext);
+              final bottomContentInset =
+                  ClientShell.homeFeedBottomInsetOf(feedContext);
+              if (index == subscriptionsHomeBoardId) {
+                final page = _subscriptionsPage(
+                  scrollController: scroll,
+                  topContentInset: topContentInset,
+                  bottomContentInset: bottomContentInset,
+                  autoRefreshOnInit: FeedRefreshSettings
+                          .autoRefreshOnColdStart.value ||
+                      (!_coldStartFeedPending &&
+                          _skippedColdStartFeed != subscriptionsHomeBoardId),
+                );
+                if (page != null) return page;
+              }
+              return FeedList(
                 topContentInset: topContentInset,
-                bottomContentInset: bottomContentInset,
-                autoRefreshOnInit: FeedRefreshSettings.autoRefreshOnColdStart.value ||
-                    (!_coldStartFeedPending &&
-                        _skippedColdStartFeed != subscriptionsHomeBoardId),
-              );
-              if (page != null) return page;
-            }
-            return FeedList(
-              topContentInset: topContentInset,
-              header: _followedTopicsHeader(index),
-              onRefresh: () async {
-                if (index == subscriptionsHomeBoardId) return false;
-                if (_skippedColdStartFeed == index) _skippedColdStartFeed = null;
-                final uid = _messageUid;
-                if (_usesTimelinePersistence(index) &&
-                    uid != null &&
-                    widget.reading != null) {
-                  await _restoreTimelineFor(index, uid);
-                  if (!mounted || uid != _messageUid || _changingSession) {
-                    return false;
+                header: _followedTopicsHeader(index),
+                onRefresh: () async {
+                  if (index == subscriptionsHomeBoardId) return false;
+                  if (_skippedColdStartFeed == index)
+                    _skippedColdStartFeed = null;
+                  final uid = _messageUid;
+                  if (_usesTimelinePersistence(index) &&
+                      uid != null &&
+                      widget.reading != null) {
+                    await _restoreTimelineFor(index, uid);
+                    if (!mounted || uid != _messageUid || _changingSession) {
+                      return false;
+                    }
                   }
-                }
-                _refreshFollowedTopics(index);
-                return true;
-              },
-              bottomOverlayClearance: bottomContentInset,
-              showFullTextLink: true,
-              scrollController: scroll,
-              controller: _boardFeed(index),
-              detailApi: _detailApi,
-              storageKey: 'feed-$_messageUid-$index',
-              sessionPending: _restoring || _changingSession,
-              canStartGuestSession: _boardAllowsGuest(index),
-              hasSession:
-                  index != subscriptionsHomeBoardId && _boardHasSession(index),
-              onOpenSession: _openSession,
-            );
-          });
+                  _refreshFollowedTopics(index);
+                  return true;
+                },
+                bottomOverlayClearance: bottomContentInset,
+                showFullTextLink: true,
+                scrollController: scroll,
+                controller: _boardFeed(index),
+                detailApi: _detailApi,
+                storageKey: 'feed-$_messageUid-$index',
+                sessionPending: _restoring || _changingSession,
+                canStartGuestSession: _boardAllowsGuest(index),
+                hasSession: index != subscriptionsHomeBoardId &&
+                    _boardHasSession(index),
+                onOpenSession: _openSession,
+              );
+            });
           },
         );
 }

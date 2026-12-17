@@ -256,7 +256,7 @@ void main() {
             sessionGeneration: () => 0)));
     await tester.pumpAndSettle();
     expect(
-        find.textContaining('previous author\nprevious comment',
+        find.textContaining('previous author：previous comment',
             findRichText: true),
         findsOneWidget);
     expect(find.byType(CommentImages), findsOneWidget);

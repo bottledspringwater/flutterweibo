@@ -177,7 +177,7 @@ extension PostVisibilityActions on PostActionsApi {
 
   /// Followers is present in the official desktop publisher, not the H5 UI.
   Future<void> publishToFollowers(String text, List<File> photos,
-      {String? expectedUid}) async {
+      {String? expectedUid, bool originalPhotos = false}) async {
     final attachments = List<File>.of(photos);
     final mobile = generation?.call(), desktop = desktopGeneration?.call();
     var owner = expectedUid;
@@ -202,7 +202,7 @@ extension PostVisibilityActions on PostActionsApi {
           {bool submitted = false}) {
         ensureMobile(submitted: submitted);
         _visibilityCurrent(mobile, desktop, submitted: submitted);
-      });
+      }, originalPhotos: originalPhotos);
       if (ids.isNotEmpty) await _visibilityIdentity(uid, check);
       check();
       Map<String, dynamic> response;

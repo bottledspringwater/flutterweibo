@@ -42,6 +42,8 @@ import java.util.TimeZone
 class MainActivity : FlutterActivity() {
     private var audioRecorder: AudioRecorder? = null
     private var imageVision: ImageVision? = null
+    private var photoCompressor: PhotoCompressor? = null
+    private var appUpdater: AppUpdater? = null
     private var chatFiles: ChatFiles? = null
     private var mediaPlaybackController: MediaPlaybackController? = null
     private var notificationKeepAliveController: NotificationKeepAliveController? = null
@@ -190,6 +192,9 @@ class MainActivity : FlutterActivity() {
         mediaPlaybackController?.dispose()
         audioRecorder?.dispose()
         imageVision?.dispose()
+        photoCompressor?.dispose()
+        appUpdater?.dispose()
+        appUpdater = null
         chatFiles?.dispose()
         super.onDestroy()
     }
@@ -211,10 +216,14 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
+        appUpdater = AppUpdater(this, flutterEngine.dartExecutor.binaryMessenger)
         chatFiles = ChatFiles(this, flutterEngine.dartExecutor.binaryMessenger)
         imageVision = ImageVision(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        photoCompressor = PhotoCompressor(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         audioRecorder = AudioRecorder(this, flutterEngine.dartExecutor.binaryMessenger)
-        mediaPlaybackController = MediaPlaybackController(this, flutterEngine.dartExecutor.binaryMessenger)
+        mediaPlaybackController = MediaPlaybackController(
+            this, flutterEngine.dartExecutor.binaryMessenger, flutterEngine,
+        )
         notificationKeepAliveController = NotificationKeepAliveController(
             this,
             flutterEngine.dartExecutor.binaryMessenger,

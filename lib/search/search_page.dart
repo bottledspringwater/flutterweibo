@@ -15,6 +15,7 @@ import '../profile/profile_page.dart';
 import '../widgets/auto_pagination.dart';
 import '../l10n/ui_text.dart';
 import '../ui/app_ui.dart';
+import '../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import 'package:material_ui/material_ui.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
@@ -78,12 +79,15 @@ class _HotSearchRefreshController extends AppRefreshController {
 }
 
 class _SearchPageState extends State<SearchPage> {
+  static final _numericUidPattern = RegExp(r'^\d{5,15}$');
   final _text = EmojiSafeTextEditingController();
+  final _searchFocus = FocusNode();
   final _selectedTab = GlobalKey();
   final _scrolls = <SearchKind, ScrollController>{};
   final _tabPageProgress = ValueNotifier<double?>(null);
   final _hotScroll = ScrollController();
   final _suggestionScroll = ScrollController();
+  HotSearchBoard _hotBoard = HotSearchBoard.realtime;
   Timer? _suggestionTimer;
   SearchSuggestions _suggestions = const SearchSuggestions();
   int _suggestionRequest = 0;
@@ -144,9 +148,12 @@ class _SearchPageState extends State<SearchPage> {
       _controller.kind == SearchKind.posts &&
       !_controller.advancedFilter.isActive &&
       !_controller.hasSearch;
+  bool get _canReturnToDiscovery =>
+      widget.api.profileUid == null &&
+      widget.showHotSearch &&
+      (widget.initialQuery?.trim().isEmpty ?? true);
   void _bindTab() => widget.tabController?.attach(this,
-      refresh: _manualRefreshActive,
-      scroll: () => _activeScroll);
+      refresh: _manualRefreshActive, scroll: () => _activeScroll);
 
   late WeiboSearchController _controller =
       WeiboSearchController(api: widget.api);
@@ -181,6 +188,7 @@ class _SearchPageState extends State<SearchPage> {
       }
     }());
   }
+
   @override
   void initState() {
     super.initState();
@@ -280,6 +288,7 @@ class _SearchPageState extends State<SearchPage> {
     _hotScroll.dispose();
     _hotRefreshController.tab.dispose();
     _tabPageProgress.dispose();
+    _searchFocus.dispose();
     _text.dispose();
     _controller.dispose();
     super.dispose();
@@ -495,75 +504,59 @@ class _SearchPageState extends State<SearchPage> {
       'hasmusic': strings.profileSearchMusic,
     };
     final dates = MaterialLocalizations.of(context);
-    final colors = Theme.of(context).colorScheme;
-    return Container(
-      width: double.infinity,
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(appPageGutter, 4, appPageGutter, 8),
+      child: AppDisclosure(
+        icon: Icons.tune,
+        title: strings.profileAdvancedSearch,
+        expanded: _showAdvanced,
+        onExpandedChanged: (expanded) {
+          FocusScope.of(context).unfocus();
+          setState(() => _showAdvanced = expanded);
+        },
         children: [
-          Semantics(
-            expanded: _showAdvanced,
-            child: AppRow(
-              icon: Icons.tune,
-              title: strings.profileAdvancedSearch,
-              trailing: Icon(
-                _showAdvanced ? Icons.expand_less : Icons.expand_more,
-                color: colors.onSurfaceVariant,
+          Flexible(
+            child: SingleChildScrollView(
+              primary: false,
+              padding: const EdgeInsets.fromLTRB(
+                  appPageGutter, 4, appPageGutter, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 12,
+                children: [
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final option in options.entries)
+                      AppPillButton(
+                        label: Text(option.value),
+                        selected: _types.contains(option.key),
+                        onPressed: () => setState(() {
+                          if (!_types.remove(option.key)) {
+                            _types.add(option.key);
+                          }
+                        }),
+                      ),
+                  ]),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    _dateFilter(strings.profileSearchStart, _startDate, dates,
+                        start: true),
+                    _dateFilter(strings.profileSearchEnd, _endDate, dates,
+                        start: false),
+                    AppPillButton(
+                      onPressed: () {
+                        setState(() {
+                          _types.clear();
+                          _startDate = null;
+                          _endDate = null;
+                        });
+                        _clearQuery(unfocus: true);
+                      },
+                      label: Text(strings.profileSearchReset),
+                    ),
+                  ]),
+                ],
               ),
-              onTap: () {
-                FocusScope.of(context).unfocus();
-                setState(() => _showAdvanced = !_showAdvanced);
-              },
             ),
           ),
-          if (_showAdvanced)
-            Flexible(
-              child: SingleChildScrollView(
-                primary: false,
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 12,
-                  children: [
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      for (final option in options.entries)
-                        AppPillButton(
-                          label: Text(option.value),
-                          selected: _types.contains(option.key),
-                          onPressed: () => setState(() {
-                            if (!_types.remove(option.key)) {
-                              _types.add(option.key);
-                            }
-                          }),
-                        ),
-                    ]),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      _dateFilter(strings.profileSearchStart, _startDate, dates,
-                          start: true),
-                      _dateFilter(strings.profileSearchEnd, _endDate, dates,
-                          start: false),
-                      AppPillButton(
-                        onPressed: () {
-                          setState(() {
-                            _types.clear();
-                            _startDate = null;
-                            _endDate = null;
-                          });
-                          _clearQuery();
-                        },
-                        label: Text(strings.profileSearchReset),
-                      ),
-                    ]),
-                  ],
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -584,11 +577,23 @@ class _SearchPageState extends State<SearchPage> {
         onPressed: () => _pickDate(start: start),
       );
 
-  void _clearQuery() {
+  void _clearQuery({bool unfocus = false}) {
+    final keepFocus = !unfocus && _searchFocus.hasFocus;
     _text.clear();
-    _cancelSuggestions();
-    FocusScope.of(context).unfocus();
+    setState(_cancelSuggestions);
+    if (unfocus) {
+      FocusScope.of(context).unfocus();
+    } else if (keepFocus) {
+      _searchFocus.requestFocus();
+    }
     _controller.clear();
+  }
+
+  void _returnToDiscovery() {
+    _clearQuery(unfocus: true);
+    if (_controller.kind != SearchKind.posts) {
+      unawaited(_controller.select(SearchKind.posts));
+    }
   }
 
   Future<void> _login() async {
@@ -649,9 +654,9 @@ class _SearchPageState extends State<SearchPage> {
     });
   }
 
-  void _selectKind(SearchKind kind) {
+  void _selectKind(SearchKind kind, {bool haptic = true}) {
     if (!_sessionCurrent || kind == _controller.kind) return;
-    unawaited(AppHaptics.selection(context));
+    if (haptic) unawaited(AppHaptics.selection(context));
     setState(_cancelSuggestions);
     unawaited(_controller.select(kind, localQuery: _text.text));
   }
@@ -726,7 +731,11 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
-  Widget _activeFilters(BuildContext context, AdvancedSearchFilter filter) {
+  Widget _activeFilters(
+    BuildContext context,
+    AdvancedSearchFilter filter, {
+    String? clearLabel,
+  }) {
     final strings = _strings(context);
     Widget removable(String label, AdvancedSearchFilter updated) =>
         AppPillButton(
@@ -737,7 +746,7 @@ class _SearchPageState extends State<SearchPage> {
 
     return ListView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.fromLTRB(8, 3, 8, 3),
+      padding: const EdgeInsets.fromLTRB(appPageGutter, 3, appPageGutter, 3),
       children: [
         Wrap(
           spacing: 6,
@@ -753,7 +762,7 @@ class _SearchPageState extends State<SearchPage> {
               removable(filter.timePreset.label(strings),
                   filter.copyWith(timePreset: AdvancedSearchTimePreset.any)),
             AppPillButton(
-              label: Text(strings.searchClearFilters),
+              label: Text(clearLabel ?? strings.searchClearFilters),
               onPressed: () =>
                   _controller.setAdvancedFilter(const AdvancedSearchFilter()),
             ),
@@ -770,7 +779,6 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   PreferredSizeWidget _searchBanner(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final shell = widget.embedded ? Scaffold.maybeOf(context) : null;
     final textHeight = MediaQuery.textScalerOf(context).scale(16);
     final toolbarHeight = (textHeight + 24).clamp(kToolbarHeight, 96.0);
@@ -780,104 +788,85 @@ class _SearchPageState extends State<SearchPage> {
             onPressed: shell!.openDrawer,
             icon: const Icon(Icons.menu),
           )
-        : null;
-    final field = DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(toolbarHeight / 2),
-      ),
-      child: Row(children: [
-        Padding(
-          padding: const EdgeInsetsDirectional.only(start: 12, end: 8),
-          child: Icon(Icons.search,
-              color: Theme.of(context).colorScheme.onSurfaceVariant),
-        ),
-        Expanded(
-          child: TextField(
-            controller: _text,
-            autofocus: !widget.embedded &&
-                !widget.showHotSearch &&
-                widget.initialQuery?.isNotEmpty != true,
-            style: Theme.of(context).textTheme.bodyLarge,
-            textAlignVertical: TextAlignVertical.center,
-            textInputAction: TextInputAction.search,
-            onChanged: _editQuery,
-            onSubmitted: (_) => _submit(),
-            decoration: InputDecoration(
-              hintText: ui(context, Copy.keywordsNameOrUserId),
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(vertical: 8),
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              filled: false,
-            ),
-          ),
-        ),
-        ValueListenableBuilder(
-          valueListenable: _text,
-          builder: (context, value, _) =>
-              value.text.isEmpty && _controller.query.isEmpty
-                  ? const SizedBox.shrink()
-                  : _iconAction(
-                      tooltip: ui(context, Copy.clear),
-                      onPressed: _clearQuery,
-                      icon: const Icon(Icons.clear, size: 20),
-                    ),
-        ),
-        _iconAction(
-          tooltip: ui(context, Copy.search),
-          onPressed: _submit,
-          icon: const Icon(Icons.arrow_forward_rounded),
-        ),
-      ]),
-    );
+        : widget.embedded && _canReturnToDiscovery && _controller.hasSearch
+            ? BackButton(onPressed: _returnToDiscovery)
+            : null;
+    final field = AppSearchField(
+        controller: _text,
+        focusNode: _searchFocus,
+        capsule: true,
+        autofocus: !widget.embedded &&
+            !widget.showHotSearch &&
+            widget.initialQuery?.isNotEmpty != true,
+        onChanged: _editQuery,
+        onSubmitted: (_) => _submit(),
+        hintText: ui(context, Copy.keywordsNameOrUserId),
+        prefixIcon: const Icon(Icons.search),
+        clearTooltip: ui(context, Copy.clear),
+        clearIcon: Icons.clear,
+        showClear: _controller.query.isNotEmpty,
+        onClear: _clearQuery,
+        trailing: _iconAction(
+            tooltip: ui(context, Copy.search),
+            onPressed: _submit,
+            icon: const Icon(Icons.arrow_forward_rounded)));
     if (_kinds.length == 1) {
       return AppBar(
         automaticallyImplyLeading: !widget.embedded,
         leading: leading,
         centerTitle: false,
-        titleSpacing: 8,
+        titleSpacing: appPageGutter,
         toolbarHeight: toolbarHeight,
         title: field,
       );
     }
     final filter = _controller.advancedFilter;
+    final showScopes = _kinds.length > 1;
     final chipHeight =
         filter.isActive ? (textHeight + 22).clamp(50.0, 88.0) : 0.0;
+    final bottomHeight = (showScopes ? kToolbarHeight : 0.0) + chipHeight;
+    final strings = _strings(context);
     return HomeStyleTopBar(
       tabs: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: appPageGutter),
         child: field,
       ),
       toolbarHeight: toolbarHeight,
       automaticallyImplyLeading: !widget.embedded,
       leading: leading,
-      bottom: PreferredSize(
-        preferredSize: Size.fromHeight(kToolbarHeight + chipHeight),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            LayoutBuilder(
-                builder: (context, constraints) => Row(
-                      children: [
-                        Expanded(child: _scopeTabs(context)),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                                maxWidth: constraints.maxWidth * .45),
-                            child: _filterButton(context),
-                          ),
-                        ),
-                      ],
-                    )),
-            if (filter.isActive)
-              SizedBox(
-                  height: chipHeight, child: _activeFilters(context, filter)),
-          ],
-        ),
-      ),
+      bottom: bottomHeight == 0
+          ? null
+          : PreferredSize(
+              preferredSize: Size.fromHeight(bottomHeight),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showScopes)
+                    LayoutBuilder(
+                        builder: (context, constraints) => Row(
+                              children: [
+                                Expanded(child: _scopeTabs(context)),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: appTopBarEdgeInset),
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                        maxWidth: constraints.maxWidth * .45),
+                                    child: _filterButton(context),
+                                  ),
+                                ),
+                              ],
+                            )),
+                  if (filter.isActive)
+                    SizedBox(
+                        height: chipHeight,
+                        child: _activeFilters(context, filter,
+                            clearLabel: showScopes
+                                ? strings.searchClearFilters
+                                : strings.searchClearActiveFilters)),
+                ],
+              ),
+            ),
     );
   }
 
@@ -890,7 +879,7 @@ class _SearchPageState extends State<SearchPage> {
         message: tooltip,
         child: AppPressable(
           onPressed: onPressed,
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(appCapsuleRadius),
           child: SizedBox.square(dimension: 44, child: Center(child: icon)),
         ),
       );
@@ -910,7 +899,7 @@ class _SearchPageState extends State<SearchPage> {
     final strings = _strings(context);
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      padding: const EdgeInsets.fromLTRB(appPageGutter, 4, appPageGutter, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -929,14 +918,12 @@ class _SearchPageState extends State<SearchPage> {
                   expanded: _recentExpanded,
                   child: AppPillButton(
                     key: const ValueKey('search-recent-toggle'),
-                    icon: _recentExpanded
-                        ? Icons.expand_less
-                        : Icons.expand_more,
+                    icon:
+                        _recentExpanded ? Icons.expand_less : Icons.expand_more,
                     label: Text(_recentExpanded
                         ? strings.searchCollapseRecent
                         : strings.searchExpandRecent),
                     onPressed: () {
-                      unawaited(AppHaptics.selection(context));
                       setState(() => _recentExpanded = !_recentExpanded);
                     },
                   ),
@@ -944,12 +931,14 @@ class _SearchPageState extends State<SearchPage> {
                 const SizedBox(width: 8),
               ],
               AppPillButton(
-                  onPressed: _confirmClearRecent, label: Text(strings.clear)),
+                  destructive: true,
+                  onPressed: _confirmClearRecent,
+                  label: Text(strings.clear)),
             ],
           ),
           const SizedBox(height: 4),
           AnimatedSize(
-            duration: MediaQuery.disableAnimationsOf(context)
+            duration: appReduceMotion(context)
                 ? Duration.zero
                 : const Duration(milliseconds: 200),
             curve: Curves.easeOutCubic,
@@ -967,13 +956,16 @@ class _SearchPageState extends State<SearchPage> {
                   DecoratedBox(
                     decoration: BoxDecoration(
                       color: theme.colorScheme.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(24),
+                      borderRadius: BorderRadius.circular(appCapsuleRadius),
+                      border: Border.fromBorderSide(
+                          appSurfaceBorder(theme.colorScheme)),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Flexible(
                           child: AppPillButton(
+                            showBorder: false,
                             label: SafeEmojiText(term,
                                 maxLines: 1, overflow: TextOverflow.ellipsis),
                             onPressed: () => _submitKeyword(term),
@@ -999,8 +991,9 @@ class _SearchPageState extends State<SearchPage> {
   Widget _suggestionList(BuildContext context) {
     final suggestions = _suggestions;
     return ListView.builder(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       controller: _suggestionScroll,
-      padding: EdgeInsets.fromLTRB(8, 4, 8, _bottomPadding(context)),
+      padding: EdgeInsets.only(top: 4, bottom: _bottomPadding(context)),
       itemCount: suggestions.users.length + suggestions.keywords.length,
       itemBuilder: (context, index) {
         if (index < suggestions.users.length) {
@@ -1014,6 +1007,8 @@ class _SearchPageState extends State<SearchPage> {
         }
         final keyword = suggestions.keywords[index - suggestions.users.length];
         return AppRow(
+          padding: const EdgeInsets.symmetric(
+              horizontal: appPageGutter, vertical: 8),
           icon: Icons.search,
           title: keyword,
           onTap: () {
@@ -1032,108 +1027,111 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
       animation: _controller,
-      builder: (context, _) => StatusBarScrollToTop(
-          controller: () => _activeScroll,
-          enabled: !widget.embedded,
-          child: Scaffold(
-            appBar: _searchBanner(context),
-            body: SafeArea(
-                top: false,
-                bottom: !widget.embedded,
-                child: LayoutBuilder(
-                    builder: (context, constraints) => Column(children: [
-                          if (widget.api.profileUid != null)
-                            ConstrainedBox(
-                              constraints: BoxConstraints(
-                                  maxHeight: constraints.maxHeight * .65),
-                              child: _advancedSearch(context),
-                            ),
-                          if (_sharedPost case final post?)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-                              child: AppSection(children: [
-                                AppRow(
-                                  icon: Icons.link,
-                                  title: AppLocalizations.of(context)!
-                                      .searchOpenSharedPost,
-                                  value: post.slug,
-                                  haptic: false,
-                                  onTap: _submit,
-                                ),
-                              ]),
-                            ),
-                          if (!_showSuggestions &&
-                              _controller.query.isNotEmpty &&
-                              (_controller.query != _text.text.trim() ||
-                                  _controller.kind == SearchKind.profile))
-                            Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: UiText(Copy.searchResultsFor0,
-                                    args: [_controller.query],
-                                    style:
-                                        Theme.of(context).textTheme.bodySmall)),
-                          Expanded(
-                              child: Stack(fit: StackFit.expand, children: [
-                            Offstage(
-                              offstage: _showSuggestions,
-                              child: _showHot
-                                  ? AppRefreshSlot(
-                                      controller: _hotRefreshController,
-                                      child: HotSearchFeed(
-                                        api: _hotApi,
-                                        onSearch: _searchHotWord,
-                                        scrollController: _hotScroll,
-                                        tabController: _hotRefreshController.tab,
-                                        leading: _showRecent
-                                            ? _recentSearches(context)
-                                            : null,
+      builder: (context, _) {
+        final interceptBack =
+            !widget.embedded && _canReturnToDiscovery && _controller.hasSearch;
+        final scaffold = StatusBarScrollToTop(
+            controller: () => _activeScroll,
+            enabled: !widget.embedded,
+            child: Scaffold(
+              appBar: _searchBanner(context),
+              body: SafeArea(
+                  top: false,
+                  bottom: !widget.embedded,
+                  child: LayoutBuilder(
+                      builder: (context, constraints) => Column(children: [
+                            if (widget.api.profileUid != null)
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                    maxHeight: constraints.maxHeight * .65),
+                                child: _advancedSearch(context),
+                              ),
+                            if (_sharedPost case final post?)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                    appPageGutter, 6, appPageGutter, 8),
+                                child: AppSection(children: [
+                                  AppRow(
+                                    icon: Icons.link,
+                                    title:
+                                        _strings(context).searchOpenSharedPost,
+                                    value: post.slug,
+                                    haptic: false,
+                                    onTap: _submit,
+                                  ),
+                                ]),
+                              ),
+                            if (!_showSuggestions &&
+                                _controller.query.isNotEmpty &&
+                                (_controller.query != _text.text.trim() ||
+                                    _controller.kind == SearchKind.profile))
+                              Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: appPageGutter, vertical: 8),
+                                  child: UiText(Copy.searchResultsFor0,
+                                      args: [_controller.query],
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall)),
+                            Expanded(
+                                child: Stack(fit: StackFit.expand, children: [
+                              Offstage(
+                                offstage: _showSuggestions,
+                                child: _showHot
+                                    ? AppRefreshSlot(
+                                        controller: _hotRefreshController,
+                                        child: HotSearchFeed(
+                                          api: _hotApi,
+                                          onSearch: _searchHotWord,
+                                          scrollController: _hotScroll,
+                                          tabController:
+                                              _hotRefreshController.tab,
+                                          initialCategory: _hotBoard,
+                                          onCategoryChanged: (board) =>
+                                              _hotBoard = board,
+                                          leading: _showRecent
+                                              ? _recentSearches(context)
+                                              : null,
+                                        ),
+                                      )
+                                    : SwipeableTabPages<SearchKind>(
+                                        tabs: _kinds,
+                                        selected: _controller.kind,
+                                        onSelected: (kind) =>
+                                            _selectKind(kind, haptic: false),
+                                        pageProgress: _tabPageProgress,
+                                        pageBuilder: (context, kind) =>
+                                            _results(kind),
                                       ),
-                                    )
-                                  : SwipeableTabPages<SearchKind>(
-                                      tabs: _kinds,
-                                      selected: _controller.kind,
-                                      onSelected: _selectKind,
-                                      pageProgress: _tabPageProgress,
-                                      pageBuilder: (context, kind) =>
-                                          _results(kind),
-                                    ),
-                            ),
-                            if (_showSuggestions) _suggestionList(context),
-                          ])),
-                        ]))),
-          )));
+                              ),
+                              if (_showSuggestions) _suggestionList(context),
+                            ])),
+                          ]))),
+            ));
+        if (widget.embedded) return scaffold;
+        return PopScope<void>(
+          canPop: !interceptBack,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && interceptBack) _returnToDiscovery();
+          },
+          child: scaffold,
+        );
+      });
 
   Widget _userRow(SearchUser user, {required VoidCallback onTap}) {
     final theme = Theme.of(context);
-    return AppPressable(
-      onPressed: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-        child: Row(
-          spacing: 12,
-          children: [
-            CachedAvatar(url: user.avatar),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  UserName(name: user.name, identity: user.identity),
-                  SafeEmojiText(
-                    user.description.isEmpty
-                        ? 'UID ${user.uid}'
-                        : user.description,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right,
-                color: theme.colorScheme.onSurfaceVariant),
-          ],
-        ),
+    return AppRow(
+      padding:
+          const EdgeInsets.symmetric(horizontal: appPageGutter, vertical: 8),
+      onTap: onTap,
+      leading: CachedAvatar(url: user.avatar),
+      titleWidget: UserName(name: user.name, identity: user.identity),
+      subtitleWidget: SafeEmojiText(
+        user.description.isEmpty ? 'UID ${user.uid}' : user.description,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodyMedium
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
       ),
     );
   }
@@ -1147,7 +1145,7 @@ class _SearchPageState extends State<SearchPage> {
       child: ListView.separated(
         key: const ValueKey('search-related-users'),
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: appPageGutter),
         itemCount: users.length,
         separatorBuilder: (_, __) => const SizedBox(width: 6),
         itemBuilder: (context, index) {
@@ -1156,9 +1154,9 @@ class _SearchPageState extends State<SearchPage> {
             button: true,
             child: AppPressable(
               onPressed: () => _user(user.uid),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(appInputRadius),
               child: Padding(
-                padding: const EdgeInsets.all(6),
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 child: SizedBox(
                   width: 64 + labelHeight,
                   child: Column(
@@ -1180,9 +1178,28 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  Widget _uidLookupCard(BuildContext context, String uid) {
+    final strings = _strings(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(appPageGutter, 0, appPageGutter, 12),
+      child: AppSection(
+        children: [
+          AppRow(
+            key: ValueKey('search-uid-lookup-$uid'),
+            icon: Icons.person_search_rounded,
+            title: strings.searchLookupByUidTitle(uid),
+            subtitle: strings.searchLookupByUidSubtitle,
+            onTap: () => _user(uid),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _results(SearchKind kind) {
     final state = _controller.states[kind]!;
     final query = _controller.queryFor(kind);
+    final trimmedQuery = query.trim();
     final count = switch (kind) {
       SearchKind.users => state.users.length,
       SearchKind.topics ||
@@ -1192,6 +1209,10 @@ class _SearchPageState extends State<SearchPage> {
     };
     final isCurrent = kind == _controller.kind;
     final showRecent = _showRecent && isCurrent;
+    final uidLookup =
+        kind == SearchKind.posts && _numericUidPattern.hasMatch(trimmedQuery)
+            ? trimmedQuery
+            : null;
     final showRelated = kind == SearchKind.posts && state.users.isNotEmpty;
     return AppRefreshIndicator(
         controller: _resultRefresh(kind),
@@ -1207,6 +1228,8 @@ class _SearchPageState extends State<SearchPage> {
             progress: (state, state.filterTime, state.page),
             onLoadMore: _controller.loadMore,
             child: ListView.builder(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
                 controller: _resultScroll(kind),
                 key: kind == SearchKind.history
                     ? ValueKey((kind, query, _controller.advancedFilter))
@@ -1214,11 +1237,18 @@ class _SearchPageState extends State<SearchPage> {
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding:
                     EdgeInsets.only(top: 12, bottom: _bottomPadding(context)),
-                itemCount:
-                    count + 1 + (showRecent ? 1 : 0) + (showRelated ? 1 : 0),
+                itemCount: count +
+                    1 +
+                    (showRecent ? 1 : 0) +
+                    (uidLookup != null ? 1 : 0) +
+                    (showRelated ? 1 : 0),
                 itemBuilder: (context, index) {
                   if (showRecent) {
                     if (index == 0) return _recentSearches(context);
+                    index--;
+                  }
+                  if (uidLookup != null) {
+                    if (index == 0) return _uidLookupCard(context, uidLookup);
                     index--;
                   }
                   if (showRelated) {
@@ -1233,6 +1263,8 @@ class _SearchPageState extends State<SearchPage> {
                   if (kind.showsTopics && index < state.topics.length) {
                     final topic = state.topics[index];
                     return AppRow(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: appPageGutter, vertical: 8),
                       leading: CachedAvatar(
                           url: topic.avatar,
                           child: const Icon(Icons.forum_outlined)),

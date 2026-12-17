@@ -1,6 +1,13 @@
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
+const appPageGutter = 16.0;
+const appCardInnerHorizontal = 14.0;
+const appSectionGap = 18.0;
+const appTopBarEdgeInset = 8.0;
+const appMediaThumbRadius = 8.0;
+const appBadgeRadius = 6.0;
+const appComposerRadius = 22.0;
 const appCardRadius = 16.0;
 const appSheetRadius = 22.0;
 const appDialogRadius = 20.0;
@@ -8,6 +15,26 @@ const appInputRadius = 12.0;
 const appCapsuleRadius = 999.0;
 const appDividerThickness = 0.5;
 const appCardDividerThickness = 0.8;
+
+EdgeInsets appPagePadding(BuildContext context,
+        {double top = 16, double bottom = 16}) =>
+    EdgeInsets.fromLTRB(appPageGutter, top, appPageGutter,
+        bottom + MediaQuery.paddingOf(context).bottom);
+
+bool appIsAmoled(ColorScheme colors) =>
+    colors.brightness == Brightness.dark && colors.surface == Colors.black;
+
+BorderSide appSurfaceBorder(ColorScheme colors) => appIsAmoled(colors)
+    ? BorderSide(color: colors.outlineVariant, width: appDividerThickness)
+    : BorderSide.none;
+
+Color appLikedColor(ColorScheme colors) => colors.brightness == Brightness.dark
+    ? const Color(0xffff637b)
+    : const Color(0xffc52543);
+
+bool appReduceMotion(BuildContext context) =>
+    MediaQuery.disableAnimationsOf(context) ||
+    MediaQuery.accessibleNavigationOf(context);
 
 /// Card-to-card separator, a touch stronger than [ColorScheme.outlineVariant]
 /// so it stays legible on light and AMOLED black surfaces.
@@ -65,7 +92,7 @@ ThemeData buildAppTheme(Brightness brightness, {bool pureBlack = false}) {
     borderSide:
         BorderSide(color: colors.outlineVariant, width: appDividerThickness),
   );
-  final surfaceBorder = amoled ? inputBorder.borderSide : BorderSide.none;
+  final surfaceBorder = appSurfaceBorder(colors);
   const defaultTransitions = PageTransitionsTheme();
   return ThemeData(
     useMaterial3: true,
@@ -82,6 +109,7 @@ ThemeData buildAppTheme(Brightness brightness, {bool pureBlack = false}) {
       scrolledUnderElevation: 0,
     ),
     cardTheme: CardThemeData(
+      margin: EdgeInsets.zero,
       color: colors.surfaceContainerLow,
       surfaceTintColor: Colors.transparent,
       elevation: 0,

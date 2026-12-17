@@ -7,7 +7,7 @@ import '../l10n/ui_text.dart';
 import '../ui/app_ui.dart';
 import 'chat_voice_recorder.dart';
 
-enum ChatAttachmentAction { photo, file }
+enum ChatAttachmentAction { photo, file, voice }
 
 /// Presentation only: ChatThread retains ownership of drafts and operations.
 class ChatComposer extends StatefulWidget {
@@ -37,6 +37,24 @@ class ChatComposer extends StatefulWidget {
 
 class _ChatComposerState extends State<ChatComposer> {
   bool _focused = false;
+
+  Future<void> _recordVoice(Object? owner) async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final file = await showChatVoiceRecorder(context);
+    if (file == null) return;
+    final send = mounted &&
+            widget.enabled &&
+            !widget.sending &&
+            owner == widget.voiceOwner
+        ? widget.onRecordVoice
+        : null;
+    if (send == null) {
+      await deleteChatRecording(file);
+    } else {
+      await send(file);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -47,9 +65,11 @@ class _ChatComposerState extends State<ChatComposer> {
     const target = Size(44, 44);
     const emojiTarget = Size(42, 42);
     return Padding(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          if (widget.onPickPhoto != null || widget.onPickFile != null) ...[
+          if (widget.onPickPhoto != null ||
+              widget.onPickFile != null ||
+              widget.onRecordVoice != null) ...[
             IconButton(
                 key: const Key('chat-attachment-menu'),
                 tooltip: strings.chatAddAttachment,
@@ -59,11 +79,12 @@ class _ChatComposerState extends State<ChatComposer> {
                     maximumSize: target,
                     padding: EdgeInsets.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    backgroundColor: colors.surfaceContainerLow,
+                    backgroundColor: colors.surfaceContainerHigh,
                     foregroundColor: colors.onSurfaceVariant,
                     shape: const CircleBorder()),
                 onPressed: available
                     ? () async {
+                        final owner = widget.voiceOwner;
                         final action = await showAppActionSheet(
                           context,
                           title: strings.chatAddAttachment,
@@ -78,9 +99,17 @@ class _ChatComposerState extends State<ChatComposer> {
                                   value: ChatAttachmentAction.file,
                                   label: strings.chatAttachFile,
                                   icon: Icons.attach_file),
+                            if (widget.onRecordVoice != null)
+                              AppSheetAction(
+                                  value: ChatAttachmentAction.voice,
+                                  label: strings.chatRecordVoice,
+                                  icon: Icons.mic_none_rounded),
                           ],
                         );
-                        if (!mounted || !widget.enabled || widget.sending) {
+                        if (!mounted ||
+                            !widget.enabled ||
+                            widget.sending ||
+                            owner != widget.voiceOwner) {
                           return;
                         }
                         await switch (action) {
@@ -88,6 +117,7 @@ class _ChatComposerState extends State<ChatComposer> {
                             widget.onPickPhoto?.call(),
                           ChatAttachmentAction.file =>
                             widget.onPickFile?.call(),
+                          ChatAttachmentAction.voice => _recordVoice(owner),
                           null => null,
                         };
                       }
@@ -103,13 +133,19 @@ class _ChatComposerState extends State<ChatComposer> {
                   child: Container(
                       key: const Key('chat-input-shell'),
                       constraints: const BoxConstraints(minHeight: 44),
+                      // Keep the 42px controls centered inside the 44px shell on focus.
+                      padding: const EdgeInsets.all(1),
+                      foregroundDecoration: BoxDecoration(
+                          borderRadius:
+                              BorderRadius.circular(appComposerRadius),
+                          border: Border.fromBorderSide(_focused && available
+                              ? BorderSide(
+                                  color: colors.primary.withValues(alpha: .45))
+                              : appSurfaceBorder(colors))),
                       decoration: BoxDecoration(
                           color: colors.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(22),
-                          border: Border.all(
-                              color: _focused && available
-                                  ? colors.primary.withValues(alpha: .45)
-                                  : Colors.transparent)),
+                          borderRadius:
+                              BorderRadius.circular(appComposerRadius)),
                       child: Row(
                           crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
@@ -161,37 +197,6 @@ class _ChatComposerState extends State<ChatComposer> {
                                     enabled: available,
                                     onChanged: widget.onChanged)),
                           ])))),
-          if (widget.onRecordVoice != null)
-            IconButton(
-              tooltip: strings.chatRecordVoice,
-              style: IconButton.styleFrom(
-                minimumSize: target,
-                maximumSize: target,
-                padding: EdgeInsets.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                foregroundColor: colors.onSurfaceVariant,
-              ),
-              onPressed: !available
-                  ? null
-                  : () async {
-                      final owner = widget.voiceOwner;
-                      FocusManager.instance.primaryFocus?.unfocus();
-                      final file = await showChatVoiceRecorder(context);
-                      if (file == null) return;
-                      final send = mounted &&
-                              widget.enabled &&
-                              !widget.sending &&
-                              owner == widget.voiceOwner
-                          ? widget.onRecordVoice
-                          : null;
-                      if (send == null) {
-                        await deleteChatRecording(file);
-                      } else {
-                        await send(file);
-                      }
-                    },
-              icon: const Icon(Icons.mic_none_rounded),
-            ),
           const SizedBox(width: 6),
           IconButton.filled(
               key: const Key('chat-send'),

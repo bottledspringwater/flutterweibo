@@ -313,25 +313,14 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
               child: Row(children: [
                 Expanded(
-                    child: TextField(
-                  controller: _search,
-                  textAlignVertical: TextAlignVertical.center,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (value) => _select(query: value),
-                  decoration: InputDecoration(
-                    hintText: ui(context, Copy.superTopicSearchHint),
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: ui(context, Copy.clear),
-                            onPressed: () {
-                              _search.clear();
-                              _select(query: '');
-                            },
-                            icon: const Icon(Icons.clear)),
-                  ),
-                )),
+                    child: AppSearchField(
+                        controller: _search,
+                        showClear: _query.isNotEmpty,
+                        onSubmitted: (value) => _select(query: value),
+                        hintText: ui(context, Copy.superTopicSearchHint),
+                        clearTooltip: ui(context, Copy.clear),
+                        clearIcon: Icons.clear,
+                        onClear: () => _select(query: ''))),
                 TextButton(
                     onPressed: () => _select(query: _search.text),
                     child: const UiText(Copy.search)),
@@ -386,6 +375,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
           progress: (key, topics.length, state.next),
           onLoadMore: _load,
           child: ListView.builder(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             controller: _scroll(key),
             key: PageStorageKey('supertopics:${widget.uid}:$key'),
             physics: const AlwaysScrollableScrollPhysics(),
@@ -405,20 +395,24 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
                 );
               }
               final topic = topics[index];
-              return ListTile(
+              final summary = [topic.description, ...topic.stats]
+                  .where((s) => s.isNotEmpty)
+                  .join(' · ');
+              return AppRow(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: appPageGutter, vertical: 8),
                 leading: CachedAvatar(
                   url: topic.avatar,
                   child: const Icon(Icons.tag),
                 ),
-                title: SafeEmojiText(topic.name),
-                subtitle: SafeEmojiText(
-                  [topic.description, ...topic.stats]
-                      .where((s) => s.isNotEmpty)
-                      .join(' · '),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: const Icon(Icons.chevron_right),
+                titleWidget: SafeEmojiText(topic.name),
+                subtitleWidget: summary.isEmpty
+                    ? null
+                    : SafeEmojiText(
+                        summary,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                 onTap: () => _open(topic),
               );
             },
@@ -740,10 +734,12 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
     }
     await _act((s) => actions.setFollowing(s, !unfollowing));
     if (mounted && _actionState?.following == !unfollowing) {
+      if (!unfollowing) unawaited(AppHaptics.light(context));
       showAppToast(
         context,
         ui(context,
             unfollowing ? Copy.superTopicUnfollowed : Copy.superTopicFollowing),
+        tone: AppToastTone.success,
       );
     }
   }
@@ -888,7 +884,9 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
                     requireCurrent();
                     try {
                       await actions.publish(state, value.text,
-                          photos: value.photos, syncToProfile: syncToProfile);
+                          photos: value.photos,
+                          syncToProfile: syncToProfile,
+                          originalPhotos: value.originalPhotos);
                     } catch (error) {
                       throw FeedException(_actionMessage(error));
                     }
@@ -938,6 +936,73 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
             )));
   }
 
+  Widget _topicHeader({
+    required SuperTopicPage? page,
+    required SuperTopicSummary topic,
+    required SuperTopicActionState? action,
+    required bool canAct,
+  }) {
+    final summary = [topic.description, ...topic.stats]
+        .where((s) => s.isNotEmpty)
+        .join(' · ');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppRow(
+          padding: const EdgeInsets.fromLTRB(
+              appPageGutter, 10, appPageGutter, 8),
+          leading: CachedAvatar(
+            url: topic.avatar,
+            child: const Icon(Icons.tag),
+          ),
+          titleWidget: SafeEmojiText(topic.name),
+          subtitleWidget: summary.isEmpty
+              ? null
+              : SafeEmojiText(
+                  summary,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+          showChevron: false,
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: Wrap(spacing: 8, runSpacing: 8, children: [
+            AppPillButton(
+              onPressed:
+                  !canAct || action?.canFollow != true ? null : _toggleFollow,
+              haptic: false,
+              label: UiText(action?.following == true
+                  ? Copy.followingUser
+                  : Copy.followUser),
+            ),
+            AppPillButton(
+              onPressed: !canAct ||
+                      action?.canCheckIn != true ||
+                      action?.checkedIn == true
+                  ? null
+                  : () => _act(widget.actions!.checkIn),
+              label: UiText(action?.checkedIn == true
+                  ? Copy.superTopicCheckedIn
+                  : Copy.superTopicCheckIn),
+            ),
+            if (page?.notice case final notice? when notice.isNotEmpty)
+              AppPillButton(
+                onPressed: () => _showText(Copy.superTopicNotice, notice),
+                label: const UiText(Copy.superTopicNotice),
+              ),
+            if (page?.rules case final rules? when rules.isNotEmpty)
+              AppPillButton(
+                onPressed: () => _showText(Copy.superTopicRules, rules),
+                label: const UiText(Copy.superTopicRules),
+              ),
+          ]),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = _feed;
@@ -972,98 +1037,75 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
           title: topic == null || topic.name.isEmpty
               ? const UiText(Copy.superTopics)
               : SafeEmojiText(topic.name)),
-      body: Column(children: [
-        if (topic != null)
-          ListTile(
-            leading: CachedAvatar(
-              url: topic.avatar,
-              child: const Icon(Icons.tag),
-            ),
-            title: SafeEmojiText(topic.name),
-            subtitle: SafeEmojiText(
-              [topic.description, ...topic.stats]
-                  .where((s) => s.isNotEmpty)
-                  .join(' · '),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        if (topic != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Wrap(spacing: 8, runSpacing: 8, children: [
-              AppPillButton(
-                onPressed:
-                    !canAct || action?.canFollow != true ? null : _toggleFollow,
-                label: UiText(action?.following == true
-                    ? Copy.followingUser
-                    : Copy.followUser),
+      body: NestedScrollView(
+        headerSliverBuilder: (context, _) => [
+          if (topic != null)
+            SliverToBoxAdapter(
+              child: _topicHeader(
+                page: page,
+                topic: topic,
+                action: action,
+                canAct: canAct,
               ),
-              AppPillButton(
-                onPressed: !canAct ||
-                        action?.canCheckIn != true ||
-                        action?.checkedIn == true
-                    ? null
-                    : () => _act(widget.actions!.checkIn),
-                label: UiText(action?.checkedIn == true
-                    ? Copy.superTopicCheckedIn
-                    : Copy.superTopicCheckIn),
-              ),
-              if (page?.notice case final notice? when notice.isNotEmpty)
-                TextButton(
-                    onPressed: () => _showText(Copy.superTopicNotice, notice),
-                    child: const UiText(Copy.superTopicNotice)),
-              if (page?.rules case final rules? when rules.isNotEmpty)
-                TextButton(
-                    onPressed: () => _showText(Copy.superTopicRules, rules),
-                    child: const UiText(Copy.superTopicRules)),
-            ]),
-          ),
-        if (channels.isNotEmpty)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(children: [
-              for (final channel in channels.values)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: AppPillButton(
-                    key: selectedChannel == channel.containerId
-                        ? _activeChannelPill
-                        : null,
-                    label: SafeEmojiText(channel.name),
-                    selected: selectedChannel == channel.containerId,
-                    onPressed: () => _select(channel.containerId),
-                  ),
+            ),
+        ],
+        body: Column(children: [
+          if (channels.isNotEmpty)
+            ColoredBox(
+              color: Theme.of(context).colorScheme.surface,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  child: Row(children: [
+                    for (final channel in channels.values)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: AppPillButton(
+                          key: selectedChannel == channel.containerId
+                              ? _activeChannelPill
+                              : null,
+                          label: SafeEmojiText(channel.name),
+                          selected: selectedChannel == channel.containerId,
+                          onPressed: () => _select(channel.containerId),
+                        ),
+                      ),
+                  ]),
                 ),
-            ]),
+              ),
+            ),
+          Expanded(
+            child: channels.length > 1
+                ? SwipeableTabPages<String>(
+                    tabs: channelIds,
+                    selected: selectedChannel,
+                    pageProgress: _channelPageProgress,
+                    onSelected: (channel) {
+                      _select(channel);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (_activeChannelPill.currentContext
+                            case final pill?) {
+                          unawaited(Scrollable.ensureVisible(pill,
+                              alignment: .5,
+                              duration: appReduceMotion(pill)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 220)));
+                        }
+                      });
+                    },
+                    pageBuilder: (context, channel) => _channelList(
+                      context,
+                      channel == defaultChannel && !_feeds.containsKey(channel)
+                          ? widget.containerId
+                          : channel,
+                    ),
+                  )
+                : _channelList(context, _selected),
           ),
-        Expanded(
-          child: channels.length > 1
-              ? SwipeableTabPages<String>(
-                  tabs: channelIds,
-                  selected: selectedChannel,
-                  pageProgress: _channelPageProgress,
-                  onSelected: (channel) {
-                    _select(channel);
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (_activeChannelPill.currentContext case final pill?) {
-                        unawaited(Scrollable.ensureVisible(pill,
-                            alignment: .5,
-                            duration: const Duration(milliseconds: 220)));
-                      }
-                    });
-                  },
-                  pageBuilder: (context, channel) => _channelList(
-                    context,
-                    channel == defaultChannel && !_feeds.containsKey(channel)
-                        ? widget.containerId
-                        : channel,
-                  ),
-                )
-              : _channelList(context, _selected),
-        ),
-      ]),
+        ]),
+      ),
       floatingActionButton: topic == null
           ? null
           : AppPillButton(
@@ -1103,6 +1145,7 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
             itemBuilder: (context, index) {
               if (images.isNotEmpty && index == 0) {
                 return GridView.builder(
+                  primary: false,
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(8),

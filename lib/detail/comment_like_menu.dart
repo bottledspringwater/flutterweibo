@@ -14,7 +14,9 @@ import 'entry_meta_line.dart';
 import 'text_translation.dart';
 import 'post_actions.dart';
 import 'post_detail_api.dart';
+import '../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import '../ui/app_ui.dart';
+import 'post_action_button.dart' show animatedLikeIcon, formatInteractionCount;
 
 enum _CommentChoice {
   reply,
@@ -63,7 +65,8 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
   bool _menuOpen = false;
   bool? _liked;
   int? _generation;
-  bool get _value => _liked ?? widget.likedOverride ?? widget.entry.liked ?? false;
+  bool get _value =>
+      _liked ?? widget.likedOverride ?? widget.entry.liked ?? false;
   int get _likeCount {
     final base = widget.entry.likeCount ?? 0;
     final initial = widget.entry.liked ?? false;
@@ -107,8 +110,7 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
       }
     } catch (error) {
       if (mounted) {
-        if (widget.entry.id == id &&
-            actions.generation?.call() == generation) {
+        if (widget.entry.id == id && actions.generation?.call() == generation) {
           setState(() => _liked = previous);
         }
         showAppToast(
@@ -130,7 +132,8 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
     final id = widget.entry.id;
     _menuOpen = true;
     try {
-      await showCommentActionMenu(context,
+      await showCommentActionMenu(
+        context,
         entry: widget.entry,
         enabled: widget.enabled,
         isEnabled: () => mounted && widget.enabled,
@@ -179,7 +182,7 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
     final colors = theme.colorScheme;
     final liked = _value;
     final count = _likeCount;
-    final likeColor = liked ? colors.error : colors.onSurfaceVariant;
+    final likeColor = liked ? appLikedColor(colors) : colors.onSurfaceVariant;
     final canOpen = widget.enabled ||
         widget.onViewChain != null ||
         widget.entry.images.isNotEmpty ||
@@ -193,24 +196,28 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
       iconSize: widget.compact ? 20 : 24,
       padding: widget.compact ? EdgeInsets.zero : const EdgeInsets.all(8),
       constraints: widget.compact
-          ? const BoxConstraints.tightFor(width: 36, height: 32)
+          ? const BoxConstraints(minWidth: 44, minHeight: 42)
           : null,
       style: widget.compact
           ? const ButtonStyle(tapTargetSize: MaterialTapTargetSize.shrinkWrap)
           : null,
       onPressed: canOpen && !_busy ? openMenu : null,
     );
-    if (actions == null) return widget.showMenuButton ? menuButton : const SizedBox.shrink();
+    if (actions == null)
+      return widget.showMenuButton ? menuButton : const SizedBox.shrink();
     final likeLabel = ui(context, liked ? Copy.unlike : Copy.like);
+    final compactCount =
+        count > 0 ? formatInteractionCount(context, count) : '';
     final likeButton = Semantics(
       button: true,
       selected: liked,
-      label: count > 0 ? '$likeLabel ${uiCount(context, count)}' : likeLabel,
+      label: count > 0 ? '$likeLabel $compactCount' : likeLabel,
       child: Tooltip(
         message: likeLabel,
         child: AppPressable(
+          enableFeedback: false,
           key: ValueKey('comment-like-${widget.entry.id}'),
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(appCapsuleRadius),
           onPressed: widget.enabled && !_busy
               ? () {
                   unawaited(AppHaptics.light(context));
@@ -218,28 +225,34 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
                 }
               : null,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 34, minHeight: 32),
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 42),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Icon(
-                  liked
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
-                  size: widget.compact ? 17 : 19,
-                  color: likeColor,
-                ),
-                if (count > 0) ...[
-                  const SizedBox(width: 3),
-                  Text(
-                    uiCount(context, count),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: likeColor,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ]),
+              child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    animatedLikeIcon(
+                        context,
+                        Icon(
+                          liked
+                              ? Icons.favorite_rounded
+                              : Icons.favorite_border_rounded,
+                          size: widget.compact ? 17 : 19,
+                          color: likeColor,
+                          key: ValueKey(liked),
+                        )),
+                    if (count > 0) ...[
+                      const SizedBox(width: 3),
+                      Text(
+                        compactCount,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: likeColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ]),
             ),
           ),
         ),
@@ -278,52 +291,78 @@ Future<void> showCommentActionMenu(
       lookupAppLocalizations(Localizations.localeOf(context));
   final items = <AppSheetAction<_CommentChoice>>[
     if (onReply != null)
-      AppSheetAction(value: _CommentChoice.reply, enabled: enabled,
-          icon: Icons.reply_rounded, label: ui(context, Copy.reply)),
+      AppSheetAction(
+          value: _CommentChoice.reply,
+          enabled: enabled,
+          icon: Icons.reply_rounded,
+          label: ui(context, Copy.reply)),
     if (actions != null)
-      AppSheetAction(value: _CommentChoice.like, enabled: enabled,
+      AppSheetAction(
+          value: _CommentChoice.like,
+          enabled: enabled,
           hapticOnSelect: false,
           icon: liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
           label: ui(context, liked ? Copy.unlike : Copy.like)),
     if (onViewChain != null)
-      AppSheetAction(value: _CommentChoice.viewChain,
-          icon: Icons.forum_outlined, label: strings.viewReplyChain),
+      AppSheetAction(
+          value: _CommentChoice.viewChain,
+          icon: Icons.forum_outlined,
+          label: strings.viewReplyChain),
     if (entry.images.isNotEmpty)
-      AppSheetAction(value: _CommentChoice.viewImages,
+      AppSheetAction(
+          value: _CommentChoice.viewImages,
           icon: Icons.photo_library_outlined,
-          label: entry.images.length == 1 ? strings.viewCommentImages
+          label: entry.images.length == 1
+              ? strings.viewCommentImages
               : strings.viewCommentImagesCount(entry.images.length)),
     if (hasText) ...[
-      AppSheetAction(value: _CommentChoice.copyFullText,
-          icon: Icons.content_copy_outlined, label: strings.copyFullText),
-      AppSheetAction(value: _CommentChoice.translate,
-          icon: Icons.translate, label: strings.translateText),
+      AppSheetAction(
+          value: _CommentChoice.copyFullText,
+          icon: Icons.content_copy_outlined,
+          label: strings.copyFullText),
+      AppSheetAction(
+          value: _CommentChoice.translate,
+          icon: Icons.translate,
+          label: strings.translateText),
     ],
     if (onOpenAuthor != null)
-      AppSheetAction(value: _CommentChoice.viewProfile,
-          icon: Icons.person_outline_rounded, label: strings.viewAuthorProfile),
+      AppSheetAction(
+          value: _CommentChoice.viewProfile,
+          icon: Icons.person_outline_rounded,
+          label: strings.viewAuthorProfile),
     if (canDelete && onDelete != null)
-      AppSheetAction(value: _CommentChoice.delete, enabled: enabled,
-          destructive: true, icon: Icons.delete_outline, label: strings.deleteComment),
+      AppSheetAction(
+          value: _CommentChoice.delete,
+          enabled: enabled,
+          destructive: true,
+          icon: Icons.delete_outline,
+          label: strings.deleteComment),
   ];
   final block = filters != null && (canMuteAuthor || hasText)
-      ? AppSheetAction(value: _CommentChoice.block, icon: Icons.block_outlined,
+      ? AppSheetAction(
+          value: _CommentChoice.block,
+          icon: Icons.block_outlined,
           label: strings.feedBlock)
       : null;
   if (items.isEmpty && block == null) return;
   var imageIndex = 0;
-  final choice = await showAppActionSheet<_CommentChoice>(context,
-    header: Builder(builder: (sheetContext) => _CommentQuote(
-      entry: entry, strings: strings,
-      onImage: (index) {
-        imageIndex = index;
-        Navigator.of(sheetContext).pop(_CommentChoice.viewImages);
-      },
-    )),
+  final choice = await showAppActionSheet<_CommentChoice>(
+    context,
+    header: Builder(
+        builder: (sheetContext) => _CommentQuote(
+              entry: entry,
+              strings: strings,
+              onImage: (index) {
+                imageIndex = index;
+                Navigator.of(sheetContext).pop(_CommentChoice.viewImages);
+              },
+            )),
     actions: items.isEmpty ? [block!] : items,
     footerAction: items.isEmpty ? null : block,
   );
-  if (!context.mounted || choice == null || actions?.generation?.call() != generation) return;
+  if (!context.mounted ||
+      choice == null ||
+      actions?.generation?.call() != generation) return;
   // The row can be disabled (or replaced) while the sheet is open.
   bool live() => isEnabled?.call() ?? enabled;
   try {
@@ -348,39 +387,53 @@ Future<void> showCommentActionMenu(
       case _CommentChoice.copyFullText:
         await Clipboard.setData(ClipboardData(text: entry.text));
         if (context.mounted) {
-          showAppToast(context, strings.shareCopied, tone: AppToastTone.success);
+          showAppToast(context, strings.shareCopied,
+              tone: AppToastTone.success);
         }
       case _CommentChoice.translate:
         await showTextTranslation(context, entry.text);
       case _CommentChoice.viewImages:
-        await openCommentImages(context, entry.images, initialIndex: imageIndex);
+        await openCommentImages(context, entry.images,
+            initialIndex: imageIndex);
       case _CommentChoice.viewProfile:
         onOpenAuthor?.call();
       case _CommentChoice.delete:
         if (onDelete == null || !canDelete || !live()) return;
         final confirmed = await showAppConfirmDialog(context,
-            title: strings.deleteCommentQuestion, message: strings.deleteCommentWarning,
-            cancelLabel: ui(context, Copy.cancel), confirmLabel: strings.deleteComment,
+            title: strings.deleteCommentQuestion,
+            message: strings.deleteCommentWarning,
+            cancelLabel: ui(context, Copy.cancel),
+            confirmLabel: strings.deleteComment,
             destructive: true);
-        if (confirmed && context.mounted && live() && actions?.generation?.call() == generation) {
+        if (confirmed &&
+            context.mounted &&
+            live() &&
+            actions?.generation?.call() == generation) {
           await onDelete();
         }
       case _CommentChoice.block:
         if (filters != null) {
-          await showEntryBlockMenu(context, filters, uid: entry.uid, author: entry.author);
+          await showEntryBlockMenu(context, filters,
+              uid: entry.uid, author: entry.author);
         }
     }
   } catch (error) {
     if (context.mounted) {
-      showAppToast(context, ui(context, error is FeedException
-          ? error.displayMessage : Copy.actionFailedCheckTheResultBeforeTrying),
+      showAppToast(
+          context,
+          ui(
+              context,
+              error is FeedException
+                  ? error.displayMessage
+                  : Copy.actionFailedCheckTheResultBeforeTrying),
           tone: AppToastTone.error);
     }
   }
 }
 
 class _CommentQuote extends StatelessWidget {
-  const _CommentQuote({required this.entry, required this.strings, required this.onImage});
+  const _CommentQuote(
+      {required this.entry, required this.strings, required this.onImage});
   final DetailEntry entry;
   final AppLocalizations strings;
   final ValueChanged<int> onImage;
@@ -389,50 +442,77 @@ class _CommentQuote extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final muted = theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
+    final muted =
+        theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant);
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: colors.surfaceContainer, borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(
+          color: colors.surfaceContainer,
+          borderRadius: BorderRadius.circular(appInputRadius)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
           CachedAvatar(url: entry.avatar, radius: 12),
           const SizedBox(width: 8),
-          Expanded(child: UserName(name: entry.author, identity: entry.identity,
-              style: theme.textTheme.labelLarge)),
+          Expanded(
+              child: UserName(
+                  name: entry.author,
+                  identity: entry.identity,
+                  style: theme.textTheme.labelLarge)),
           if (entry.time.isNotEmpty || entry.region.isNotEmpty)
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 140),
               child: Padding(
                 padding: const EdgeInsetsDirectional.only(start: 8),
-                child: EntryMetaLine(entry: entry, padding: EdgeInsets.zero, style: muted),
+                child: EntryMetaLine(
+                    entry: entry, padding: EdgeInsets.zero, style: muted),
               ),
             ),
         ]),
         if (entry.text.trim().isNotEmpty)
-          Padding(padding: const EdgeInsets.only(top: 6),
-            child: EmojiText(entry.text, mentions: entry.mentionLinks,
-                observed: entry.emojiImages, maxLines: 4, overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyMedium))
+          Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: EmojiText(entry.text,
+                  mentions: entry.mentionLinks,
+                  observed: entry.emojiImages,
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium))
         else if (entry.images.isNotEmpty)
-          Padding(padding: const EdgeInsets.only(top: 6),
+          Padding(
+              padding: const EdgeInsets.only(top: 6),
               child: Text(strings.imageCommentPlaceholder, style: muted)),
         if (entry.images.isNotEmpty)
-          Padding(padding: const EdgeInsets.only(top: 6),
-            child: Wrap(spacing: 4, runSpacing: 4, children: [
-              for (final (i, img) in entry.images.take(4).indexed)
-                Semantics(button: true, label: '${strings.viewCommentImages} ${i + 1}',
-                  child: InkWell(onTap: () => onImage(i),
-                    child: ClipRRect(borderRadius: BorderRadius.circular(6),
-                      child: SizedBox.square(dimension: 44,
-                        child: Stack(fit: StackFit.expand, children: [
-                          CachedImage(img.thumbnailUrl.isEmpty ? img.viewerUrl : img.thumbnailUrl,
-                              thumbnail: true, fit: BoxFit.cover),
-                          if (i == 3 && entry.images.length > 4)
-                            ColoredBox(color: Colors.black54, child: Center(
-                              child: Text('+${entry.images.length - 4}',
-                                  style: const TextStyle(color: Colors.white)))),
-                        ]))))),
-            ])),
+          Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Wrap(spacing: 4, runSpacing: 4, children: [
+                for (final (i, img) in entry.images.take(4).indexed)
+                  Semantics(
+                      button: true,
+                      label: '${strings.viewCommentImages} ${i + 1}',
+                      child: InkWell(
+                          onTap: () => onImage(i),
+                          child: ClipRRect(
+                              borderRadius:
+                                  BorderRadius.circular(appMediaThumbRadius),
+                              child: SizedBox.square(
+                                  dimension: 44,
+                                  child: Stack(fit: StackFit.expand, children: [
+                                    CachedImage(
+                                        img.thumbnailUrl.isEmpty
+                                            ? img.viewerUrl
+                                            : img.thumbnailUrl,
+                                        thumbnail: true,
+                                        fit: BoxFit.cover),
+                                    if (i == 3 && entry.images.length > 4)
+                                      ColoredBox(
+                                          color: Colors.black54,
+                                          child: Center(
+                                              child: Text(
+                                                  '+${entry.images.length - 4}',
+                                                  style: const TextStyle(
+                                                      color: Colors.white)))),
+                                  ]))))),
+              ])),
       ]),
     );
   }

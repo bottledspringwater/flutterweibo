@@ -182,18 +182,20 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
     }
   }
 
-  Future<void> _removeSelected() async {
+  Future<void> _removeSelected([String? singleId]) async {
     final s = AppLocalizations.of(context)!;
     final scope = _scope;
     final store = widget.store;
     final uid = widget.uid;
     final generation = store.generation;
     final revision = store.library.revision;
-    final ids = Set<String>.of(_selected!);
+    final ids = singleId == null ? Set<String>.of(_selected!) : null;
     bool valid() =>
         mounted && scope == _scope && store.isCurrent(uid, generation);
     final confirmed = await showAppConfirmDialog(context,
-        title: s.readingRemoveSelectedQuestion,
+        title: singleId == null
+            ? s.readingRemoveSelectedQuestion
+            : s.readingRemove,
         message: s.readingRemoveDownloadImpact,
         cancelLabel: s.cancel,
         confirmLabel: s.readingRemove,
@@ -201,8 +203,12 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
     if (!confirmed || !valid() || revision != store.library.revision) return;
     setState(() => _busy = true);
     try {
-      await store.library
-          .removeSelected(uid, ids, downloads: true, generation: generation);
+      if (singleId != null) {
+        await store.library.removeDownload(uid, singleId);
+      } else {
+        await store.library
+            .removeSelected(uid, ids!, downloads: true, generation: generation);
+      }
       if (valid())
         showAppToast(context, s.readingRemoved, tone: AppToastTone.success);
     } catch (_) {
@@ -334,140 +340,128 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
     final body = !active
         ? const SizedBox.shrink()
         : Column(children: [
-              ReadingCollectionFilters(
-                  controller: _search,
-                  searchHint: s.offlineSearch,
-                  mediaOnly: _query.mediaOnly,
-                  onChanged: _replaceQuery),
-              Expanded(
-                  child: AppRefreshIndicator(
-                onRefresh: () => _load(reset: true),
-                child: AutoPagination(
-                  key: ValueKey(_scope),
-                  enabled: activeTab &&
-                      !_loading &&
-                      _error == null &&
-                      _offset < _total,
-                  progress: (_revision, _offset, _total),
-                  onLoadMore: _load,
-                  child: ListView.builder(
-                    primary: false,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    itemCount: _items.length + 1,
-                    itemBuilder: (context, index) {
-                      if (index == _items.length) {
-                        if (_items.isEmpty && !_loading && _error == null) {
-                          return ReadingCollectionEmpty(
-                            label: _query.active
-                                ? s.readingNoMatches
-                                : s.offlineEmpty,
-                            onReset: !_query.active
-                                ? null
-                                : () {
-                                    _search.clear();
-                                    _replaceQuery('', false);
-                                  },
-                          );
-                        }
-                        return PaginationFooter(
-                          loading: _loading,
-                          hasMore: _offset < _total,
-                          error: _error,
-                          onLoadMore: _load,
-                          onRetry: () => _load(reset: true),
-                          endLabel: Copy.youReAllCaughtUp,
+            ReadingCollectionFilters(
+                controller: _search,
+                searchHint: s.offlineSearch,
+                mediaOnly: _query.mediaOnly,
+                onChanged: _replaceQuery),
+            Expanded(
+                child: AppRefreshIndicator(
+              onRefresh: () => _load(reset: true),
+              child: AutoPagination(
+                key: ValueKey(_scope),
+                enabled: activeTab &&
+                    !_loading &&
+                    _error == null &&
+                    _offset < _total,
+                progress: (_revision, _offset, _total),
+                onLoadMore: _load,
+                child: ListView.builder(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  primary: false,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  itemCount: _items.length + 1,
+                  itemBuilder: (context, index) {
+                    if (index == _items.length) {
+                      if (_items.isEmpty && !_loading && _error == null) {
+                        return ReadingCollectionEmpty(
+                          label: _query.active
+                              ? s.readingNoMatches
+                              : s.offlineEmpty,
+                          onReset: !_query.active
+                              ? null
+                              : () {
+                                  _search.clear();
+                                  _replaceQuery('', false);
+                                },
                         );
                       }
-                      final entry = _items[index],
-                          library = widget.store.library;
-                      final label = switch (entry.state) {
-                        OfflineDownloadState.none => '',
-                        OfflineDownloadState.downloading =>
-                          s.offlineDownloading,
-                        OfflineDownloadState.complete => s.offlineDownloaded,
-                        OfflineDownloadState.paused => entry.reason == 'changed'
-                            ? s.offlineDownloadChanged
-                            : s.offlineDownloadPaused,
-                        OfflineDownloadState.failed => entry.reason == 'space'
-                            ? s.offlineStorageFull
-                            : entry.reason == 'format'
-                                ? s.offlineUnsupported
-                                : s.offlineDownloadFailed
-                      };
-                      final card = PostCard(
-                        key: ValueKey(entry.post.id),
-                        post: entry.post,
-                        getJson: widget.api.getJson,
-                        onOpen: () => _open(entry),
-                        onOpenRetweet: (post) => Navigator.of(context).push(
-                            MaterialPageRoute<void>(
-                                builder: (_) => PostDetailPage(
-                                    initial: post, api: widget.api))),
+                      return PaginationFooter(
+                        loading: _loading,
+                        hasMore: _offset < _total,
+                        error: _error,
+                        onLoadMore: _load,
+                        onRetry: () => _load(reset: true),
+                        endLabel: Copy.youReAllCaughtUp,
                       );
-                      if (_selected != null) {
-                        return Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Checkbox(
-                                semanticLabel: s.readingSelectPost,
-                                value: _selected!.contains(entry.post.id),
-                                onChanged: _busy
-                                    ? null
-                                    : (_) => setState(() {
-                                          if (!_selected!.remove(entry.post.id))
-                                            _selected!.add(entry.post.id);
-                                        }),
-                              ),
-                              Expanded(child: IgnorePointer(child: card)),
-                            ]);
-                      }
-                      return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            card,
-                            Padding(
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 16),
-                                child: Row(children: [
-                                  if (label.isNotEmpty)
-                                    Expanded(
-                                        child: Text(label,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall))
-                                  else
-                                    const Spacer(),
-                                  if (entry.state ==
-                                      OfflineDownloadState.downloading)
-                                    const SizedBox.square(
-                                        dimension: 16,
-                                        child: CircularProgressIndicator(
-                                            strokeWidth: 2))
-                                  else if (entry.state !=
-                                      OfflineDownloadState.complete)
-                                    IconButton(
-                                        tooltip: s.offlineDownload,
-                                        icon:
-                                            const Icon(Icons.download_outlined),
-                                        onPressed: () => _act(() => library
-                                            .download(widget.uid, entry.post,
-                                                refresh: (id) async =>
-                                                    (await widget.api
-                                                            .fetchPost(id))
-                                                        .post))),
-                                  IconButton(
-                                      tooltip: s.offlineRemoveDownload,
-                                      icon: const Icon(Icons.delete_outline),
-                                      onPressed: () => _act(() =>
-                                          library.removeDownload(
-                                              widget.uid, entry.post.id))),
-                                ])),
-                          ]);
-                    },
-                  ),
+                    }
+                    final entry = _items[index], library = widget.store.library;
+                    final label = switch (entry.state) {
+                      OfflineDownloadState.none => '',
+                      OfflineDownloadState.downloading => s.offlineDownloading,
+                      OfflineDownloadState.complete => s.offlineDownloaded,
+                      OfflineDownloadState.paused => entry.reason == 'changed'
+                          ? s.offlineDownloadChanged
+                          : s.offlineDownloadPaused,
+                      OfflineDownloadState.failed => entry.reason == 'space'
+                          ? s.offlineStorageFull
+                          : entry.reason == 'format'
+                              ? s.offlineUnsupported
+                              : s.offlineDownloadFailed
+                    };
+                    final card = PostCard(
+                      key: ValueKey(entry.post.id),
+                      post: entry.post,
+                      getJson: widget.api.getJson,
+                      onOpen: () => _open(entry),
+                      onOpenRetweet: (post) => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => PostDetailPage(
+                                  initial: post, api: widget.api))),
+                      footer: _selected != null
+                          ? null
+                          : Row(children: [
+                              if (label.isNotEmpty)
+                                Expanded(
+                                    child: Text(label,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall))
+                              else
+                                const Spacer(),
+                              if (entry.state ==
+                                  OfflineDownloadState.downloading)
+                                const SizedBox.square(
+                                    dimension: 16,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2))
+                              else if (entry.state !=
+                                  OfflineDownloadState.complete)
+                                IconButton(
+                                    tooltip: s.offlineDownload,
+                                    icon: const Icon(Icons.download_outlined),
+                                    onPressed: () => _act(() =>
+                                        library.download(widget.uid, entry.post,
+                                            refresh: (id) async =>
+                                                (await widget.api.fetchPost(id))
+                                                    .post))),
+                              IconButton(
+                                  tooltip: s.offlineRemoveDownload,
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _removeSelected(entry.post.id)),
+                            ]),
+                    );
+                    if (_selected != null) {
+                      return SelectablePostRow(
+                          semanticLabel: s.readingSelectPost,
+                          selected: _selected!.contains(entry.post.id),
+                          onToggle: _busy
+                              ? null
+                              : () => setState(() {
+                                    if (!_selected!.remove(entry.post.id))
+                                      _selected!.add(entry.post.id);
+                                  }),
+                          child: card);
+                    }
+                    return card;
+                  },
                 ),
-              )),
-            ]);
+              ),
+            )),
+          ]);
     if (omitAppBar) {
       return Column(children: [
         Expanded(child: body),

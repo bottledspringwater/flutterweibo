@@ -74,6 +74,7 @@ class _CommonSectionState {
   int nextPage = 2;
   bool hasMore = false;
   bool loadingMore = false;
+  Object? loadMoreError;
 
   void apply(ProfileRelationGroup group, {required bool reset}) {
     if (reset) users.clear();
@@ -84,6 +85,7 @@ class _CommonSectionState {
     moreContainerId = group.moreContainerId;
     hasMore = group.moreContainerId != null && group.hasMore;
     nextPage = 2;
+    loadMoreError = null;
   }
 
   ProfileRelationGroup toGroup() => ProfileRelationGroup(
@@ -325,7 +327,10 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
     final containerId = section.moreContainerId;
     if (containerId == null || section.loadingMore || !section.hasMore) return;
     final request = _commonRequest;
-    setState(() => section.loadingMore = true);
+    setState(() {
+      section.loadingMore = true;
+      section.loadMoreError = null;
+    });
     try {
       final page = await ProfileApi(getJson: widget.getJson)
           .fetchRelationContainerPage(containerId, section.nextPage);
@@ -343,8 +348,18 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
         section.hasMore = page.hasMore && section.users.length > before;
         section.nextPage++;
       });
-    } catch (_) {
+      _saveCommonCache();
+    } catch (error) {
       // Allow retrying on user tap without dropping already loaded entries.
+      if (mounted &&
+          request == _commonRequest &&
+          section.moreContainerId == containerId) {
+        setState(() {
+          section.loadMoreError = error is FeedException
+              ? error.displayMessage
+              : Copy.unableToLoadTryAgain;
+        });
+      }
     } finally {
       if (mounted) setState(() => section.loadingMore = false);
     }
@@ -477,7 +492,7 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
               ProfilePeopleKind.newFollowers =>
                 newFollowers!(context, _kind == kind),
               ProfilePeopleKind.common => _commonFollowsView(context, strings),
-              _ => _peopleList(context, kind, _lists[kind]!),
+              _ => _peopleList(context, strings, kind, _lists[kind]!),
             },
           ),
         ),
@@ -493,7 +508,7 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
       child: ListView(
         key: const PageStorageKey(ProfilePeopleKind.common),
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: appPagePadding(context, top: 0),
         children: [
           if (_mutualSection.users.isNotEmpty)
             _commonSection(
@@ -501,6 +516,9 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
               title: strings.commonFollowsSectionMutual,
               state: _mutualSection,
             ),
+          if (_mutualSection.users.isNotEmpty &&
+              _knownFollowersSection.users.isNotEmpty)
+            const SizedBox(height: appSectionGap),
           if (_knownFollowersSection.users.isNotEmpty)
             _commonSection(
               context,
@@ -523,7 +541,7 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
                 ),
               ),
             )
-          else if (_commonError != null && !hasAny)
+          else if (_commonError != null)
             PaginationFooter(
               loading: false,
               hasMore: false,
@@ -563,13 +581,13 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
           title: header,
           children: [
             for (final user in state.users.values)
-              ListTile(
+              AppRow(
                 leading: CachedAvatar(
                   url: user.avatar,
                   child: const Icon(Icons.person_outline),
                 ),
-                title: UserName(name: user.name, identity: user.identity),
-                subtitle: user.description.isEmpty
+                titleWidget: UserName(name: user.name, identity: user.identity),
+                subtitleWidget: user.description.isEmpty
                     ? null
                     : SafeEmojiText(
                         user.description,
@@ -589,20 +607,26 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
               ),
           ],
         ),
-        if (state.hasMore)
+        if (state.loadMoreError != null)
+          PaginationFooter(
+            loading: state.loadingMore,
+            hasMore: state.hasMore,
+            error: state.loadMoreError,
+            onLoadMore: () => _loadMoreCommon(state),
+            onRetry: () => _loadMoreCommon(state),
+            endLabel: Copy.youReAllCaughtUp,
+          )
+        else if (state.hasMore)
           Center(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: TextButton(
-                onPressed:
-                    state.loadingMore ? null : () => _loadMoreCommon(state),
-                child: state.loadingMore
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const UiText(Copy.loadMore),
-              ),
+            child: TextButton(
+              onPressed:
+                  state.loadingMore ? null : () => _loadMoreCommon(state),
+              child: state.loadingMore
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const UiText(Copy.loadMore),
             ),
           ),
       ],
@@ -610,7 +634,11 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
   }
 
   Widget _peopleList(
-          BuildContext context, ProfilePeopleKind kind, _PeopleList list) =>
+    BuildContext context,
+    AppLocalizations strings,
+    ProfilePeopleKind kind,
+    _PeopleList list,
+  ) =>
       AppRefreshIndicator(
         onRefresh: () => _load(kind, refresh: true),
         child: AutoPagination(
@@ -624,17 +652,17 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
             child: ListView(
               key: PageStorageKey(kind),
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+              padding: appPagePadding(context, top: 0),
               children: [
                 if (list.users.isNotEmpty)
                   AppSection(children: [
                     for (final entry in list.users.entries)
-                      ListTile(
+                      AppRow(
                         leading: CachedAvatar(
                           url: entry.value.avatar,
                           child: const Icon(Icons.person_outline),
                         ),
-                        title: UserName(
+                        titleWidget: UserName(
                             name: entry.value.name,
                             identity: entry.value.identity),
                         onTap: () => Navigator.of(context).push<void>(
@@ -655,8 +683,14 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
                   onLoadMore: () => _load(kind),
                   onRetry: () => _load(kind, refresh: list.retryRefresh),
                   endLabel: list.users.isEmpty
-                      ? CopyMessage(
-                          Copy.emptyCategory, [ui(context, kind.label!)])
+                      ? switch (kind) {
+                          ProfilePeopleKind.following => strings.noFollowingYet,
+                          ProfilePeopleKind.fans => strings.noFollowersYet,
+                          ProfilePeopleKind.newFollowers =>
+                            strings.noNewFollowers,
+                          ProfilePeopleKind.common =>
+                            strings.commonFollowsEmpty,
+                        }
                       : Copy.youReAllCaughtUp,
                 ),
               ],

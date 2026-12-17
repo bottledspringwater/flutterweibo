@@ -1,3 +1,4 @@
+import 'reading_return_scenarios.dart';
 import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
@@ -152,7 +153,7 @@ void main() {
     expect(find.text('回到刚才'), findsNothing);
 
     // Manually drag upward (finger moves down) without tapping 查看新微博.
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 260));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 1300));
     await tester.pumpAndSettle();
     expect(find.text('回到刚才'), findsOneWidget);
 
@@ -162,9 +163,11 @@ void main() {
     expect(tester.getTopLeft(row).dy, closeTo(before, 2));
     expect(find.text('回到刚才'), findsNothing);
 
-    // Drag upward again, then dismiss with close icon -> stays hidden while
-    // continuing upward.
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 260));
+    // A consumed anchor stays hidden until a fresh jump.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 1300));
+    await tester.pumpAndSettle();
+    expect(find.text('回到刚才'), findsNothing);
+    scrollControllerToTop(scroll);
     await tester.pumpAndSettle();
     expect(find.text('回到刚才'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('feed-return-dismiss')));
@@ -217,34 +220,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('回到刚才'), findsNothing);
 
-    // Scroll down into the feed.
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
-    await tester.pumpAndSettle();
-    expect(find.text('回到刚才'), findsNothing);
-    final deepPixels = scroll.offset;
-    expect(deepPixels, greaterThan(300));
-
-    // Scroll upward manually -> 回到刚才 appears.
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 220));
-    await tester.pumpAndSettle();
-    expect(find.text('回到刚才'), findsOneWidget);
-
-    // Manually scrolling back down past the saved position auto-hides the pill.
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, -320));
-    await tester.pumpAndSettle();
-    expect(find.text('回到刚才'), findsNothing);
-
-    // Jumping to top via status-bar / banner scroll-to-top also offers 回到刚才.
-    final beforeJump = scroll.offset;
-    scrollControllerToTop(scroll);
-    await tester.pumpAndSettle();
-    expect(scroll.offset, 0);
-    expect(find.text('回到刚才'), findsOneWidget);
-
-    await tester.tap(find.text('回到刚才'));
-    await tester.pumpAndSettle();
-    expect(scroll.offset, closeTo(beforeJump, 8));
-    expect(find.text('回到刚才'), findsNothing);
+    await verifyReadingReturn(tester, find.byType(CustomScrollView), scroll);
   });
 
   testWidgets(
@@ -350,6 +326,7 @@ void main() {
     await tester.runAsync(controller.refresh);
     await tester.pumpAndSettle();
     expect(find.text('查看新微博'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(
@@ -383,10 +360,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // Upward scroll shows 回到刚才.
+    // A jump offers a return before external refresh.
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -600));
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(CustomScrollView), const Offset(0, 220));
+    scrollControllerToTop(scroll);
     await tester.pumpAndSettle();
     expect(find.text('回到刚才'), findsOneWidget);
 

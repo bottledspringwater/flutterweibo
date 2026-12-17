@@ -83,6 +83,8 @@ Iterable<MessageEntry> _mergeCommentNotifications(
   return merged.values;
 }
 
+typedef MessageSnapshotState<T> = ({List<T> items, bool contiguous});
+
 class MessageSnapshot<T> {
   MessageSnapshot._(
       this._store, this._uid, this._key, this._encode, this._decode,
@@ -109,49 +111,61 @@ class MessageSnapshot<T> {
   Future<File> _file() async =>
       File('${(await _store._root()).path}/$_uid/$_key.json');
 
-  Future<List<T>> read() {
+  Future<List<T>> read() async => (await readState()).items;
+
+  Future<MessageSnapshotState<T>> readState() {
     final generation = _store.reading?.generation;
-    return _store._enqueue(() => _read(generation, migrate: true));
+    return _store._enqueue(() => _readState(generation, migrate: true));
   }
 
-  Future<List<T>> _read(int? generation, {required bool migrate}) async {
+  Future<MessageSnapshotState<T>> _readState(int? generation,
+      {required bool migrate}) async {
+    final empty = (items: <T>[], contiguous: false);
+    List<T> decode(List rows) =>
+        rows.take(limit).map((row) => _decode(asMap(row))).toList();
     try {
-      if (!_valid(generation)) return [];
+      if (!_valid(generation)) return empty;
       final shared = _store.reading;
       if (shared != null) {
         final saved = await shared.loadSharedSnapshot(_uid, 'message:$_key');
-        if (!_valid(generation)) return [];
-        if (saved['rows'] is List)
-          return (saved['rows'] as List)
-              .take(limit)
-              .map((row) => _decode(asMap(row)))
-              .toList();
+        if (!_valid(generation)) return empty;
+        if (saved['rows'] case final List rows) {
+          return (items: decode(rows), contiguous: saved['contiguous'] == true);
+        }
       }
       final file = await _file();
-      if (!await file.exists() || await file.length() > _maxBytes) return [];
-      final rows = jsonDecode(await file.readAsString());
-      if (!_valid(generation) || rows is! List) return [];
-      final decoded =
-          rows.take(limit).map((row) => _decode(asMap(row))).toList();
+      if (!await file.exists() || await file.length() > _maxBytes) return empty;
+      final json = jsonDecode(await file.readAsString());
+      final rows = json is Map ? json['rows'] : json;
+      final contiguous = json is Map && json['contiguous'] == true;
+      if (!_valid(generation) || rows is! List) return empty;
+      final decoded = decode(rows);
       if (migrate && shared != null && shared.owner.value == _uid) {
         await shared.saveSharedSnapshot(
-            _uid, 'message:$_key', {'rows': rows.take(limit).toList()},
-            category: 'messages', expectedGeneration: generation);
-        if (!_valid(generation)) return [];
+            _uid,
+            'message:$_key',
+            {
+              'rows': rows.take(limit).toList(),
+              if (contiguous) 'contiguous': true
+            },
+            category: 'messages',
+            expectedGeneration: generation);
+        if (!_valid(generation)) return empty;
         final verified = await shared.loadSharedSnapshot(_uid, 'message:$_key');
         if (verified['rows'] is List &&
+            (verified['contiguous'] == true) == contiguous &&
             (verified['rows'] as List).length == decoded.length) {
           await file.delete();
           await shared.refreshStorage();
         }
       }
-      return decoded;
+      return (items: decoded, contiguous: contiguous);
     } catch (_) {
-      return [];
+      return empty;
     }
   }
 
-  Future<void> write(Iterable<T> items) async {
+  Future<void> write(Iterable<T> items, {bool contiguous = false}) async {
     final generation = _store.reading?.generation;
     if (!_valid(generation)) return;
     final incoming = items.take(limit).toList();
@@ -161,15 +175,20 @@ class MessageSnapshot<T> {
         final combine = _merge;
         final merged = combine == null
             ? incoming
-            : combine(incoming, await _read(generation, migrate: false));
+            : combine(
+                incoming, (await _readState(generation, migrate: false)).items);
         if (!_valid(generation)) return;
         final rows = merged.map(_encode).toList();
         final file = await _file();
         if (!_valid(generation)) return;
-        final encoded = jsonEncode(rows);
+        final state = <String, dynamic>{
+          'rows': rows,
+          if (contiguous) 'contiguous': true
+        };
+        final encoded = jsonEncode(contiguous ? state : rows);
         if (utf8.encode(encoded).length > _maxBytes) return;
         if (_store.reading case final shared?) {
-          await shared.saveSharedSnapshot(_uid, 'message:$_key', {'rows': rows},
+          await shared.saveSharedSnapshot(_uid, 'message:$_key', state,
               category: 'messages', expectedGeneration: generation);
           return;
         }

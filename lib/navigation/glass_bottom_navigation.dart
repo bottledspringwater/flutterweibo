@@ -200,20 +200,11 @@ class _PlainNavButton extends StatelessWidget {
       child: Tooltip(
         message: destination.label,
         triggerMode: onLongPress != null ? TooltipTriggerMode.manual : null,
-        child: onLongPress != null
-            ? AppPressable(
-                onPressed: onTap,
-                onLongPress: onLongPress,
-                enableFeedback: false,
-                child: SizedBox.expand(child: centeredIcon),
-              )
-            : InkResponse(
-                onTap: onTap,
-                onLongPress: null,
-                containedInkWell: true,
-                highlightShape: BoxShape.rectangle,
-                child: centeredIcon,
-              ),
+        child: AppPressable(
+            onPressed: onTap,
+            onLongPress: onLongPress,
+            enableFeedback: false,
+            child: SizedBox.expand(child: centeredIcon)),
       ),
     );
   }

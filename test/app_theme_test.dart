@@ -177,7 +177,7 @@ void main() {
     await openSettings(tester);
     await tester.tap(find.descendant(
         of: find.byType(AppSegmentedControl<ThemeMode>),
-        matching: find.text('跟随系统')));
+        matching: find.text('系统')));
     await tester.pumpAndSettle();
     expect(Theme.of(tester.element(find.text('外观模式'))).brightness,
         Brightness.light);

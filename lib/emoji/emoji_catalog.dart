@@ -1,11 +1,18 @@
 import 'dart:convert';
 
 class EmojiEntry {
-  const EmojiEntry._(this.url, this.visible, this.asset, [this.category]);
+  const EmojiEntry._(
+    this.url,
+    this.visible,
+    this.asset, [
+    this.category,
+    this.categoryEn,
+  ]);
   final String url;
   final bool visible;
   final String? asset;
   final String? category;
+  final String? categoryEn;
 }
 
 class EmojiCatalog {
@@ -29,15 +36,24 @@ class EmojiCatalog {
     'emoji': 'Emoji',
   };
 
-  Map<String, List<String>> get pickerGroups {
+  Map<String, List<String>> get pickerGroups => pickerGroupsFor();
+
+  Map<String, List<String>> pickerGroupsFor({String? languageCode}) {
+    final preferEn =
+        languageCode != null && languageCode.toLowerCase().startsWith('en');
     final groups = <String, List<String>>{};
     for (final item in entries.entries) {
       final emoji = item.value;
       if (!emoji.visible) continue;
       final path = Uri.parse(emoji.url).pathSegments;
-      final category = emoji.category ??
-          (path.length > 1 ? _bundledGroups[path[path.length - 2]] : null) ??
-          '常用';
+      final enCategory = preferEn ? emoji.categoryEn : null;
+      final category = (enCategory != null && enCategory.isNotEmpty)
+          ? enCategory
+          : (emoji.category ??
+              (path.length > 1
+                  ? _bundledGroups[path[path.length - 2]]
+                  : null) ??
+              '常用');
       (groups[category] ??= []).add(item.key);
     }
     return groups;
@@ -94,12 +110,18 @@ class EmojiCatalog {
         if (url == null) continue;
         final asset = row['asset'];
         final category = row['category'];
+        final categoryEn = row['categoryEn'];
         entries[row['token'] as String] = EmojiEntry._(
           url,
           row['visible'] == true,
           asset is String && _asset.hasMatch(asset) ? asset : null,
           category is String && category.isNotEmpty && category.length <= 40
               ? category
+              : null,
+          categoryEn is String &&
+                  categoryEn.isNotEmpty &&
+                  categoryEn.length <= 40
+              ? categoryEn
               : null,
         );
       }
@@ -124,6 +146,8 @@ class EmojiCatalog {
               'visible': item.value.visible,
               if (item.value.category case final category?)
                 'category': category,
+              if (item.value.categoryEn case final categoryEn?)
+                'categoryEn': categoryEn,
             },
         ],
       });
@@ -138,6 +162,7 @@ class EmojiCatalog {
         true,
         entries[item.key]?.asset,
         item.value.category,
+        item.value.categoryEn,
       );
     }
     for (final item in entries.entries) {
@@ -155,6 +180,7 @@ class EmojiCatalog {
         item.value.visible,
         entries[item.key]?.asset,
         item.value.category,
+        item.value.categoryEn,
       );
     }
     for (final item in entries.entries) {
@@ -203,18 +229,64 @@ class EmojiCatalog {
     }
   }
 
-  EmojiCatalog? updateDesktop(Map<String, dynamic> response, DateTime now) {
-    if (response['ok'] != 1 && response['ok'] != true && response['ok'] != '1') {
+  static String? _optionalCategoryName(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    return trimmed.length <= 40 ? trimmed : trimmed.substring(0, 40);
+  }
+
+  EmojiCatalog? updateDesktop(
+    Map<String, dynamic> response,
+    DateTime now, {
+    String? languageCode,
+  }) {
+    if (response['ok'] != 1 &&
+        response['ok'] != true &&
+        response['ok'] != '1') {
       return null;
     }
     final data = response['data'];
     final emoticon = data is Map ? data['emoticon'] : null;
     if (emoticon is! Map || emoticon.isEmpty) return null;
 
-    Object? rawGroups = emoticon['ZH_CN'] ??
+    final zhGroups = emoticon['ZH_CN'] ??
         emoticon['zh_cn'] ??
         emoticon['ZH_TW'] ??
         emoticon['zh_tw'];
+    final enGroups = emoticon['EN'] ??
+        emoticon['en'] ??
+        emoticon['EN_US'] ??
+        emoticon['en_us'];
+    final preferEn =
+        languageCode != null && languageCode.toLowerCase().startsWith('en');
+
+    final enCategoryByToken = <String, String>{};
+    final enCategoryByUrl = <String, String>{};
+    if (enGroups is Map && enGroups.isNotEmpty) {
+      for (final group in enGroups.entries) {
+        if (group.key == '仅解析') continue;
+        final enCategory = _optionalCategoryName(group.key);
+        if (enCategory == null) continue;
+        final rows = <Map<Object?, Object?>>[];
+        _collectEmojiRows(group.value, rows);
+        for (final row in rows) {
+          final rawToken = row['phrase'] ?? row['value'];
+          if (isToken(rawToken)) {
+            enCategoryByToken.putIfAbsent(rawToken as String, () => enCategory);
+          }
+          final url = allowedUrl(row['url'] ?? row['icon']);
+          if (url != null) {
+            enCategoryByUrl.putIfAbsent(url, () => enCategory);
+          }
+        }
+      }
+    }
+
+    Object? rawGroups = preferEn && enGroups is Map && enGroups.isNotEmpty
+        ? enGroups
+        : (zhGroups ??
+            (enGroups is Map && enGroups.isNotEmpty ? enGroups : null));
     if (rawGroups is! Map) {
       if (emoticon.values.any((value) => value is List)) {
         rawGroups = emoticon;
@@ -227,31 +299,32 @@ class EmojiCatalog {
     final incoming = <String, EmojiEntry>{};
     for (final group in rawGroups.entries) {
       if (group.key == '仅解析') continue;
-      final rawName = group.key;
-      final String category;
-      if (rawName is String) {
-        final trimmed = rawName.trim();
-        category = trimmed.isEmpty
-            ? '常用'
-            : (trimmed.length <= 40 ? trimmed : trimmed.substring(0, 40));
-      } else {
-        category = '常用';
-      }
+      final category = _optionalCategoryName(group.key) ?? '常用';
       final rows = <Map<Object?, Object?>>[];
       _collectEmojiRows(group.value, rows);
       for (final row in rows) {
         final rawToken = row['phrase'] ?? row['value'];
         if (!isToken(rawToken)) continue;
         final token = rawToken as String;
-        final url = allowedUrl(row['url'] ?? row['icon']) ?? entries[token]?.url;
+        final url =
+            allowedUrl(row['url'] ?? row['icon']) ?? entries[token]?.url;
         if (url == null) continue;
         final previous = incoming[token];
         if (previous == null && incoming.length >= maxEntries) continue;
+        final rowCatEn =
+            _optionalCategoryName(row['categoryEn'] ?? row['category_en']);
+        final categoryEn = previous?.categoryEn ??
+            (identical(rawGroups, enGroups)
+                ? category
+                : (rowCatEn ??
+                    enCategoryByToken[token] ??
+                    enCategoryByUrl[url]));
         incoming[token] = EmojiEntry._(
           previous?.url ?? url,
           true,
           entries[token]?.asset,
           previous?.category ?? category,
+          categoryEn,
         );
       }
     }
@@ -274,23 +347,33 @@ class EmojiCatalog {
           existing?.visible ?? false,
           entries[token]?.asset,
           existing?.category,
+          existing?.categoryEn,
         );
       }
     }
 
-    for (final group in rawGroups.entries) {
-      if (group.key != '仅解析') continue;
-      final rows = <Map<Object?, Object?>>[];
-      _collectEmojiRows(group.value, rows);
-      for (final row in rows) {
-        if (incoming.length >= maxEntries) break;
-        final rawToken = row['phrase'] ?? row['value'];
-        if (!isToken(rawToken)) continue;
-        final token = rawToken as String;
-        if (incoming.containsKey(token)) continue;
-        final url = allowedUrl(row['url'] ?? row['icon']) ?? entries[token]?.url;
-        if (url == null) continue;
-        incoming[token] = EmojiEntry._(url, false, entries[token]?.asset);
+    final parseOnlySources = <Map>[
+      rawGroups,
+      if (zhGroups is Map && !identical(zhGroups, rawGroups)) zhGroups,
+    ];
+    for (final sourceMap in parseOnlySources) {
+      for (final group in sourceMap.entries) {
+        final isParseOnly =
+            group.key == '仅解析' || !identical(sourceMap, rawGroups);
+        if (!isParseOnly) continue;
+        final rows = <Map<Object?, Object?>>[];
+        _collectEmojiRows(group.value, rows);
+        for (final row in rows) {
+          if (incoming.length >= maxEntries) break;
+          final rawToken = row['phrase'] ?? row['value'];
+          if (!isToken(rawToken)) continue;
+          final token = rawToken as String;
+          if (incoming.containsKey(token)) continue;
+          final url =
+              allowedUrl(row['url'] ?? row['icon']) ?? entries[token]?.url;
+          if (url == null) continue;
+          incoming[token] = EmojiEntry._(url, false, entries[token]?.asset);
+        }
       }
     }
 

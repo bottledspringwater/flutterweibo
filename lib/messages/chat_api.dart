@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:clock/clock.dart';
 import '../l10n/copy.dart';
@@ -26,6 +27,36 @@ extension ChatConversationHistoryPolicy on ChatConversation {
   bool get requiresExplicitHistoryRead => !group && id == '2016713117';
 }
 
+typedef ChatReplyRef = ({String id, String sender, String text});
+
+ChatReplyRef? parseChatReplyRef(Object? rowOrMap) {
+  final row = asMap(rowOrMap);
+  final source = asMap(row['source_msg']);
+  final id = '${source['idstr'] ?? source['id'] ?? source['mid'] ?? ''}'.trim();
+  if (id.isNotEmpty && id != '0') {
+    final fromUser = asMap(source['from_user']);
+    return (
+      id: id,
+      sender: plainText(
+              '${source['sender_screen_name'] ?? source['screen_name'] ?? fromUser['screen_name'] ?? ''}')
+          .trim(),
+      text: plainText('${source['text'] ?? source['content'] ?? ''}').trim(),
+    );
+  }
+  Object? ext = row['ext_text'];
+  if (ext is String) {
+    try {
+      ext = jsonDecode(ext);
+    } on FormatException {
+      return null;
+    }
+  }
+  final rawId = '${asMap(ext)['source_msg_id'] ?? ''}'.trim();
+  return RegExp(r'^[1-9]\d*$').hasMatch(rawId)
+      ? (id: rawId, sender: '', text: '')
+      : null;
+}
+
 typedef ChatMessageReaction = ({String name, int count, bool selected});
 
 typedef ChatMessage = ({
@@ -38,6 +69,7 @@ typedef ChatMessage = ({
   bool isNotice,
   bool deleted,
   List<ChatLink> links,
+  ChatReplyRef? reply,
   List<ChatMessageReaction> reactions,
   PostImage? image,
   ChatFileAttachment? attachment,
@@ -165,6 +197,18 @@ ChatConversation chatConversationFromCache(Map<String, dynamic> row) => (
       ext: row['ext'] as String?,
     );
 
+ChatReplyRef? _cachedReply(Object? value) {
+  if (value is! Map) return null;
+  final row = asMap(value);
+  final id = '${row['id'] ?? ''}'.trim();
+  if (id.isEmpty || id == '0') return null;
+  return (
+    id: id,
+    sender: '${row['sender'] ?? ''}',
+    text: '${row['text'] ?? ''}'
+  );
+}
+
 Map<String, dynamic> chatMessageToCache(ChatMessage message) => {
       'id': message.id,
       'sender': message.sender,
@@ -175,6 +219,13 @@ Map<String, dynamic> chatMessageToCache(ChatMessage message) => {
       'isNotice': message.isNotice,
       'attachment': message.deleted ? null : message.attachment?.toJson(),
       'deleted': message.deleted,
+      'reply': message.deleted || message.reply == null
+          ? null
+          : {
+              'id': message.reply!.id,
+              'sender': message.reply!.sender,
+              'text': message.reply!.text,
+            },
       'sentAt': message.sentAt?.millisecondsSinceEpoch,
       'image': message.deleted || message.image == null
           ? null
@@ -207,6 +258,7 @@ ChatMessage chatMessageFromCache(Map<String, dynamic> row) => (
       isNotice: row['isNotice'] == true,
       deleted: row['deleted'] == true,
       links: parseChatLinks('', {'url_objects': row['links']}),
+      reply: row['deleted'] == true ? null : _cachedReply(row['reply']),
       reactions: row['deleted'] == true
           ? const []
           : parseChatReactions(row['reactions']),
@@ -389,6 +441,7 @@ class ChatApi {
             '${row['sender_screen_name'] ?? member['screen_name'] ?? fromUser['screen_name'] ?? ''}'),
         deleted: deleted,
         links: links,
+        reply: deleted ? null : parseChatReplyRef(row),
         reactions: deleted ? const [] : parseChatReactions(row),
         image: image,
         attachment: attachment,

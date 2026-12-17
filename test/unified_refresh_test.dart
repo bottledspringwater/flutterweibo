@@ -372,6 +372,7 @@ void main() {
     allowScroll.complete();
     await tester.pump();
     await tester.pump();
+    await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(scroll.offset, 0);
     expect(refreshes, 1);

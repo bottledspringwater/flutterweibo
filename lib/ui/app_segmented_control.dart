@@ -57,14 +57,19 @@ class AppSegmentedControl<T> extends StatelessWidget {
       child: DecoratedBox(
         decoration: BoxDecoration(
           borderRadius: capsule,
-          color: colors.surfaceContainerLowest,
+          color: theme.brightness == Brightness.dark
+              ? colors.surfaceContainerHighest
+              : colors.surfaceContainerLowest,
         ),
       ),
     );
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: capsule,
-        color: colors.surfaceContainerHigh,
+        color: colors.surfaceContainer,
+        border: appIsAmoled(colors)
+            ? Border.fromBorderSide(appSurfaceBorder(colors))
+            : null,
       ),
       child: Padding(
         padding: EdgeInsets.all(compact ? 2 : 3),
@@ -86,8 +91,7 @@ class AppSegmentedControl<T> extends StatelessWidget {
                           )
                         : AnimatedAlign(
                             alignment: AlignmentDirectional(position, 0),
-                            duration: MediaQuery.disableAnimationsOf(context) ||
-                                    MediaQuery.accessibleNavigationOf(context)
+                            duration: appReduceMotion(context)
                                 ? Duration.zero
                                 : const Duration(milliseconds: 180),
                             curve: Curves.easeOutCubic,

@@ -185,7 +185,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await _expectProfile(tester, find.byType(CachedAvatar), '711', '互动作者');
+      await _expectProfile(tester, _avatarFor('互动作者'), '711', '互动作者');
       await _expectProfile(tester, find.text('互动作者'), '711', '互动作者');
       if (tab == DetailTab.reposts) {
         await tester.tap(find.text('互动正文'));

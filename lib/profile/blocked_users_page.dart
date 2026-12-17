@@ -83,6 +83,8 @@ class _BlockedUsersPageState extends State<BlockedUsersPage> {
       if (mounted) {
         setState(() => _users.remove(user.name));
         removed = true;
+        showAppToast(context, strings.userUnblocked,
+            tone: AppToastTone.success);
       }
     } catch (error) {
       if (mounted)
@@ -114,20 +116,21 @@ class _BlockedUsersPageState extends State<BlockedUsersPage> {
           onLoadMore: _load,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(16),
+            padding: appPagePadding(context),
             children: [
               if (_users.isNotEmpty)
                 AppSection(children: [
                   for (final user in _users.values)
-                    ListTile(
+                    AppRow(
                       leading: CachedAvatar(
                         url: user.avatar,
                         child: user.avatar == null
                             ? const Icon(Icons.person_outline)
                             : null,
                       ),
-                      title: UserName(name: user.name, identity: user.identity),
-                      subtitle: user.description.isEmpty
+                      titleWidget:
+                          UserName(name: user.name, identity: user.identity),
+                      subtitleWidget: user.description.isEmpty
                           ? null
                           : SafeEmojiText(user.description),
                       trailing: TextButton(

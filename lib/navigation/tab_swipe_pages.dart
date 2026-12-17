@@ -7,7 +7,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'home_board_navigation.dart' show SnappyPageScrollPhysics;
+import '../ui/app_ui.dart';
+import 'home_board_navigation.dart'
+    show SnappyPageScrollPhysics, snappySpringDuration, snappySpringCurve;
 import 'tab_swipe_settings.dart';
 
 /// A controlled horizontal pager that commits user selections when they settle.
@@ -124,11 +126,19 @@ class _SwipeableTabPagesState<T> extends State<SwipeableTabPages<T>> {
           _controller.hasClients &&
           (_controller.page != index ||
               _controller.position.isScrollingNotifier.value)) {
-        await _controller.animateToPage(
-          index,
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOutCubic,
-        );
+        final position = _controller.position;
+        final targetPixels = position.hasViewportDimension
+            ? index * position.viewportDimension
+            : null;
+        final staleExtent = targetPixels != null &&
+            position.hasContentDimensions &&
+            targetPixels > position.maxScrollExtent + 0.5;
+        if (appReduceMotion(context) || staleExtent) {
+          _controller.jumpToPage(index);
+        } else {
+          await _controller.animateToPage(index,
+              duration: snappySpringDuration, curve: snappySpringCurve);
+        }
       }
     } finally {
       if (mounted && revision == _syncRevision) {
@@ -155,6 +165,7 @@ class _SwipeableTabPagesState<T> extends State<SwipeableTabPages<T>> {
           (!_hasSwipedSelection || _lastSwipedSelection != tab)) {
         _hasSwipedSelection = true;
         _lastSwipedSelection = tab;
+        unawaited(AppHaptics.selection(context));
         widget.onSelected(tab);
       } else if (tab == widget.selected) {
         _hasSwipedSelection = false;
@@ -332,7 +343,7 @@ class _TabSwipeDetectorState<T> extends State<TabSwipeDetector<T>>
   void _settle(double start, int index, double velocity) {
     _stopSpring();
     final target = index.toDouble();
-    if (start == target || MediaQuery.disableAnimationsOf(context)) {
+    if (start == target || appReduceMotion(context)) {
       widget.progress.value = _canSlide ? target : null;
       return;
     }
@@ -418,6 +429,7 @@ class _TabSwipeDetectorState<T> extends State<TabSwipeDetector<T>>
         velocity / _pageWidth);
     if (target != index) {
       _committedIndex = target;
+      unawaited(AppHaptics.selection(context));
       widget.onSelected(widget.tabs[target]);
     }
   }

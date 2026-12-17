@@ -39,6 +39,7 @@ import UniformTypeIdentifiers
   private let audioRecorder = AudioRecorder()
   private let mediaPlayback = MediaPlaybackController()
   private let imageVision = ImageVision()
+  private let photoCompressor = PhotoCompressor()
   private let cloudBackup = CloudBackup()
   private let livePhotoSaver = LivePhotoSaver()
   private lazy var chatFiles = ChatFiles(presenter: {
@@ -69,6 +70,7 @@ import UniformTypeIdentifiers
     chatFiles.register(messenger: engineBridge.applicationRegistrar.messenger())
     cloudBackup.register(messenger: engineBridge.applicationRegistrar.messenger())
     imageVision.register(messenger: engineBridge.applicationRegistrar.messenger())
+    photoCompressor.register(messenger: engineBridge.applicationRegistrar.messenger())
     audioRecorder.register(messenger: engineBridge.applicationRegistrar.messenger())
     mediaPlayback.register(messenger: engineBridge.applicationRegistrar.messenger())
     let translation = FlutterMethodChannel(

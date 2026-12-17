@@ -1,5 +1,5 @@
-import '../navigation/home_board_navigation.dart' show SnappyPageScrollPhysics;
-import '../navigation/tab_swipe_settings.dart';
+import '../navigation/home_board_navigation.dart';
+import '../navigation/tab_swipe_pages.dart';
 import '../session/app_mutation_bus.dart';
 import '../ui/app_ui.dart';
 import 'dart:async';
@@ -88,17 +88,12 @@ class _LibraryRange {
   }
 }
 
-class _AccountLibraryPageState extends State<AccountLibraryPage>
-    with SingleTickerProviderStateMixin {
-  late final _tabs = TabController(
-      length: AccountLibraryTab.values.length,
-      initialIndex: widget.embeddedTab?.index ?? 0,
-      animationDuration: const Duration(milliseconds: 180),
-      vsync: this);
+class _AccountLibraryPageState extends State<AccountLibraryPage> {
+  AccountLibraryTab _tab = AccountLibraryTab.favorites;
+  final _progress = ValueNotifier<double?>(null);
   final _ranges = <(AccountLibraryTab, String), _LibraryRange>{};
   late FavoriteTagsController _tags;
   String _selected = '0', _selectedName = '';
-  int _lastTab = 0, _tapIndex = 0;
   Route<dynamic>? _pickerRoute;
   NavigatorState? _pickerNavigator;
   bool _picking = false;
@@ -148,7 +143,6 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
   }
 
   void _reset() {
-    _tapIndex = _tabs.index;
     _selected = '0';
     _selectedName = '';
     _tags = FavoriteTagsController(uid: widget.uid, api: widget.api)
@@ -159,9 +153,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
   @override
   void initState() {
     super.initState();
-    _lastTab = _tapIndex = _tabs.index;
     _reset();
-    _tabs.addListener(_tabChanged);
   }
 
   @override
@@ -193,8 +185,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
     }
     final states = store!.favorites.value;
     _seenFavoriteStates.removeWhere((id, _) => !states.containsKey(id));
-    final activeTab =
-        widget.embeddedTab ?? AccountLibraryTab.values[_tabs.index];
+    final activeTab = widget.embeddedTab ?? _tab;
     for (final entry in states.entries) {
       final previous = _seenFavoriteStates[entry.key];
       final state = entry.value;
@@ -226,16 +217,23 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
     }
   }
 
-  void _tabChanged() {
-    if (!_tabs.indexIsChanging) _tapIndex = _tabs.index;
-    if (_lastTab == _tabs.index) return;
-    _lastTab = _tabs.index;
+  void _selectTab(AccountLibraryTab tab) {
+    if (tab == _tab) return;
+    setState(() => _tab = tab);
     _loadSelected(allowStaleRefresh: true);
-    if (mounted) setState(() {});
+  }
+
+  void _tapTab(AccountLibraryTab tab) {
+    if (tab != _tab) {
+      unawaited(AppHaptics.selection(context));
+      _selectTab(tab);
+    } else if (tab == AccountLibraryTab.favorites) {
+      unawaited(_favoritesTap());
+    }
   }
 
   void _loadSelected({bool allowStaleRefresh = false}) {
-    final tab = widget.embeddedTab ?? AccountLibraryTab.values[_tabs.index];
+    final tab = widget.embeddedTab ?? _tab;
     final range = _range(tab);
     if (range.reloadOnOpen || !range.feed.attempted) {
       final restart = range.reloadOnOpen;
@@ -316,10 +314,6 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
   }
 
   Future<void> _favoritesTap() async {
-    if (_tabs.index != 0) {
-      _tabs.animateTo(0);
-      return;
-    }
     final catalog = _tags;
     final selected = await _openTagSheet<String>((_) => FavoriteTagPicker(
         controller: catalog, selected: _selected, onLogin: widget.onLogin));
@@ -437,7 +431,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
   @override
   void dispose() {
     _readingStore?.favorites.removeListener(_favoritesChanged);
-    _tabs.dispose();
+    _progress.dispose();
     _clear();
     super.dispose();
   }
@@ -476,52 +470,44 @@ class _AccountLibraryPageState extends State<AccountLibraryPage>
       ]);
     }
     return StatusBarScrollToTop(
-        controller: () => _range(AccountLibraryTab.values[_tabs.index]).scroll,
+        controller: () => _range(_tab).scroll,
         child: Scaffold(
             appBar: AppBar(
                 title: const UiText(Copy.bookmarksAndLikes),
                 actions: [
-                  if (_tabs.index == AccountLibraryTab.favorites.index &&
+                  if (_tab == AccountLibraryTab.favorites &&
                       widget.api.postForm != null)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(end: 12),
                       child: _manageTagsButton(strings),
                     ),
                 ],
-                bottom: TabBar(
-                    controller: _tabs,
-                    onTap: (index) {
-                      final repeated = _tapIndex == index;
-                      _tapIndex = index;
-                      if (index == 0 && repeated) unawaited(_favoritesTap());
+                bottom: PreferredSize(
+                  preferredSize: const Size.fromHeight(kToolbarHeight),
+                  child: HomeStyleTabs<AccountLibraryTab>(
+                    id: 'library',
+                    labels: {
+                      AccountLibraryTab.favorites: label,
+                      AccountLibraryTab.likes: ui(context, Copy.myLikes)
                     },
-                    tabs: [
-                      Tab(
-                          child: SizedBox(
-                              width: double.infinity,
-                              child: Row(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Flexible(
-                                        child: SafeEmojiText(label,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis)),
-                                    const Icon(Icons.arrow_drop_down, size: 20),
-                                  ]))),
-                      Tab(text: ui(context, Copy.myLikes)),
-                    ])),
-            body: ValueListenableBuilder<bool>(
-              valueListenable: TabSwipeSettings.enabled,
-              builder: (context, enabled, _) => TabBarView(
-                controller: _tabs,
-                physics: enabled
-                    ? const SnappyPageScrollPhysics()
-                    : const NeverScrollableScrollPhysics(),
-                children: [
-                  for (final tab in AccountLibraryTab.values)
-                    _list(context, tab),
-                ],
-              ),
+                    selected: _tab,
+                    page: _progress,
+                    onSelected: _tapTab,
+                    labelBuilder: (tab, text) =>
+                        tab == AccountLibraryTab.favorites
+                            ? Row(mainAxisSize: MainAxisSize.min, children: [
+                                Flexible(child: text),
+                                const Icon(Icons.arrow_drop_down, size: 20)
+                              ])
+                            : text,
+                  ),
+                )),
+            body: SwipeableTabPages<AccountLibraryTab>(
+              tabs: AccountLibraryTab.values,
+              selected: _tab,
+              pageProgress: _progress,
+              onSelected: _selectTab,
+              pageBuilder: _list,
             )));
   }
 

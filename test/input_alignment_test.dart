@@ -1,3 +1,4 @@
+import 'package:flutterweibo/ui/app_ui.dart' show AppSearchField;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
@@ -119,7 +120,9 @@ void main() {
         ));
         await tester.pumpAndSettle();
         final field = find.byType(TextField);
-        final pill = find.ancestor(of: field, matching: find.byType(Row)).first;
+        final pill = find
+            .ancestor(of: field, matching: find.byType(AppSearchField))
+            .first;
         final bounds = _expectCentered(tester, field, pill);
         expect(
             tester
@@ -147,8 +150,9 @@ void main() {
         ));
         await tester.pumpAndSettle();
         final field = find.byType(TextField);
-        final pill =
-            find.ancestor(of: field, matching: find.byType(Container)).first;
+        final pill = find
+            .ancestor(of: field, matching: find.byType(AppSearchField))
+            .first;
         final before = _expectCentered(tester, field, pill);
         expect(before.height, greaterThanOrEqualTo(36));
         if (scale == 2) expect(before.height, greaterThan(36));
@@ -157,7 +161,7 @@ void main() {
         await tester.pumpAndSettle();
         final after = _expectCentered(tester, field, pill);
         final clear = find.widgetWithIcon(IconButton, Icons.close);
-        expect(tester.getSize(clear).height, closeTo(28, 0.5));
+        expect(tester.getSize(clear).height, closeTo(44, 0.5));
         expect(tester.getCenter(clear).dy, closeTo(after.center.dy, 0.5));
         expect(after.height, closeTo(before.height, 0.5));
         await tester.tap(clear);
@@ -216,7 +220,7 @@ void main() {
             )
             .decoration;
         const pill = OutlineInputBorder(
-          borderRadius: BorderRadius.all(Radius.circular(24)),
+          borderRadius: BorderRadius.all(Radius.circular(appCapsuleRadius)),
           borderSide: BorderSide.none,
         );
         expect(decoration.border, pill);

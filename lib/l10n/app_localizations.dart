@@ -99,6 +99,228 @@ abstract class AppLocalizations {
     Locale('zh')
   ];
 
+  /// No description provided for @appUpdateCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check for updates'**
+  String get appUpdateCheck;
+
+  /// No description provided for @appUpdateAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'New version available: v{version}'**
+  String appUpdateAvailable(String version);
+
+  /// No description provided for @appUpdateCurrent.
+  ///
+  /// In en, this message translates to:
+  /// **'Current version'**
+  String get appUpdateCurrent;
+
+  /// No description provided for @appUpdateLatest.
+  ///
+  /// In en, this message translates to:
+  /// **'Latest version'**
+  String get appUpdateLatest;
+
+  /// No description provided for @appUpdateChecking.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking for updates...'**
+  String get appUpdateChecking;
+
+  /// No description provided for @appUpdateUpToDate.
+  ///
+  /// In en, this message translates to:
+  /// **'You are up to date.'**
+  String get appUpdateUpToDate;
+
+  /// No description provided for @appUpdateDownload.
+  ///
+  /// In en, this message translates to:
+  /// **'Download and install'**
+  String get appUpdateDownload;
+
+  /// No description provided for @appUpdateCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel download'**
+  String get appUpdateCancel;
+
+  /// No description provided for @appUpdatePermission.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow installation from this app'**
+  String get appUpdatePermission;
+
+  /// No description provided for @appUpdateInstall.
+  ///
+  /// In en, this message translates to:
+  /// **'Install now'**
+  String get appUpdateInstall;
+
+  /// No description provided for @appUpdateInstalling.
+  ///
+  /// In en, this message translates to:
+  /// **'Opening installer...'**
+  String get appUpdateInstalling;
+
+  /// No description provided for @appUpdateLaunched.
+  ///
+  /// In en, this message translates to:
+  /// **'System installer opened'**
+  String get appUpdateLaunched;
+
+  /// No description provided for @appUpdateMirror.
+  ///
+  /// In en, this message translates to:
+  /// **'HTTPS download mirror (optional)'**
+  String get appUpdateMirror;
+
+  /// No description provided for @appUpdateApply.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply'**
+  String get appUpdateApply;
+
+  /// No description provided for @appUpdateMirrorInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter an HTTPS address without spaces or sign-in details.'**
+  String get appUpdateMirrorInvalid;
+
+  /// No description provided for @appUpdateMirrorFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the mirror. Try again.'**
+  String get appUpdateMirrorFailed;
+
+  /// No description provided for @appUpdateMirrorSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Download settings saved'**
+  String get appUpdateMirrorSaved;
+
+  /// No description provided for @appUpdateMissingHash.
+  ///
+  /// In en, this message translates to:
+  /// **'No SHA-256 checksum is available. Clear the mirror to download from GitHub.'**
+  String get appUpdateMissingHash;
+
+  /// No description provided for @appUpdateMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'APK verification failed. Download it again.'**
+  String get appUpdateMismatch;
+
+  /// No description provided for @appUpdateCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not check for updates. Try again.'**
+  String get appUpdateCheckFailed;
+
+  /// No description provided for @appUpdateDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Download failed. Try again.'**
+  String get appUpdateDownloadFailed;
+
+  /// No description provided for @appUpdateInstallFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the installer. Try again.'**
+  String get appUpdateInstallFailed;
+
+  /// No description provided for @appUpdateBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Open GitHub Releases in browser'**
+  String get appUpdateBrowser;
+
+  /// No description provided for @appUpdateBrowserFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the browser.'**
+  String get appUpdateBrowserFailed;
+
+  /// No description provided for @chatRecallConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Recall message?'**
+  String get chatRecallConfirmTitle;
+
+  /// No description provided for @chatRecallConfirmMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Others may have already seen this message. Future recalls will be immediate.'**
+  String get chatRecallConfirmMessage;
+
+  /// No description provided for @offlineClearCacheMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Cached data will be cleared. Offline saves will be kept.'**
+  String get offlineClearCacheMessage;
+
+  /// No description provided for @offlineCacheCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Cache cleared'**
+  String get offlineCacheCleared;
+
+  /// No description provided for @settingsLocalSearchCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Search history cleared'**
+  String get settingsLocalSearchCleared;
+
+  /// No description provided for @draftDeleteMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'This draft and its photos will be permanently deleted.'**
+  String get draftDeleteMessage;
+
+  /// No description provided for @draftDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Draft deleted'**
+  String get draftDeleted;
+
+  /// No description provided for @draftsCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Drafts cleared'**
+  String get draftsCleared;
+
+  /// No description provided for @backupDeleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Backup deleted'**
+  String get backupDeleted;
+
+  /// No description provided for @userUnblocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Account unblocked'**
+  String get userUnblocked;
+
+  /// No description provided for @userBlocked.
+  ///
+  /// In en, this message translates to:
+  /// **'Account blocked'**
+  String get userBlocked;
+
+  /// No description provided for @retryVerifyLogin.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry verification'**
+  String get retryVerifyLogin;
+
+  /// No description provided for @signInOnWeb.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in on the web'**
+  String get signInOnWeb;
+
   /// No description provided for @notificationsMarkAllRead.
   ///
   /// In en, this message translates to:
@@ -225,6 +447,120 @@ abstract class AppLocalizations {
   /// **'Saving'**
   String get mediaSaving;
 
+  /// No description provided for @detailSaveVideo.
+  ///
+  /// In en, this message translates to:
+  /// **'Save video'**
+  String get detailSaveVideo;
+
+  /// No description provided for @detailSaveAllVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Save video} other{Save all videos ({count})}}'**
+  String detailSaveAllVideos(int count);
+
+  /// No description provided for @detailSaveAllMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Save media} other{Save all media ({count})}}'**
+  String detailSaveAllMedia(int count);
+
+  /// No description provided for @detailAllMediaSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'All media already saved'**
+  String get detailAllMediaSaved;
+
+  /// No description provided for @detailAllMediaSavedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{This item was already saved. Save it again?} =2{Both items were already saved. Save them again?} other{All {count} items were already saved. Save them again?}}'**
+  String detailAllMediaSavedMessage(int count);
+
+  /// No description provided for @detailSomeMediaSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Some media already saved'**
+  String get detailSomeMediaSaved;
+
+  /// No description provided for @detailSaveUnsavedMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Save unsaved media (1)} other{Save unsaved media ({count})}}'**
+  String detailSaveUnsavedMedia(int count);
+
+  /// No description provided for @detailMediaSavePartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {saved}, {failed} failed'**
+  String detailMediaSavePartial(int saved, int failed);
+
+  /// No description provided for @detailSaveOriginalImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Save original image'**
+  String get detailSaveOriginalImage;
+
+  /// No description provided for @detailSaveAllOriginalImages.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Save original image} other{Save all original images ({count})}}'**
+  String detailSaveAllOriginalImages(int count);
+
+  /// No description provided for @mediaAlreadySaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Image already saved'**
+  String get mediaAlreadySaved;
+
+  /// No description provided for @mediaAlreadySavedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'You already saved this image to Photos. Save another copy?'**
+  String get mediaAlreadySavedMessage;
+
+  /// No description provided for @mediaSaveAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Save again'**
+  String get mediaSaveAgain;
+
+  /// No description provided for @detailAllImagesSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'All images already saved'**
+  String get detailAllImagesSaved;
+
+  /// No description provided for @detailAllImagesSavedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{This image is already in Photos. Save it again?} =2{Both images are already in Photos. Save them again?} other{All {count} images are already in Photos. Save them again?}}'**
+  String detailAllImagesSavedMessage(int count);
+
+  /// No description provided for @detailSomeImagesSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Some images already saved'**
+  String get detailSomeImagesSaved;
+
+  /// No description provided for @detailSaveUnsavedImages.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{Save unsaved image (1)} other{Save unsaved images ({count})}}'**
+  String detailSaveUnsavedImages(int count);
+
+  /// No description provided for @detailSaveAllAgain.
+  ///
+  /// In en, this message translates to:
+  /// **'Save all again ({count})'**
+  String detailSaveAllAgain(int count);
+
+  /// No description provided for @detailImagesSavePartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {saved}, {failed} failed'**
+  String detailImagesSavePartial(int saved, int failed);
+
   /// No description provided for @mediaSavedToPhotos.
   ///
   /// In en, this message translates to:
@@ -258,8 +594,20 @@ abstract class AppLocalizations {
   /// No description provided for @composerPhotoTooLarge.
   ///
   /// In en, this message translates to:
-  /// **'Each photo must be 5 MB or smaller.'**
+  /// **'Each photo must be 25 MB or smaller.'**
   String get composerPhotoTooLarge;
+
+  /// No description provided for @composerOriginalPhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Original'**
+  String get composerOriginalPhoto;
+
+  /// No description provided for @composerOriginalPhotoWithSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Original ({size})'**
+  String composerOriginalPhotoWithSize(String size);
 
   /// No description provided for @composerUnsupportedPhoto.
   ///
@@ -420,7 +768,7 @@ abstract class AppLocalizations {
   /// No description provided for @readingTextSample.
   ///
   /// In en, this message translates to:
-  /// **'A quiet morning is a good time to read something worth keeping. [微笑]'**
+  /// **'A quiet morning to read something worth keeping. [微笑]'**
   String get readingTextSample;
 
   /// No description provided for @readingTextSmall.
@@ -720,7 +1068,7 @@ abstract class AppLocalizations {
   /// No description provided for @chatGroupNameInvalid.
   ///
   /// In en, this message translates to:
-  /// **'Up to 15 CJK or 30 Latin characters'**
+  /// **'Up to 15 Chinese characters or 30 letters'**
   String get chatGroupNameInvalid;
 
   /// No description provided for @chatSearchContacts.
@@ -876,7 +1224,7 @@ abstract class AppLocalizations {
   /// No description provided for @logInOrVerifyAccount.
   ///
   /// In en, this message translates to:
-  /// **'Log in or verify account'**
+  /// **'Sign in or verify account'**
   String get logInOrVerifyAccount;
 
   /// No description provided for @noNotificationsYet.
@@ -912,7 +1260,7 @@ abstract class AppLocalizations {
   /// No description provided for @unableToLoadConversations.
   ///
   /// In en, this message translates to:
-  /// **'Unable to load conversations.'**
+  /// **'Couldn\'t load chats. Try again.'**
   String get unableToLoadConversations;
 
   /// No description provided for @groupChat.
@@ -930,7 +1278,7 @@ abstract class AppLocalizations {
   /// No description provided for @unableToLoadMessageHistory.
   ///
   /// In en, this message translates to:
-  /// **'Unable to load message history.'**
+  /// **'Couldn\'t load chat history. Try again.'**
   String get unableToLoadMessageHistory;
 
   /// No description provided for @thisMessageFormatIsNotSupportedYet.
@@ -1050,13 +1398,13 @@ abstract class AppLocalizations {
   /// No description provided for @unableToReadThisNotification.
   ///
   /// In en, this message translates to:
-  /// **'Unable to read this notification.'**
+  /// **'Couldn\'t display this notification.'**
   String get unableToReadThisNotification;
 
   /// No description provided for @thisNotificationIsMissingRequiredInformation.
   ///
   /// In en, this message translates to:
-  /// **'This notification is missing required information.'**
+  /// **'This notification couldn\'t be displayed.'**
   String get thisNotificationIsMissingRequiredInformation;
 
   /// No description provided for @likedYourComment.
@@ -1092,7 +1440,7 @@ abstract class AppLocalizations {
   /// No description provided for @unableToLoadTheNextPageTry.
   ///
   /// In en, this message translates to:
-  /// **'Unable to load the next page. Try again.'**
+  /// **'Couldn\'t load more notifications. Try again.'**
   String get unableToLoadTheNextPageTry;
 
   /// No description provided for @showHotSearchFeed.
@@ -1218,7 +1566,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeBoardsDefault.
   ///
   /// In en, this message translates to:
-  /// **'Default feeds'**
+  /// **'Built-in feeds'**
   String get homeBoardsDefault;
 
   /// No description provided for @homeBoardsPinned.
@@ -1322,12 +1670,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Show membership badges'**
   String get showMembershipBadges;
-
-  /// No description provided for @settingsStorage.
-  ///
-  /// In en, this message translates to:
-  /// **'Storage'**
-  String get settingsStorage;
 
   /// No description provided for @appearance.
   ///
@@ -1434,13 +1776,13 @@ abstract class AppLocalizations {
   /// No description provided for @logOut.
   ///
   /// In en, this message translates to:
-  /// **'Log out'**
+  /// **'Sign out'**
   String get logOut;
 
   /// No description provided for @logOutOfWeibo.
   ///
   /// In en, this message translates to:
-  /// **'Log out of Weibo?'**
+  /// **'Sign out of Weibo?'**
   String get logOutOfWeibo;
 
   /// No description provided for @thisRemovesSavedLoginsForBothWeibo.
@@ -1494,7 +1836,7 @@ abstract class AppLocalizations {
   /// No description provided for @logInToWeibo.
   ///
   /// In en, this message translates to:
-  /// **'Log in to Weibo'**
+  /// **'Sign in to Weibo'**
   String get logInToWeibo;
 
   /// No description provided for @followingAndFollowers.
@@ -1518,7 +1860,7 @@ abstract class AppLocalizations {
   /// No description provided for @accountAndLogin.
   ///
   /// In en, this message translates to:
-  /// **'Account and login'**
+  /// **'Account & sign-in'**
   String get accountAndLogin;
 
   /// No description provided for @seeWhoRecentlyFollowedYou.
@@ -1578,8 +1920,8 @@ abstract class AppLocalizations {
   /// No description provided for @upTo0Characters.
   ///
   /// In en, this message translates to:
-  /// **'Up to {value0} characters'**
-  String upTo0Characters(String value0);
+  /// **'{value0, plural, =1{Up to 1 character} other{Up to {value0} characters}}'**
+  String upTo0Characters(int value0);
 
   /// No description provided for @weiboEmoji.
   ///
@@ -1716,7 +2058,7 @@ abstract class AppLocalizations {
   /// No description provided for @logInToViewMessages.
   ///
   /// In en, this message translates to:
-  /// **'Log in to view messages'**
+  /// **'Sign in to view messages'**
   String get logInToViewMessages;
 
   /// No description provided for @yourAccountHasChangedReturnToNotifications.
@@ -1770,13 +2112,13 @@ abstract class AppLocalizations {
   /// No description provided for @loginHasExpired.
   ///
   /// In en, this message translates to:
-  /// **'Your login has expired. Log in again.'**
+  /// **'Your sign-in expired. Sign in again.'**
   String get loginHasExpired;
 
   /// No description provided for @logInToSeePostsFromPeople.
   ///
   /// In en, this message translates to:
-  /// **'Log in to see posts from people you follow'**
+  /// **'Sign in to see posts from people you follow'**
   String get logInToSeePostsFromPeople;
 
   /// No description provided for @unableToVerifyLoginYourSavedLogin.
@@ -1830,7 +2172,7 @@ abstract class AppLocalizations {
   /// No description provided for @logInOrVerify.
   ///
   /// In en, this message translates to:
-  /// **'Log in or verify'**
+  /// **'Sign in or verify'**
   String get logInOrVerify;
 
   /// No description provided for @searchForPostsOrSwitchToPeople.
@@ -1986,7 +2328,7 @@ abstract class AppLocalizations {
   /// No description provided for @invalidCommentId.
   ///
   /// In en, this message translates to:
-  /// **'Invalid comment ID.'**
+  /// **'Invalid comment.'**
   String get invalidCommentId;
 
   /// No description provided for @repost2.
@@ -2004,7 +2346,7 @@ abstract class AppLocalizations {
   /// No description provided for @invalidPostId.
   ///
   /// In en, this message translates to:
-  /// **'Invalid post ID.'**
+  /// **'Invalid post link.'**
   String get invalidPostId;
 
   /// No description provided for @pleaseWaitForThePreviousActionTo.
@@ -2016,7 +2358,7 @@ abstract class AppLocalizations {
   /// No description provided for @logInToContinue.
   ///
   /// In en, this message translates to:
-  /// **'Log in to continue.'**
+  /// **'Sign in to continue.'**
   String get logInToContinue;
 
   /// No description provided for @yourLoginHasChangedTryAgain.
@@ -2040,13 +2382,13 @@ abstract class AppLocalizations {
   /// No description provided for @logIn.
   ///
   /// In en, this message translates to:
-  /// **'Log in'**
+  /// **'Sign in'**
   String get logIn;
 
   /// No description provided for @unableToLoadTheRequestedPostTry.
   ///
   /// In en, this message translates to:
-  /// **'Unable to load the requested post. Try again.'**
+  /// **'Couldn\'t load this post. Try again.'**
   String get unableToLoadTheRequestedPostTry;
 
   /// No description provided for @viewFullText.
@@ -2094,7 +2436,7 @@ abstract class AppLocalizations {
   /// No description provided for @theResponseIsMissingRequiredInformationTry.
   ///
   /// In en, this message translates to:
-  /// **'The response is missing required information. Try again later.'**
+  /// **'Couldn\'t load this list completely. Try again later.'**
   String get theResponseIsMissingRequiredInformationTry;
 
   /// No description provided for @replyTo.
@@ -2190,13 +2532,13 @@ abstract class AppLocalizations {
   /// No description provided for @unableToLoadUsers.
   ///
   /// In en, this message translates to:
-  /// **'Unable to load users.'**
+  /// **'Couldn\'t load accounts. Try again.'**
   String get unableToLoadUsers;
 
   /// No description provided for @unableToReadUserDetails.
   ///
   /// In en, this message translates to:
-  /// **'Unable to read user details.'**
+  /// **'Couldn\'t load profile details. Try again.'**
   String get unableToReadUserDetails;
 
   /// No description provided for @unableToLoadTryAgain.
@@ -2208,7 +2550,7 @@ abstract class AppLocalizations {
   /// No description provided for @invalidUserId.
   ///
   /// In en, this message translates to:
-  /// **'Invalid user ID.'**
+  /// **'Invalid account ID.'**
   String get invalidUserId;
 
   /// No description provided for @unableToLoadThisProfileTryAgain.
@@ -2220,7 +2562,7 @@ abstract class AppLocalizations {
   /// No description provided for @theReturnedProfileDoesNotMatchThis.
   ///
   /// In en, this message translates to:
-  /// **'The returned profile does not match this user.'**
+  /// **'Couldn\'t load this profile. Try again.'**
   String get theReturnedProfileDoesNotMatchThis;
 
   /// No description provided for @postsAreUnavailableForThisUser.
@@ -2376,13 +2718,13 @@ abstract class AppLocalizations {
   /// No description provided for @logInToViewPosts.
   ///
   /// In en, this message translates to:
-  /// **'Log in to view posts'**
+  /// **'Sign in to view posts'**
   String get logInToViewPosts;
 
   /// No description provided for @logInToSeeYourFollowingFeed.
   ///
   /// In en, this message translates to:
-  /// **'Log in for followed posts, or choose Trending in the home menu.'**
+  /// **'Sign in for followed posts, or choose Trending in the home menu.'**
   String get logInToSeeYourFollowingFeed;
 
   /// No description provided for @retry3.
@@ -2430,7 +2772,7 @@ abstract class AppLocalizations {
   /// No description provided for @logInToViewYourFollowingFeed.
   ///
   /// In en, this message translates to:
-  /// **'Log in to view your following feed.'**
+  /// **'Sign in to view your following feed.'**
   String get logInToViewYourFollowingFeed;
 
   /// No description provided for @unableToLoadYourFollowingFeedCheck.
@@ -2448,7 +2790,7 @@ abstract class AppLocalizations {
   /// No description provided for @unableToVerifyLikeStatusLogIn.
   ///
   /// In en, this message translates to:
-  /// **'Unable to verify like status. Log in or refresh the post before trying again.'**
+  /// **'Unable to verify like status. Sign in or refresh the post before trying again.'**
   String get unableToVerifyLikeStatusLogIn;
 
   /// No description provided for @repostingIsUnavailableForThisPost2.
@@ -2484,19 +2826,19 @@ abstract class AppLocalizations {
   /// No description provided for @unableToFindPostsInTheResponse.
   ///
   /// In en, this message translates to:
-  /// **'Unable to find posts in the response.'**
+  /// **'Couldn\'t load posts. Try again later.'**
   String get unableToFindPostsInTheResponse;
 
   /// No description provided for @pleaseLogInAgainOrCompleteVerification.
   ///
   /// In en, this message translates to:
-  /// **'Please log in again or complete verification on the login page.'**
+  /// **'Please sign in again or complete verification on the login page.'**
   String get pleaseLogInAgainOrCompleteVerification;
 
   /// No description provided for @noUsableContentReturnedTryAgainLater.
   ///
   /// In en, this message translates to:
-  /// **'No usable content returned. Try again later or check your login.'**
+  /// **'Couldn\'t load content. Check your sign-in or try again later.'**
   String get noUsableContentReturnedTryAgainLater;
 
   /// No description provided for @todayAt.
@@ -2568,13 +2910,13 @@ abstract class AppLocalizations {
   /// No description provided for @favorites.
   ///
   /// In en, this message translates to:
-  /// **'Favorites'**
+  /// **'Special Follows'**
   String get favorites;
 
   /// No description provided for @friends.
   ///
   /// In en, this message translates to:
-  /// **'Friends'**
+  /// **'Friends Circle'**
   String get friends;
 
   /// No description provided for @privateFollows.
@@ -2652,7 +2994,7 @@ abstract class AppLocalizations {
   /// No description provided for @nearbyDesktop.
   ///
   /// In en, this message translates to:
-  /// **'Nearby (desktop)'**
+  /// **'Nearby (web)'**
   String get nearbyDesktop;
 
   /// No description provided for @superTopics.
@@ -2676,13 +3018,13 @@ abstract class AppLocalizations {
   /// No description provided for @popularDesktop.
   ///
   /// In en, this message translates to:
-  /// **'Popular (desktop)'**
+  /// **'Popular (web)'**
   String get popularDesktop;
 
   /// No description provided for @topPostsDesktop.
   ///
   /// In en, this message translates to:
-  /// **'Top posts (desktop)'**
+  /// **'Top posts (web)'**
   String get topPostsDesktop;
 
   /// No description provided for @yesterday.
@@ -2754,7 +3096,7 @@ abstract class AppLocalizations {
   /// No description provided for @message0desktop.
   ///
   /// In en, this message translates to:
-  /// **'{value0} (desktop)'**
+  /// **'{value0} (web)'**
   String message0desktop(String value0);
 
   /// No description provided for @thisChannelIsCurrentlyUnavailable2.
@@ -2766,13 +3108,13 @@ abstract class AppLocalizations {
   /// No description provided for @yourFavoritesGroupIsCurrentlyUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'Your favorites group is currently unavailable.'**
+  /// **'Your Special Follows group is currently unavailable.'**
   String get yourFavoritesGroupIsCurrentlyUnavailable;
 
   /// No description provided for @logInToViewFollowingGroups.
   ///
   /// In en, this message translates to:
-  /// **'Log in to view following groups.'**
+  /// **'Sign in to view following groups.'**
   String get logInToViewFollowingGroups;
 
   /// No description provided for @yourDesktopLoginBelongsToADifferent.
@@ -3036,7 +3378,7 @@ abstract class AppLocalizations {
   /// No description provided for @logInOnTheWebsiteThisPage.
   ///
   /// In en, this message translates to:
-  /// **'Log in on the website. This page closes automatically when login succeeds.'**
+  /// **'Sign in on the website. This page closes automatically when login succeeds.'**
   String get logInOnTheWebsiteThisPage;
 
   /// No description provided for @verifyingLogin.
@@ -3084,7 +3426,7 @@ abstract class AppLocalizations {
   /// No description provided for @logInToWeibo2.
   ///
   /// In en, this message translates to:
-  /// **'Log in to Weibo'**
+  /// **'Sign in to Weibo'**
   String get logInToWeibo2;
 
   /// No description provided for @desktopWeiboLogin.
@@ -3324,7 +3666,7 @@ abstract class AppLocalizations {
   /// No description provided for @actionsCannotBeSubmittedToThisAddress.
   ///
   /// In en, this message translates to:
-  /// **'Actions cannot be submitted to this address.'**
+  /// **'This action isn\'t supported on this page.'**
   String get actionsCannotBeSubmittedToThisAddress;
 
   /// No description provided for @yourLoginHasChangedTryAgain2.
@@ -3516,20 +3858,20 @@ abstract class AppLocalizations {
   /// No description provided for @message0minago.
   ///
   /// In en, this message translates to:
-  /// **'{value0} min ago'**
-  String message0minago(String value0);
+  /// **'{value0, plural, =1{1 min ago} other{{value0} min ago}}'**
+  String message0minago(int value0);
 
   /// No description provided for @message0hrago.
   ///
   /// In en, this message translates to:
-  /// **'{value0} hr ago'**
-  String message0hrago(String value0);
+  /// **'{value0, plural, =1{1 hr ago} other{{value0} hr ago}}'**
+  String message0hrago(int value0);
 
   /// No description provided for @message0daysago.
   ///
   /// In en, this message translates to:
-  /// **'{value0} days ago'**
-  String message0daysago(String value0);
+  /// **'{value0, plural, =1{1 day ago} other{{value0} days ago}}'**
+  String message0daysago(int value0);
 
   /// No description provided for @writeSomething.
   ///
@@ -3582,7 +3924,7 @@ abstract class AppLocalizations {
   /// No description provided for @timelineRefreshPageLimit.
   ///
   /// In en, this message translates to:
-  /// **'Latest feed refresh page limit'**
+  /// **'Pages loaded per refresh'**
   String get timelineRefreshPageLimit;
 
   /// No description provided for @offlineStorageLimit.
@@ -3768,25 +4110,25 @@ abstract class AppLocalizations {
   /// No description provided for @superTopicSearchHint.
   ///
   /// In en, this message translates to:
-  /// **'Search supertopics'**
+  /// **'Search Super Topics'**
   String get superTopicSearchHint;
 
   /// No description provided for @superTopicEmpty.
   ///
   /// In en, this message translates to:
-  /// **'No supertopics found'**
+  /// **'No Super Topics yet'**
   String get superTopicEmpty;
 
   /// No description provided for @superTopicUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'This supertopic feature is currently unavailable'**
+  /// **'Super Topic unavailable'**
   String get superTopicUnavailable;
 
   /// No description provided for @unableToLoadSuperTopic.
   ///
   /// In en, this message translates to:
-  /// **'Could not load supertopic. Try again.'**
+  /// **'Couldn\'t load Super Topic. Try again.'**
   String get unableToLoadSuperTopic;
 
   /// No description provided for @superTopicNotice.
@@ -3804,7 +4146,7 @@ abstract class AppLocalizations {
   /// No description provided for @superTopicOffline.
   ///
   /// In en, this message translates to:
-  /// **'Saved copy · refresh to update'**
+  /// **'Saved copy - refresh to update'**
   String get superTopicOffline;
 
   /// No description provided for @superTopicCheckIn.
@@ -3822,7 +4164,7 @@ abstract class AppLocalizations {
   /// No description provided for @superTopicPublish.
   ///
   /// In en, this message translates to:
-  /// **'Post to supertopic'**
+  /// **'Post to Super Topic'**
   String get superTopicPublish;
 
   /// No description provided for @superTopicActionUnavailable.
@@ -3860,12 +4202,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Show placeholders to view filtered posts once.'**
   String get filterPlaceholderHelp;
-
-  /// No description provided for @filterContentTypes.
-  ///
-  /// In en, this message translates to:
-  /// **'Content types'**
-  String get filterContentTypes;
 
   /// No description provided for @filterReposts.
   ///
@@ -3990,19 +4326,19 @@ abstract class AppLocalizations {
   /// No description provided for @filteredKeyword.
   ///
   /// In en, this message translates to:
-  /// **'Filtered · {value}'**
+  /// **'Filtered - {value}'**
   String filteredKeyword(String value);
 
   /// No description provided for @filteredAccount.
   ///
   /// In en, this message translates to:
-  /// **'Muted · {value}'**
+  /// **'Muted - {value}'**
   String filteredAccount(String value);
 
   /// No description provided for @filteredContentType.
   ///
   /// In en, this message translates to:
-  /// **'Filtered · {value}'**
+  /// **'Filtered - {value}'**
   String filteredContentType(String value);
 
   /// No description provided for @unblockUserConfirm.
@@ -4215,12 +4551,6 @@ abstract class AppLocalizations {
   /// **'Media saved offline'**
   String get offlineStorageDownloads;
 
-  /// No description provided for @offlineStoragePending.
-  ///
-  /// In en, this message translates to:
-  /// **'Saving offline'**
-  String get offlineStoragePending;
-
   /// No description provided for @offlineRemoveDownload.
   ///
   /// In en, this message translates to:
@@ -4244,12 +4574,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Update needed'**
   String get offlineDownloadChanged;
-
-  /// No description provided for @notificationSettingsTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Notifications'**
-  String get notificationSettingsTitle;
 
   /// No description provided for @notificationEnable.
   ///
@@ -4422,7 +4746,7 @@ abstract class AppLocalizations {
   /// No description provided for @notificationRemoteFollowing.
   ///
   /// In en, this message translates to:
-  /// **'Following: number · Others: dot'**
+  /// **'Numbers for following / Dot for others'**
   String get notificationRemoteFollowing;
 
   /// No description provided for @notificationRemoteUnknown.
@@ -4434,7 +4758,7 @@ abstract class AppLocalizations {
   /// No description provided for @notificationRemoteCached.
   ///
   /// In en, this message translates to:
-  /// **'Saved settings · Refresh failed'**
+  /// **'Saved settings - Refresh failed'**
   String get notificationRemoteCached;
 
   /// No description provided for @notificationRemoteFailed.
@@ -4494,7 +4818,7 @@ abstract class AppLocalizations {
   /// No description provided for @notificationRemoteDmDisplay.
   ///
   /// In en, this message translates to:
-  /// **'Other messages: reminder'**
+  /// **'Message requests badge'**
   String get notificationRemoteDmDisplay;
 
   /// No description provided for @notificationRemoteGroupReceive.
@@ -4524,7 +4848,7 @@ abstract class AppLocalizations {
   /// No description provided for @notificationRemoteLogin.
   ///
   /// In en, this message translates to:
-  /// **'Log in to view'**
+  /// **'Sign in to view'**
   String get notificationRemoteLogin;
 
   /// No description provided for @notificationRemoteSaved.
@@ -4596,7 +4920,7 @@ abstract class AppLocalizations {
   /// No description provided for @feedBlock.
   ///
   /// In en, this message translates to:
-  /// **'Block'**
+  /// **'Mute'**
   String get feedBlock;
 
   /// No description provided for @feedBlockLocalHelp.
@@ -4734,7 +5058,7 @@ abstract class AppLocalizations {
   /// No description provided for @postPinNeedsDesktop.
   ///
   /// In en, this message translates to:
-  /// **'Log in again to change pinned posts'**
+  /// **'Sign in again to change pinned posts'**
   String get postPinNeedsDesktop;
 
   /// No description provided for @postPinUnconfirmed.
@@ -4854,7 +5178,7 @@ abstract class AppLocalizations {
   /// No description provided for @backgroundCheckSessionExpired.
   ///
   /// In en, this message translates to:
-  /// **'Log in again'**
+  /// **'Sign in again'**
   String get backgroundCheckSessionExpired;
 
   /// No description provided for @backgroundCheckNoData.
@@ -4884,7 +5208,7 @@ abstract class AppLocalizations {
   /// No description provided for @backgroundCheckDeliveryFailed.
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t submit notifications'**
+  /// **'Couldn\'t send notifications'**
   String get backgroundCheckDeliveryFailed;
 
   /// No description provided for @backgroundCheckQuietHours.
@@ -4908,7 +5232,7 @@ abstract class AppLocalizations {
   /// No description provided for @backgroundCheckSkippedRateLimited.
   ///
   /// In en, this message translates to:
-  /// **'Skipped due to rate limits'**
+  /// **'Paused due to frequent requests'**
   String get backgroundCheckSkippedRateLimited;
 
   /// No description provided for @backgroundCheckDiagnostics.
@@ -4962,7 +5286,7 @@ abstract class AppLocalizations {
   /// No description provided for @backgroundCheckRateLimitUntil.
   ///
   /// In en, this message translates to:
-  /// **'Rate limit cooldown. Checks resume at {time}.'**
+  /// **'Too many requests. Checks resume at {time}.'**
   String backgroundCheckRateLimitUntil(String time);
 
   /// No description provided for @backgroundCheckNetworkRetryAt.
@@ -4998,7 +5322,7 @@ abstract class AppLocalizations {
   /// No description provided for @backgroundCheckSubmitted.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{1 notification submitted} other{{count} notifications submitted}}'**
+  /// **'{count, plural, =1{1 notification sent} other{{count} notifications sent}}'**
   String backgroundCheckSubmitted(int count);
 
   /// No description provided for @backgroundCheckReport.
@@ -5064,7 +5388,7 @@ abstract class AppLocalizations {
   /// No description provided for @favoriteTagNameTooLong.
   ///
   /// In en, this message translates to:
-  /// **'Use up to 12 Chinese characters or 24 ASCII characters.'**
+  /// **'Up to 12 Chinese characters or 24 letters/numbers'**
   String get favoriteTagNameTooLong;
 
   /// No description provided for @favoriteTagNameCharacters.
@@ -5496,7 +5820,7 @@ abstract class AppLocalizations {
   /// No description provided for @officialSettingsLocalRestriction.
   ///
   /// In en, this message translates to:
-  /// **'Hide posts from nearby users'**
+  /// **'Hide my posts from Nearby'**
   String get officialSettingsLocalRestriction;
 
   /// No description provided for @officialSettingsProfileLikes.
@@ -5592,7 +5916,7 @@ abstract class AppLocalizations {
   /// No description provided for @officialSettingsFriends.
   ///
   /// In en, this message translates to:
-  /// **'Close friends'**
+  /// **'Friends Circle'**
   String get officialSettingsFriends;
 
   /// No description provided for @officialSettingsOnlyMe.
@@ -5658,7 +5982,7 @@ abstract class AppLocalizations {
   /// No description provided for @localFilterRules.
   ///
   /// In en, this message translates to:
-  /// **'Local keywords · No expiry'**
+  /// **'Local keywords - No expiry'**
   String get localFilterRules;
 
   /// No description provided for @filterEditKeyword.
@@ -5670,7 +5994,7 @@ abstract class AppLocalizations {
   /// No description provided for @officialFilterRules.
   ///
   /// In en, this message translates to:
-  /// **'Weibo blocks · Read-only'**
+  /// **'Weibo blocks - Read-only'**
   String get officialFilterRules;
 
   /// No description provided for @officialFiltersCached.
@@ -5682,19 +6006,19 @@ abstract class AppLocalizations {
   /// No description provided for @officialFilterUnknownExpiry.
   ///
   /// In en, this message translates to:
-  /// **'Posts · Expiry unknown'**
+  /// **'Posts - Expiry unknown'**
   String get officialFilterUnknownExpiry;
 
   /// No description provided for @officialFilterActive.
   ///
   /// In en, this message translates to:
-  /// **'Posts · Active until {date}'**
+  /// **'Posts - Active until {date}'**
   String officialFilterActive(String date);
 
   /// No description provided for @officialFilterExpired.
   ///
   /// In en, this message translates to:
-  /// **'Posts · Expired'**
+  /// **'Posts - Expired'**
   String get officialFilterExpired;
 
   /// No description provided for @officialFilterInteraction.
@@ -5832,13 +6156,13 @@ abstract class AppLocalizations {
   /// No description provided for @articleLockedNotice.
   ///
   /// In en, this message translates to:
-  /// **'Full article requires membership or payment. Open in web session to unlock, then retry.'**
+  /// **'Membership or purchase required. Unlock on Weibo web, then try again.'**
   String get articleLockedNotice;
 
   /// No description provided for @articleBodyUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'Could not load the full article body. Retry or open in web session.'**
+  /// **'Couldn\'t load the full article. Try again or read on Weibo web.'**
   String get articleBodyUnavailable;
 
   /// No description provided for @articleReadOnWeb.
@@ -5886,13 +6210,13 @@ abstract class AppLocalizations {
   /// No description provided for @pollParticipants.
   ///
   /// In en, this message translates to:
-  /// **'{count} participants'**
+  /// **'{count, plural, =1{1 participant} other{{count} participants}}'**
   String pollParticipants(int count);
 
   /// No description provided for @pollVotes.
   ///
   /// In en, this message translates to:
-  /// **'{count} votes'**
+  /// **'{count, plural, =1{1 vote} other{{count} votes}}'**
   String pollVotes(int count);
 
   /// No description provided for @pollPercent.
@@ -6192,7 +6516,7 @@ abstract class AppLocalizations {
   /// No description provided for @groupedRepostCount.
   ///
   /// In en, this message translates to:
-  /// **'{count} people reposted this post in a row'**
+  /// **'{count, plural, =1{1 person reposted this post} other{{count} consecutive reposts of this post}}'**
   String groupedRepostCount(int count);
 
   /// No description provided for @groupedRepostCollapse.
@@ -6219,12 +6543,6 @@ abstract class AppLocalizations {
   /// **'{name}, not checked in'**
   String followedTopicNotCheckedIn(String name);
 
-  /// No description provided for @settingsAccountProfile.
-  ///
-  /// In en, this message translates to:
-  /// **'Account & profile'**
-  String get settingsAccountProfile;
-
   /// No description provided for @settingsEditProfile.
   ///
   /// In en, this message translates to:
@@ -6240,7 +6558,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsPrivacyWatermark.
   ///
   /// In en, this message translates to:
-  /// **'Privacy & watermark summary'**
+  /// **'Weibo privacy & watermarks'**
   String get settingsPrivacyWatermark;
 
   /// No description provided for @settingsAppearanceDisplay.
@@ -6248,12 +6566,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Appearance & display'**
   String get settingsAppearanceDisplay;
-
-  /// No description provided for @settingsInteractionGestures.
-  ///
-  /// In en, this message translates to:
-  /// **'Interaction & gestures'**
-  String get settingsInteractionGestures;
 
   /// No description provided for @settingsAppearanceMode.
   ///
@@ -6278,18 +6590,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'App language'**
   String get settingsInterfaceLanguage;
-
-  /// No description provided for @settingsReadingFeed.
-  ///
-  /// In en, this message translates to:
-  /// **'Reading & feed'**
-  String get settingsReadingFeed;
-
-  /// No description provided for @settingsPrivacySecurity.
-  ///
-  /// In en, this message translates to:
-  /// **'Privacy & security'**
-  String get settingsPrivacySecurity;
 
   /// No description provided for @settingsShowFeedActions.
   ///
@@ -6399,12 +6699,6 @@ abstract class AppLocalizations {
   /// **'Blocked posts on Weibo'**
   String get settingsOfficialBlockedPosts;
 
-  /// No description provided for @settingsNotificationsMessages.
-  ///
-  /// In en, this message translates to:
-  /// **'Messages & notifications'**
-  String get settingsNotificationsMessages;
-
   /// No description provided for @settingsBackgroundNotifications.
   ///
   /// In en, this message translates to:
@@ -6423,12 +6717,6 @@ abstract class AppLocalizations {
   /// **'Off'**
   String get settingsDisabled;
 
-  /// No description provided for @settingsStorageDiagnosticsAbout.
-  ///
-  /// In en, this message translates to:
-  /// **'Storage, backup & about'**
-  String get settingsStorageDiagnosticsAbout;
-
   /// No description provided for @settingsStorageCache.
   ///
   /// In en, this message translates to:
@@ -6438,7 +6726,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsRuntimeDiagnostics.
   ///
   /// In en, this message translates to:
-  /// **'Diagnostics & logs'**
+  /// **'Feedback & diagnostics'**
   String get settingsRuntimeDiagnostics;
 
   /// No description provided for @settingsAboutLicenses.
@@ -6450,7 +6738,7 @@ abstract class AppLocalizations {
   /// No description provided for @settingsLogoutCurrent.
   ///
   /// In en, this message translates to:
-  /// **'Log out of this account'**
+  /// **'Sign out of this account'**
   String get settingsLogoutCurrent;
 
   /// No description provided for @settingsClearLocalSearch.
@@ -6552,7 +6840,7 @@ abstract class AppLocalizations {
   /// No description provided for @longPressToCompose.
   ///
   /// In en, this message translates to:
-  /// **'Long-press to compose'**
+  /// **'Long-press + to compose'**
   String get longPressToCompose;
 
   /// No description provided for @tabHorizontalSwipe.
@@ -6564,7 +6852,7 @@ abstract class AppLocalizations {
   /// No description provided for @composeAccidentalTap.
   ///
   /// In en, this message translates to:
-  /// **'Accidental tap? Enable long-press to compose'**
+  /// **'Tapped + by mistake? Enable long-press to compose'**
   String get composeAccidentalTap;
 
   /// No description provided for @composeGuardEnable.
@@ -6576,7 +6864,7 @@ abstract class AppLocalizations {
   /// No description provided for @homeTopBarGlass.
   ///
   /// In en, this message translates to:
-  /// **'Liquid glass top bars'**
+  /// **'Translucent glass top bar'**
   String get homeTopBarGlass;
 
   /// No description provided for @detailActionBarPosition.
@@ -6882,13 +7170,13 @@ abstract class AppLocalizations {
   /// No description provided for @hapticAll.
   ///
   /// In en, this message translates to:
-  /// **'Enhanced (all taps)'**
+  /// **'Strong (all taps)'**
   String get hapticAll;
 
   /// No description provided for @hapticMinimal.
   ///
   /// In en, this message translates to:
-  /// **'Confirmations & alerts only'**
+  /// **'Minimal (alerts only)'**
   String get hapticMinimal;
 
   /// No description provided for @hapticOff.
@@ -6900,7 +7188,7 @@ abstract class AppLocalizations {
   /// No description provided for @hapticTiered.
   ///
   /// In en, this message translates to:
-  /// **'4-tier standard'**
+  /// **'Standard'**
   String get hapticTiered;
 
   /// No description provided for @logoutSavedAccountMessage.
@@ -7056,7 +7344,7 @@ abstract class AppLocalizations {
   /// No description provided for @notificationFilterFollowingComments.
   ///
   /// In en, this message translates to:
-  /// **'Following comments'**
+  /// **'Comments from following'**
   String get notificationFilterFollowingComments;
 
   /// No description provided for @notificationFilterReceived.
@@ -7092,13 +7380,13 @@ abstract class AppLocalizations {
   /// No description provided for @backupExport.
   ///
   /// In en, this message translates to:
-  /// **'Export JSON backup'**
+  /// **'Export backup file'**
   String get backupExport;
 
   /// No description provided for @backupImport.
   ///
   /// In en, this message translates to:
-  /// **'Import JSON backup'**
+  /// **'Restore from backup file'**
   String get backupImport;
 
   /// No description provided for @backupCreate.
@@ -7152,7 +7440,7 @@ abstract class AppLocalizations {
   /// No description provided for @backupDeleteDescription.
   ///
   /// In en, this message translates to:
-  /// **'This snapshot will be removed from storage.'**
+  /// **'This backup file will be permanently deleted.'**
   String get backupDeleteDescription;
 
   /// No description provided for @backupCloudUnavailable.
@@ -7200,7 +7488,7 @@ abstract class AppLocalizations {
   /// No description provided for @backupLoginRequired.
   ///
   /// In en, this message translates to:
-  /// **'Log in to restore local subscriptions.'**
+  /// **'Sign in to restore local subscriptions.'**
   String get backupLoginRequired;
 
   /// No description provided for @backupRollbackFailed.
@@ -7392,13 +7680,13 @@ abstract class AppLocalizations {
   /// No description provided for @editHistoryRestoredBanner.
   ///
   /// In en, this message translates to:
-  /// **'Restored view · {version}'**
+  /// **'Restored view - {version}'**
   String editHistoryRestoredBanner(String version);
 
   /// No description provided for @longPressToComposeHint.
   ///
   /// In en, this message translates to:
-  /// **'Long-press to compose a new post'**
+  /// **'Long-press + to compose a new post'**
   String get longPressToComposeHint;
 
   /// No description provided for @meTabPosts.
@@ -7470,7 +7758,7 @@ abstract class AppLocalizations {
   /// No description provided for @welcomeLoginSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'View your timeline, messages, and interactions (stored locally)'**
+  /// **'View your feed, messages, and interactions. Sign-in stays on this device.'**
   String get welcomeLoginSubtitle;
 
   /// No description provided for @welcomeLoginDone.
@@ -7518,7 +7806,7 @@ abstract class AppLocalizations {
   /// No description provided for @welcomeBatterySubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Prevent battery savers from delaying background alerts'**
+  /// **'Prevent battery saver from delaying notifications'**
   String get welcomeBatterySubtitle;
 
   /// No description provided for @welcomeAutoStartTitle.
@@ -7530,13 +7818,13 @@ abstract class AppLocalizations {
   /// No description provided for @welcomeAutoStartDoneSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Opened system auto-start settings'**
+  /// **'Auto-start settings reviewed'**
   String get welcomeAutoStartDoneSubtitle;
 
   /// No description provided for @welcomeAutoStartSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Let the system restart background checks after cleanup'**
+  /// **'Keep checking for new messages after background cleanup'**
   String get welcomeAutoStartSubtitle;
 
   /// No description provided for @welcomeActionEnabled.
@@ -7548,7 +7836,7 @@ abstract class AppLocalizations {
   /// No description provided for @welcomeActionConfigured.
   ///
   /// In en, this message translates to:
-  /// **'Opened'**
+  /// **'Reviewed'**
   String get welcomeActionConfigured;
 
   /// No description provided for @welcomeActionGoSettings.
@@ -7574,12 +7862,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Reopen onboarding to configure sign-in, notifications, and permissions'**
   String get settingsSetupWizardSubtitle;
-
-  /// No description provided for @settingsVideoMedia.
-  ///
-  /// In en, this message translates to:
-  /// **'Photos & video'**
-  String get settingsVideoMedia;
 
   /// No description provided for @settingsAutoPlayVideo.
   ///
@@ -7884,13 +8166,37 @@ abstract class AppLocalizations {
   /// No description provided for @settingsAutoRefreshOnColdStart.
   ///
   /// In en, this message translates to:
-  /// **'Auto-refresh on cold start'**
+  /// **'Auto-refresh on launch'**
   String get settingsAutoRefreshOnColdStart;
+
+  /// No description provided for @settingsFeedRefreshOrder.
+  ///
+  /// In en, this message translates to:
+  /// **'After refreshing feed'**
+  String get settingsFeedRefreshOrder;
+
+  /// No description provided for @settingsFeedRefreshOrderHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose whether refresh jumps to the newest post at the top or keeps your position to read upward.'**
+  String get settingsFeedRefreshOrderHint;
+
+  /// No description provided for @feedRefreshOrderNewestFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Newest to oldest'**
+  String get feedRefreshOrderNewestFirst;
+
+  /// No description provided for @feedRefreshOrderOldestFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'Oldest to newest'**
+  String get feedRefreshOrderOldestFirst;
 
   /// No description provided for @weiboRateLimitedTryAgainLater.
   ///
   /// In en, this message translates to:
-  /// **'Weibo rate-limited this request. Try again later.'**
+  /// **'Too many requests, or Weibo verification is required. Try again later.'**
   String get weiboRateLimitedTryAgainLater;
 
   /// No description provided for @weiboServerErrorTryAgainLater.
@@ -7956,7 +8262,7 @@ abstract class AppLocalizations {
   /// No description provided for @followGroupsNameHint.
   ///
   /// In en, this message translates to:
-  /// **'Enter name (1-8 characters)'**
+  /// **'Group name (1-8 characters)'**
   String get followGroupsNameHint;
 
   /// No description provided for @followGroupsNameEmpty.
@@ -8100,7 +8406,7 @@ abstract class AppLocalizations {
   /// No description provided for @followGroupsSpecialFollow.
   ///
   /// In en, this message translates to:
-  /// **'Close friend'**
+  /// **'Special Follow'**
   String get followGroupsSpecialFollow;
 
   /// No description provided for @followGroupsNoCustomYet.
@@ -8112,13 +8418,13 @@ abstract class AppLocalizations {
   /// No description provided for @settingsVideoBackgroundExit.
   ///
   /// In en, this message translates to:
-  /// **'When leaving to background'**
+  /// **'Video when backgrounded'**
   String get settingsVideoBackgroundExit;
 
   /// No description provided for @settingsVideoPageExit.
   ///
   /// In en, this message translates to:
-  /// **'When returning to previous page'**
+  /// **'Video when going back'**
   String get settingsVideoPageExit;
 
   /// No description provided for @videoExitBehaviorOff.
@@ -8220,13 +8526,13 @@ abstract class AppLocalizations {
   /// No description provided for @detailLoadFoldedComments.
   ///
   /// In en, this message translates to:
-  /// **'Try loading folded comments'**
+  /// **'Show hidden comments'**
   String get detailLoadFoldedComments;
 
   /// No description provided for @detailLoadingFoldedComments.
   ///
   /// In en, this message translates to:
-  /// **'Loading folded comments...'**
+  /// **'Loading hidden comments...'**
   String get detailLoadingFoldedComments;
 
   /// No description provided for @detailNoFoldedCommentsFound.
@@ -8292,7 +8598,7 @@ abstract class AppLocalizations {
   /// No description provided for @chatReactFailed.
   ///
   /// In en, this message translates to:
-  /// **'Reaction failed, please try again'**
+  /// **'Reaction failed. Try again.'**
   String get chatReactFailed;
 
   /// No description provided for @chatDeleteMessage.
@@ -8316,8 +8622,38 @@ abstract class AppLocalizations {
   /// No description provided for @chatActionFailed.
   ///
   /// In en, this message translates to:
-  /// **'Action failed, please try again'**
+  /// **'Action failed. Try again.'**
   String get chatActionFailed;
+
+  /// No description provided for @chatReplyingTo.
+  ///
+  /// In en, this message translates to:
+  /// **'Replying to {sender}'**
+  String chatReplyingTo(String sender);
+
+  /// No description provided for @chatCancelReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel reply'**
+  String get chatCancelReply;
+
+  /// No description provided for @chatWebImSessionBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Web sign-in expired. Quote replies and some actions are unavailable.'**
+  String get chatWebImSessionBanner;
+
+  /// No description provided for @chatReverifySession.
+  ///
+  /// In en, this message translates to:
+  /// **'Re-verify'**
+  String get chatReverifySession;
+
+  /// No description provided for @chatReplyRequiresWebSession.
+  ///
+  /// In en, this message translates to:
+  /// **'Verify web sign-in to quote-reply'**
+  String get chatReplyRequiresWebSession;
 
   /// No description provided for @chatQuoteAttachment.
   ///
@@ -8328,7 +8664,7 @@ abstract class AppLocalizations {
   /// No description provided for @viewAllRepliesCount.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, one{View all 1 reply} other{View all {count} replies}}'**
+  /// **'{count, plural, =1{View 1 reply} other{View all {count} replies}}'**
   String viewAllRepliesCount(int count);
 
   /// No description provided for @repliesCountHeader.
@@ -8352,7 +8688,7 @@ abstract class AppLocalizations {
   /// No description provided for @viewCommentImagesCount.
   ///
   /// In en, this message translates to:
-  /// **'View images ({count})'**
+  /// **'{count, plural, =1{View image (1)} other{View images ({count})}}'**
   String viewCommentImagesCount(int count);
 
   /// No description provided for @deleteComment.
@@ -8400,13 +8736,13 @@ abstract class AppLocalizations {
   /// No description provided for @viewReplyChain.
   ///
   /// In en, this message translates to:
-  /// **'View conversation'**
+  /// **'View thread'**
   String get viewReplyChain;
 
   /// No description provided for @replyChainTitle.
   ///
   /// In en, this message translates to:
-  /// **'Conversation'**
+  /// **'Reply thread'**
   String get replyChainTitle;
 
   /// No description provided for @backToAllReplies.
@@ -8430,7 +8766,7 @@ abstract class AppLocalizations {
   /// No description provided for @replyChainUnloadedSummary.
   ///
   /// In en, this message translates to:
-  /// **'Not loaded · reply summary'**
+  /// **'Original comment not loaded'**
   String get replyChainUnloadedSummary;
 
   /// No description provided for @replyChainLoadMoreContext.
@@ -8442,19 +8778,19 @@ abstract class AppLocalizations {
   /// No description provided for @replyChainFootnote.
   ///
   /// In en, this message translates to:
-  /// **'Exact reply links from loaded replies'**
+  /// **'Showing replies found among loaded comments'**
   String get replyChainFootnote;
 
   /// No description provided for @settingsStripPhotoExif.
   ///
   /// In en, this message translates to:
-  /// **'Strip photo EXIF metadata on upload'**
+  /// **'Remove photo EXIF data on upload'**
   String get settingsStripPhotoExif;
 
   /// No description provided for @bottomTabCurrentIconTap.
   ///
   /// In en, this message translates to:
-  /// **'Current bottom tab tap'**
+  /// **'Tapping active bottom tab'**
   String get bottomTabCurrentIconTap;
 
   /// No description provided for @bottomTabTapSingleTopDoubleRefresh.
@@ -8468,6 +8804,846 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Double tap to top only'**
   String get bottomTabTapDoubleTopOnly;
+
+  /// No description provided for @segmentSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'System'**
+  String get segmentSystem;
+
+  /// No description provided for @segmentExtraLarge.
+  ///
+  /// In en, this message translates to:
+  /// **'XL'**
+  String get segmentExtraLarge;
+
+  /// No description provided for @settingsFollowSystemTextSize.
+  ///
+  /// In en, this message translates to:
+  /// **'Use system text size'**
+  String get settingsFollowSystemTextSize;
+
+  /// No description provided for @settingsGroupAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Account'**
+  String get settingsGroupAccount;
+
+  /// No description provided for @settingsGroupFeedMediaControls.
+  ///
+  /// In en, this message translates to:
+  /// **'Feed, media & controls'**
+  String get settingsGroupFeedMediaControls;
+
+  /// No description provided for @settingsGroupNotificationsPrivacy.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications & privacy'**
+  String get settingsGroupNotificationsPrivacy;
+
+  /// No description provided for @settingsGroupDataSupportAbout.
+  ///
+  /// In en, this message translates to:
+  /// **'Data, support & about'**
+  String get settingsGroupDataSupportAbout;
+
+  /// No description provided for @settingsFeedCardPreferences.
+  ///
+  /// In en, this message translates to:
+  /// **'Feed cards & reading options'**
+  String get settingsFeedCardPreferences;
+
+  /// No description provided for @settingsVideoPlaybackPreferences.
+  ///
+  /// In en, this message translates to:
+  /// **'Video & Live Photo options'**
+  String get settingsVideoPlaybackPreferences;
+
+  /// No description provided for @settingsNavigationGesturePreferences.
+  ///
+  /// In en, this message translates to:
+  /// **'Navigation & gesture options'**
+  String get settingsNavigationGesturePreferences;
+
+  /// No description provided for @settingsFilterHideContentTypes.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide content types'**
+  String get settingsFilterHideContentTypes;
+
+  /// No description provided for @settingsOfficialBlockingGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced Weibo blocks'**
+  String get settingsOfficialBlockingGroup;
+
+  /// No description provided for @settingsPendingOfflineSaves.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending offline saves'**
+  String get settingsPendingOfflineSaves;
+
+  /// No description provided for @settingsPermissionsAndGuide.
+  ///
+  /// In en, this message translates to:
+  /// **'Permissions & setup guide'**
+  String get settingsPermissionsAndGuide;
+
+  /// No description provided for @settingsEnabledCountValue.
+  ///
+  /// In en, this message translates to:
+  /// **'{enabled}/{total} on'**
+  String settingsEnabledCountValue(int enabled, int total);
+
+  /// No description provided for @officialBlockingRemoveKeywordQuestion.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove Weibo keyword filter \"{keyword}\"? Local filters will stay.'**
+  String officialBlockingRemoveKeywordQuestion(String keyword);
+
+  /// No description provided for @officialBlockingRemoveKeywordAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove filter'**
+  String get officialBlockingRemoveKeywordAction;
+
+  /// No description provided for @officialBlockingRemovePostQuestion.
+  ///
+  /// In en, this message translates to:
+  /// **'Unblock this post on Weibo?'**
+  String get officialBlockingRemovePostQuestion;
+
+  /// No description provided for @officialBlockingResultUnconfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t confirm the change. Refresh to check.'**
+  String get officialBlockingResultUnconfirmed;
+
+  /// No description provided for @officialBlockingKeywordsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo muted keywords'**
+  String get officialBlockingKeywordsTitle;
+
+  /// No description provided for @officialBlockingPostsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo hidden posts'**
+  String get officialBlockingPostsTitle;
+
+  /// No description provided for @officialBlockingKeywordsNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced from your Weibo account. Official keyword filters expire after 30 days.'**
+  String get officialBlockingKeywordsNote;
+
+  /// No description provided for @officialBlockingPostsNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Synced from your Weibo account. Manages individual posts hidden from your feed.'**
+  String get officialBlockingPostsNote;
+
+  /// No description provided for @officialBlockingAddKeyword.
+  ///
+  /// In en, this message translates to:
+  /// **'Add Weibo muted keyword'**
+  String get officialBlockingAddKeyword;
+
+  /// No description provided for @officialBlockingAddPost.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide a post by ID'**
+  String get officialBlockingAddPost;
+
+  /// No description provided for @officialBlockingShowingCached.
+  ///
+  /// In en, this message translates to:
+  /// **'Showing last synced copy. Refresh to verify.'**
+  String get officialBlockingShowingCached;
+
+  /// No description provided for @officialBlockingPostTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Post {id}'**
+  String officialBlockingPostTitle(String id);
+
+  /// No description provided for @officialBlockingScopeUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Scope unavailable'**
+  String get officialBlockingScopeUnknown;
+
+  /// No description provided for @officialBlockingPostUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Post content unavailable'**
+  String get officialBlockingPostUnavailable;
+
+  /// No description provided for @officialBlockingEmptyKeywords.
+  ///
+  /// In en, this message translates to:
+  /// **'No Weibo muted keywords'**
+  String get officialBlockingEmptyKeywords;
+
+  /// No description provided for @officialBlockingEmptyPosts.
+  ///
+  /// In en, this message translates to:
+  /// **'No Weibo hidden posts'**
+  String get officialBlockingEmptyPosts;
+
+  /// No description provided for @officialBlockingKeywordLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Keyword'**
+  String get officialBlockingKeywordLabel;
+
+  /// No description provided for @officialBlockingPostIdLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Numeric post ID'**
+  String get officialBlockingPostIdLabel;
+
+  /// No description provided for @officialBlockingScopePosts.
+  ///
+  /// In en, this message translates to:
+  /// **'Feed posts'**
+  String get officialBlockingScopePosts;
+
+  /// No description provided for @officialBlockingExpires30Days.
+  ///
+  /// In en, this message translates to:
+  /// **'Active for 30 days'**
+  String get officialBlockingExpires30Days;
+
+  /// No description provided for @officialBlockingScopeInteractions.
+  ///
+  /// In en, this message translates to:
+  /// **'Interactions'**
+  String get officialBlockingScopeInteractions;
+
+  /// No description provided for @officialBlockingScopeInteractionsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Comments, reposts, and message requests'**
+  String get officialBlockingScopeInteractionsHint;
+
+  /// No description provided for @officialBlockingPostEffectHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This post will be hidden from your home feed.'**
+  String get officialBlockingPostEffectHint;
+
+  /// No description provided for @officialBlockingInputRetained.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t confirm the change. Refresh to check; your input was kept.'**
+  String get officialBlockingInputRetained;
+
+  /// No description provided for @officialBlockingConfirmAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide'**
+  String get officialBlockingConfirmAction;
+
+  /// No description provided for @officialPrefsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo privacy & watermarks'**
+  String get officialPrefsTitle;
+
+  /// No description provided for @officialPrefsReadOnlyNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Read-only summary of your Weibo web settings.'**
+  String get officialPrefsReadOnlyNote;
+
+  /// No description provided for @officialPrefsSignInRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to Weibo first.'**
+  String get officialPrefsSignInRequired;
+
+  /// No description provided for @officialPrefsLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load settings. Try again.'**
+  String get officialPrefsLoadFailed;
+
+  /// No description provided for @officialPrefsRefreshFailedCached.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh failed. Showing saved copy.'**
+  String get officialPrefsRefreshFailedCached;
+
+  /// No description provided for @officialPrefsLastChecked.
+  ///
+  /// In en, this message translates to:
+  /// **'Last synced: {time}'**
+  String officialPrefsLastChecked(String time);
+
+  /// No description provided for @officialPrefsSavedCopySuffix.
+  ///
+  /// In en, this message translates to:
+  /// **' - Saved copy'**
+  String get officialPrefsSavedCopySuffix;
+
+  /// No description provided for @officialPrefsPrivacySection.
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy'**
+  String get officialPrefsPrivacySection;
+
+  /// No description provided for @officialPrefsEmptySummary.
+  ///
+  /// In en, this message translates to:
+  /// **'No preference details available.'**
+  String get officialPrefsEmptySummary;
+
+  /// No description provided for @officialPrefsWatermarkSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Watermarks'**
+  String get officialPrefsWatermarkSection;
+
+  /// No description provided for @officialPrefsWatermarkBottomCenter.
+  ///
+  /// In en, this message translates to:
+  /// **'Bottom center'**
+  String get officialPrefsWatermarkBottomCenter;
+
+  /// No description provided for @officialPrefsWatermarkCenter.
+  ///
+  /// In en, this message translates to:
+  /// **'Center'**
+  String get officialPrefsWatermarkCenter;
+
+  /// No description provided for @officialPrefsAvailableChoices.
+  ///
+  /// In en, this message translates to:
+  /// **'Options: {choices}'**
+  String officialPrefsAvailableChoices(String choices);
+
+  /// No description provided for @officialPrefsReadOnlyAccount.
+  ///
+  /// In en, this message translates to:
+  /// **'Change on Weibo web'**
+  String get officialPrefsReadOnlyAccount;
+
+  /// No description provided for @officialOptionMyFollowers.
+  ///
+  /// In en, this message translates to:
+  /// **'My followers'**
+  String get officialOptionMyFollowers;
+
+  /// No description provided for @officialOptionAllFollowers.
+  ///
+  /// In en, this message translates to:
+  /// **'All followers'**
+  String get officialOptionAllFollowers;
+
+  /// No description provided for @officialOptionFollowed7Days.
+  ///
+  /// In en, this message translates to:
+  /// **'Following for 7+ days'**
+  String get officialOptionFollowed7Days;
+
+  /// No description provided for @officialOptionFollowed100Days.
+  ///
+  /// In en, this message translates to:
+  /// **'Following for 100+ days'**
+  String get officialOptionFollowed100Days;
+
+  /// No description provided for @officialOptionCoreFans.
+  ///
+  /// In en, this message translates to:
+  /// **'Core fans'**
+  String get officialOptionCoreFans;
+
+  /// No description provided for @officialOptionAllTime.
+  ///
+  /// In en, this message translates to:
+  /// **'All time'**
+  String get officialOptionAllTime;
+
+  /// No description provided for @officialOptionLast3Years.
+  ///
+  /// In en, this message translates to:
+  /// **'Past 3 years'**
+  String get officialOptionLast3Years;
+
+  /// No description provided for @officialOptionLast1Year.
+  ///
+  /// In en, this message translates to:
+  /// **'Past year'**
+  String get officialOptionLast1Year;
+
+  /// No description provided for @officialOptionLastHalfYear.
+  ///
+  /// In en, this message translates to:
+  /// **'Past 6 months'**
+  String get officialOptionLastHalfYear;
+
+  /// No description provided for @officialOptionCustomTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom range'**
+  String get officialOptionCustomTime;
+
+  /// No description provided for @officialOptionCustomYear.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom range - {year}'**
+  String officialOptionCustomYear(String year);
+
+  /// No description provided for @officialProfileTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit profile'**
+  String get officialProfileTitle;
+
+  /// No description provided for @officialProfileWebTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo web profile editor'**
+  String get officialProfileWebTitle;
+
+  /// No description provided for @officialProfileSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Profile saved'**
+  String get officialProfileSaved;
+
+  /// No description provided for @officialProfileSaveUnconfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t confirm save. Refresh before trying again.'**
+  String get officialProfileSaveUnconfirmed;
+
+  /// No description provided for @officialProfileSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save changes. Check your input and try again.'**
+  String get officialProfileSaveFailed;
+
+  /// No description provided for @officialProfileOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t open this page. Try again.'**
+  String get officialProfileOpenFailed;
+
+  /// No description provided for @officialProfileNotSet.
+  ///
+  /// In en, this message translates to:
+  /// **'Not set'**
+  String get officialProfileNotSet;
+
+  /// No description provided for @officialProfileGenderMale.
+  ///
+  /// In en, this message translates to:
+  /// **'Male'**
+  String get officialProfileGenderMale;
+
+  /// No description provided for @officialProfileGenderFemale.
+  ///
+  /// In en, this message translates to:
+  /// **'Female'**
+  String get officialProfileGenderFemale;
+
+  /// No description provided for @officialProfileBirthdayZodiacOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Zodiac sign only'**
+  String get officialProfileBirthdayZodiacOnly;
+
+  /// No description provided for @officialProfileBirthdayShow.
+  ///
+  /// In en, this message translates to:
+  /// **'Show birthday'**
+  String get officialProfileBirthdayShow;
+
+  /// No description provided for @officialProfileRelSingle.
+  ///
+  /// In en, this message translates to:
+  /// **'Single'**
+  String get officialProfileRelSingle;
+
+  /// No description provided for @officialProfileRelLooking.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for a relationship'**
+  String get officialProfileRelLooking;
+
+  /// No description provided for @officialProfileRelCrush.
+  ///
+  /// In en, this message translates to:
+  /// **'Have a crush'**
+  String get officialProfileRelCrush;
+
+  /// No description provided for @officialProfileRelComplicated.
+  ///
+  /// In en, this message translates to:
+  /// **'It\'s complicated'**
+  String get officialProfileRelComplicated;
+
+  /// No description provided for @officialProfileRelDating.
+  ///
+  /// In en, this message translates to:
+  /// **'In a relationship'**
+  String get officialProfileRelDating;
+
+  /// No description provided for @officialProfileRelEngaged.
+  ///
+  /// In en, this message translates to:
+  /// **'Engaged'**
+  String get officialProfileRelEngaged;
+
+  /// No description provided for @officialProfileRelMarried.
+  ///
+  /// In en, this message translates to:
+  /// **'Married'**
+  String get officialProfileRelMarried;
+
+  /// No description provided for @officialProfileRelSeparated.
+  ///
+  /// In en, this message translates to:
+  /// **'Separated'**
+  String get officialProfileRelSeparated;
+
+  /// No description provided for @officialProfileRelDivorced.
+  ///
+  /// In en, this message translates to:
+  /// **'Divorced'**
+  String get officialProfileRelDivorced;
+
+  /// No description provided for @officialProfileRelWidowed.
+  ///
+  /// In en, this message translates to:
+  /// **'Widowed'**
+  String get officialProfileRelWidowed;
+
+  /// No description provided for @officialProfileLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load profile details. Refresh and try again.'**
+  String get officialProfileLoadFailed;
+
+  /// No description provided for @officialProfileStaleBanner.
+  ///
+  /// In en, this message translates to:
+  /// **'Showing cached profile. Refresh to edit.'**
+  String get officialProfileStaleBanner;
+
+  /// No description provided for @officialProfileNickname.
+  ///
+  /// In en, this message translates to:
+  /// **'Nickname'**
+  String get officialProfileNickname;
+
+  /// No description provided for @officialProfileBio.
+  ///
+  /// In en, this message translates to:
+  /// **'Bio'**
+  String get officialProfileBio;
+
+  /// No description provided for @officialProfileGender.
+  ///
+  /// In en, this message translates to:
+  /// **'Gender'**
+  String get officialProfileGender;
+
+  /// No description provided for @officialProfileBirthday.
+  ///
+  /// In en, this message translates to:
+  /// **'Birthday'**
+  String get officialProfileBirthday;
+
+  /// No description provided for @officialProfileBirthdayVisibility.
+  ///
+  /// In en, this message translates to:
+  /// **'Birthday visibility'**
+  String get officialProfileBirthdayVisibility;
+
+  /// No description provided for @officialProfileLocation.
+  ///
+  /// In en, this message translates to:
+  /// **'Location'**
+  String get officialProfileLocation;
+
+  /// No description provided for @officialProfileHometown.
+  ///
+  /// In en, this message translates to:
+  /// **'Hometown'**
+  String get officialProfileHometown;
+
+  /// No description provided for @officialProfileRelationship.
+  ///
+  /// In en, this message translates to:
+  /// **'Relationship'**
+  String get officialProfileRelationship;
+
+  /// No description provided for @officialProfileMoreFields.
+  ///
+  /// In en, this message translates to:
+  /// **'More profile details'**
+  String get officialProfileMoreFields;
+
+  /// No description provided for @officialProfileMoreFieldsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit education, work, and verification on Weibo web'**
+  String get officialProfileMoreFieldsSubtitle;
+
+  /// No description provided for @officialProfileAccountChangedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Account changed'**
+  String get officialProfileAccountChangedTitle;
+
+  /// No description provided for @officialProfileAccountChangedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Go back and reopen Edit profile.'**
+  String get officialProfileAccountChangedBody;
+
+  /// No description provided for @officialProfileProvince.
+  ///
+  /// In en, this message translates to:
+  /// **'Province / region'**
+  String get officialProfileProvince;
+
+  /// No description provided for @officialProfileCity.
+  ///
+  /// In en, this message translates to:
+  /// **'City / district'**
+  String get officialProfileCity;
+
+  /// No description provided for @keepAliveNotificationTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo notifications'**
+  String get keepAliveNotificationTitle;
+
+  /// No description provided for @keepAliveNotificationSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Checking for new messages in the background'**
+  String get keepAliveNotificationSubtitle;
+
+  /// No description provided for @noFollowingYet.
+  ///
+  /// In en, this message translates to:
+  /// **'Not following anyone yet'**
+  String get noFollowingYet;
+
+  /// No description provided for @noFollowersYet.
+  ///
+  /// In en, this message translates to:
+  /// **'No followers yet'**
+  String get noFollowersYet;
+
+  /// No description provided for @unableToLoadBookmarks.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load bookmarks. Try again.'**
+  String get unableToLoadBookmarks;
+
+  /// No description provided for @unableToReadBookmarks.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t read bookmarks. Try again.'**
+  String get unableToReadBookmarks;
+
+  /// No description provided for @unableToLoadLikedPosts.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load liked posts. Try again.'**
+  String get unableToLoadLikedPosts;
+
+  /// No description provided for @unableToReadLikedPosts.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t read liked posts. Try again.'**
+  String get unableToReadLikedPosts;
+
+  /// No description provided for @weiboLiveFallbackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo Live'**
+  String get weiboLiveFallbackTitle;
+
+  /// No description provided for @weiboLiveAuthorTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{author}\'s Weibo Live'**
+  String weiboLiveAuthorTitle(String author);
+
+  /// No description provided for @weiboVideoFallbackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Weibo video'**
+  String get weiboVideoFallbackTitle;
+
+  /// No description provided for @profileSectionPosts.
+  ///
+  /// In en, this message translates to:
+  /// **'Posts'**
+  String get profileSectionPosts;
+
+  /// No description provided for @profileSectionFeatured.
+  ///
+  /// In en, this message translates to:
+  /// **'Featured'**
+  String get profileSectionFeatured;
+
+  /// No description provided for @profileSectionVideos.
+  ///
+  /// In en, this message translates to:
+  /// **'Videos'**
+  String get profileSectionVideos;
+
+  /// No description provided for @profileSectionAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Album'**
+  String get profileSectionAlbum;
+
+  /// No description provided for @profileSectionSuperTopics.
+  ///
+  /// In en, this message translates to:
+  /// **'Super Topics'**
+  String get profileSectionSuperTopics;
+
+  /// No description provided for @profileSectionArticles.
+  ///
+  /// In en, this message translates to:
+  /// **'Articles'**
+  String get profileSectionArticles;
+
+  /// No description provided for @emojiCategoryDefault.
+  ///
+  /// In en, this message translates to:
+  /// **'Default'**
+  String get emojiCategoryDefault;
+
+  /// No description provided for @emojiCategoryPopular.
+  ///
+  /// In en, this message translates to:
+  /// **'Popular'**
+  String get emojiCategoryPopular;
+
+  /// No description provided for @emojiCategoryMood.
+  ///
+  /// In en, this message translates to:
+  /// **'Mood'**
+  String get emojiCategoryMood;
+
+  /// No description provided for @emojiCategoryAnime.
+  ///
+  /// In en, this message translates to:
+  /// **'Anime'**
+  String get emojiCategoryAnime;
+
+  /// No description provided for @feedGapLoadFailedTapRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load gap. Tap to retry'**
+  String get feedGapLoadFailedTapRetry;
+
+  /// No description provided for @detailFoldedLoadFailedRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load - Tap to retry'**
+  String get detailFoldedLoadFailedRetry;
+
+  /// No description provided for @returnToReadingUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Previous position was updated'**
+  String get returnToReadingUpdated;
+
+  /// No description provided for @pollMoreOptionsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} options - tap to view all'**
+  String pollMoreOptionsCount(int count);
+
+  /// No description provided for @detailJumpToTargetComment.
+  ///
+  /// In en, this message translates to:
+  /// **'View target comment'**
+  String get detailJumpToTargetComment;
+
+  /// No description provided for @chatJumpToLatest.
+  ///
+  /// In en, this message translates to:
+  /// **'Latest'**
+  String get chatJumpToLatest;
+
+  /// No description provided for @chatNewMessagesCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 new message} other{{count} new messages}}'**
+  String chatNewMessagesCount(int count);
+
+  /// No description provided for @chatLocateInContext.
+  ///
+  /// In en, this message translates to:
+  /// **'Show in chat'**
+  String get chatLocateInContext;
+
+  /// No description provided for @chatAttachmentClearsReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Attachment sent separately; quote reply kept for your text'**
+  String get chatAttachmentClearsReply;
+
+  /// No description provided for @chatQuotedMessageNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'Original message not found'**
+  String get chatQuotedMessageNotFound;
+
+  /// No description provided for @searchLookupByUidTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Open profile for user ID {uid}'**
+  String searchLookupByUidTitle(String uid);
+
+  /// No description provided for @searchLookupByUidSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump directly by numeric Weibo user ID'**
+  String get searchLookupByUidSubtitle;
+
+  /// No description provided for @searchClearActiveFilters.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear filters'**
+  String get searchClearActiveFilters;
+
+  /// No description provided for @viewEditHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'View edit history'**
+  String get viewEditHistory;
+
+  /// No description provided for @editHistoryAddedMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Added'**
+  String get editHistoryAddedMedia;
+
+  /// No description provided for @editHistoryRemovedMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed'**
+  String get editHistoryRemovedMedia;
+
+  /// No description provided for @postAuthorBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Author'**
+  String get postAuthorBadge;
 }
 
 class _AppLocalizationsDelegate

@@ -1,8 +1,34 @@
+import '../l10n/app_localizations.dart';
 import '../l10n/copy.dart';
 import 'feed_data.dart';
 import 'post_snapshot.dart';
 
 export 'feed_data.dart' show FavoriteTag;
+
+enum AccountLibraryError implements CopyMessage {
+  unableToLoadBookmarks,
+  unableToReadBookmarks,
+  unableToLoadLikedPosts,
+  unableToReadLikedPosts;
+
+  @override
+  Copy get key => Copy.unableToLoad;
+
+  @override
+  List<Object?> get args => const [];
+
+  @override
+  String resolve(AppLocalizations strings) => switch (this) {
+        AccountLibraryError.unableToLoadBookmarks =>
+          strings.unableToLoadBookmarks,
+        AccountLibraryError.unableToReadBookmarks =>
+          strings.unableToReadBookmarks,
+        AccountLibraryError.unableToLoadLikedPosts =>
+          strings.unableToLoadLikedPosts,
+        AccountLibraryError.unableToReadLikedPosts =>
+          strings.unableToReadLikedPosts,
+      };
+}
 
 typedef LibraryPostForm = Future<Map<String, dynamic>> Function(
     Uri uri, Map<String, String> fields,
@@ -22,12 +48,31 @@ FavoriteTagNameError? favoriteTagNameError(String name) {
 }
 
 enum AccountLibraryTab {
-  favorites(Copy.bookmark, '/ajax/favorites/all_fav', 'status'),
-  likes(Copy.myLikes, '/ajax/statuses/likelist', 'list');
+  favorites(
+    Copy.bookmark,
+    '/ajax/favorites/all_fav',
+    'status',
+    AccountLibraryError.unableToLoadBookmarks,
+    AccountLibraryError.unableToReadBookmarks,
+  ),
+  likes(
+    Copy.myLikes,
+    '/ajax/statuses/likelist',
+    'list',
+    AccountLibraryError.unableToLoadLikedPosts,
+    AccountLibraryError.unableToReadLikedPosts,
+  );
 
-  const AccountLibraryTab(this.label, this.path, this.listKey);
+  const AccountLibraryTab(
+    this.label,
+    this.path,
+    this.listKey,
+    this.loadError,
+    this.readError,
+  );
   final Copy label;
   final String path, listKey;
+  final AccountLibraryError loadError, readError;
 }
 
 class FavoriteTagPage {
@@ -202,9 +247,7 @@ class AccountLibraryApi {
       final data = asMap(json['data']);
       final rows = data[tab.listKey];
       if (rows is! List) {
-        throw FeedException(CopyMessage(Copy.unableToLoad0, [
-          tab == AccountLibraryTab.favorites ? Copy.bookmark : Copy.myLikes
-        ]));
+        throw FeedException(tab.loadError);
       }
       for (final row in rows) {
         final raw = asMap(row);
@@ -212,7 +255,7 @@ class AccountLibraryApi {
         if (!RegExp(r'^[1-9]\d*$')
                 .hasMatch('${raw['idstr'] ?? raw['id'] ?? ''}') ||
             (raw['text_raw'] is! String && raw['text'] is! String)) {
-          throw FeedException(CopyMessage(Copy.unableToRead0, [tab.label]));
+          throw FeedException(tab.readError);
         }
       }
       final favorites = tab == AccountLibraryTab.favorites;
@@ -235,9 +278,7 @@ class AccountLibraryApi {
           : parsed;
       if (posts.isEmpty &&
           rows.any((row) => integer(asMap(row)['deleted']) != 1)) {
-        throw FeedException(CopyMessage(Copy.unableToRead0, [
-          tab == AccountLibraryTab.favorites ? Copy.bookmark : Copy.myLikes
-        ]));
+        throw FeedException(tab.readError);
       }
       final count = integer(json['count']);
       final total = integer(data['total_number']);
@@ -252,6 +293,6 @@ class AccountLibraryApi {
       return FeedPage(posts: posts, next: next);
     }
     // Bound scans of deleted-only responses with no trustworthy end marker.
-    throw FeedException(CopyMessage(Copy.unableToRead0, [tab.label]));
+    throw FeedException(tab.readError);
   }
 }

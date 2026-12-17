@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:ui' show Locale;
 
 import '../feed/feed_data.dart';
+import '../l10n/app_localizations.dart';
 import '../l10n/copy.dart';
 
 Map<String, dynamic> _copy(Map<String, dynamic> value) =>
@@ -76,7 +78,10 @@ class OfficialPrivacyPreferences {
   }
   final Map<String, dynamic> _raw;
   Map<String, dynamic> toJson() => _copy(_raw);
-  List<OfficialPrivacyItem> get items {
+  List<OfficialPrivacyItem> get items =>
+      itemsFor(lookupAppLocalizations(const Locale('zh')));
+
+  List<OfficialPrivacyItem> itemsFor(AppLocalizations strings) {
     final data = Map<String, dynamic>.from(_raw['data'] as Map);
     final result = <OfficialPrivacyItem>[];
     for (final group in _raw['config'] as List) {
@@ -117,36 +122,38 @@ class OfficialPrivacyPreferences {
         if (key == 'privacy.comment') {
           final privacyType = _integer(_path(data, 'privacy.privacy_type'));
           if (privacyType == -1) {
-            options.add(const OfficialPrivacyOption(3, '我的粉丝'));
+            options
+                .add(OfficialPrivacyOption(3, strings.officialOptionMyFollowers));
           } else if (privacyType != null &&
               privacyType >= 0 &&
               privacyType <= 4) {
             final comment = _integer(value);
             if (privacyType != 4 && comment != null)
               value = comment + privacyType;
-            options.addAll(const [
-              OfficialPrivacyOption(3, '所有粉丝'),
-              OfficialPrivacyOption(4, '关注7天以上'),
-              OfficialPrivacyOption(5, '关注100天以上')
+            options.addAll([
+              OfficialPrivacyOption(3, strings.officialOptionAllFollowers),
+              OfficialPrivacyOption(4, strings.officialOptionFollowed7Days),
+              OfficialPrivacyOption(5, strings.officialOptionFollowed100Days),
             ]);
           }
           if (_truthy(_path(data, 'privacy.tiefen'))) {
-            options.add(const OfficialPrivacyOption(6, '铁粉'));
+            options.add(OfficialPrivacyOption(6, strings.officialOptionCoreFans));
           }
         }
         if (key == 'privacy.status_visible') {
-          options.addAll(const [
-            OfficialPrivacyOption(0, '全部'),
-            OfficialPrivacyOption(3, '最近三年'),
-            OfficialPrivacyOption(2, '最近一年'),
-            OfficialPrivacyOption(1, '最近半年'),
-            OfficialPrivacyOption(4, '自定义时间')
+          options.addAll([
+            OfficialPrivacyOption(0, strings.officialOptionAllTime),
+            OfficialPrivacyOption(3, strings.officialOptionLast3Years),
+            OfficialPrivacyOption(2, strings.officialOptionLast1Year),
+            OfficialPrivacyOption(1, strings.officialOptionLastHalfYear),
+            OfficialPrivacyOption(4, strings.officialOptionCustomTime),
           ]);
           if (_integer(value) == 4) {
             final year = _integer(_path(data, 'privacy.status_visible_y'));
             if (year != null && year >= 2009) {
               options.removeWhere((o) => o.value == 4);
-              options.add(OfficialPrivacyOption(4, '自定义时间 · $year'));
+              options.add(OfficialPrivacyOption(
+                  4, strings.officialOptionCustomYear('$year')));
             }
           }
         }

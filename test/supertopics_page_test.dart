@@ -448,7 +448,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('Offline post'), findsOneWidget);
-    expect(find.text('Saved copy · refresh to update'), findsOneWidget);
+    expect(find.text('Saved copy - refresh to update'), findsOneWidget);
     expect(
         tester
             .widget<AppPillButton>(find.widgetWithText(AppPillButton, 'Follow'))
@@ -457,7 +457,7 @@ void main() {
     expect(
         tester
             .widget<AppPillButton>(
-                find.widgetWithText(AppPillButton, 'Post to supertopic'))
+                find.widgetWithText(AppPillButton, 'Post to Super Topic'))
             .onPressed,
         isNull);
     response.completeError(const FeedException('Offline'));
@@ -531,7 +531,7 @@ void main() {
       draftStoreForTopic: (_) => draftStore,
     )));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(AppPillButton, 'Post to supertopic'));
+    await tester.tap(find.widgetWithText(AppPillButton, 'Post to Super Topic'));
     await tester.pumpAndSettle();
     expect(find.byType(ActionComposer), findsOneWidget);
     expect(find.byTooltip('Audience'), findsNothing);

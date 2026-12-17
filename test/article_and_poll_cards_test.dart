@@ -195,7 +195,8 @@ void main() {
     expect(find.text('Read full article on the web'), findsNothing);
   });
 
-  testWidgets('unreadable article keeps preview, shows notice and opens the web fallback',
+  testWidgets(
+      'unreadable article keeps preview, shows notice and opens the web fallback',
       (tester) async {
     Uri? opened;
     await mountCard(tester, WeiboPost.fromJson(status(article)),
@@ -207,7 +208,7 @@ void main() {
     expect(find.text('Preview only'), findsOneWidget);
     expect(
         find.text(
-            'Full article requires membership or payment. Open in web session to unlock, then retry.'),
+            'Membership or purchase required. Unlock on Weibo web, then try again.'),
         findsOneWidget);
     final fallback = find.text('Read full article on the web');
     expect(fallback, findsOneWidget);
@@ -237,7 +238,8 @@ void main() {
     expect(embedOpens, isEmpty);
   });
 
-  testWidgets('V+ article attempts authenticated load and renders unlocked or locked preview',
+  testWidgets(
+      'V+ article attempts authenticated load and renders unlocked or locked preview',
       (tester) async {
     final post = roundTrip(WeiboPost.fromJson({
       ...status({
@@ -296,7 +298,8 @@ void main() {
     expect(find.text('Retry loading'), findsNothing);
   });
 
-  testWidgets('non-retryable article hides Retry button instead of rendering it disabled',
+  testWidgets(
+      'non-retryable article hides Retry button instead of rendering it disabled',
       (tester) async {
     await mountCard(
       tester,
@@ -313,7 +316,8 @@ void main() {
     expect(find.text('Read full article on the web'), findsOneWidget);
   });
 
-  test('recognizes supported HTTP/HTTPS, geoshow, and fragment article URLs', () {
+  test('recognizes supported HTTP/HTTPS, geoshow, and fragment article URLs',
+      () {
     expect(articleIdFromUrl(Uri.parse(articleUrl)), '2309404991583169675468');
     expect(
       articleIdFromUrl(Uri.parse(articleUrl.replaceFirst('https:', 'http:'))),
@@ -335,7 +339,12 @@ void main() {
         isNull);
     const id = '2309405375039041568889';
     for (final host in ['weibo.com', 'www.weibo.com', 'm.weibo.cn']) {
-      for (final suffix in ['?id=$id', '#id=$id', '#/id=$id', '?id=$id#id=1000000001']) {
+      for (final suffix in [
+        '?id=$id',
+        '#id=$id',
+        '#/id=$id',
+        '?id=$id#id=1000000001'
+      ]) {
         final url = Uri.parse('https://$host/ttarticle/x/m/show$suffix');
         expect(articleIdFromUrl(url), id);
       }
@@ -368,14 +377,18 @@ void main() {
     expect(resolved?.url, long);
   });
 
-  testWidgets('desktop article sections render without invisible or footer text',
+  testWidgets(
+      'desktop article sections render without invisible or footer text',
       (tester) async {
     Uri? requested;
-    await mountCard(tester, WeiboPost.fromJson(status({
-      'object_type': 'article',
-      'page_title': 'Article',
-      'page_url': 'https://card.weibo.com/article/m/show/id/2309404991583169675468',
-    })), load: (uri) async {
+    await mountCard(
+        tester,
+        WeiboPost.fromJson(status({
+          'object_type': 'article',
+          'page_title': 'Article',
+          'page_url':
+              'https://card.weibo.com/article/m/show/id/2309404991583169675468',
+        })), load: (uri) async {
       requested = uri;
       return '''
         <h1 node-type="articleTitle">Desktop title</h1>
@@ -395,7 +408,8 @@ void main() {
     expect(find.textContaining('\u200B'), findsNothing);
     expect(find.text('Footer'), findsNothing);
     expect(
-        find.byWidgetPredicate((w) => w is CachedImage && w.url.endsWith('/l.jpg')),
+        find.byWidgetPredicate(
+            (w) => w is CachedImage && w.url.endsWith('/l.jpg')),
         findsOneWidget);
   });
 
@@ -415,26 +429,32 @@ void main() {
   });
 
   for (final paid in [false, true]) {
-    testWidgets('article JSON backfills metadata and honors payment (paid: $paid)',
+    testWidgets(
+        'article JSON backfills metadata and honors payment (paid: $paid)',
         (tester) async {
-      await mountCard(tester, WeiboPost.fromJson(status({
-        'object_type': 'article',
-        'page_title': 'Article',
-        'page_url': articleUrl,
-      })), load: (_) async => jsonEncode({
-        'code': 100000,
-        'data': {
-          'title': 'JSON title',
-          'userinfo': {'screen_name': 'JSON author'},
-          'cover_img': {'full_image': {'url': '//wx1.sinaimg.cn/json-cover.jpg'}},
-          'create_at': '2026-03-04',
-          'region_info': {'region_show': '上海'},
-          'content': '<p>Full article body</p>',
-          'follow_to_read': 1,
-          'is_pay': paid ? 1 : 0,
-          'pay_status': 0,
-        },
-      }));
+      await mountCard(
+          tester,
+          WeiboPost.fromJson(status({
+            'object_type': 'article',
+            'page_title': 'Article',
+            'page_url': articleUrl,
+          })),
+          load: (_) async => jsonEncode({
+                'code': 100000,
+                'data': {
+                  'title': 'JSON title',
+                  'userinfo': {'screen_name': 'JSON author'},
+                  'cover_img': {
+                    'full_image': {'url': '//wx1.sinaimg.cn/json-cover.jpg'}
+                  },
+                  'create_at': '2026-03-04',
+                  'region_info': {'region_show': '上海'},
+                  'content': '<p>Full article body</p>',
+                  'follow_to_read': 1,
+                  'is_pay': paid ? 1 : 0,
+                  'pay_status': 0,
+                },
+              }));
       await tester.tap(find.byType(PostArticleCard));
       await tester.pumpAndSettle();
       expect(find.text('JSON title'), findsOneWidget);
@@ -446,7 +466,7 @@ void main() {
       expect(find.text('Full article body'), findsOneWidget);
       expect(
           find.text(
-              'Full article requires membership or payment. Open in web session to unlock, then retry.'),
+              'Membership or purchase required. Unlock on Weibo web, then try again.'),
           paid ? findsOneWidget : findsNothing);
       expect(find.text('Read full article on the web'),
           paid ? findsOneWidget : findsNothing);
@@ -509,7 +529,10 @@ void main() {
 
     // Tap the HTML anchor link inside the paragraph.
     final anchorRich = find.byWidgetPredicate(
-      (w) => w is Text && w.textSpan != null && w.textSpan!.toPlainText().contains('官方主页'),
+      (w) =>
+          w is Text &&
+          w.textSpan != null &&
+          w.textSpan!.toPlainText().contains('官方主页'),
     );
     expect(anchorRich, findsOneWidget);
     final anchorSpan = tester.widget<Text>(anchorRich).textSpan! as TextSpan;
