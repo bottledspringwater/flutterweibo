@@ -58,6 +58,7 @@ import 'detail/original_post_draft.dart';
 import 'session/account_switcher.dart';
 import 'session/app_mutation_bus.dart';
 import 'session/saved_accounts_store.dart';
+import 'session/sso_session_renewer.dart';
 import 'package:image_picker/image_picker.dart';
 import 'reading/reading_text_settings.dart';
 import 'feed/keyword_filters.dart';
@@ -875,6 +876,8 @@ class FeedProbePage extends StatefulWidget {
       this.reading,
       this.draftsBox,
       this.savedAccounts,
+      this.ssoVault,
+      this.ssoRenewer,
       this.themeMode = ThemeMode.system,
       this.pureBlackDark = false,
       this.onPureBlackChanged,
@@ -890,6 +893,8 @@ class FeedProbePage extends StatefulWidget {
   final ReadingStore? reading;
   final DraftsBoxStore? draftsBox;
   final SavedAccountsStore? savedAccounts;
+  final SsoCookieVault? ssoVault;
+  final SilentSsoRenewer? ssoRenewer;
   final EmojiCatalogStore? emojiStore;
   final ThemeMode themeMode;
   final bool pureBlackDark;
@@ -1084,6 +1089,10 @@ class _FeedProbePageState extends State<FeedProbePage>
     if ('${identity['data']}' != owner.$1) {
       throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent);
     }
+    await _desktopSession.restore();
+    if (!mounted || _officialOwner != owner || _desktopSession.restoreFailed)
+      return;
+    if (!_desktopSession.isReadyForRequests) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => OfficialProfileWebPage(
             identity: Listenable.merge([_account, _session, _desktopSession]),
@@ -1856,6 +1865,14 @@ class _FeedProbePageState extends State<FeedProbePage>
   late final _desktopSession =
       widget.desktopSession ?? WebSession(site: WeiboSite.desktop);
   late final _loginSessions = LoginSessions([_session, _desktopSession]);
+  late final _ssoVault =
+      widget.ssoVault ?? widget.ssoRenewer?.ssoVault ?? SsoCookieVault();
+  SilentSsoRenewer? _ownedSsoRenewer;
+  late final _ssoRenewer = widget.ssoRenewer ??
+      (_ownedSsoRenewer = SilentSsoRenewer(
+          mobileSession: _session,
+          desktopSession: _desktopSession,
+          ssoVault: _ssoVault));
   late final _savedAccounts = widget.savedAccounts ?? SavedAccountsStore();
   late final _draftsBox = widget.draftsBox ?? DraftsBoxStore(_draftStorage);
   late final _draftSessionChanges = Listenable.merge([_session, _account]);
@@ -1909,6 +1926,20 @@ class _FeedProbePageState extends State<FeedProbePage>
     return verified;
   }
 
+  Future<void> _renewDesktopSession(String uid) async {
+    bool current() =>
+        mounted &&
+        !_restoring &&
+        !_changingSession &&
+        _account.isLoggedIn &&
+        _account.verifiedUid == uid;
+    if (!current()) return;
+    if (await _ssoRenewer.renewDesktop(uid) && current()) {
+      _desktopAccountCheck = null;
+      _refreshSavedAccount();
+    }
+  }
+
   Future<SavedAccount?> _saveCurrentAccount(
       {bool duringHandoff = false}) async {
     final uid = _account.verifiedUid;
@@ -1949,6 +1980,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       avatarUrl: _account.profile?.avatar,
       mobileCookies: _session.exportCookies(),
       desktopCookies: desktopVerified ? _desktopSession.exportCookies() : [],
+      ssoCookies: await _ssoVault.captureFromNative(),
       loginFingerprint: fingerprint,
       updatedAt: DateTime.now(),
     );
@@ -1982,6 +2014,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           avatarUrl: _account.profile?.avatar,
           mobileCookies: _session.exportCookies(),
           desktopCookies: _desktopSession.exportCookies(),
+          ssoCookies: await _ssoVault.readStored(),
           loginFingerprint: fingerprint,
           updatedAt: DateTime.now(),
         );
@@ -2021,6 +2054,12 @@ class _FeedProbePageState extends State<FeedProbePage>
   ({int generation, String? serverUid, bool needsSession})? _lastAccountConfig;
   late final _account = AccountSession(
       session: _session,
+      silentRenew: (expectedUid) => _ssoRenewer.renewMobile(expectedUid),
+      knownUid: () => _offlineMessageUid != null &&
+              (_session.loginFingerprint == null ||
+                  _session.loginFingerprint == _offlineMessageFingerprint)
+          ? _offlineMessageUid
+          : null,
       getJson: (uri) async {
         final generation = _session.generation;
         try {
@@ -2571,6 +2610,8 @@ class _FeedProbePageState extends State<FeedProbePage>
       }
     };
     _desktopSession.onAuthenticationRejected = () {
+      final uid = _account.verifiedUid;
+      if (uid != null) unawaited(_renewDesktopSession(uid));
       _desktopAccountCheck = null;
       _verifiedTimelineSession = null;
       DiagnosticLog.app.record(
@@ -3224,6 +3265,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     _messageCache.invalidate();
     return Future.wait<void>([
       _guestCookies.stop(),
+      _ssoVault.clear(),
       _saveMessageOwner(null),
       _suspendNotificationsForLogout(),
       for (final uid in _pendingLogoutCacheOwners.toList())
@@ -3233,10 +3275,13 @@ class _FeedProbePageState extends State<FeedProbePage>
 
   Future<void> _activateSavedAccount(SavedAccount account,
       {Future<void>? beforeClear}) async {
+    _ssoRenewer.resetCooldown();
     await _loginSessions.activate(
       [account.mobileCookies, account.desktopCookies],
       beforeClear: beforeClear,
     );
+    if (!mounted) return;
+    await _ssoVault.restoreToNative(account.ssoCookies);
     if (!mounted) return;
     // Verify the UID again on the server before any account state is exposed.
     await _account.restore(expectedUid: account.uid);
@@ -3308,6 +3353,9 @@ class _FeedProbePageState extends State<FeedProbePage>
           [outgoing.mobileCookies, outgoing.desktopCookies],
         );
         if (!mounted) return;
+        _ssoRenewer.resetCooldown();
+        await _ssoVault.restoreToNative(outgoing.ssoCookies);
+        if (!mounted) return;
         final restored = await Future.wait([
           _session.restore(),
           _desktopSession.restore(),
@@ -3344,6 +3392,7 @@ class _FeedProbePageState extends State<FeedProbePage>
         // The secure snapshot remains available in the switcher.
       }
     }
+    await _ssoVault.clear().catchError((Object _) {});
     await Future.wait([_session.clear(), _desktopSession.clear()])
         .catchError((Object _) => <void>[]);
   }
@@ -3375,6 +3424,8 @@ class _FeedProbePageState extends State<FeedProbePage>
       }, beforeClear: preparation);
       if (!mounted) return;
       if (completedLogin) {
+        _ssoRenewer.resetCooldown();
+        await _ssoVault.captureFromNative();
         await _account.restore();
         await _desktopSession.restore();
         final uid = _account.verifiedUid;
@@ -3401,6 +3452,12 @@ class _FeedProbePageState extends State<FeedProbePage>
       _api.clearChannels();
       await _restore(
           returnToHome: completedLogin, reuseAccount: _account.isLoggedIn);
+      final uid = _account.verifiedUid;
+      if (completedLogin &&
+          uid != null &&
+          _desktopSession.loginFingerprint == null) {
+        unawaited(_renewDesktopSession(uid));
+      }
     }
     if (mounted && _pendingWelcomeCheck && !_changingSession) {
       unawaited(_maybeShowWelcome());
@@ -4566,6 +4623,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
     _newFollowersUnread.dispose();
     if (widget.draftsBox == null) _draftsBox.dispose();
+    _ownedSsoRenewer?.dispose();
     _account.dispose();
     _session.onAuthenticationRejected = null;
     _session.removeListener(_onSessionChanged);

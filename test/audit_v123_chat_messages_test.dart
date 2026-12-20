@@ -244,6 +244,48 @@ void main() {
       fail('write must fail');
     }
 
+    test('WebIM repairs a missing scoped SUB once before verification',
+        () async {
+      await session.restore();
+      var restores = 0;
+      session.addListener(() => restores++);
+      transport.dispose();
+      transport = WebImTransport(
+          session: session,
+          owner: () => '1',
+          cookiesFor: (_) async => [
+                Cookie(
+                    name: 'SUB', value: restores == 0 ? 'deleted' : 'api-only')
+              ],
+          client: () => client,
+          diagnostics: log);
+      identity();
+      await transport.verifyAccount('1');
+      expect(restores, 1);
+    });
+
+    test('WebIM stops before rereading cookies if restore changes owner',
+        () async {
+      await session.restore();
+      var owner = '1';
+      var reads = 0;
+      session.addListener(() => owner = '2');
+      transport.dispose();
+      transport = WebImTransport(
+          session: session,
+          owner: () => owner,
+          cookiesFor: (_) async {
+            reads++;
+            return [];
+          },
+          client: () => client,
+          diagnostics: log);
+      await expectLater(
+          transport.verifyAccount('1'), throwsA(isA<FeedException>()));
+      expect(owner, '2');
+      expect(reads, 1);
+    });
+
     test('429 stays unconfirmed but keeps rateLimited and its context',
         () async {
       final error = await failedSend('{}', 429);
@@ -654,6 +696,26 @@ void main() {
     Future<MediaResponse> fetch() =>
         io.HttpOverrides.runZoned(() => loader.fetch(Uri.parse(url), '1'),
             createHttpClient: (_) => client);
+
+    test('attachment retries scoped cookies once after restore', () async {
+      cookies = [Cookie(name: 'SUB', value: 'DELETED')];
+      var restores = 0;
+      session.addListener(() {
+        restores++;
+        cookies = [Cookie(name: 'SUB', value: 'repaired')];
+      });
+      final response = await fetch();
+      response.close!();
+      expect(restores, 1);
+      expect(client.requests.single.headers.values['cookie'], 'SUB=repaired');
+    });
+
+    test('attachment cancels if restore changes owner', () async {
+      cookies = [];
+      session.addListener(() => owner = '2');
+      await expectLater(fetch(), throwsA(isA<MediaCacheCancelled>()));
+      expect(client.requests, isEmpty);
+    });
 
     test('aborts the request when the account changes after getUrl', () async {
       client.onOpen = (_) => owner = '2';

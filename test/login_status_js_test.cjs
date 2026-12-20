@@ -35,3 +35,7 @@ test('mobile identity still requires both login flag and valid UID', async () =>
   assert.equal((await verify({login: false, uid: '123'}, true)).result, false);
   assert.equal((await verify({login: true, uid: '0'}, true)).result, false);
 });
+test('mobile login must match the expected account', async () => {
+  assert.equal((await verify({login: true, uid: '123'}, true, 1, '456')).result, false);
+  assert.equal((await verify({login: true, uid: '456'}, true, 1, '456')).result, true);
+});

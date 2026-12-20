@@ -20,6 +20,7 @@ import 'package:flutterweibo/navigation/glass_bottom_navigation.dart';
 import 'package:flutterweibo/navigation/scroll_chrome_scaffold.dart';
 import 'package:flutterweibo/profile/subscriptions_page.dart';
 import 'package:flutterweibo/session/web_session.dart';
+import 'package:flutterweibo/session/sso_session_renewer.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
 
 import 'package:flutterweibo/ui/app_ui.dart';
@@ -111,6 +112,53 @@ class _DraftTestResponse extends Stream<List<int>>
 }
 
 void main() {
+  testWidgets('desktop rejection renews only the verified desktop account',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final mobile = WebSession(store: MemoryCookieStore());
+    final jar = MemoryCookieStore()..cookies = [];
+    final desktop = WebSession(store: jar, site: WeiboSite.desktop);
+    final attempts = <(WeiboSite, String)>[];
+    final renewer = SilentSsoRenewer(
+      mobileSession: mobile,
+      desktopSession: desktop,
+      ssoVault: SsoCookieVault(),
+      runAttempt: (site, uid) async {
+        attempts.add((site, uid));
+        jar.cookies = [web.Cookie(name: 'SUB', value: 'desktop-renewed')];
+        return desktop.restore();
+      },
+    );
+    addTearDown(mobile.dispose);
+    addTearDown(desktop.dispose);
+    addTearDown(renewer.dispose);
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: FeedProbePage(
+            session: mobile, desktopSession: desktop, ssoRenewer: renewer),
+      ));
+      await tester.pumpAndSettle();
+      final fingerprint = mobile.loginFingerprint;
+      expect(fingerprint, isNotNull);
+      expect(desktop.loginFingerprint, isNull);
+      desktop.reportAuthenticationRejection(desktop.generation);
+      await tester.pumpAndSettle();
+      expect(attempts, [(WeiboSite.desktop, '123')]);
+      expect(desktop.snapshot.cookieHeader, 'SUB=desktop-renewed');
+      expect(mobile.loginFingerprint, fingerprint);
+      expect(tester.widget<ClientShell>(find.byType(ClientShell)).authenticated,
+          isTrue);
+      await tester.pumpWidget(const SizedBox());
+    },
+        createHttpClient: (_) => _DraftTestClient((uri) =>
+            uri.path == '/ajax/statuses/config'
+                ? {'ok': 1, 'data': '123'}
+                : null));
+  });
+
   for (final savedOwner in [false, true]) {
     testWidgets(
         'visitor or replaced credential never restores the old latest landing (owner=$savedOwner)',

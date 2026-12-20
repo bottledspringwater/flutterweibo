@@ -201,7 +201,7 @@ class WebImTransport {
     }
     final snapshot = session.snapshot;
     final identityUri = _getUri(_identityPath, const {});
-    final jar = await _jar(identityUri);
+    final jar = await _jar(identityUri, uid, generation);
     _current(uid, generation);
     final cached = allowCache ? _cachedIdentity : null;
     if (cached != null &&
@@ -230,28 +230,42 @@ class WebImTransport {
     return context;
   }
 
-  Future<_Jar> _jar(Uri uri) async {
-    final List<web.Cookie> cookies;
-    try {
-      cookies = await _cookiesFor(uri).timeout(_timeout);
-    } catch (_) {
-      throw const FeedException(Copy.unableToReadYourSavedLoginTry);
+  Future<_Jar> _jar(Uri uri, String uid, int generation) async {
+    Future<List<web.Cookie>> readScoped() async {
+      final List<web.Cookie> cookies;
+      try {
+        cookies = await _cookiesFor(uri).timeout(_timeout);
+      } catch (_) {
+        throw const FeedException(Copy.unableToReadYourSavedLoginTry);
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      return cookies.where((cookie) {
+        final domain =
+            cookie.domain?.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+        final path = cookie.path ?? '/';
+        return WebSession.hasCookieValue(cookie) &&
+            (domain == null ||
+                domain == 'weibo.com' ||
+                domain == 'api.weibo.com') &&
+            (uri.path == path ||
+                (uri.path.startsWith(path) &&
+                    (path.endsWith('/') ||
+                        uri.path.substring(path.length).startsWith('/')))) &&
+            (cookie.expiresDate == null || cookie.expiresDate! > now);
+      }).toList();
     }
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final scoped = cookies.where((cookie) {
-      final domain =
-          cookie.domain?.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
-      final path = cookie.path ?? '/';
-      return (domain == null ||
-              domain == 'weibo.com' ||
-              domain == 'api.weibo.com') &&
-          (uri.path == path ||
-              (uri.path.startsWith(path) &&
-                  (path.endsWith('/') ||
-                      uri.path.substring(path.length).startsWith('/')))) &&
-          (cookie.expiresDate == null || cookie.expiresDate! > now);
-    }).toList();
-    if (!scoped.any((c) => c.name == 'SUB' && '${c.value}'.isNotEmpty)) {
+
+    var scoped = await readScoped();
+    _current(uid, generation);
+    if (!scoped.any((c) => c.name == 'SUB') &&
+        session.canOpenContent &&
+        session.loginFingerprint != null) {
+      await session.restore();
+      _current(uid, generation);
+      scoped = await readScoped();
+      _current(uid, generation);
+    }
+    if (!scoped.any((c) => c.name == 'SUB')) {
       throw const FeedException(Copy.logInToContinue, needsSession: true);
     }
     for (final cookie in scoped) {
@@ -278,7 +292,7 @@ class WebImTransport {
 
   Future<void> _guard(_Context context, Uri uri) async {
     _current(context.uid, context.generation);
-    final jar = await _jar(uri);
+    final jar = await _jar(uri, context.uid, context.generation);
     _current(context.uid, context.generation);
     if (jar.fingerprint != context.jar.fingerprint) {
       throw const FeedException(Copy.yourLoginHasChangedTryAgain2);

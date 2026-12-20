@@ -31,6 +31,31 @@ class SecureSavedAccountsStorage implements SavedAccountsStorage {
   Future<void> write(String value) => _storage.write(key: _key, value: value);
 }
 
+const ssoDomains = {
+  'weibo.cn',
+  'm.weibo.cn',
+  'passport.weibo.cn',
+  'visitor.passport.weibo.cn',
+  'weibo.com',
+  'passport.weibo.com',
+  'sina.com.cn',
+  'login.sina.com.cn',
+};
+
+String? normalizedSsoDomain(Cookie cookie) =>
+    cookie.domain?.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+
+List<Cookie> usableSsoCookies(Iterable<Cookie> cookies) {
+  final now = DateTime.now().millisecondsSinceEpoch;
+  return List.unmodifiable([
+    for (final cookie in cookies)
+      if (ssoDomains.contains(normalizedSsoDomain(cookie)) &&
+          WebSession.hasCookieValue(cookie) &&
+          (cookie.expiresDate == null || cookie.expiresDate! > now))
+        Cookie.fromMap(cookie.toMap())!,
+  ]);
+}
+
 class SavedAccount {
   SavedAccount({
     required this.uid,
@@ -38,9 +63,11 @@ class SavedAccount {
     required this.avatarUrl,
     required Iterable<Cookie> mobileCookies,
     required Iterable<Cookie> desktopCookies,
+    Iterable<Cookie> ssoCookies = const [],
     required this.loginFingerprint,
     required this.updatedAt,
-  })  : _mobileCookies = _copy(mobileCookies, WeiboSite.mobile),
+  })  : _ssoCookies = usableSsoCookies(ssoCookies),
+        _mobileCookies = _copy(mobileCookies, WeiboSite.mobile),
         _desktopCookies = _copy(desktopCookies, WeiboSite.desktop) {
     if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) ||
         WebSession.fingerprint(_mobileCookies) != loginFingerprint) {
@@ -50,7 +77,8 @@ class SavedAccount {
 
   final String uid, screenName, loginFingerprint;
   final String? avatarUrl;
-  final List<Cookie> _mobileCookies, _desktopCookies;
+  final List<Cookie> _mobileCookies, _desktopCookies, _ssoCookies;
+  List<Cookie> get ssoCookies => usableSsoCookies(_ssoCookies);
   final DateTime updatedAt;
   List<Cookie> get mobileCookies => _copy(_mobileCookies, WeiboSite.mobile);
   List<Cookie> get desktopCookies => _copy(_desktopCookies, WeiboSite.desktop);
@@ -70,6 +98,8 @@ class SavedAccount {
       avatarUrl: json['avatarUrl'] as String?,
       mobileCookies: cookies('mobileCookies'),
       desktopCookies: cookies('desktopCookies'),
+      ssoCookies: (json['ssoCookies'] as List? ?? const [])
+          .map((value) => Cookie.fromMap(asMap(value))!),
       loginFingerprint: json['loginFingerprint'] as String,
       updatedAt: DateTime.parse(json['updatedAt'] as String),
     );
@@ -80,6 +110,7 @@ class SavedAccount {
         'screenName': screenName,
         'avatarUrl': avatarUrl,
         'mobileCookies': _mobileCookies.map((c) => c.toMap()).toList(),
+        'ssoCookies': ssoCookies.map((c) => c.toMap()).toList(),
         'desktopCookies': _desktopCookies.map((c) => c.toMap()).toList(),
         'loginFingerprint': loginFingerprint,
         'updatedAt': updatedAt.toUtc().toIso8601String(),
@@ -138,6 +169,7 @@ class SavedAccountsStore {
                 avatarUrl: previous.avatarUrl,
                 mobileCookies: account.mobileCookies,
                 desktopCookies: account.desktopCookies,
+                ssoCookies: account.ssoCookies,
                 loginFingerprint: account.loginFingerprint,
                 updatedAt: account.updatedAt,
               )

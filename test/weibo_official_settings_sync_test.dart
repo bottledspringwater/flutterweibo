@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -11,10 +10,11 @@ import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
 import 'package:flutterweibo/session/weibo_transport.dart';
 
-final audit = jsonDecode(
-  File('docs/interfaces/weibo-settings-sync-audit-2026-11-29.json')
-      .readAsStringSync(),
-) as Map<String, dynamic>;
+const _auditedPrivacySelected = {
+  'profileLikes': '我的粉丝',
+  'profileComments': '我的粉丝',
+  'allowedCommenters': '所有人',
+};
 
 class Fixture {
   final cache = <String, String>{};
@@ -46,7 +46,6 @@ class Fixture {
         };
       case '/ajax/setting/getPrivacy':
         await pause?.future;
-        final observed = audit['privacy'] as Map;
         return {
           'data': {
             'privacy': {
@@ -68,7 +67,7 @@ class Fixture {
                   'title': '主页点赞可见范围',
                   'type': 'select',
                   'options': [
-                    {'value': 2, 'label': observed['profileLikes']['selected']}
+                    {'value': 2, 'label': _auditedPrivacySelected['profileLikes']}
                   ]
                 },
                 {
@@ -78,7 +77,7 @@ class Fixture {
                   'options': [
                     {
                       'value': 2,
-                      'label': observed['profileComments']['selected']
+                      'label': _auditedPrivacySelected['profileComments']
                     }
                   ]
                 },
@@ -88,7 +87,7 @@ class Fixture {
                   'options': [
                     {
                       'value': 0,
-                      'label': observed['allowedCommenters']['selected']
+                      'label': _auditedPrivacySelected['allowedCommenters']
                     }
                   ]
                 },
