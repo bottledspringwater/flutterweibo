@@ -145,7 +145,7 @@ class EmojiCatalogStore extends ChangeNotifier {
     bool recent(DateTime? then, Duration interval) =>
         then != null && !then.isAfter(now) && now.difference(then) < interval;
     if (!force &&
-        (recent(_catalog.updatedAt, const Duration(days: 1)) ||
+        (recent(_catalog.updatedAt, const Duration(days: 7)) ||
             recent(_lastAttempt, const Duration(minutes: 5)))) {
       return;
     }

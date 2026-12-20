@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/copy.dart';
@@ -60,8 +59,9 @@ void main() {
     expect(entry.images, hasLength(1));
     expect(entry.post!.id, '97');
   });
-  test('post mentions supplement post media and retweet metadata', () async {
-    final primary = row('10')..['text'] = '首选正文';
+  test('post mentions read the desktop site first with its media metadata',
+      () async {
+    var mobileCalls = 0;
     final rich = row('10', full: true)
       ..['pics'] = [
         {
@@ -70,26 +70,29 @@ void main() {
       ]
       ..['retweeted_status'] = {'idstr': '90', 'text': '被转发正文'};
     final api = MessagesApi(
-        getJson: (_) async => mobile([primary]),
+        getJson: (_) async {
+          mobileCalls++;
+          return mobile([row('10')..['text'] = '首选正文']);
+        },
         getDesktopJson: (uri) async => uri.path.endsWith('/config')
             ? {'ok': 1, 'data': '123'}
             : desktop([rich], comments: false));
     final entry = (await api.fetch(MessageKind.reposts, 1)).items.single;
-    expect(entry.text, '首选正文');
-    expect(entry.post!.text, '首选正文');
+    expect(entry.text, '完整提及');
     expect(entry.post!.images.single.fullUrl, 'https://example.com/post.jpg');
     expect(entry.post!.retweet!.id, '90');
     expect(entry.post!.avatarUrl, 'https://example.com/avatar.jpg');
+    expect(mobileCalls, 0);
   });
 
-  test('mention sources independently preserve exact desktop cursor', () async {
+  test('mention paging follows the active desktop source exact cursor',
+      () async {
     final calls = <Uri>[];
     final api = MessagesApi(
         expectedUid: () => '123',
         getJson: (uri) async {
           calls.add(uri);
-          return mobile([row(uri.queryParameters['page'] == '1' ? '10' : '11')],
-              max: 2);
+          return mobile([row('10')], max: 2);
         },
         getDesktopJson: (uri) async {
           if (uri.path.endsWith('/config')) return {'ok': 1, 'data': '123'};
@@ -103,16 +106,12 @@ void main() {
     final first = await api.fetch(MessageKind.reposts, 1);
     final second =
         await api.fetch(MessageKind.reposts, 2, cursor: first.nextCursor);
-    expect(
-        calls
-            .where((u) => u.path == '/message/mentionsAt')
-            .map((u) => u.queryParameters['page']),
-        ['1', '2']);
+    expect(calls.where((u) => u.path == '/message/mentionsAt'), isEmpty);
     expect(calls.last.queryParameters['max_id'], '9007199254740993');
     expect(second.hasMore, isFalse);
   });
   for (final category in [MentionCategory.posts, MentionCategory.comments]) {
-    test('${category.name}: desktop-covered last page survives mobile false',
+    test('${category.name}: desktop-only last page ends without mobile',
         () async {
       final isComment = category == MentionCategory.comments;
       final requests = <Uri>[];
@@ -120,12 +119,7 @@ void main() {
           expectedUid: () => '123',
           getJson: (uri) async {
             requests.add(uri);
-            return uri.queryParameters['page'] == '1'
-                ? {
-                    'ok': 1,
-                    'data': [row('10')]
-                  }
-                : {'ok': 1, 'data': false};
+            return {'ok': 1, 'data': false};
           },
           getDesktopJson: (uri) async {
             if (uri.path.endsWith('/config')) return {'ok': 1, 'data': '123'};
@@ -135,33 +129,25 @@ void main() {
       final first =
           await api.fetch(MessageKind.reposts, 1, mentionCategory: category);
       expect(first.items.single.id, '10:2');
-      final next = await api.fetch(MessageKind.reposts, 2,
-          mentionCategory: category, cursor: first.nextCursor);
-      expect(next.items, isEmpty);
-      expect(next.hasMore, isFalse);
-      expect(requests.map((uri) => uri.host),
-          ['m.weibo.cn', 'weibo.com', 'm.weibo.cn']);
+      expect(first.hasMore, isFalse);
+      expect(requests.map((uri) => uri.host), ['weibo.com']);
     });
   }
 
-  test('mobile false can be retried if desktop did not cover the mobile page',
+  test('mobile fallback page can be retried after an unavailable response',
       () async {
     var unavailable = true;
     final api = MessagesApi(
         getJson: (uri) async {
           if (uri.queryParameters['page'] == '1') {
-            return {
-              'ok': 1,
-              'data': [row('10')]
-            };
+            return mobile([row('10')], max: 2);
           }
           return unavailable
               ? {'ok': 1, 'data': false}
               : mobile([row('11')], max: 2);
         },
-        getDesktopJson: (uri) async => uri.path.endsWith('/config')
-            ? {'ok': 1, 'data': '123'}
-            : desktop([row('20')], comments: false));
+        getDesktopJson: (uri) async =>
+            throw const FeedException('desktop unavailable'));
     final first = await api.fetch(MessageKind.reposts, 1);
     await expectLater(
         api.fetch(MessageKind.reposts, 2, cursor: first.nextCursor),
@@ -196,19 +182,18 @@ void main() {
         throwsA(isA<FeedException>()));
     expect(calls, previous);
   });
-  test('stalled mention source times out and remains pending', () async {
+  test('stalled desktop mention source times out and falls back to mobile',
+      () async {
     final api = MessagesApi(
         commentSourceTimeout: const Duration(milliseconds: 20),
-        getJson: (_) => Completer<Map<String, dynamic>>().future,
-        getDesktopJson: (uri) async => uri.path.endsWith('/config')
-            ? {'ok': 1, 'data': '123'}
-            : desktop([row('10')], comments: false));
+        getJson: (_) async => mobile([row('10')]),
+        getDesktopJson: (uri) => uri.path.endsWith('/config')
+            ? Future.value({'ok': 1, 'data': '123'})
+            : Completer<Map<String, dynamic>>().future);
     final page = await api
         .fetch(MessageKind.reposts, 1)
         .timeout(const Duration(seconds: 1));
     expect(page.items.single.id, '10:2');
-    expect(page.hasMore, isTrue);
-    expect(jsonDecode(page.nextCursor!.substring(9))['mobile'], '1');
   });
   test('empty mention success cannot hide other source failure', () async {
     final api = MessagesApi(
@@ -249,8 +234,10 @@ void main() {
             mentionCategory: MentionCategory.comments))
         .items
         .single;
-    expect(entry.post!.id, '97');
-    expect(entry.post!.images, isEmpty);
+    // Single-site read: only the answering site's related post is shown and
+    // nothing is borrowed from the other site's different post.
+    expect(entry.post!.id, '96');
+    expect(entry.post!.images.single.fullUrl, 'https://example.com/wrong.jpg');
   });
   test(
       'failed mention source resumes its pending page without restarting completed source',
@@ -279,7 +266,7 @@ void main() {
     expect(retry.items.single.id, '21:2');
     expect(retry.hasMore, isFalse);
     expect(desktopPositions, [null, 'next', 'next']);
-    expect(mobileCalls, 1);
+    expect(mobileCalls, 0, reason: 'desktop is the only active source');
   });
   test('account change during mention requests discards both responses',
       () async {

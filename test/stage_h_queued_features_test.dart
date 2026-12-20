@@ -461,6 +461,7 @@ void main() {
     expect(snapshots.single['id'], '10');
 
     visit = 2;
+    ProfileMemoryCache.clear();
     await open();
     await waitFor(
         tester, () => find.text('Last seen: Anchor A').evaluate().isNotEmpty);
@@ -478,6 +479,7 @@ void main() {
     expect(find.text('Last seen: Anchor A'), findsNothing);
 
     visit = 3;
+    ProfileMemoryCache.clear();
     await open();
     expect(find.text('Jump'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());

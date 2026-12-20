@@ -194,8 +194,9 @@ class AppPreferencesStore {
     if (!_fileStoreEnabled) {
       return legacy == null ? null : legacy.read(key: legacyKey ?? key);
     }
-    final lookup = await _enqueue<
-        ({bool resolved, bool present, String? value})>(() async {
+    final lookup =
+        await _enqueue<({bool resolved, bool present, String? value})>(
+            () async {
       final dir = await _resolveDirectory();
       if (dir == null) return (resolved: false, present: false, value: null);
       await _ensureLoaded(dir);
@@ -348,53 +349,54 @@ class AppPreferencesStore {
     if (!_fileStoreEnabled) {
       if (legacy == null) return;
       final values = await legacy.readAll();
-      for (final key in values.keys.where((k) => k.startsWith(prefix)).toList()) {
+      for (final key
+          in values.keys.where((k) => k.startsWith(prefix)).toList()) {
         await legacy.delete(key: key);
       }
       return;
     }
     return _enqueue(() async {
-        final dir = await _resolveDirectory();
-        if (dir == null) {
-          if (legacy == null) return;
+      final dir = await _resolveDirectory();
+      if (dir == null) {
+        if (legacy == null) return;
+        final values = await legacy.readAll();
+        for (final key
+            in values.keys.where((k) => k.startsWith(prefix)).toList()) {
+          await legacy.delete(key: key);
+        }
+        return;
+      }
+      await _ensureLoaded(dir);
+      final legacyMatches = <String>[];
+      if (legacy != null) {
+        try {
           final values = await legacy.readAll();
-          for (final key
-              in values.keys.where((k) => k.startsWith(prefix)).toList()) {
-            await legacy.delete(key: key);
-          }
-          return;
+          legacyMatches
+              .addAll(values.keys.where((key) => key.startsWith(prefix)));
+        } catch (_) {
+          // Broken Keychain must not block clearing file-backed history.
         }
-        await _ensureLoaded(dir);
-        final legacyMatches = <String>[];
-        if (legacy != null) {
+      }
+      final matched = {
+        ..._values.keys.where((key) => key.startsWith(prefix)),
+        ...legacyMatches,
+      };
+      final nextValues = {..._values}
+        ..removeWhere((key, _) => key.startsWith(prefix));
+      final nextDeleted = {..._deleted, ...matched};
+      final nextChecked = {..._checked}
+        ..removeWhere((key) => key.startsWith(prefix));
+      await _writeDisk(dir, nextValues, nextDeleted, nextChecked);
+      _commitState(nextValues, nextDeleted, nextChecked);
+      if (legacy != null) {
+        for (final key in legacyMatches) {
           try {
-            final values = await legacy.readAll();
-            legacyMatches
-                .addAll(values.keys.where((key) => key.startsWith(prefix)));
+            await legacy.delete(key: key);
           } catch (_) {
-            // Broken Keychain must not block clearing file-backed history.
+            // Tombstone prevents resurrection even if Keychain delete fails.
           }
         }
-        final matched = {
-          ..._values.keys.where((key) => key.startsWith(prefix)),
-          ...legacyMatches,
-        };
-        final nextValues = {..._values}
-          ..removeWhere((key, _) => key.startsWith(prefix));
-        final nextDeleted = {..._deleted, ...matched};
-        final nextChecked = {..._checked}
-          ..removeWhere((key) => key.startsWith(prefix));
-        await _writeDisk(dir, nextValues, nextDeleted, nextChecked);
-        _commitState(nextValues, nextDeleted, nextChecked);
-        if (legacy != null) {
-          for (final key in legacyMatches) {
-            try {
-              await legacy.delete(key: key);
-            } catch (_) {
-              // Tombstone prevents resurrection even if Keychain delete fails.
-            }
-          }
-        }
-      });
+      }
+    });
   }
 }

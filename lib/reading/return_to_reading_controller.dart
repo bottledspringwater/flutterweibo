@@ -90,7 +90,8 @@ class ReturnToReadingController {
     if (saved != null) {
       if (delta > 0 &&
           (pixels - (_shownAt ?? m.minScrollExtent) >= dismissDistance(m) ||
-              (reachedTarget?.call(saved, pixels) ?? (pixels >= saved.pixels)))) {
+              (reachedTarget?.call(saved, pixels) ??
+                  (pixels >= saved.pixels)))) {
         dismiss();
       }
       return;

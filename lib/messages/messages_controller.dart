@@ -43,6 +43,7 @@ class MessagesController extends ChangeNotifier {
     if (!_loadedOnline || syncedAt == null) return true;
     return (now ?? clock.now()).difference(syncedAt) >= maxAge;
   }
+
   String? get nextCursor => _cursor;
   bool _validating = false;
   int _validationOffset = 0;
@@ -76,6 +77,7 @@ class MessagesController extends ChangeNotifier {
     if (_opening) return Future.value();
     return _fetch(true, silent: items.isNotEmpty);
   }
+
   Future<void> refresh() => _fetch(true);
   bool get hasRefreshError => error != null && _retryRefresh;
   bool get loadingMore => loading && !_retryRefresh;

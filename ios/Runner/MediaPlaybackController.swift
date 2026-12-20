@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import CoreMotion
 import Flutter
 import MediaPlayer
 import UIKit
@@ -26,6 +27,15 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   private var interruptedWhilePlaying = false
   private var observersRegistered = false
 
+  private let motionManager = CMMotionManager()
+  private var orientationSensorActive = false
+  private var orientationSensorPausedForBackground = false
+  private var candidateOrientation: String?
+  private var candidateStableTicks = 0
+  private var lastEmittedOrientation: String?
+  private var currentOrientationMode = "default"
+  private var immersiveFullscreen = false
+
   private final class DetachedPlayerLayer {
     weak var layer: AVPlayerLayer?
     weak var player: AVPlayer?
@@ -45,6 +55,7 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   }
 
   deinit {
+    motionManager.stopAccelerometerUpdates()
     pipStartTimeoutWork?.cancel()
     if keepScreenOn {
       DispatchQueue.main.async { UIApplication.shared.isIdleTimerDisabled = false }
@@ -119,6 +130,12 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   }
 
   @objc private func handleDidEnterBackground() {
+    if orientationSensorActive {
+      orientationSensorPausedForBackground = true
+      motionManager.stopAccelerometerUpdates()
+      candidateOrientation = nil
+      candidateStableTicks = 0
+    }
     // Do not gate on `autoPipEnabled`: auto-PiP may never attach (e.g. texture
     // backed players), and `isPipActive` already covers an attached PiP.
     guard backgroundPlaybackAllowed && !mixWithOthers && !isPipActive else { return }
@@ -127,6 +144,10 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
   }
 
   @objc private func handleWillEnterForeground() {
+    if orientationSensorActive && orientationSensorPausedForBackground {
+      orientationSensorPausedForBackground = false
+      startAccelerometerUpdatesIfNeeded()
+    }
     restoreDetachedPlayerLayers()
   }
 
@@ -229,8 +250,103 @@ final class MediaPlaybackController: NSObject, AVPictureInPictureControllerDeleg
     }
   }
 
+  private func setOrientationSensorActive(_ active: Bool) {
+    guard active != orientationSensorActive else { return }
+    orientationSensorActive = active
+    orientationSensorPausedForBackground = active && UIApplication.shared.applicationState == .background
+    candidateOrientation = nil
+    candidateStableTicks = 0
+    lastEmittedOrientation = nil
+    if active {
+      startAccelerometerUpdatesIfNeeded()
+    } else {
+      motionManager.stopAccelerometerUpdates()
+    }
+  }
+
+  private func startAccelerometerUpdatesIfNeeded() {
+    guard orientationSensorActive, !orientationSensorPausedForBackground,
+          motionManager.isAccelerometerAvailable, !motionManager.isAccelerometerActive else { return }
+    motionManager.accelerometerUpdateInterval = 0.12
+    motionManager.startAccelerometerUpdates(to: .main) { [weak self] data, _ in
+      guard let self = self, self.orientationSensorActive, !self.orientationSensorPausedForBackground,
+            let a = data?.acceleration, abs(a.z) <= 0.80 else { return }
+      let detected: String
+      if a.y < -0.58 && abs(a.y) > abs(a.x) * 1.25 {
+        detected = "portrait"
+      } else if a.x < -0.58 && abs(a.x) > abs(a.y) * 1.25 {
+        detected = "landscape"
+      } else if a.x > 0.58 && abs(a.x) > abs(a.y) * 1.25 {
+        detected = "landscapeReverse"
+      } else {
+        return
+      }
+
+      if detected == self.candidateOrientation {
+        self.candidateStableTicks += 1
+      } else {
+        self.candidateOrientation = detected
+        self.candidateStableTicks = 1
+      }
+      guard self.candidateStableTicks >= 2, detected != self.lastEmittedOrientation else { return }
+      self.lastEmittedOrientation = detected
+      self.channel?.invokeMethod("onPhysicalOrientationChanged", arguments: ["orientation": detected])
+    }
+  }
+
+  private var videoOrientationMask: UIInterfaceOrientationMask? {
+    switch currentOrientationMode {
+    case "portrait": return .portrait
+    case "landscape": return .landscapeRight // Earpiece on the left.
+    case "landscapeReverse": return .landscapeLeft // Earpiece on the right.
+    default: return nil
+    }
+  }
+
+  func supportedInterfaceOrientations(for window: UIWindow?) -> UIInterfaceOrientationMask {
+    videoOrientationMask ?? (UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown)
+  }
+
+  private func setVideoFullscreenOrientation(mode: String, immersive: Bool) {
+    currentOrientationMode = mode
+    immersiveFullscreen = immersive
+    if #available(iOS 16.0, *) {
+      for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+        for window in scene.windows {
+          window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+        var mask = videoOrientationMask
+        if mask == nil, UIDevice.current.userInterfaceIdiom == .phone,
+           scene.effectiveGeometry.interfaceOrientation.isLandscape {
+          mask = .portrait
+        }
+        if let mask = mask {
+          scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        }
+      }
+    } else {
+      UIViewController.attemptRotationToDeviceOrientation()
+    }
+  }
+
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "startOrientationSensor", "stopOrientationSensor":
+      let active = call.method == "startOrientationSensor"
+      DispatchQueue.main.async { [weak self] in
+        self?.setOrientationSensorActive(active)
+        result(nil)
+      }
+
+    case "setVideoFullscreenOrientation":
+      let args = call.arguments as? [String: Any]
+      let mode = args?["mode"] as? String ?? "default"
+      let immersive = args?["immersive"] as? Bool ?? false
+      DispatchQueue.main.async { [weak self] in
+        self?.setVideoFullscreenOrientation(mode: mode, immersive: immersive)
+        result(nil)
+      }
+
     case "getSystemVolume":
       let session = AVAudioSession.sharedInstance()
       result(Double(session.outputVolume))

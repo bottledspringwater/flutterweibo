@@ -6,6 +6,7 @@ import '../../feed/feed_data.dart';
 import '../../l10n/copy.dart';
 import '../../session/cookie_backup.dart';
 import '../../session/web_session.dart';
+import '../../session/request_scheduler.dart';
 import '../../session/weibo_site.dart';
 import '../../session/weibo_transport.dart';
 import '../chat_api.dart';
@@ -56,8 +57,10 @@ class NotificationUnreadReader {
   }) async {
     if (_closed) throw StateError('Notification reader closed');
     final cookies = await backup.read();
-    final session =
-        WebSession(store: _FrozenCookies(cookies, identity.userAgent));
+    final session = WebSession(
+        requestScope: RequestScope.persistent(() => identity.fingerprint)
+          ..verified(identity.uid),
+        store: _FrozenCookies(cookies, identity.userAgent));
     try {
       await session.restore();
       if (_closed || session.loginFingerprint != identity.fingerprint)
@@ -66,7 +69,7 @@ class NotificationUnreadReader {
       _transport = WeiboTransport(session);
       Future<Map<String, dynamic>> fetchJson(Uri uri) =>
           request?.call(uri, snapshot) ??
-          _transport!.getJson(uri, restoreSession: false);
+          _transport!.getJson(uri, restoreSession: false, background: true);
       var result = await UnreadCounts.fetch((uri) {
         if (uri.host != 'm.weibo.cn' || uri.path != '/api/remind/unread')
           throw const FormatException('Unsupported notification endpoint');
@@ -82,7 +85,8 @@ class NotificationUnreadReader {
           if (groupTotal != null) {
             result = result.withGroups(groupTotal);
           }
-        } catch (_) {
+        } catch (error) {
+          if (stopsFetch(error)) rethrow;
           // Best effort: preserve primary unread counts if msglist fails.
         }
       }

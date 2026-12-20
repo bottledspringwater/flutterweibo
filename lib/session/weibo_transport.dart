@@ -2,13 +2,12 @@ import '../performance/background_work.dart';
 import '../l10n/copy.dart';
 
 import 'dart:async';
-import 'dart:collection' show Queue;
+import 'request_scheduler.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
-import 'package:clock/clock.dart';
 import 'package:crypto/crypto.dart' show md5;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:html/dom.dart' as dom;
@@ -20,11 +19,11 @@ import '../settings/photo_exif_settings.dart';
 
 import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
+import 'native_http_client.dart';
 import 'web_session.dart';
 import 'weibo_site.dart';
 
 const _rateLimitStatuses = {403, 418, 429, 432};
-const _rateLimitCodes = {418, 429, 432, 100005, 100006, 20003};
 
 const _photoUploadMime = {
   'jpg': 'image/jpeg',
@@ -237,116 +236,30 @@ DiagnosticTarget? _diagnosticTarget(String path) => switch (path) {
     };
 
 class _SessionTransportCoordinator {
-  static const maxConcurrent = 2;
+  _SessionTransportCoordinator(this.scheduler);
+  final RequestScheduler scheduler;
   static const identityCacheTtl = Duration(minutes: 5);
-  static const rateLimitDelays = [
-    Duration(seconds: 2),
-    Duration(seconds: 5),
-    Duration(seconds: 10),
-    Duration(seconds: 20),
-  ];
-  static const foregroundMinSpacing = Duration(milliseconds: 50);
-  static const backgroundMinSpacing = Duration(milliseconds: 150);
-
-  int _active = 0;
-  final _foregroundWaiters = Queue<Completer<void>>();
-  final _backgroundWaiters = Queue<Completer<void>>();
-  DateTime? _cooldownUntil;
-  DateTime? _lastRequestAt;
-  int _consecutiveRateLimits = 0;
-  final _inFlight = <(int, String), Future<Map<String, dynamic>>>{};
+  final _inFlight = <(int, String),
+      ({Future<Map<String, dynamic>> result, ReadDemand demand})>{};
   final _identityCache = <String,
       ({int generation, DateTime expiresAt, Map<String, dynamic> payload})>{};
 
-  bool get isRateLimited =>
-      _cooldownUntil != null && clock.now().isBefore(_cooldownUntil!);
-
-  Future<void> _takeSlot({required bool background}) async {
-    if (_active < maxConcurrent) {
-      _active++;
-      return;
-    }
-    final waiter = Completer<void>();
-    (background ? _backgroundWaiters : _foregroundWaiters).addLast(waiter);
-    await waiter.future;
-  }
-
-  void release() {
-    if (_foregroundWaiters.isNotEmpty) {
-      _foregroundWaiters.removeFirst().complete();
-      return;
-    }
-    if (_backgroundWaiters.isNotEmpty) {
-      _backgroundWaiters.removeFirst().complete();
-      return;
-    }
-    if (_active > 0) _active--;
-  }
-
-  void noteRateLimit([Duration? override]) {
-    _consecutiveRateLimits++;
-    final delay = override ??
-        rateLimitDelays[
-            (_consecutiveRateLimits - 1).clamp(0, rateLimitDelays.length - 1)];
-    final target = clock.now().add(delay);
-    if (_cooldownUntil == null || target.isAfter(_cooldownUntil!)) {
-      _cooldownUntil = target;
-    }
-  }
-
-  void noteSuccess() {
-    _consecutiveRateLimits = 0;
-  }
-
-  // Transfer a slot to the caller only when it can actually start a request.
-  Future<void> acquire({
-    required void Function() checkCurrent,
-    bool background = false,
-    String? endpoint,
-    String? source,
-  }) async {
-    while (true) {
-      checkCurrent();
-      final remaining = _cooldownUntil?.difference(clock.now());
-      if (remaining != null && remaining > Duration.zero) {
-        if (background) {
-          throw FeedException(
-            Copy.weiboRateLimitedTryAgainLater,
-            rateLimited: true,
-            kind: FeedErrorKind.rateLimited,
-            endpoint: DiagnosticLog.sanitizePath(endpoint),
-            source: source,
-          );
-        }
-        await Future<void>.delayed(remaining);
-        continue;
-      }
-      await _takeSlot(background: background);
-      try {
-        checkCurrent();
-        if (!isRateLimited) {
-          await pace(background: background);
-          checkCurrent();
-          if (!isRateLimited) return;
-        }
-      } catch (_) {
-        release();
-        rethrow;
-      }
-      // Another response started a cooldown while we were queued or pacing.
-      release();
-    }
-  }
-
-  Future<void> pace({bool background = false}) async {
-    if (!useBackgroundWork) return;
-    final now = clock.now();
-    final spacing = background ? backgroundMinSpacing : foregroundMinSpacing;
-    final next = _lastRequestAt?.add(spacing);
-    _lastRequestAt = next != null && next.isAfter(now) ? next : now;
-    final delay = _lastRequestAt!.difference(now);
-    if (delay > Duration.zero) await Future<void>.delayed(delay);
-  }
+  bool get isRateLimited => scheduler.isRateLimited;
+  void noteRateLimit([Duration? delay]) => scheduler.noteRateLimit(delay);
+  void noteSuccess() => scheduler.noteSuccess();
+  void release() => scheduler.release();
+  Future<void> acquire(
+          {required void Function() checkCurrent,
+          bool background = false,
+          String? endpoint,
+          String? source,
+          RequestPriority? priority}) =>
+      scheduler.acquire(
+          checkCurrent: checkCurrent,
+          background: background,
+          source: source,
+          endpoint: endpoint,
+          priority: priority);
 
   void invalidateIdentityCache([String? key]) {
     if (key == null) {
@@ -356,7 +269,16 @@ class _SessionTransportCoordinator {
     }
   }
 
-  static String? identityCacheKey(WeiboSite site, Uri uri) {
+  int directoryRevision = 0;
+  void invalidateDirectory() {
+    directoryRevision++;
+    _identityCache.removeWhere((key, _) => key.startsWith('directory:'));
+  }
+
+  String? identityCacheKey(WeiboSite site, Uri uri) {
+    if (uri.path == '/api/config/list' || uri.path == '/ajax/feed/allGroups') {
+      return 'directory:$directoryRevision:$uri';
+    }
     if (site == WeiboSite.desktop &&
         uri.path == '/ajax/statuses/config' &&
         uri.queryParameters['type'] == 'uid') {
@@ -388,13 +310,20 @@ class _SessionTransportCoordinator {
     Map<String, dynamic> json,
   ) {
     if (json['ok'] != 1 && json['ok'] != true) return;
-    final valid = switch (site) {
-      WeiboSite.mobile => weiboFlag(asMap(json['data'])['login']) == true &&
-          RegExp(r'^[1-9]\d*$').hasMatch('${asMap(json['data'])['uid'] ?? ''}'),
-      WeiboSite.desktop =>
-        RegExp(r'^[1-9]\d*$').hasMatch('${json['data'] ?? ''}'),
-    };
-    if (!valid) return;
+    final valid = key.startsWith('directory:')
+        ? (asMap(json['data'])['channel'] is List ||
+            (json['groups'] ?? asMap(json['data'])['groups']) is List)
+        : switch (site) {
+            WeiboSite.mobile =>
+              weiboFlag(asMap(json['data'])['login']) == true &&
+                  RegExp(r'^[1-9]\d*$')
+                      .hasMatch('${asMap(json['data'])['uid'] ?? ''}'),
+            WeiboSite.desktop =>
+              RegExp(r'^[1-9]\d*$').hasMatch('${json['data'] ?? ''}'),
+          };
+    if (!valid ||
+        (key.startsWith("directory:") &&
+            !key.startsWith("directory:$directoryRevision:"))) return;
     _identityCache[key] = (
       generation: generation,
       expiresAt: DateTime.now().add(identityCacheTtl),
@@ -424,18 +353,23 @@ class WeiboTransport {
 
   static final _coordinators = Expando<_SessionTransportCoordinator>();
 
-  _SessionTransportCoordinator get _coordinator =>
-      _coordinators[session] ??= _SessionTransportCoordinator();
+  _SessionTransportCoordinator get _coordinator {
+    final previous = _coordinators[session], gate = session.requests;
+    if (previous != null && previous.scheduler == gate) return previous;
+    return _coordinators[session] = _SessionTransportCoordinator(gate);
+  }
 
   final DiagnosticLog? diagnostics;
 
   final WebSession session;
   int? lastStatusCode;
+  void invalidateDirectory() => _coordinator.invalidateDirectory();
   bool get isRateLimited => _coordinator.isRateLimited;
   static const _timeout = Duration(seconds: 20);
   static const _idleTimeout = Duration(seconds: 6);
   static HttpClient _createHttpClient() {
-    final client = HttpClient()..connectionTimeout = _timeout;
+    final client = NativeWeiboHttpClient.createDefault()
+      ..connectionTimeout = _timeout;
     try {
       client.idleTimeout = _idleTimeout;
     } on NoSuchMethodError {
@@ -490,6 +424,10 @@ class WeiboTransport {
     });
     if (_closed || session.generation != generation) request.abort();
     _checkGeneration(generation);
+    if (session.requests.isRateLimited) {
+      request.abort();
+      session.requests.check();
+    }
     request.followRedirects = false;
     return request;
   }
@@ -513,6 +451,37 @@ class WeiboTransport {
   }
 
   static bool _isRedirect(int status) => status >= 300 && status < 400;
+
+  static final _numericUid = RegExp(r'^[1-9]\d*$');
+
+  /// The page a browser would be on when it issues this XHR.
+  @visibleForTesting
+  static Uri defaultRefererFor(Uri uri, WeiboSite site) {
+    if (site != WeiboSite.desktop ||
+        uri.host != WeiboSite.desktop.host ||
+        !uri.path.startsWith('/ajax/')) {
+      return Uri.parse(site.origin);
+    }
+    final path = uri.path;
+    if (path.startsWith('/ajax/profile/')) {
+      final uid = uri.queryParameters['uid'];
+      if (uid != null && _numericUid.hasMatch(uid)) {
+        return Uri.https('weibo.com', '/u/$uid');
+      }
+    } else if (path.startsWith('/ajax/message/')) {
+      return Uri.https('weibo.com', '/at/weibo');
+    }
+    return Uri.parse(WeiboSite.desktop.origin);
+  }
+
+  static void _browserHeaders(
+          HttpHeaders headers, String userAgent, Uri target, Uri referer,
+          {bool navigation = false}) =>
+      WeiboSite.applyBrowserFetchHeaders(headers,
+          userAgent: userAgent,
+          target: target,
+          referer: referer,
+          isNavigation: navigation);
 
   void _discardResponse(HttpClientResponse response) {
     unawaited(response
@@ -554,14 +523,21 @@ class WeiboTransport {
     _checkOpen();
     lastStatusCode = null;
     final generation = session.generation;
+    if (restoreSession &&
+        session.requestScope != null &&
+        !session.isReadyForRequests) {
+      await session.restore();
+      _checkRestored(generation);
+      restoreSession = false;
+    }
     final coordinator = _coordinator;
-    final identityKey =
-        _SessionTransportCoordinator.identityCacheKey(session.site, uri);
+    final identityKey = coordinator.identityCacheKey(session.site, uri);
     final sourceName = session.site == WeiboSite.mobile ? 'mobile' : 'desktop';
     final safePath = DiagnosticLog.sanitizePath(uri.path);
     if (bypassCache) {
       if (identityKey != null) coordinator.invalidateIdentityCache(identityKey);
       if (background && coordinator.isRateLimited) {
+        RequestStats.app.denied++;
         throw FeedException(
           Copy.weiboRateLimitedTryAgainLater,
           rateLimited: true,
@@ -584,11 +560,13 @@ class WeiboTransport {
     if (identityKey != null) {
       final cached = coordinator.readIdentity(identityKey, generation);
       if (cached != null) {
+        RequestStats.app.hits++;
         lastStatusCode = 200;
         return cached;
       }
     }
     if (background && coordinator.isRateLimited) {
+      RequestStats.app.denied++;
       throw FeedException(
         Copy.weiboRateLimitedTryAgainLater,
         rateLimited: true,
@@ -600,13 +578,17 @@ class WeiboTransport {
     final flightKey = (generation, identityKey ?? uri.toString());
     final existing = coordinator._inFlight[flightKey];
     if (existing != null) {
-      final shared = await existing;
+      RequestStats.app.merged++;
+      existing.demand.join();
+      final shared = await existing.result;
       _checkGeneration(generation);
       return _cloneJsonMap(shared);
     }
+    final demand = ReadDemand()..join();
     late final Future<Map<String, dynamic>> request;
     request = _executeGetJson(
       uri,
+      demand: demand,
       generation: generation,
       coordinator: coordinator,
       identityKey: identityKey,
@@ -614,11 +596,11 @@ class WeiboTransport {
       backgroundDecode: backgroundDecode,
       background: background,
     ).whenComplete(() {
-      if (identical(coordinator._inFlight[flightKey], request)) {
+      if (identical(coordinator._inFlight[flightKey]?.result, request)) {
         coordinator._inFlight.remove(flightKey);
       }
     });
-    coordinator._inFlight[flightKey] = request;
+    coordinator._inFlight[flightKey] = (result: request, demand: demand);
     final result = await request;
     _checkGeneration(generation);
     return _cloneJsonMap(result);
@@ -628,6 +610,7 @@ class WeiboTransport {
     Uri uri, {
     required int generation,
     required _SessionTransportCoordinator coordinator,
+    ReadDemand? demand,
     required String? identityKey,
     required bool restoreSession,
     required bool backgroundDecode,
@@ -639,10 +622,11 @@ class WeiboTransport {
     HttpClientRequest? configuring;
     var acquired = false;
     var notedRateLimit = false;
-    void recordRateLimit() {
+    Duration? retryAfter;
+    void recordRateLimit([Duration? delay]) {
       if (!notedRateLimit) {
         notedRateLimit = true;
-        coordinator.noteRateLimit();
+        coordinator.noteRateLimit(delay ?? retryAfter);
       }
     }
 
@@ -668,8 +652,12 @@ class WeiboTransport {
       for (var attempt = 0; attempt < 2; attempt++) {
         try {
           await coordinator.acquire(
-            checkCurrent: () => _checkGeneration(generation),
+            checkCurrent: () {
+              _checkGeneration(generation);
+              demand?.check();
+            },
             background: background,
+            priority: readPriority(uri, background: background),
             endpoint: safePath,
             source: diagSource.name,
           );
@@ -684,19 +672,24 @@ class WeiboTransport {
               HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
           request.headers
               .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-          request.headers.set('Referer', session.site.origin);
+          final referer = defaultRefererFor(uri, session.site);
+          request.headers.set('Referer', referer.toString());
+          _browserHeaders(request.headers, snapshot.userAgent, uri, referer);
           request.headers.set('X-Requested-With', 'XMLHttpRequest');
           if (session.site == WeiboSite.mobile) {
             request.headers.set('MWeibo-Pwa', '1');
           }
           if (snapshot.xsrfToken != null)
             request.headers.set('X-XSRF-TOKEN', snapshot.xsrfToken!);
+          coordinator.scheduler.check();
+          demand?.check();
           configuring = null;
           final response = await _closeRequest(request);
           statusCode = http = response.statusCode;
           lastStatusCode = statusCode;
+          retryAfter = serverDelay(response);
           if (_rateLimitStatuses.contains(statusCode)) {
-            recordRateLimit();
+            recordRateLimit(retryAfter);
           }
           if (session.generation == generation &&
               (statusCode == 401 || _isRedirect(statusCode))) {
@@ -762,14 +755,14 @@ class WeiboTransport {
       final code = DiagnosticLog.numericCode(json['errno']) ??
           DiagnosticLog.numericCode(json['error_code']) ??
           DiagnosticLog.numericCode(ok);
-      final isRateCode = _rateLimitCodes.contains(code);
+      final isRateCode = restrictedResponse(json);
       if (isRateCode) {
         recordRateLimit();
       }
       final outcome = switch (ok) {
         -100 || '-100' => DiagnosticOutcome.needsSession,
-        null || true || 1 => DiagnosticOutcome.succeeded,
         _ when isRateCode => DiagnosticOutcome.rateLimited,
+        null || true || 1 => DiagnosticOutcome.succeeded,
         _ => DiagnosticOutcome.failed,
       };
       final reason = switch (outcome) {
@@ -789,7 +782,7 @@ class WeiboTransport {
       );
       return json;
     } on FeedException catch (error) {
-      if ((decoding && http == 200) || (acquired && error.rateLimited)) {
+      if (acquired && error.rateLimited && !coordinator.isRateLimited) {
         recordRateLimit();
       }
       final enriched =
@@ -891,7 +884,10 @@ class WeiboTransport {
       );
     } finally {
       configuring?.abort();
-      if (acquired) coordinator.release();
+      if (acquired) {
+        coordinator.release();
+        if (coordinator.isRateLimited) await coordinator.scheduler.persisted;
+      }
     }
   }
 
@@ -906,7 +902,7 @@ class WeiboTransport {
       throw const FeedException(Copy.thisAddressIsOutsideTheCurrentWeibo);
     }
     final generation = session.generation;
-    final coordinator = _coordinator;
+    late final coordinator = _coordinator;
     var acquired = false;
     final target = uri.removeFragment();
     final safePath = DiagnosticLog.sanitizePath(target.path);
@@ -935,23 +931,24 @@ class WeiboTransport {
           final request = configuringSearch =
               await _openRequest(_client.getUrl(target), generation);
           request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
-          request.headers.set(
-            HttpHeaders.userAgentHeader,
-            snapshot.userAgent.isNotEmpty
-                ? snapshot.userAgent
-                : WeiboSite.desktopUserAgent,
-          );
+          final searchUserAgent = snapshot.userAgent.isNotEmpty
+              ? snapshot.userAgent
+              : WeiboSite.desktopUserAgent;
+          request.headers.set(HttpHeaders.userAgentHeader, searchUserAgent);
           request.headers.set(HttpHeaders.acceptHeader,
               'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
           request.headers
               .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
           request.headers
               .set(HttpHeaders.refererHeader, 'https://s.weibo.com/');
+          _browserHeaders(request.headers, searchUserAgent, target,
+              Uri.https('s.weibo.com', '/'),
+              navigation: true);
           configuringSearch = null;
           final response = await _closeRequest(request);
           status = http = response.statusCode;
           if (_rateLimitStatuses.contains(status)) {
-            coordinator.noteRateLimit();
+            coordinator.noteRateLimit(serverDelay(response));
           }
           if (session.generation != generation || status != 200) {
             _discardResponse(response);
@@ -1112,7 +1109,10 @@ class WeiboTransport {
         errorType: errType,
       );
     } finally {
-      if (acquired) coordinator.release();
+      if (acquired) {
+        coordinator.release();
+        if (coordinator.isRateLimited) await coordinator.scheduler.persisted;
+      }
     }
   }
 
@@ -1162,12 +1162,15 @@ class WeiboTransport {
             'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8');
         request.headers
             .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
+        _browserHeaders(request.headers, userAgent, target,
+            Uri.parse(WeiboSite.desktop.origin),
+            navigation: true);
         if (target.host == session.site.host && cookieHeader.isNotEmpty) {
           request.headers.set(HttpHeaders.cookieHeader, cookieHeader);
         }
         final response = await _closeRequest(request);
         if (_rateLimitStatuses.contains(response.statusCode)) {
-          coordinator.noteRateLimit();
+          coordinator.noteRateLimit(serverDelay(response));
         }
         if (session.generation != generation) {
           _discardResponse(response);
@@ -1204,7 +1207,9 @@ class WeiboTransport {
         shouldTryDetailJson = true;
         break;
       }
-      if (shouldTryDetailJson && session.generation == generation) {
+      if (shouldTryDetailJson &&
+          session.generation == generation &&
+          !coordinator.isRateLimited) {
         final detail = await _getArticleDetailJson(
             id, generation, userAgent, cookieHeader);
         if (session.generation != generation) return null;
@@ -1217,7 +1222,10 @@ class WeiboTransport {
       if (session.generation != generation) return null;
       rethrow;
     } finally {
-      if (acquired) coordinator.release();
+      if (acquired) {
+        coordinator.release();
+        if (coordinator.isRateLimited) await coordinator.scheduler.persisted;
+      }
     }
   }
 
@@ -1273,28 +1281,28 @@ class WeiboTransport {
       (card, ''),
     ];
     for (final (target, cookie) in attempts) {
-      if (session.generation != generation) return null;
+      if (session.generation != generation || isRateLimited) return null;
       final isCard = target == card;
       try {
         final request = await _openRequest(_client.getUrl(target), generation);
+        final referer = isCard
+            ? Uri.https('card.weibo.com', '/article/m/show/id/$id')
+            : Uri.https('weibo.com', '/ttarticle/x/m/show');
         request.headers
           ..set(HttpHeaders.userAgentHeader, userAgent)
           ..set(HttpHeaders.acceptHeader,
               isCard ? 'application/json' : 'application/json, text/plain, */*')
           ..set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage)
-          ..set(
-              HttpHeaders.refererHeader,
-              isCard
-                  ? 'https://card.weibo.com/article/m/show/id/$id'
-                  : 'https://weibo.com/ttarticle/x/m/show')
+          ..set(HttpHeaders.refererHeader, referer.toString())
           ..set('X-Requested-With', 'XMLHttpRequest');
+        _browserHeaders(request.headers, userAgent, target, referer);
         if (cookie.isNotEmpty) {
           request.headers.set(HttpHeaders.cookieHeader, cookie);
         }
         final response = await _closeRequest(request);
         if (_rateLimitStatuses.contains(response.statusCode)) {
           _discardResponse(response);
-          _coordinator.noteRateLimit();
+          _coordinator.noteRateLimit(serverDelay(response));
           return null;
         }
         if (session.generation != generation || response.statusCode != 200) {
@@ -1377,7 +1385,10 @@ class WeiboTransport {
     if (!session.isReadyForRequests) await session.restore();
     _checkRestored(generation);
     final coordinator = _coordinator;
-    await coordinator.acquire(checkCurrent: () => _checkGeneration(generation));
+    await coordinator.acquire(
+        priority: RequestPriority.write,
+        source: session.site.name,
+        checkCurrent: () => _checkGeneration(generation));
     try {
       _checkRestored(generation);
       final ori = original ? '1' : '0';
@@ -1411,6 +1422,7 @@ class WeiboTransport {
       }
 
       _checkRestored(generation);
+      coordinator.scheduler.check();
       final multipartUri = Uri.https(
         'picupload.weibo.com',
         '/interface/pic_upload.php',
@@ -1454,6 +1466,7 @@ class WeiboTransport {
       };
     } finally {
       coordinator.release();
+      if (coordinator.isRateLimited) await coordinator.scheduler.persisted;
     }
   }
 
@@ -1489,6 +1502,8 @@ class WeiboTransport {
         ..set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*')
         ..set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage)
         ..set(HttpHeaders.contentTypeHeader, contentType);
+      _browserHeaders(request.headers, snapshot.userAgent, uri,
+          Uri.parse(WeiboSite.desktop.origin));
       request.contentLength = prefix.length + bytes.length + suffix.length;
       if (prefix.isNotEmpty) request.add(prefix);
       request.add(bytes);
@@ -1505,7 +1520,7 @@ class WeiboTransport {
       _checkGeneration(generation);
       final authStatus = status == 401 || _isRedirect(status);
       final rateStatus = _rateLimitStatuses.contains(status);
-      if (rateStatus) coordinator.noteRateLimit();
+      if (rateStatus) coordinator.noteRateLimit(serverDelay(response));
       final String body;
       if (authStatus || rateStatus) {
         _discardResponse(response);
@@ -1527,12 +1542,15 @@ class WeiboTransport {
       final needsSession = authStatus ||
           code == -100 ||
           _desktopPhotoLoginResponse.hasMatch(body.replaceAll(r'\/', '/'));
-      final rateLimited = rateStatus || _rateLimitCodes.contains(code);
+      final rateLimited = rateStatus ||
+          restrictionCodes.contains(code) ||
+          (json != null && restrictedResponse(json));
       if (needsSession) {
         coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(generation);
       }
-      if (rateLimited && !rateStatus) coordinator.noteRateLimit();
+      if (rateLimited && !rateStatus)
+        coordinator.noteRateLimit(serverDelay(response));
       if (needsSession || rateLimited) {
         throw FeedException(
           Copy.composerPhotoUploadFailed,
@@ -1746,7 +1764,7 @@ class WeiboTransport {
           '/ajax/statuses/modifyVisible',
         }.contains(uri.path);
     final generation = session.generation;
-    final coordinator = _coordinator;
+    late final coordinator = _coordinator;
     var acquired = false;
     var submitted = false;
     final diagSource =
@@ -1812,12 +1830,15 @@ class WeiboTransport {
       if (!session.isReadyForRequests) await session.restore();
       _checkRestored(generation);
       await coordinator.acquire(
+          priority: RequestPriority.write,
+          source: session.site.name,
           checkCurrent: () => _checkGeneration(generation));
       acquired = true;
       _checkRestored(generation);
       final snapshot = session.snapshot;
       final request =
           preparing = await _openRequest(_client.postUrl(uri), generation);
+      coordinator.scheduler.check();
       request.headers.set(HttpHeaders.cookieHeader, snapshot.cookieHeader);
       request.headers.set(HttpHeaders.userAgentHeader, snapshot.userAgent);
       request.headers
@@ -1834,6 +1855,8 @@ class WeiboTransport {
       );
       request.headers.set('Referer', session.site.origin);
       request.headers.set('Origin', 'https://${session.site.host}');
+      _browserHeaders(request.headers, snapshot.userAgent, uri,
+          Uri.parse(session.site.origin));
       request.headers.set('X-Requested-With', 'XMLHttpRequest');
       if (!desktop) request.headers.set('MWeibo-Pwa', '1');
       if (snapshot.xsrfToken != null)
@@ -1919,7 +1942,7 @@ class WeiboTransport {
               : null);
       http = response.statusCode;
       if (_rateLimitStatuses.contains(http)) {
-        coordinator.noteRateLimit();
+        coordinator.noteRateLimit(serverDelay(response));
       }
       if (generation != session.generation || _isRedirect(http)) {
         _discardResponse(response);
@@ -1954,8 +1977,8 @@ class WeiboTransport {
       final code = DiagnosticLog.numericCode(json['errno']) ??
           DiagnosticLog.numericCode(json['error_code']) ??
           DiagnosticLog.numericCode(json['ok']);
-      final rateLimited = _rateLimitCodes.contains(code);
-      if (rateLimited) coordinator.noteRateLimit();
+      final rateLimited = restrictedResponse(json);
+      if (rateLimited) coordinator.noteRateLimit(serverDelay(response));
       span?.finish(
         switch (json['ok']) {
           -100 || '-100' => DiagnosticOutcome.needsSession,
@@ -1969,7 +1992,10 @@ class WeiboTransport {
       return json;
     } on FeedException catch (error) {
       // HTTP rate limits were recorded as soon as their headers arrived.
-      if (error.rateLimited && !_rateLimitStatuses.contains(http)) {
+      if (acquired &&
+          error.rateLimited &&
+          !coordinator.isRateLimited &&
+          !_rateLimitStatuses.contains(http)) {
         coordinator.noteRateLimit();
       }
       final enriched =
@@ -2015,7 +2041,10 @@ class WeiboTransport {
       );
     } finally {
       preparing?.abort();
-      if (acquired) coordinator.release();
+      if (acquired) {
+        coordinator.release();
+        if (coordinator.isRateLimited) await coordinator.scheduler.persisted;
+      }
     }
   }
 

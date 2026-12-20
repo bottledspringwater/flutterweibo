@@ -95,7 +95,8 @@ class EditHistoryEntry {
         shortLinks.length;
     for (final img in _images) {
       score += 2;
-      if (img.viewerUrl != img.thumbnailUrl || img.fullUrl != img.thumbnailUrl) {
+      if (img.viewerUrl != img.thumbnailUrl ||
+          img.fullUrl != img.thumbnailUrl) {
         score += 1;
       }
       if (img.liveVideoUrl != null) score += 1;
@@ -244,8 +245,7 @@ class EditHistoryEntry {
         region: post.region,
         emojiImages: Map<String, String>.unmodifiable(post.emojiImages),
         mentionLinks: Map<String, String>.unmodifiable(post.mentionLinks),
-        superTopicLinks:
-            Map<String, String>.unmodifiable(post.superTopicLinks),
+        superTopicLinks: Map<String, String>.unmodifiable(post.superTopicLinks),
         shortLinks: Map<String, String>.unmodifiable(post.shortLinks),
         images: List<PostImage>.unmodifiable(
           post.images.map((img) => img.withLargeFallback()),
@@ -637,8 +637,8 @@ class EditHistoryStore extends ChangeNotifier {
       });
     }
 
-    unawaited(_syncEditedPost(
-        post, current, fetcher, capturedOwner, capturedEpoch));
+    unawaited(
+        _syncEditedPost(post, current, fetcher, capturedOwner, capturedEpoch));
   }
 
   Future<void> _syncEditedPost(

@@ -150,7 +150,7 @@ void main() {
     });
   });
 
-  test('a queued foreground request waits for a newly imposed cooldown', () {
+  test('queued writes are cancelled when another request is limited', () {
     fakeAsync((time) {
       final release = Completer<void>();
       final starts = <Uri, Duration>{};
@@ -164,7 +164,10 @@ void main() {
         final pending = [
           expectLater(transport.getJson(_read), throwsA(isA<FeedException>())),
           transport.getSearchHtml(_search),
-          transport.postForm(_write, {}),
+          expectLater(
+              transport.postForm(_write, {}),
+              throwsA(isA<FeedException>()
+                  .having((e) => e.rateLimited, "limited", true))),
         ];
         await Future.wait(pending);
       }).then((_) => finished = true));
@@ -174,7 +177,7 @@ void main() {
       time.elapse(const Duration(milliseconds: 1999));
       expect(starts.containsKey(_write), isFalse);
       time.elapse(const Duration(milliseconds: 1));
-      expect(starts[_write], const Duration(milliseconds: 2100));
+      expect(starts.containsKey(_write), isFalse);
       expect(finished, isTrue);
     });
   });

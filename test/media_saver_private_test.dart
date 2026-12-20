@@ -1,3 +1,4 @@
+import 'package:flutterweibo/feed/stream_transfer.dart';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,6 +47,31 @@ void main() {
         .setMockMethodCallHandler(gallery, null);
     store.dispose();
     await directory.delete(recursive: true);
+  });
+  test('owner export reuses the probed playlist', () async {
+    final paths = <String>[];
+    // Stop before native FFmpeg remuxing, which is unavailable on the host.
+    const stop = FormatException('segment reached');
+    final streams = StreamTransfer(fetch: (uri, _) async {
+      paths.add(uri.path);
+      if (uri.path == '/part.mp4') throw stop;
+      return StreamTransferResponse(
+          uri: uri,
+          contentType: 'application/vnd.apple.mpegurl',
+          bytes: Stream.value(
+              '#EXTM3U\n#EXTINF:1,\npart.mp4\n#EXT-X-ENDLIST\n'.codeUnits));
+    });
+    await expectLater(
+        MediaSaver(
+                store: store,
+                directory: () async => directory,
+                streamTransfer: streams)
+            .withDownloadedFile('https://us.sinaimg.cn/clip.mp4',
+                (file, mime) async {
+          fail('Incomplete export');
+        }, video: true),
+        throwsA(same(stop)));
+    expect(paths, ['/clip.mp4', '/part.mp4']);
   });
   test('private octet-stream image uses its signature for native save',
       () async {

@@ -535,37 +535,38 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
               AppSection(
                   title: strings.settingsOfficialBlockingGroup,
                   children: [
-                if (widget.officialBlocking case final blocking?) ...[
-                  AppRow(
-                    icon: Icons.filter_alt_outlined,
-                    title: strings.settingsOfficialBlockedKeywords,
-                    onTap: () =>
-                        Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => OfficialBlockingPage(
-                          settings: blocking,
-                          kind: OfficialBlockingKind.keywords),
-                    )),
-                  ),
-                  AppRow(
-                    icon: Icons.hide_source,
-                    title: strings.settingsOfficialBlockedPosts,
-                    onTap: () =>
-                        Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => OfficialBlockingPage(
-                          settings: blocking, kind: OfficialBlockingKind.posts),
-                    )),
-                  ),
-                ],
-                if (actions != null && actions.canBlock)
-                  AppRow(
-                    icon: Icons.block_outlined,
-                    title: strings.weiboBlockedUsers,
-                    onTap: () =>
-                        Navigator.of(context).push(MaterialPageRoute<void>(
-                      builder: (_) => BlockedUsersPage(actions: actions),
-                    )),
-                  ),
-              ]),
+                    if (widget.officialBlocking case final blocking?) ...[
+                      AppRow(
+                        icon: Icons.filter_alt_outlined,
+                        title: strings.settingsOfficialBlockedKeywords,
+                        onTap: () =>
+                            Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => OfficialBlockingPage(
+                              settings: blocking,
+                              kind: OfficialBlockingKind.keywords),
+                        )),
+                      ),
+                      AppRow(
+                        icon: Icons.hide_source,
+                        title: strings.settingsOfficialBlockedPosts,
+                        onTap: () =>
+                            Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => OfficialBlockingPage(
+                              settings: blocking,
+                              kind: OfficialBlockingKind.posts),
+                        )),
+                      ),
+                    ],
+                    if (actions != null && actions.canBlock)
+                      AppRow(
+                        icon: Icons.block_outlined,
+                        title: strings.weiboBlockedUsers,
+                        onTap: () =>
+                            Navigator.of(context).push(MaterialPageRoute<void>(
+                          builder: (_) => BlockedUsersPage(actions: actions),
+                        )),
+                      ),
+                  ]),
               const SizedBox(height: 18),
             ],
             if (official != null && widget.officialBlocking == null) ...[
@@ -587,16 +588,19 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
                     )),
             ]),
             const SizedBox(height: 18),
-            AppSection(title: strings.settingsFilterHideContentTypes, children: [
-              for (final type in ContentFilterType.values)
-                AppSwitchRow(
-                  title: contentFilterLabel(strings, type),
-                  value: filters.types.contains(type),
-                  onChanged: _saving
-                      ? null
-                      : (value) => _save(() => filters.setType(type, value)),
-                ),
-            ]),
+            AppSection(
+                title: strings.settingsFilterHideContentTypes,
+                children: [
+                  for (final type in ContentFilterType.values)
+                    AppSwitchRow(
+                      title: contentFilterLabel(strings, type),
+                      value: filters.types.contains(type),
+                      onChanged: _saving
+                          ? null
+                          : (value) =>
+                              _save(() => filters.setType(type, value)),
+                    ),
+                ]),
             SizedBox(height: MediaQuery.paddingOf(context).bottom),
           ],
         ),

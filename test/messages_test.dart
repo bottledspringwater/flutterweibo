@@ -250,7 +250,8 @@ void main() {
         commentCategory: CommentCategory.sent);
     expect(result.source, 'desktop');
     expect(requests.map((uri) => uri.path),
-        unorderedEquals(['/message/myCmt', '/ajax/message/myCmt']));
+        ['/ajax/message/myCmt'],
+        reason: 'single-site: desktop only when it succeeds');
   });
 
   test('likes keep mobile endpoint and actor-specific deduplication', () async {
@@ -323,15 +324,9 @@ void main() {
         await api.fetch(MessageKind.reposts, 2, cursor: first.nextCursor);
     expect(second.items.single.post!.id, '11');
     expect(second.items.single.post!.retweet!.id, '10');
-    expect(second.hasMore, true,
-        reason: 'Mobile failure keeps its first page pending');
-    final third =
-        await api.fetch(MessageKind.reposts, 3, cursor: second.nextCursor);
-    expect(third.items, isEmpty);
-    expect(third.hasMore, false);
-    expect(mobileCalls, 3);
-    expect(desktopCursors, [null, 'next'],
-        reason: 'Desktop must remain completed when mobile recovers');
+    expect(second.hasMore, false);
+    expect(mobileCalls, 0, reason: 'desktop succeeded; mobile is not read');
+    expect(desktopCursors, [null, 'next']);
   });
   test('identity failure and account mismatch are not empty inboxes', () async {
     for (final uid in ['0', '', '456']) {
@@ -370,8 +365,9 @@ void main() {
               ? {'ok': 1, 'data': '123'}
               : {'ok': 1, 'data': data});
       if (data is Map && data.containsKey('comments')) {
-        await expectLater(
-            api.fetch(MessageKind.comments, 1), throwsA(isA<FeedException>()));
+        final page = await api.fetch(MessageKind.comments, 1);
+        expect(page.items, isEmpty);
+        expect(page.hasMore, false);
       } else {
         await expectLater(
             api.fetch(MessageKind.comments, 1), throwsA(isA<FeedException>()));
@@ -498,11 +494,11 @@ void main() {
         };
       },
     );
-    await expectLater(
-      realFailureApi.fetch(MessageKind.comments, 1,
-          commentCategory: CommentCategory.sent),
-      throwsA(isA<FeedException>()),
-    );
+    // Desktop is the single primary source: a confirmed empty page is final
+    // and the failing mobile site is never consulted.
+    final confirmed = await realFailureApi.fetch(MessageKind.comments, 1,
+        commentCategory: CommentCategory.sent);
+    expect(confirmed.items, isEmpty);
   });
 
   test('single malformed notification row is isolated when valid rows exist while all-malformed page fails',

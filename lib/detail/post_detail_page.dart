@@ -25,6 +25,7 @@ import '../reading/media_cache.dart';
 import '../reading/offline_library.dart';
 import '../emoji/emoji_text.dart';
 import '../emoji/safe_emoji_text.dart';
+import '../messages/messages_api.dart' show MessagesApi;
 import 'dart:math' as math;
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart'
@@ -378,8 +379,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
         unawaited(AppHaptics.tap(context));
       }
     });
-    final post = Future<void>.microtask(_loadPost);
-    final entries = _loadEntries(_selected);
+    final post = Future<void>.microtask(
+        () => _loadPost(reuseFresh: true, useCache: true));
+    final entries = _loadEntries(_selected, useCache: true);
     if (widget.notificationTarget case final target?) {
       unawaited(_revealNotification(target, post, entries));
     }
@@ -459,8 +461,28 @@ class _PostDetailPageState extends State<PostDetailPage> {
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  Future<void> _loadPost() async {
+  /// Account scope for [PostDetailCache]; null (no caching) when signed out.
+  String? get _cacheScope {
+    final uid = context
+        .getInheritedWidgetOfExactType<ReadingScope>()
+        ?.store
+        .owner
+        .value;
+    return uid == null || uid.isEmpty ? null : uid;
+  }
+
+  Future<void> _loadPost(
+      {bool reuseFresh = false, bool useCache = false}) async {
     if (_loading) return;
+    final scope = _cacheScope;
+    final cacheToken = PostDetailCache.shared.epoch(widget.initial.id);
+    if (useCache && scope != null) {
+      final cached = PostDetailCache.shared.detail(scope, widget.initial.id);
+      if (cached != null) {
+        setState(() => _detail = cached);
+        return;
+      }
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -474,14 +496,16 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final favoriteWriteVersion = _favoriteWriteVersion;
     final fetchStartedAt = DateTime.now().microsecondsSinceEpoch;
     try {
-      final detail = await widget.api.fetchPost(postId, initial: _post);
+      final detail = await widget.api
+          .fetchPost(postId, initial: _post, reuseFresh: reuseFresh);
       if (!mounted ||
           widget.initial.id != postId ||
           !identical(_localStore, store) ||
           store?.owner.value != localOwner ||
           store?.generation != storeGeneration) return;
       if (store?.owner.value case final uid?) {
-        if (detail.favorited != null &&
+        if (!identical(detail.post, widget.initial) &&
+            detail.favorited != null &&
             _favoriteWriteVersion == favoriteWriteVersion) {
           store!.recordFavorite(uid, detail.post.id, detail.favorited!,
               observedAt: fetchStartedAt);
@@ -498,6 +522,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
           unawaited(
               store!.updatePost(uid, detail.post).catchError((Object _) {}));
         }
+      }
+      if (scope != null && scope == _cacheScope) {
+        PostDetailCache.shared.putDetail(scope, postId, detail, cacheToken);
       }
       setState(() {
         _detail = detail;
@@ -529,7 +556,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
     }
   }
 
-  Future<void> _loadEntries(DetailTab tab, {bool refresh = false}) async {
+  Future<void> _loadEntries(DetailTab tab,
+      {bool refresh = false, bool useCache = false}) async {
     final state = _lists[tab]!;
     if (!refresh && (state.loading || !state.hasMore)) return;
     // A refresh supersedes older pages, including a request started before a write.
@@ -541,12 +569,26 @@ class _PostDetailPageState extends State<PostDetailPage> {
       state.retryRefresh = refresh;
     });
     final page = refresh ? 1 : state.page;
+    final scope = _cacheScope;
+    final cacheToken = PostDetailCache.shared.epoch(widget.initial.id);
+    final cacheable = scope != null &&
+        tab == DetailTab.comments &&
+        state.order == DetailOrder.hot &&
+        page == 1;
     try {
-      final result = await widget.api.fetchEntries(widget.initial.id, tab,
-          page: page,
-          order: tab == DetailTab.comments ? state.order : null,
-          cursor: refresh ? null : state.cursor,
-          authorUid: _post.authorUid);
+      final cached = useCache && cacheable
+          ? PostDetailCache.shared.comments(scope, widget.initial.id)
+          : null;
+      final result = cached ??
+          await widget.api.fetchEntries(widget.initial.id, tab,
+              page: page,
+              order: tab == DetailTab.comments ? state.order : null,
+              cursor: refresh ? null : state.cursor,
+              authorUid: _post.authorUid);
+      if (cached == null && cacheable && mounted) {
+        PostDetailCache.shared
+            .putComments(scope, widget.initial.id, result, cacheToken);
+      }
       if (!mounted || version != state.requestVersion) return;
       setState(() {
         if (refresh) {
@@ -808,7 +850,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
     if (!mounted || _mutating || !_canDeleteComment(entry)) return false;
     setState(() => _mutating = true);
     try {
+      PostDetailCache.shared.invalidatePost(widget.initial.id);
       await actions.deleteComment(entry.id, expectedUid: _ownerUid!);
+      PostDetailCache.shared.invalidatePost(widget.initial.id);
       if (!mounted) return false;
       _lists[DetailTab.comments]!.entries.removeWhere((e) => e.id == entry.id);
       _deletedCommentIds.value = {..._deletedCommentIds.value, entry.id};
@@ -825,6 +869,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
   }
 
   void _commentLikeChanged(String id, bool liked) {
+    PostDetailCache.shared.invalidatePost(widget.initial.id);
     if (mounted) _commentLikes.value = {..._commentLikes.value, id: liked};
   }
 
@@ -978,7 +1023,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
     final current = _captureActionSession(actions);
     _startMenuMutation();
     try {
+      PostDetailCache.shared.invalidatePost(id);
       final result = await actions.setPinned(id, pinned, expectedUid: owner);
+      PostDetailCache.shared.invalidatePost(id);
       if (!current() ||
           actions.generation?.call() != result.mobileGeneration ||
           actions.desktopGeneration?.call() != result.desktopGeneration ||
@@ -1105,7 +1152,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
       );
       if (!confirmed || !current()) return;
       setState(() => _menuActionInProgress = true);
+      PostDetailCache.shared.invalidatePost(_post.id);
       final verified = await actions.changeVisibility(state, target);
+      PostDetailCache.shared.invalidatePost(_post.id);
       if (!current()) return;
       final updated = applyVerifiedVisibility(_post, verified),
           previous = _detail;
@@ -1149,6 +1198,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
       if (!confirmed || !current()) return;
       setState(() => _menuActionInProgress = true);
       await actions.deletePost(id, expectedUid: owner);
+      MessagesApi.recordDeletedPost(id);
       if (current() && ModalRoute.isCurrentOf(context) == true) {
         showAppToast(context, ui(context, Copy.postDeleted),
             tone: AppToastTone.success);

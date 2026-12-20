@@ -225,12 +225,14 @@ void main() {
       (tester) async {
     var apiCalls = 0;
     final api = MessagesApi(
-      getJson: (uri) async {
+      getJson: (uri) async => {'ok': 1, 'data': false},
+      getDesktopJson: (uri) async {
+        if (uri.path == '/ajax/statuses/config') return {'ok': 1, 'data': '1'};
         apiCalls++;
         return {
           'ok': 1,
           'data': {
-            'data': [
+            'comments': [
               {
                 'id': 'c-$apiCalls',
                 'created_at': 'Tue Dec 12 10:00:00 +0800 2026',
@@ -238,16 +240,10 @@ void main() {
                 'user': {'id': 10, 'screen_name': '测试用户'},
               }
             ],
-            'maxPage': 1,
+            'next_cursor_str': 0,
           },
         };
       },
-      getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
-          ? {'ok': 1, 'data': '1'}
-          : {
-              'ok': 1,
-              'data': {'comments': [], 'next_cursor_str': 0}
-            },
     );
     final syncRevision = ValueNotifier<int>(0);
     addTearDown(syncRevision.dispose);

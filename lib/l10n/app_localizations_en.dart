@@ -4499,6 +4499,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get videoExpandFullscreen => 'Expand fullscreen';
 
   @override
+  String get videoEnterFullscreen => 'Full screen';
+
+  @override
+  String get videoExitFullscreen => 'Exit full screen';
+
+  @override
+  String get videoRotateToFullscreen => 'Rotate to landscape';
+
+  @override
   String get videoCloseFloating => 'Close floating player';
 
   @override

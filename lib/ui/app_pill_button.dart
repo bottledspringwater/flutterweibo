@@ -45,8 +45,8 @@ class AppPillButton extends StatelessWidget {
     final background = !active
         ? colors.surfaceContainerLow
         : destructive
-            ? colors.errorContainer
-                .withValues(alpha: theme.brightness == Brightness.dark ? .45 : .75)
+            ? colors.errorContainer.withValues(
+                alpha: theme.brightness == Brightness.dark ? .45 : .75)
             : prominent
                 ? colors.primary
                 : selected == true

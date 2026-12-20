@@ -441,6 +441,35 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   Duration _lastPosition = Duration.zero;
   Timer? _recoveryTimer;
 
+  PhysicalDeviceOrientation? _forcedLandscapeOrientation;
+  bool _pinnedPortraitAfterExit = false;
+  PhysicalDeviceOrientation? _rotatePromptOrientation;
+  PhysicalDeviceOrientation? _suppressedPromptOrientation;
+  Timer? _rotateSettleTimer;
+  Timer? _rotatePromptTimer;
+  StreamSubscription<PhysicalOrientationEvent>? _orientationSub;
+  bool _windowIsLandscape = false;
+  bool _windowIsCompact = false;
+  bool _sawCompactPortraitWindow = false;
+  bool _autoImmersive = false;
+  bool _chromeFullscreenOwned = false;
+  bool _disposing = false;
+  bool _windowSyncScheduled = false;
+
+  bool get _autoEnteredCompactLandscape =>
+      _forcedLandscapeOrientation == null &&
+      !_pinnedPortraitAfterExit &&
+      _windowIsCompact &&
+      _windowIsLandscape &&
+      _sawCompactPortraitWindow;
+
+  bool get _isEffectiveLandscape =>
+      _forcedLandscapeOrientation != null || _autoEnteredCompactLandscape;
+
+  bool get _locksChromeFullscreen => widget.galleryChrome != null
+      ? _forcedLandscapeOrientation != null
+      : _isEffectiveLandscape;
+
   static const _speeds = [.75, 1.0, 1.25, 1.5, 2.0];
   static const _boostLockDistance = 56.0;
   static const _boostLockReleaseDistance = 36.0;
@@ -724,6 +753,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     if (audioOnly && _muted) {
       return false;
     }
+    _teardownFullscreenAndSensor();
     _endBoost();
     _finishLevelDrag();
     player.removeListener(_onControllerTick);
@@ -876,6 +906,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   }
 
   void _chromeChanged() {
+    _syncOrientationSensor();
+    if (_chrome.closing) _teardownFullscreenAndSensor();
     if (!_chrome.closing) {
       if (_chrome.isMultitouchSequence) {
         _endBoost();
@@ -893,6 +925,331 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       }
     }
   }
+
+  VideoFullscreenOrientation _fullscreenModeFor(
+          PhysicalDeviceOrientation side) =>
+      side == PhysicalDeviceOrientation.landscapeReverse
+          ? VideoFullscreenOrientation.landscapeReverse
+          : VideoFullscreenOrientation.landscape;
+
+  void _syncOrientationSensor() {
+    final active = mounted &&
+        widget.active &&
+        _ownsMedia &&
+        _foreground &&
+        _routeCurrent &&
+        _routeTicking &&
+        !_webFallbackOpen &&
+        !_handedOffToFloating &&
+        !_chrome.closing &&
+        !MediaSystemControl.isInPictureInPicture.value;
+    unawaited(
+        MediaSystemControl.setOrientationSensorFor(_keepScreenOnOwner, active));
+  }
+
+  bool _promptEligible(PhysicalDeviceOrientation orientation) {
+    final player = _controller;
+    if (player == null ||
+        !player.value.isInitialized ||
+        player.value.hasError ||
+        _error != null) {
+      return false;
+    }
+    final aspect = player.value.aspectRatio;
+    if (aspect > 0 && aspect < 1.0) return false;
+    return !_windowIsLandscape &&
+        !_isEffectiveLandscape &&
+        _suppressedPromptOrientation != orientation;
+  }
+
+  void _cancelRotateTimers() {
+    _rotateSettleTimer?.cancel();
+    _rotateSettleTimer = null;
+    _rotatePromptTimer?.cancel();
+    _rotatePromptTimer = null;
+  }
+
+  void _scheduleRotatePromptIfEligible(
+    PhysicalDeviceOrientation orientation, {
+    bool? systemRotationLocked,
+  }) {
+    if (!mounted || !widget.active || !_promptEligible(orientation)) return;
+    if (_rotatePromptOrientation == orientation) return;
+    _rotateSettleTimer?.cancel();
+    final delay =
+        Duration(milliseconds: systemRotationLocked == true ? 80 : 320);
+    _rotateSettleTimer = Timer(delay, () {
+      _rotateSettleTimer = null;
+      if (!mounted || !widget.active || !_promptEligible(orientation)) return;
+      setState(() => _rotatePromptOrientation = orientation);
+      _rotatePromptTimer?.cancel();
+      _rotatePromptTimer = Timer(const Duration(milliseconds: 3500), () {
+        _rotatePromptTimer = null;
+        if (!mounted) return;
+        setState(() {
+          _suppressedPromptOrientation = _rotatePromptOrientation;
+          _rotatePromptOrientation = null;
+        });
+      });
+    });
+  }
+
+  void _evaluateCurrentSensorForPrompt() {
+    final latest = MediaSystemControl.physicalOrientation.value;
+    if (latest == null ||
+        latest.orientation == PhysicalDeviceOrientation.portrait) {
+      return;
+    }
+    _scheduleRotatePromptIfEligible(
+      latest.orientation,
+      systemRotationLocked: latest.systemRotationLocked,
+    );
+  }
+
+  bool get _fullscreenActive =>
+      widget.active && _ownsMedia && !_handedOffToFloating && !_chrome.closing;
+
+  void _onPhysicalOrientationEvent(PhysicalOrientationEvent event) {
+    if (!mounted || !_fullscreenActive) return;
+    final forced = _forcedLandscapeOrientation;
+    if (forced != null &&
+        event.orientation != PhysicalDeviceOrientation.portrait &&
+        event.orientation != forced) {
+      setState(() => _forcedLandscapeOrientation = event.orientation);
+      unawaited(MediaSystemControl.setVideoFullscreenOrientation(
+        owner: _keepScreenOnOwner,
+        mode: _fullscreenModeFor(event.orientation),
+        immersive: true,
+      ));
+    }
+    if (_pinnedPortraitAfterExit &&
+        event.orientation == PhysicalDeviceOrientation.portrait) {
+      _pinnedPortraitAfterExit = false;
+      unawaited(MediaSystemControl.setVideoFullscreenOrientation(
+        owner: _keepScreenOnOwner,
+        mode: VideoFullscreenOrientation.systemDefault,
+        immersive: false,
+      ));
+    }
+    if (event.orientation == PhysicalDeviceOrientation.portrait) {
+      _cancelRotateTimers();
+      _suppressedPromptOrientation = null;
+      if (_rotatePromptOrientation != null) {
+        setState(() => _rotatePromptOrientation = null);
+      }
+    } else {
+      _scheduleRotatePromptIfEligible(
+        event.orientation,
+        systemRotationLocked: event.systemRotationLocked,
+      );
+    }
+  }
+
+  void _updateWindowOrientation() {
+    final size = MediaQuery.maybeSizeOf(context);
+    final landscape = size != null && size.width > size.height;
+    final compact =
+        size != null && size.shortestSide > 0 && size.shortestSide < 600;
+    if (compact && !landscape) _sawCompactPortraitWindow = true;
+    if (landscape == _windowIsLandscape && compact == _windowIsCompact) return;
+    _windowIsLandscape = landscape;
+    _windowIsCompact = compact;
+    if (_windowSyncScheduled) return;
+    _windowSyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _windowSyncScheduled = false;
+      _syncLandscapeState();
+    });
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateWindowOrientation();
+    });
+  }
+
+  void _syncLandscapeState() {
+    if (!mounted || !_fullscreenActive) return;
+    final autoLandscape = _autoEnteredCompactLandscape;
+    if (_windowIsLandscape) _cancelRotateTimers();
+    if (autoLandscape) {
+      if (_autoImmersive == false) {
+        _autoImmersive = true;
+        unawaited(MediaSystemControl.setVideoFullscreenOrientation(
+          owner: _keepScreenOnOwner,
+          mode: VideoFullscreenOrientation.systemDefault,
+          immersive: true,
+        ));
+      }
+    } else if (_autoImmersive) {
+      _autoImmersive = false;
+      if (_forcedLandscapeOrientation == null) {
+        unawaited(MediaSystemControl.setVideoFullscreenOrientation(
+          owner: _keepScreenOnOwner,
+          mode: VideoFullscreenOrientation.systemDefault,
+          immersive: false,
+        ));
+      }
+    }
+    setState(() {
+      if (_windowIsLandscape || autoLandscape) _rotatePromptOrientation = null;
+    });
+    _applyChromeFullscreen(_locksChromeFullscreen);
+  }
+
+  void _applyChromeFullscreen(bool value) {
+    if (value) {
+      _chrome.onExitFullscreenRequested = _exitFullscreen;
+      _chromeFullscreenOwned = true;
+    } else {
+      if (_chrome.onExitFullscreenRequested == _exitFullscreen) {
+        _chrome.onExitFullscreenRequested = null;
+      }
+      if (!_chromeFullscreenOwned) return;
+      _chromeFullscreenOwned = false;
+    }
+    _chrome.isLandscapeFullscreen = value;
+  }
+
+  void _toggleFullscreen() {
+    if (_isEffectiveLandscape) {
+      _exitFullscreen();
+      return;
+    }
+    final latest = MediaSystemControl.physicalOrientation.value?.orientation;
+    _enterFullscreen(latest == PhysicalDeviceOrientation.landscapeReverse
+        ? PhysicalDeviceOrientation.landscapeReverse
+        : PhysicalDeviceOrientation.landscape);
+  }
+
+  void _enterFullscreen(PhysicalDeviceOrientation side) {
+    unawaited(AppHaptics.selection(context));
+    _cancelRotateTimers();
+    setState(() {
+      _forcedLandscapeOrientation = side;
+      _pinnedPortraitAfterExit = false;
+      _rotatePromptOrientation = null;
+      _suppressedPromptOrientation = null;
+    });
+    _applyChromeFullscreen(true);
+    unawaited(MediaSystemControl.setVideoFullscreenOrientation(
+      owner: _keepScreenOnOwner,
+      mode: _fullscreenModeFor(side),
+      immersive: true,
+    ));
+  }
+
+  void _exitFullscreen() {
+    if (!mounted) return;
+    unawaited(AppHaptics.selection(context));
+    _cancelRotateTimers();
+    final wasAutoCompactLandscape =
+        _forcedLandscapeOrientation == null && _autoEnteredCompactLandscape;
+    final latest = MediaSystemControl.physicalOrientation.value;
+    final physicallySideways = latest != null &&
+        latest.orientation != PhysicalDeviceOrientation.portrait;
+    final pin = (physicallySideways && latest.systemRotationLocked != true) ||
+        wasAutoCompactLandscape;
+    _autoImmersive = false;
+    setState(() {
+      _forcedLandscapeOrientation = null;
+      _pinnedPortraitAfterExit = pin;
+      _rotatePromptOrientation = null;
+      if (physicallySideways) _suppressedPromptOrientation = latest.orientation;
+    });
+    _applyChromeFullscreen(false);
+    unawaited(MediaSystemControl.setVideoFullscreenOrientation(
+      owner: _keepScreenOnOwner,
+      mode: pin
+          ? VideoFullscreenOrientation.portrait
+          : VideoFullscreenOrientation.systemDefault,
+      immersive: false,
+    ));
+  }
+
+  void _teardownFullscreenAndSensor({MediaViewerController? chrome}) {
+    _cancelRotateTimers();
+    final target = chrome ?? _chrome;
+    final hadNative = _forcedLandscapeOrientation != null ||
+        _pinnedPortraitAfterExit ||
+        _autoImmersive;
+    _forcedLandscapeOrientation = null;
+    _pinnedPortraitAfterExit = false;
+    _autoImmersive = false;
+    _rotatePromptOrientation = null;
+    _suppressedPromptOrientation = null;
+    if (target.onExitFullscreenRequested == _exitFullscreen) {
+      target.onExitFullscreenRequested = null;
+    }
+    if (_chromeFullscreenOwned) {
+      _chromeFullscreenOwned = false;
+      if (!_disposing) {
+        target.isLandscapeFullscreen = false;
+      } else if (widget.galleryChrome != null || chrome != null) {
+        scheduleMicrotask(() {
+          try {
+            target.isLandscapeFullscreen = false;
+          } catch (_) {}
+        });
+      }
+    }
+    if (hadNative) {
+      unawaited(MediaSystemControl.setVideoFullscreenOrientation(
+        owner: _keepScreenOnOwner,
+        mode: VideoFullscreenOrientation.systemDefault,
+        immersive: false,
+      ));
+    }
+    unawaited(
+        MediaSystemControl.setOrientationSensorFor(_keepScreenOnOwner, false));
+  }
+
+  Widget _rotatePrompt() => ListenableBuilder(
+        listenable: _chrome,
+        builder: (context, _) {
+          final orientation = _rotatePromptOrientation;
+          if (orientation == null) return const SizedBox.shrink();
+          final bottom = (_chrome.showsControls ? 96.0 : 24.0) +
+              MediaQuery.paddingOf(context).bottom;
+          return Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: bottom),
+              child: MediaViewerControlRegion(
+                controller: _chrome,
+                child: AppPressable(
+                  key: const ValueKey('video-rotate-prompt-pill'),
+                  borderRadius: BorderRadius.circular(20),
+                  onPressed: () => _enterFullscreen(orientation),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: .66),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.white24, width: 1),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 8),
+                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                        const Icon(Icons.screen_rotation_rounded,
+                            color: Colors.white, size: 18),
+                        const SizedBox(width: 6),
+                        Text(
+                          _strings.videoRotateToFullscreen,
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 13),
+                        ),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
 
   void _syncKeepScreenOn({bool? force}) {
     final player = _controller;
@@ -1199,6 +1556,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       unawaited(_controller!.pause());
     }
     _wasInPip = inPip;
+    if (inPip) _teardownFullscreenAndSensor();
+    _syncOrientationSensor();
     _syncKeepScreenOn();
     if (mounted) setState(() {});
   }
@@ -1224,12 +1583,16 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     final callback = widget.onOpenWebFallback;
     if (callback == null) return;
     _webFallbackOpen = true;
+    _syncOrientationSensor();
     _pauseForCoveredRoute();
     try {
       await callback(ctx);
     } finally {
       _webFallbackOpen = false;
-      if (mounted) _syncKeepScreenOn();
+      if (mounted) {
+        _syncOrientationSensor();
+        _syncKeepScreenOn();
+      }
     }
   }
 
@@ -1239,6 +1602,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     MediaSystemControl.ensureInitialized();
     WidgetsBinding.instance.addObserver(this);
     _chrome.addListener(_chromeChanged);
+    _orientationSub = MediaSystemControl.physicalOrientationChanges
+        .listen(_onPhysicalOrientationEvent);
     _remoteSub = MediaSystemControl.remoteCommands.listen(_onRemoteCommand);
     MediaSystemControl.isInPictureInPicture.addListener(_onPipChanged);
     VideoPlaybackSettings.loopVideo.addListener(_onSettingsChanged);
@@ -1262,6 +1627,8 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     final wasCurrent = _routeCurrent;
     _routeTicking = routeTicking;
     _routeCurrent = routeCurrent;
+    _updateWindowOrientation();
+    _syncOrientationSensor();
     if (_started) {
       if (mediaStore != _mediaStore) {
         _invalidateMedia();
@@ -1320,11 +1687,18 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
     _syncAutoPip();
     _syncNowPlaying(force: true);
     setState(() {});
+    _evaluateCurrentSensorForPrompt();
   }
 
   @override
   void didUpdateWidget(covariant MediaVideoPlayback oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if ((!widget.active && oldWidget.active) ||
+        oldWidget.galleryChrome != widget.galleryChrome) {
+      _teardownFullscreenAndSensor(
+          chrome: oldWidget.galleryChrome ?? _standaloneChrome);
+    }
+    _syncOrientationSensor();
     if (oldWidget.galleryChrome != widget.galleryChrome) {
       (oldWidget.galleryChrome ?? _standaloneChrome)
           .removeListener(_chromeChanged);
@@ -1529,6 +1903,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       if (created.value.isPlaying) {
         _syncNowPlaying(force: true);
       }
+      _evaluateCurrentSensorForPrompt();
     } catch (error) {
       final failedLease = local;
       final stillAttached =
@@ -1615,6 +1990,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   }
 
   void _stop() {
+    _teardownFullscreenAndSensor();
     _syncKeepScreenOn(force: false);
     _attempt++;
     _recoveryTimer?.cancel();
@@ -1673,6 +2049,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
+    _syncOrientationSensor();
     if (_foreground) {
       unawaited(MediaSystemControl.resyncKeepScreenOn());
     }
@@ -1738,6 +2115,9 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
 
   @override
   void dispose() {
+    _disposing = true;
+    _orientationSub?.cancel();
+    _teardownFullscreenAndSensor();
     _syncKeepScreenOn(force: false);
     _checkUnmutedWatchStreak();
     _remoteSub?.cancel();
@@ -1808,6 +2188,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
           if (widget.galleryChrome != null) {
             return Stack(fit: StackFit.expand, children: [
               canvas,
+              _rotatePrompt(),
               if (controls != null)
                 Positioned(
                   left: 0,
@@ -1851,7 +2232,12 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                   ),
                 ],
               ],
-              bodyBuilder: (_, __) => _handedOffToFloating ? _cover() : canvas,
+              bodyBuilder: (_, __) => _handedOffToFloating
+                  ? _cover()
+                  : Stack(fit: StackFit.expand, children: [
+                      canvas,
+                      _rotatePrompt(),
+                    ]),
               bottomControls: controls);
         });
   }
@@ -2134,6 +2520,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
   }
 
   Widget _controlIcon({
+    Key? key,
     required String tooltip,
     required IconData icon,
     required VoidCallback onPressed,
@@ -2142,6 +2529,7 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
       Tooltip(
         message: tooltip,
         child: AppPressable(
+          key: key,
           borderRadius: BorderRadius.circular(20),
           onPressed: onPressed,
           child: SizedBox(
@@ -2265,6 +2653,18 @@ class _MediaVideoPlaybackState extends State<MediaVideoPlayback>
                     ),
                   ),
                 ],
+                const SizedBox(width: 2),
+                _controlIcon(
+                  key: const ValueKey('video-fullscreen-button'),
+                  tooltip: _isEffectiveLandscape
+                      ? _strings.videoExitFullscreen
+                      : _strings.videoEnterFullscreen,
+                  icon: _isEffectiveLandscape
+                      ? Icons.fullscreen_exit_rounded
+                      : Icons.fullscreen_rounded,
+                  active: _isEffectiveLandscape,
+                  onPressed: _toggleFullscreen,
+                ),
               ]),
             ]),
           ),

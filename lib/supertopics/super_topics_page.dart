@@ -950,8 +950,8 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         AppRow(
-          padding: const EdgeInsets.fromLTRB(
-              appPageGutter, 10, appPageGutter, 8),
+          padding:
+              const EdgeInsets.fromLTRB(appPageGutter, 10, appPageGutter, 8),
           leading: CachedAvatar(
             url: topic.avatar,
             child: const Icon(Icons.tag),

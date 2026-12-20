@@ -10,6 +10,62 @@ import 'package:flutterweibo/identity/user_name.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 
 void main() {
+  test('desktop VIP icon supplies missing membership fields', () {
+    UserIdentity parse(int? svip, int vvip) => UserIdentity.fromJson({
+          'icon_list': [
+            null,
+            {'type': 'vip', 'data': false},
+            {
+              'type': 'VIP',
+              'data': {
+                'mbtype': 12,
+                'mbrank': '8',
+                if (svip != null) 'svip': svip,
+                'vvip': vvip
+              }
+            },
+          ],
+        });
+    for (final (svip, vvip, expected) in [
+      (1, 0, Membership.svip),
+      (null, 1, Membership.svip),
+      (0, 1, Membership.vip),
+      (0, 0, Membership.vip),
+    ]) {
+      final identity = parse(svip, vvip);
+      expect(identity.membership, expected);
+      expect(identity.rank, 8);
+      expect(
+          UserIdentity.fromSnapshot(identity.toSnapshot()).svipKnown, isTrue);
+    }
+    expect(
+        UserIdentity.fromJson(
+            {'mbtype': 2, 'mbrank': 1, 'svip': 1, 'icon_list': []}).membership,
+        isNull);
+  });
+
+  test('only explicit downgrade or expiration replaces a known SVIP', () {
+    const active = {'mbtype': 12, 'mbrank': 6};
+    WeiboPost post(Map<String, int> user) =>
+        WeiboPost.fromJson({'idstr': '123', 'user': user, 'text': 'body'});
+    final previous = post({...active, 'svip': 1});
+    for (final (user, expected, known) in [
+      (<String, int>{}, Membership.svip, true),
+      (active, Membership.svip, true),
+      ({...active, 'svip': 0}, Membership.vip, true),
+      ({'mbtype': 0}, null, false),
+    ]) {
+      final next = post(user);
+      for (final identity in [
+        next.identity.supplementFrom(previous.identity),
+        reconcilePostMedia(next, previous).identity
+      ]) {
+        expect(identity.membership, expected);
+        expect(identity.svipKnown, known);
+      }
+    }
+  });
+
   test('ancillary identity hints do not erase a known badge category', () {
     final saved = UserIdentity.fromJson({
       'mbtype': 12,

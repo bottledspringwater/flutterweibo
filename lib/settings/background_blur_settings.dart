@@ -50,7 +50,8 @@ abstract final class BackgroundBlurSettings {
   }
 
   static Future<void> setEnabled(bool enabled) async {
-    await AppPreferencesStore.instance.write(_key, '$enabled', legacy: _storage);
+    await AppPreferencesStore.instance
+        .write(_key, '$enabled', legacy: _storage);
     _enabled.value = enabled;
     await _updateRecentsPrivacy();
   }

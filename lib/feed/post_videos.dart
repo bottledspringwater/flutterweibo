@@ -30,7 +30,8 @@ Future<PostVideo?> refreshPostVideo(
     final detail = await PostDetailApi(getJson: getJson)
         .fetchPost(postId, skipDesktop: true);
     mobileMatch = _matchVideo(detail.post, video, standalone);
-  } catch (_) {
+  } catch (error) {
+    if (stopsFetch(error)) rethrow;
     mobileMatch = null;
   }
 
@@ -56,7 +57,8 @@ Future<PostVideo?> refreshPostVideo(
     if ('${row['idstr'] ?? row['id'] ?? ''}' == postId) {
       desktopMatch = _matchVideo(WeiboPost.fromJson(row), video, standalone);
     }
-  } catch (_) {
+  } catch (error) {
+    if (stopsFetch(error)) rethrow;
     desktopMatch = null;
   }
 

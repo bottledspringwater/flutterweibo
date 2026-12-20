@@ -7917,6 +7917,24 @@ abstract class AppLocalizations {
   /// **'Expand fullscreen'**
   String get videoExpandFullscreen;
 
+  /// No description provided for @videoEnterFullscreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Full screen'**
+  String get videoEnterFullscreen;
+
+  /// No description provided for @videoExitFullscreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit full screen'**
+  String get videoExitFullscreen;
+
+  /// No description provided for @videoRotateToFullscreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Rotate to landscape'**
+  String get videoRotateToFullscreen;
+
   /// No description provided for @videoCloseFloating.
   ///
   /// In en, this message translates to:

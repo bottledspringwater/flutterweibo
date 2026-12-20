@@ -311,6 +311,8 @@ class MessagesPage extends StatefulWidget {
 class _MessagesPageState extends State<MessagesPage>
     with MessageSync<MessagesPage> {
   static const _autoSyncInterval = Duration(seconds: 90);
+  // Unread count unchanged since the last sync: back off background re-reads.
+  static const _unchangedSyncInterval = Duration(minutes: 5);
 
   String get _scope =>
       'messages:${widget.cacheUid ?? 'guest'}:${widget.kind.name}:${_category.name}';
@@ -487,7 +489,7 @@ class _MessagesPageState extends State<MessagesPage>
       isCurrent: current,
       cache:
           uid == null ? null : widget.cache?.notifications(uid, kind, category),
-      checkPostDeleted: api.checkPostDeleted,
+      checkPostDeleted: MessagesApi.knownDeletedPost,
       validationInterval: const Duration(minutes: 3),
       retainOnRefresh: kind == MessageKind.likes,
       load: (page, cursor) async {
@@ -571,7 +573,9 @@ class _MessagesPageState extends State<MessagesPage>
         widget.unreadCount > syncedUnread ||
         (!backedOff &&
             (controller.hasRefreshError ||
-                controller.isSyncStale(_autoSyncInterval)));
+                controller.isSyncStale(widget.unreadCount == syncedUnread
+                    ? _unchangedSyncInterval
+                    : _autoSyncInterval)));
     if (!shouldSync) return;
     _syncedUnread[category] = widget.unreadCount;
     unawaited(controller.sync());

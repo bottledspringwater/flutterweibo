@@ -37,9 +37,10 @@ void main() {
         }
       };
     });
-    await expectLater(api.fetch(AccountLibraryTab.favorites, '42', null),
-        throwsA(isA<FeedException>()));
-    expect(reads, 5);
+    final page = await api.fetch(AccountLibraryTab.favorites, '42', null);
+    expect(page.posts, isEmpty);
+    expect(page.next, isNotNull);
+    expect(reads, 2);
   });
   test('deleted-only favorite pages do not hide later tagged posts', () async {
     final pages = <String>[];

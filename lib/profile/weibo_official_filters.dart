@@ -148,8 +148,8 @@ class WeiboOfficialFilters extends ChangeNotifier {
     Future<void> Function(String uid)? deleteCache,
   })  : now = now ?? DateTime.now,
         _readCache = readCache ??
-            ((uid) => AppPreferencesStore.instance
-                .read(_key(uid), legacy: _storage)),
+            ((uid) =>
+                AppPreferencesStore.instance.read(_key(uid), legacy: _storage)),
         _writeCache = writeCache ??
             ((uid, value) => AppPreferencesStore.instance
                 .write(_key(uid), value, legacy: _storage)),
@@ -162,7 +162,7 @@ class WeiboOfficialFilters extends ChangeNotifier {
   );
   static String _key(String uid) => 'settings.official_filters.v1.$uid';
   static const _maxPostPages = 5;
-  static const syncTtl = Duration(hours: 6);
+  static const syncTtl = Duration(hours: 72);
   static const _failureCooldown = Duration(minutes: 10);
 
   final OfficialSettingsOwner? Function() owner;
@@ -305,7 +305,17 @@ class WeiboOfficialFilters extends ChangeNotifier {
     accountChanged();
     final account = _owner;
     if (_disposed || account == null || (_loading && !supersede)) return;
-    if (supersede) _revision++;
+    if (supersede) {
+      // A confirmed edit makes the old snapshot ineligible even if the
+      // follow-up read fails or the app restarts before it finishes.
+      _revision++;
+      _syncedAt = null;
+      _snapshot = null;
+      _expiry?.cancel();
+      _ruleRevision++;
+      unawaited(_queueCache(() => _deleteCache(account.$1))
+          .catchError((Object _) {}));
+    }
     final revision = _revision;
     bool current() => !_disposed && revision == _revision && owner() == account;
     _loading = true;

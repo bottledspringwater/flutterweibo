@@ -1,5 +1,6 @@
 import '../l10n/copy.dart';
 import 'dart:async';
+import 'request_scheduler.dart';
 import 'dart:convert';
 import 'dart:io' as io;
 
@@ -53,9 +54,20 @@ class NativeSessionCookieStore extends SessionCookieStore {
       CookieManager.instance()
           .getCookies(url: _url, webViewController: controller);
   @override
-  Future<String> userAgent() async => site == WeiboSite.desktop
-      ? WeiboSite.desktopUserAgent
-      : await InAppWebViewController.getDefaultUserAgent();
+  Future<String> userAgent() async {
+    if (site != WeiboSite.desktop) {
+      return InAppWebViewController.getDefaultUserAgent();
+    }
+    String? defaultUa;
+    try {
+      defaultUa = await InAppWebViewController.getDefaultUserAgent();
+    } catch (_) {
+      // Fall back to the platform's default desktop engine version.
+    }
+    return WeiboSite.desktopUserAgentFor(
+        platform: defaultTargetPlatform, systemWebViewUserAgent: defaultUa);
+  }
+
   @override
   Future<void> write(io.Cookie cookie) async {
     final stored = await CookieManager.instance().setCookie(
@@ -100,12 +112,16 @@ class NativeSessionCookieStore extends SessionCookieStore {
 /// Native cookies plus a secure backup for cookies lost on process/device exit.
 class WebSession extends ChangeNotifier {
   WebSession(
-      {SessionCookieStore? store,
+      {this.requestScope,
+      SessionCookieStore? store,
       CookieBackup? backup,
       this.site = WeiboSite.mobile})
       : _store = store ?? NativeSessionCookieStore(site: site),
         _backup = backup ?? (store == null ? SecureCookieBackup(site) : null);
   final WeiboSite site;
+  final RequestScope? requestScope;
+  late final _localScheduler = RequestScheduler();
+  RequestScheduler get requests => requestScope?.current ?? _localScheduler;
   final CookieBackup? _backup;
   bool _hydrated = false;
   bool persistenceFailed = false;
@@ -145,9 +161,10 @@ class WebSession extends ChangeNotifier {
   // when they still belong to the verified credential.
   List<Cookie> exportCookies() {
     if (!canOpenContent) return const [];
-    final cookies = fingerprint(_knownCookies.where(_usable)) == loginFingerprint
-        ? _knownCookies
-        : _cookies;
+    final cookies =
+        fingerprint(_knownCookies.where(_usable)) == loginFingerprint
+            ? _knownCookies
+            : _cookies;
     return List.unmodifiable(cookies
         .where(_usable)
         .map((cookie) => Cookie.fromMap(cookie.toMap())!));
@@ -183,6 +200,13 @@ class WebSession extends ChangeNotifier {
 
   int get cookieCount => _cookies.length;
   int get generation => _generation;
+
+  /// The UA restored with the session, which also drives explicit requests.
+  String? get userAgent => _userAgent;
+
+  /// The UA a login WebView should present so later API calls stay coherent.
+  Future<String> resolveUserAgent() async =>
+      _userAgent ?? await _store.userAgent();
   VoidCallback? onAuthenticationRejected;
 
   void reportAuthenticationRejection(int generation) {
@@ -362,8 +386,8 @@ class WebSession extends ChangeNotifier {
       if (current() && changed) {
         final priorUsable = _cookies.where(_usable).toList();
         final hadSub = priorFingerprint != null;
-        final responseTouchedSub = cookies
-            .any((c) => c.name == 'SUB' && site.acceptsDomain(c.domain));
+        final responseTouchedSub =
+            cookies.any((c) => c.name == 'SUB' && site.acceptsDomain(c.domain));
         var latest = _withKnownMetadata(await _store.read(null));
         if (current() &&
             hadSub &&

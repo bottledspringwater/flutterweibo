@@ -152,6 +152,7 @@ Widget _harness({
 }
 
 void main() {
+  setUp(() => PostDetailCache.shared.clear());
   test('ReadingStore excludes own posts on record, read, and late resolution',
       () async {
     final dir = await Directory.systemTemp.createTemp('weibo-own-history-');

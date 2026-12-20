@@ -1,3 +1,4 @@
+import 'package:flutterweibo/session/request_scheduler.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
@@ -126,6 +127,74 @@ class _TestHttpClient implements io.HttpClient {
 }
 
 void main() {
+  test(
+      'mobile limit blocks desktop writes and WebIM admission in the same account',
+      () async {
+    final client =
+        _TestHttpClient((_, __, ___) async => _TestResponse(429, '{}'));
+    await io.HttpOverrides.runZoned(() async {
+      final scope = RequestScope(() => 'scope')..verified('1');
+      final m = WebSession(
+          requestScope: scope, store: _TestCookieStore(WeiboSite.mobile));
+      final d = WebSession(
+          requestScope: scope,
+          site: WeiboSite.desktop,
+          store: _TestCookieStore(WeiboSite.desktop));
+      final mobile = WeiboTransport(m), desktop = WeiboTransport(d);
+      addTearDown(() {
+        mobile.close();
+        desktop.close();
+        m.dispose();
+        d.dispose();
+      });
+      final stopped = throwsA(
+          isA<FeedException>().having((e) => e.rateLimited, 'limited', true));
+      await expectLater(
+          mobile.getJson(Uri.https('m.weibo.cn', '/api/config')), stopped);
+      await expectLater(
+          desktop.postForm(Uri.https('weibo.com', '/ajax/message/remind'),
+              {'type': 'cmt', 'value': '0'}),
+          stopped);
+      await expectLater(
+          d.requests.acquire(checkCurrent: () {}, source: 'webim'), stopped);
+      expect(client.calls.length, 1);
+    }, createHttpClient: (_) => client);
+  });
+
+  test('queued obsolete read cancels unless a current reader has joined',
+      () async {
+    final client =
+        _TestHttpClient((_, __, ___) async => _TestResponse(200, '{"ok":1}'));
+    await io.HttpOverrides.runZoned(() async {
+      final m = WebSession(store: _TestCookieStore(WeiboSite.mobile));
+      final mobile = WeiboTransport(m);
+      addTearDown(() {
+        mobile.close();
+        m.dispose();
+      });
+      await m.restore();
+      final gate = m.requests;
+      await gate.acquire(checkCurrent: () {});
+      await gate.acquire(checkCurrent: () {});
+      var current = true;
+      final uri =
+          Uri.https('m.weibo.cn', '/api/search/suggest', {'keyword': 'one'});
+      final stale =
+          ReadDemand.whileCurrent(() => current, () => mobile.getJson(uri));
+      final expected = expectLater(stale, throwsA(isA<FeedException>()));
+      final newer = uri.replace(queryParameters: {'keyword': 'two'});
+      final first =
+          ReadDemand.whileCurrent(() => current, () => mobile.getJson(newer));
+      final joined = mobile.getJson(newer);
+      current = false;
+      gate.release();
+      gate.release();
+      await expected;
+      await Future.wait([first, joined]);
+      expect(client.calls.map((c) => c.$2), [newer]);
+    }, createHttpClient: (_) => client);
+  });
+
   test('official settings reads remain limited to desktop credentials', () {
     for (final path in [
       '/ajax/setting/getPrivacy',
@@ -260,7 +329,7 @@ void main() {
   test(
       'coordinator coalesces concurrent GETs, caches identity within generation, and honors bypassCache',
       () async {
-    var uidCalls = 0;
+    var uidCalls = 0, directoryCalls = 0;
     var mobileConfigCalls = 0;
     final gate = Completer<void>();
     final client = _TestHttpClient((method, uri, req) async {
@@ -268,6 +337,10 @@ void main() {
         uidCalls++;
         await gate.future;
         return _TestResponse(200, '{"ok":1,"data":"12345"}');
+      }
+      if (uri.path == '/api/config/list') {
+        directoryCalls++;
+        return _TestResponse(200, '{"ok":1,"data":{"channel":[]}}');
       }
       if (uri.host == 'm.weibo.cn' && uri.path == '/api/config') {
         mobileConfigCalls++;
@@ -328,6 +401,15 @@ void main() {
       await mobile.getJson(Uri.https('m.weibo.cn', '/api/config'),
           bypassCache: true);
       expect(mobileConfigCalls, 2);
+
+      final directory = Uri.https('m.weibo.cn', '/api/config/list');
+      await mobile.getJson(directory, background: true);
+      await mobile.getJson(directory);
+      await mobile.getJson(directory);
+      expect(directoryCalls, 1);
+      mobile.invalidateDirectory();
+      await mobile.getJson(directory);
+      expect(directoryCalls, 2);
 
       // Session generation change invalidates identity cache.
       await mobileSession.beginWebFlow();

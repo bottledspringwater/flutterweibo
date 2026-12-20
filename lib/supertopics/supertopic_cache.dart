@@ -84,18 +84,22 @@ class SuperTopicCache {
 
   Future<void> _savePage(String uid, String containerId, SuperTopicPage page,
           int? expectedGeneration) =>
-      store.saveFeatureSnapshot(uid, 'supertopic:page:$containerId', {
-        'topic': _topic(page.topic),
-        'posts': [for (final p in page.feed.posts) postToSnapshot(p)],
-        'channels': page.channels.map(_channel).toList(),
-        'filters': page.filters.map(_channel).toList(),
-        'notice': page.notice,
-        'rules': page.rules,
-        'images': [
-          for (final i in page.mediaImages)
-            {'thumbnail': i.thumbnailUrl, 'full': i.fullUrl}
-        ],
-      }, expectedGeneration: expectedGeneration);
+      store.saveFeatureSnapshot(
+          uid,
+          'supertopic:page:$containerId',
+          {
+            'topic': _topic(page.topic),
+            'posts': [for (final p in page.feed.posts) postToSnapshot(p)],
+            'channels': page.channels.map(_channel).toList(),
+            'filters': page.filters.map(_channel).toList(),
+            'notice': page.notice,
+            'rules': page.rules,
+            'images': [
+              for (final i in page.mediaImages)
+                {'thumbnail': i.thumbnailUrl, 'full': i.fullUrl}
+            ],
+          },
+          expectedGeneration: expectedGeneration);
 
   Future<SuperTopicListPage?> loadList(String uid, String key) async {
     try {

@@ -1,9 +1,84 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/identity/user_identity.dart';
 import 'package:flutterweibo/session/weibo_transport.dart';
 
 void main() {
+  test('fresh posts refresh unconfirmed VIP on the author or quote', () async {
+    const legacy = {
+      'known': true,
+      'membershipKnown': true,
+      'membership': 'vip',
+      'rank': 6
+    };
+    final old = UserIdentity.fromSnapshot(legacy);
+    final confirmed = UserIdentity.fromSnapshot({...legacy, 'svipKnown': true});
+    WeiboPost fresh(UserIdentity author, UserIdentity quote) => WeiboPost(
+        id: '123',
+        author: 'A',
+        authorUid: '5',
+        text: 'body',
+        receivedAt: DateTime.now(),
+        canRepost: true,
+        liked: false,
+        favorited: true,
+        identity: author,
+        retweet:
+            WeiboPost(id: '456', author: 'B', text: 'quote', identity: quote));
+    var reads = 0;
+    final api = PostDetailApi(getJson: (uri) async {
+      expect(uri.path, '/statuses/show');
+      reads++;
+      const user = {'mbtype': 12, 'mbrank': 6, 'svip': 1};
+      return {
+        'ok': 1,
+        'data': {
+          'idstr': '123',
+          'text': 'body',
+          'user': {...user, 'idstr': '5'},
+          'retweeted_status': {'idstr': '456', 'text': 'quote', 'user': user}
+        }
+      };
+    });
+    final current = fresh(confirmed, confirmed);
+    expect(
+        (await api.fetchPost('123', initial: current, reuseFresh: true)).post,
+        same(current));
+    expect(reads, 0);
+    for (final initial in [fresh(old, confirmed), fresh(confirmed, old)]) {
+      final detail =
+          await api.fetchPost('123', initial: initial, reuseFresh: true);
+      expect(detail.post.identity.membership, Membership.svip);
+      expect(detail.post.retweet!.identity.membership, Membership.svip);
+    }
+    expect(reads, 2);
+  });
+
+  test('fresh complete live post skips show only on initial open', () async {
+    var reads = 0;
+    final row = {
+      'idstr': '123',
+      'user': {'idstr': '5', 'screen_name': 'A'},
+      'can_repost': true,
+      'text': 'body',
+      'liked': false,
+      'favorited': true
+    };
+    final api = PostDetailApi(getJson: (uri) async {
+      reads++;
+      return {'ok': 1, 'data': row};
+    });
+    final post = WeiboPost.fromJson(row);
+    final detail = await api.fetchPost('123', initial: post, reuseFresh: true);
+    expect(detail.post, same(post));
+    expect(reads, 0);
+    await api.fetchPost('123', initial: post);
+    expect(reads, 1);
+    await api.fetchPost('123',
+        initial: WeiboPost.fromJson({...row, 'liked': null}), reuseFresh: true);
+    expect(reads, 2);
+  });
   test('time comments preserve the server-selected filter and cursor',
       () async {
     final requests = <Uri>[];

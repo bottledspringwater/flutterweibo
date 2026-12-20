@@ -425,7 +425,8 @@ Uint8List _stripWebp(Uint8List bytes, {required bool strict}) {
     } else if (fourCc == 'VP8X') {
       if (payloadSize < 10) return fail('Malformed WebP VP8X chunk');
       final chunk = Uint8List.fromList(bytes.sublist(offset, chunkEnd));
-      final clearedFlags = chunk[8] & ~0x0C; // Clear EXIF (0x08) and XMP (0x04).
+      final clearedFlags =
+          chunk[8] & ~0x0C; // Clear EXIF (0x08) and XMP (0x04).
       if (clearedFlags != chunk[8]) {
         chunk[8] = clearedFlags;
         strippedAny = true;
@@ -511,7 +512,8 @@ Uint8List _stripGif(Uint8List bytes, {required bool strict}) {
       continue;
     }
 
-    return fail('Invalid GIF block introducer 0x${introducer.toRadixString(16)}');
+    return fail(
+        'Invalid GIF block introducer 0x${introducer.toRadixString(16)}');
   }
 
   if (!sawTrailer) return fail('Truncated GIF missing trailer');

@@ -1,4 +1,5 @@
 import '../l10n/copy.dart';
+import 'post_detail_api.dart' show PostDetailCache;
 import '../diagnostics/diagnostic_log.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -188,10 +189,12 @@ class PostActionsApi {
     }
   }
 
-  Future<UserFollowState> readFollowState(String target) async {
+  Future<UserFollowState> readFollowState(String target,
+      {Future<Map<String, dynamic>> Function(Uri)? readProfile}) async {
     late UserFollowState state;
     await _withPostingSession((_, owner, ensureCurrent) async {
-      final profile = await ProfileApi(getJson: getJson).fetch(target);
+      final profile =
+          await ProfileApi(getJson: readProfile ?? getJson).fetch(target);
       ensureCurrent();
       if (!RegExp(r'^[1-9]\d*$').hasMatch(owner)) {
         throw const FeedException(Copy.logInToContinue, needsSession: true);
@@ -237,6 +240,10 @@ class PostActionsApi {
     }, expectedUid: expectedUid);
     AppMutationBus.instance
         .markDirty(AppMutationDomain.followGroups, ownerUid: state.owner);
+    if (!following) {
+      AppMutationBus.instance
+          .markDirty(AppMutationDomain.subscriptions, ownerUid: state.owner);
+    }
     return state;
   }
 
@@ -276,12 +283,13 @@ class PostActionsApi {
     return (owner: owner, check: check);
   }
 
-  Future<ProfileBlockState> readBlockState(String uid) async {
+  Future<ProfileBlockState> readBlockState(String uid,
+      {Future<Map<String, dynamic>> Function(Uri)? readProfile}) async {
     if (!RegExp(r'^[1-9]\d*$').hasMatch(uid))
       throw const FeedException(Copy.invalidUserId);
     final session = await _blockSession();
     session.check();
-    final json = await desktopGetJson!(
+    final json = await (readProfile ?? desktopGetJson!)(
         Uri.https('weibo.com', '/ajax/profile/info', {'uid': uid}));
     session.check();
     requireSuccess(json);
@@ -613,14 +621,20 @@ class PostActionsApi {
         .markDirty(AppMutationDomain.myComments, ownerUid: owner);
   }
 
-  Future<void> deletePost(String id, {required String expectedUid}) =>
-      _withPostingSession((token, uid, ensureCurrent) async {
+  Future<void> deletePost(String id, {required String expectedUid}) async {
+    PostDetailCache.shared.invalidatePost(id);
+    try {
+      await _withPostingSession((token, uid, ensureCurrent) async {
         await _requireOwner(id, uid);
         ensureCurrent();
         await _submit('/profile/delMyblog', {'mid': id}, token, ensureCurrent);
         AppMutationBus.instance
             .markDirty(AppMutationDomain.myPosts, ownerUid: uid);
       }, expectedUid: expectedUid);
+    } finally {
+      PostDetailCache.shared.invalidatePost(id);
+    }
+  }
 
   Future<PostEditDraft> _readEdit(String id, String uid,
       Map<String, dynamic> original, void Function() ensureCurrent) async {
@@ -782,36 +796,41 @@ class PostActionsApi {
 
     current();
     late String owner;
-    await _withPostingSession((_, uid, ensureCurrent) async {
-      owner = uid;
-      void check() {
-        current();
-        ensureCurrent();
-      }
+    PostDetailCache.shared.invalidatePost(draft.id);
+    try {
+      await _withPostingSession((_, uid, ensureCurrent) async {
+        owner = uid;
+        void check() {
+          current();
+          ensureCurrent();
+        }
 
-      check();
-      final original = await _requireOwner(draft.id, uid);
-      final latest = await _readEdit(draft.id, uid, original, check);
-      check();
-      if (latest.signature != draft.signature) {
-        throw const FeedException(Copy.postChangedReopenEditor);
-      }
-      final uri = Uri.https('weibo.com', '/ajax/statuses/modify');
-      final fields = {...draft.fields, 'content': content};
-      final guarded = guardedDesktopPost;
-      final result = await (guarded != null
-          ? guarded(uri, fields, check)
-          : desktopPostForm!(uri, fields));
-      ensureCurrent(submitted: true);
-      current();
-      requireSuccess(result);
-      if (result['error'] != null && result['error'] != false ||
-          asMap(result['data'])['verify'] == true) {
-        throw FeedException(plainText('${result['msg'] ?? ''}').isNotEmpty
-            ? plainText('${result['msg']}')
-            : Copy.actionFailedCheckTheResultBeforeTrying);
-      }
-    }, expectedUid: draft.owner);
+        check();
+        final original = await _requireOwner(draft.id, uid);
+        final latest = await _readEdit(draft.id, uid, original, check);
+        check();
+        if (latest.signature != draft.signature) {
+          throw const FeedException(Copy.postChangedReopenEditor);
+        }
+        final uri = Uri.https('weibo.com', '/ajax/statuses/modify');
+        final fields = {...draft.fields, 'content': content};
+        final guarded = guardedDesktopPost;
+        final result = await (guarded != null
+            ? guarded(uri, fields, check)
+            : desktopPostForm!(uri, fields));
+        ensureCurrent(submitted: true);
+        current();
+        requireSuccess(result);
+        if (result['error'] != null && result['error'] != false ||
+            asMap(result['data'])['verify'] == true) {
+          throw FeedException(plainText('${result['msg'] ?? ''}').isNotEmpty
+              ? plainText('${result['msg']}')
+              : Copy.actionFailedCheckTheResultBeforeTrying);
+        }
+      }, expectedUid: draft.owner);
+    } finally {
+      PostDetailCache.shared.invalidatePost(draft.id);
+    }
     AppMutationBus.instance
         .markDirty(AppMutationDomain.myPosts, ownerUid: owner);
   }
@@ -1114,6 +1133,23 @@ class PostActionsApi {
   }) async {
     if (id != null && !RegExp(r'^[1-9]\d*$').hasMatch(id))
       throw const FeedException(Copy.invalidPostId);
+    if (id != null) PostDetailCache.shared.invalidatePost(id);
+    try {
+      await _sendInSession(
+          path, fields, mutation, photos, expectedUid, originalPhotos);
+    } finally {
+      if (id != null) PostDetailCache.shared.invalidatePost(id);
+    }
+  }
+
+  Future<void> _sendInSession(
+    String path,
+    Map<String, String> fields,
+    AppMutationDomain? mutation,
+    List<File> photos,
+    String? expectedUid,
+    bool originalPhotos,
+  ) async {
     await _withPostingSession((token, uid, ensureCurrent) async {
       final ids = await uploadPhotosForSession(
           photos, token, uid, ensureCurrent,

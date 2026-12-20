@@ -111,13 +111,14 @@ class NotificationRuntime {
   }
 
   /// A successful foreground sync proves the network and session work, so a
-  /// background backoff left from earlier failures no longer applies.
+  /// transient network failure may clear. A rate limit must still expire.
   void _clearBackoff(NotificationSyncResult result) {
     final backoffStore = backoff;
     if (backoffStore == null || !result.progress.persisted) return;
     unawaited(() async {
       try {
-        if ((await backoffStore.read()).isIdle) return;
+        final previous = await backoffStore.read();
+        if (previous.isIdle || previous.rateLimited) return;
         await backoffStore.write(BackgroundBackoffState.none);
       } catch (_) {}
     }());

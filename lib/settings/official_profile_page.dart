@@ -257,26 +257,23 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
                                 row('birthday',
                                     strings.officialProfileBirthday),
                                 if (profile.hasField('birthday_visible'))
-                                  row(
-                                      'birthday_visible',
-                                      strings
-                                          .officialProfileBirthdayVisibility,
+                                  row('birthday_visible',
+                                      strings.officialProfileBirthdayVisibility,
                                       value: birthdayVisibility[profile
                                               .text('birthday_visible')] ??
                                           unknown,
                                       choices: birthdayVisibility),
                                 row('province', strings.officialProfileLocation,
                                     value: profile.regionLabel() ?? unknown,
-                                    edit: () => unawaited(_region(
-                                        false,
+                                    edit: () => unawaited(_region(false,
                                         strings.officialProfileLocation))),
-                                row('hometown_province',
+                                row(
+                                    'hometown_province',
                                     strings.officialProfileHometown,
                                     value:
                                         profile.regionLabel(hometown: true) ??
                                             unknown,
-                                    edit: () => unawaited(_region(
-                                        true,
+                                    edit: () => unawaited(_region(true,
                                         strings.officialProfileHometown))),
                                 if (profile.hasField('single'))
                                   row('single',
@@ -289,8 +286,8 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
                               if (widget.onOpenOfficialEditor != null)
                                 AppRow(
                                     title: strings.officialProfileMoreFields,
-                                    subtitle:
-                                        strings.officialProfileMoreFieldsSubtitle,
+                                    subtitle: strings
+                                        .officialProfileMoreFieldsSubtitle,
                                     trailing: const Icon(Icons.open_in_new),
                                     onTap: () => unawaited(_openOfficial())),
                             ]),

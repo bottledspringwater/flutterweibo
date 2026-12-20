@@ -20,6 +20,7 @@ class WeiboNotificationSettings extends ChangeNotifier {
         _readCache = readCache ?? _read,
         _writeCache = writeCache ?? _write,
         _now = now ?? DateTime.now;
+  static const syncTtl = Duration(hours: 72);
   static const _storage = FlutterSecureStorage(
     aOptions: AndroidOptions(resetOnError: false),
   );
@@ -63,7 +64,7 @@ class WeiboNotificationSettings extends ChangeNotifier {
     if (!force &&
         _checked != null &&
         !_checked!.isAfter(currentTime) &&
-        currentTime.difference(_checked!) < const Duration(hours: 6)) return;
+        currentTime.difference(_checked!) < syncTtl) return;
     if (!force &&
         _lastFailure != null &&
         !_lastFailure!.isAfter(currentTime) &&
@@ -99,7 +100,7 @@ class WeiboNotificationSettings extends ChangeNotifier {
               final fresh = !force &&
                   _checked != null &&
                   !_checked!.isAfter(checkTime) &&
-                  checkTime.difference(_checked!) < const Duration(hours: 6);
+                  checkTime.difference(_checked!) < syncTtl;
               stale = !fresh;
               notifyListeners();
               if (fresh) {

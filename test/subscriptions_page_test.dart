@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'package:flutterweibo/reading/reading_store.dart';
+import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/ui/app_ui.dart' show AppRow;
 import 'dart:async';
 import 'package:flutterweibo/identity/identity_display_settings.dart';
@@ -11,6 +14,53 @@ import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/profile/subscriptions_page.dart';
 
 void main() {
+  testWidgets(
+      'offline subscription restores local outer authors only and issues no requests',
+      (tester) async {
+    final dir = (await tester
+        .runAsync(() => Directory.systemTemp.createTemp('subscriptions-')))!;
+    final reading = ReadingStore(directory: () async => dir)..owner.value = '1';
+    final store = SubscriptionStore(
+        uid: '1',
+        read: (_) async =>
+            '{"owner":"1","includeSpecial":true,"users":[{"id":"2","name":"user"}]}',
+        write: (_, __) async {});
+    addTearDown(() async {
+      store.dispose();
+      reading.dispose();
+      await dir.delete(recursive: true);
+    });
+    var reads = 0;
+    await tester.runAsync(() async {
+      final posts = [
+        for (final id in ['2', '3'])
+          postToSnapshot(WeiboPost(
+              id: id, authorUid: id, author: 'name', text: 'offline $id'))
+      ];
+      await reading
+          .saveSharedSnapshot('1', 'subscriptions:local:v1', {'posts': posts});
+      await tester.pumpWidget(app(SubscriptionsPage(
+          store: store,
+          reading: reading,
+          autoRefreshOnInit: false,
+          api: SubscriptionsApi(
+              uid: '1',
+              getJson: (_) async {
+                reads++;
+                return {};
+              },
+              post: (_, __) async => fail('no write')))));
+    });
+    for (var i = 0; i < 100 && find.text('offline 2').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await tester.pump();
+    }
+    expect(find.text('offline 2'), findsOneWidget);
+    expect(find.text('offline 3'), findsNothing);
+    expect(reads, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('unverified special authors never flash into the timeline',
       (tester) async {
     final store = SubscriptionStore(

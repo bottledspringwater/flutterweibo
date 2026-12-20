@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:collection' show Queue;
+import '../session/request_scheduler.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -11,7 +11,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart' as web;
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
 import '../diagnostics/diagnostic_log.dart';
-import '../performance/background_work.dart';
+
+import '../session/native_http_client.dart';
 import '../session/web_session.dart';
 import '../session/weibo_site.dart';
 import '../settings/photo_exif_settings.dart';
@@ -27,7 +28,7 @@ class WebImTransport {
     DiagnosticLog? diagnostics,
   })  : _owner = owner,
         _cookiesFor = cookiesFor ?? _nativeCookies,
-        _client = (client ?? HttpClient.new)(),
+        _client = (client ?? NativeWeiboHttpClient.createDefault)(),
         _diagnostics = diagnostics ?? DiagnosticLog.app {
     _client.connectionTimeout = _timeout;
   }
@@ -70,16 +71,9 @@ class WebImTransport {
 
   bool _disposed = false;
   static const _timeout = Duration(seconds: 20);
-  static const _maxConcurrent = 2;
+  static final _chatReferer = Uri.https('chat.weibo.com', '/');
+
   static const _identityCacheTtl = Duration(minutes: 5);
-  static const _rateLimitBase = Duration(seconds: 5);
-  static const _rateLimitMax = Duration(seconds: 120);
-  static const _minSpacing = Duration(milliseconds: 120);
-  int _active = 0;
-  final _waiters = Queue<Completer<void>>();
-  DateTime? _cooldownUntil;
-  DateTime? _lastRequestAt;
-  int _consecutiveRateLimits = 0;
   ({_Context context, DateTime expiresAt})? _cachedIdentity;
   static const _identityPath = '/webim/query_primary_info.json';
   static const _source = '209678993';
@@ -125,58 +119,6 @@ class WebImTransport {
   static Future<List<web.Cookie>> _nativeCookies(Uri uri) =>
       web.CookieManager.instance().getCookies(url: web.WebUri(uri.toString()));
 
-  Future<void> _acquire() async {
-    if (_active < _maxConcurrent) {
-      _active++;
-      return;
-    }
-    final waiter = Completer<void>();
-    _waiters.addLast(waiter);
-    await waiter.future;
-  }
-
-  void _release() {
-    if (_waiters.isNotEmpty) {
-      _waiters.removeFirst().complete();
-      return;
-    }
-    if (_active > 0) _active--;
-  }
-
-  void _noteRateLimit() {
-    _consecutiveRateLimits++;
-    final delay = Duration(
-      milliseconds: min(
-        _rateLimitMax.inMilliseconds,
-        _rateLimitBase.inMilliseconds *
-            pow(3, (_consecutiveRateLimits - 1).clamp(0, 4)).toInt(),
-      ),
-    );
-    final target = DateTime.now().add(delay);
-    if (_cooldownUntil == null || target.isAfter(_cooldownUntil!)) {
-      _cooldownUntil = target;
-    }
-  }
-
-  Future<void> _waitForCooldown() async {
-    final until = _cooldownUntil;
-    if (until != null) {
-      final remaining = until.difference(DateTime.now());
-      if (remaining > Duration.zero) {
-        await Future<void>.delayed(remaining);
-      }
-    }
-    if (useBackgroundWork && _lastRequestAt != null) {
-      final elapsed = DateTime.now().difference(_lastRequestAt!);
-      if (elapsed < _minSpacing) {
-        await Future<void>.delayed(_minSpacing - elapsed);
-      }
-    }
-    if (useBackgroundWork) {
-      _lastRequestAt = DateTime.now();
-    }
-  }
-
   /// Revalidates the WebIM identity before a separately guarded private read.
   Future<void> verifyAccount(String uid) async {
     await _identify(uid);
@@ -191,7 +133,7 @@ class WebImTransport {
         _allow(path, _readPaths);
         final uri = _getUri(path, params);
         final context = await _identify(uid, allowCache: true);
-        return _request(context, uri);
+        return _sharedRead(context, uri);
       });
 
   Future<Map<String, dynamic>> post(
@@ -267,10 +209,13 @@ class WebImTransport {
         cached.context.uid == uid &&
         cached.context.generation == generation &&
         cached.context.jar.fingerprint == jar.fingerprint) {
+      RequestStats.app.hits++;
       return cached.context;
     }
     final context = _Context(uid, generation, jar, snapshot.userAgent);
-    final result = await _request(context, identityUri);
+    final result = allowCache
+        ? await _sharedRead(context, identityUri)
+        : await _request(context, identityUri);
     final profile = result['profile'];
     if (profile is! Map || '${profile['id']}' != uid) {
       _cachedIdentity = null;
@@ -340,6 +285,25 @@ class WebImTransport {
     }
   }
 
+  final _reads = <(String, int, String, Uri), Future<Map<String, dynamic>>>{};
+  Future<Map<String, dynamic>> _sharedRead(_Context context, Uri uri) async {
+    final key = (context.uid, context.generation, context.jar.fingerprint, uri);
+    final existing = _reads[key];
+    if (existing != null) {
+      RequestStats.app.merged++;
+      final data = await existing;
+      await _guard(context, uri);
+      return jsonDecode(jsonEncode(data)) as Map<String, dynamic>;
+    }
+    final operation = _request(context, uri);
+    _reads[key] = operation;
+    try {
+      return await operation;
+    } finally {
+      _reads.remove(key);
+    }
+  }
+
   Future<Map<String, dynamic>> _request(
     _Context context,
     Uri uri, {
@@ -358,12 +322,17 @@ class WebImTransport {
     HttpClientRequest? request;
     int? httpStatus;
     var submitted = false;
+    final gate = session.requests;
     var acquired = false;
     try {
-      await _acquire();
+      await gate.acquire(
+          checkCurrent: () => _current(context.uid, context.generation),
+          source: "webim",
+          priority: write ? RequestPriority.write : RequestPriority.visible);
       acquired = true;
-      await _waitForCooldown();
+
       await _guard(context, uri);
+      gate.check();
       request = await (write ? _client.postUrl(uri) : _client.getUrl(uri))
           .timeout(_timeout);
       // In particular, opening a socket must not allow a switched account's
@@ -376,11 +345,17 @@ class WebImTransport {
           .set(HttpHeaders.acceptHeader, 'application/json, text/plain, */*');
       request.headers
           .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-      request.headers
-          .set(HttpHeaders.refererHeader, 'https://api.weibo.com/chat/');
+      request.headers.set(HttpHeaders.refererHeader, _chatReferer.toString());
+      request.headers.set('Origin', 'https://chat.weibo.com');
+      WeiboSite.applyBrowserFetchHeaders(request.headers,
+          userAgent: context.userAgent,
+          target: uri,
+          referer: _chatReferer,
+          isNavigation: false);
       request.headers.set('X-Requested-With', 'XMLHttpRequest');
       await _guard(context, uri);
       // HttpClient can transmit buffered bytes before close() is called.
+      gate.check();
       submitted = write;
       if (multipart != null) {
         request.headers.set(HttpHeaders.contentTypeHeader,
@@ -395,6 +370,10 @@ class WebImTransport {
       // There is intentionally no automatic retry at any stage.
       final response = await request.close().timeout(_timeout);
       httpStatus = response.statusCode;
+      if (const {403, 418, 429, 432}.contains(httpStatus)) {
+        gate.noteRateLimit(serverDelay(response));
+        _cachedIdentity = null;
+      }
       await _guard(context, uri);
       final bytes = BytesBuilder(copy: false);
       await for (final chunk in response.timeout(_timeout)) {
@@ -407,10 +386,6 @@ class WebImTransport {
       if (response.statusCode != 200) {
         final status = response.statusCode;
         final rateLimited = const {403, 418, 429, 432}.contains(status);
-        if (rateLimited) {
-          _noteRateLimit();
-          _cachedIdentity = null;
-        }
         if (const {418, 429, 432}.contains(status)) {
           throw FeedException(
             Copy.weiboRateLimitedTryAgainLater,
@@ -447,6 +422,16 @@ class WebImTransport {
           (decoded.isEmpty && !intermediate)) {
         throw const FormatException();
       }
+      if (restrictedResponse(decoded, webIm: true)) {
+        gate.noteRateLimit(serverDelay(response));
+        _cachedIdentity = null;
+        throw FeedException(Copy.weiboRateLimitedTryAgainLater,
+            rateLimited: true,
+            httpStatus: httpStatus,
+            weiboCode: DiagnosticLog.numericCode(
+                decoded['error_code'] ?? decoded['errno']),
+            kind: FeedErrorKind.rateLimited);
+      }
       if (write &&
           _messageActionPaths.contains(uri.path) &&
           _messageActionRejected(decoded)) {
@@ -467,7 +452,7 @@ class WebImTransport {
           source: 'webim',
         );
       }
-      _consecutiveRateLimits = 0;
+      gate.noteSuccess();
       httpSpan.finish(DiagnosticOutcome.succeeded, http: httpStatus);
       return decoded;
     } on FeedException catch (error) {
@@ -558,7 +543,10 @@ class WebImTransport {
       );
       throw submitted ? _unconfirmedFrom(failure) : failure;
     } finally {
-      if (acquired) _release();
+      if (acquired) {
+        gate.release();
+        if (gate.isRateLimited) await gate.persisted;
+      }
     }
   }
 
@@ -725,10 +713,8 @@ class WebImTransport {
       return true;
     }
     if (header.length >= 12 && starts('ftyp'.codeUnits, 4)) {
-      final boxSize = (header[0] << 24) |
-          (header[1] << 16) |
-          (header[2] << 8) |
-          header[3];
+      final boxSize =
+          (header[0] << 24) | (header[1] << 16) | (header[2] << 8) | header[3];
       if (boxSize >= 12) {
         final major = String.fromCharCodes(header, 8, 12);
         if (_heifBrands.contains(major)) return true;

@@ -59,8 +59,8 @@ class ReadingTextSettings extends ValueNotifier<ReadingTextSize> {
     if (_disposed) return Future.value();
     _edited = true;
     value = size;
-    final write = _writes.then((_) => AppPreferencesStore.instance
-        .write(_key, size.name, legacy: _storage));
+    final write = _writes.then((_) =>
+        AppPreferencesStore.instance.write(_key, size.name, legacy: _storage));
     _writes = write.catchError((Object _) {});
     return write;
   }

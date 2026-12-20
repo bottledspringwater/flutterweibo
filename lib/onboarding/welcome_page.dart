@@ -574,8 +574,8 @@ class _OnboardingRow extends StatelessWidget {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: (done ? doneColor : colors.primary)
-                    .withValues(alpha: 0.12),
+                color:
+                    (done ? doneColor : colors.primary).withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Icon(

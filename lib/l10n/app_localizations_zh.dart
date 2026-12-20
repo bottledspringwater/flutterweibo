@@ -4139,6 +4139,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get videoExpandFullscreen => '展开全屏';
 
   @override
+  String get videoEnterFullscreen => '全屏';
+
+  @override
+  String get videoExitFullscreen => '退出全屏';
+
+  @override
+  String get videoRotateToFullscreen => '点击横屏';
+
+  @override
   String get videoCloseFloating => '关闭悬浮窗';
 
   @override

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
+import 'package:flutterweibo/profile/profile_api.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
 
@@ -26,6 +27,93 @@ class _RecordingStore extends ReadingStore {
 }
 
 void main() {
+  testWidgets(
+      'scoped author re-entry makes no reads and pull refresh bypasses cache',
+      (tester) async {
+    final store = _RecordingStore()..owner.value = '7';
+    addTearDown(store.dispose);
+    addTearDown(ProfileMemoryCache.clear);
+    final calls = <Uri>[];
+    Future<Map<String, dynamic>> read(Uri uri) async {
+      calls.add(uri);
+      if (uri.path == '/api/config') {
+        return {
+          'ok': 1,
+          'data': {'login': true, 'uid': '7', 'st': 'synthetic'}
+        };
+      }
+      if (uri.path == '/ajax/statuses/config') return {'ok': 1, 'data': '7'};
+      if (uri.path == '/ajax/profile/info') {
+        return {
+          'ok': 1,
+          'data': {
+            'user': {'id': 12, 'screen_name': 'Author', 'following': false},
+            'block': false,
+            'block_me': false,
+            'tabList': [
+              {'name': 'feed', 'tabName': '微博', 'containerid': 'posts'}
+            ]
+          }
+        };
+      }
+      if (uri.path == '/ajax/profile/detail')
+        return {
+          'ok': 1,
+          'data': {'friend_info': 'Friend'}
+        };
+      return {
+        'ok': 1,
+        'data': {
+          'statuses': [
+            {
+              'idstr': '123',
+              'text': 'Visible post',
+              'user': {'idstr': '12', 'screen_name': 'Author'}
+            }
+          ]
+        }
+      };
+    }
+
+    Future<void> open() async {
+      await tester.pumpWidget(ReadingScope(
+          store: store,
+          child: PostActions(
+              api: PostActionsApi(
+                  getJson: read,
+                  desktopGetJson: read,
+                  postForm: (_, __) async =>
+                      throw StateError('Unexpected write')),
+              child:
+                  MaterialApp(home: ProfilePage(uid: '12', getJson: read)))));
+      await tester.pumpAndSettle();
+      expect(find.text('Author'), findsWidgets);
+    }
+
+    await open();
+    expect(
+        calls
+            .where((u) => u.path == '/api/container/getIndex')
+            .map((u) => u.queryParameters['containerid']),
+        ['posts']);
+    expect(calls.where((u) => u.path == '/ajax/profile/info'), hasLength(1));
+    expect(calls.where((u) => u.path == '/ajax/profile/detail'), hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    calls.clear();
+    await open();
+    expect(calls, isEmpty);
+    final refresh = tester
+        .widget<RefreshIndicator>(find.bySubtype<RefreshIndicator>())
+        .onRefresh();
+    await tester.pumpAndSettle();
+    await refresh;
+    expect(calls.where((u) => u.path == '/ajax/profile/info'), hasLength(1));
+    expect(calls.where((u) => u.path == '/ajax/profile/detail'), hasLength(1));
+    expect(calls.where((u) => u.queryParameters['containerid'] == 'posts'),
+        hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
       'opening and refreshing own profile reconciles pins without writes',
       (tester) async {

@@ -8,6 +8,8 @@ import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/profile/follow_groups.dart';
 import 'package:flutterweibo/profile/follow_groups_page.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
+import 'package:flutterweibo/profile/profile_api.dart';
+import 'package:flutterweibo/profile/subscription_feed.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _EditorFixture {
@@ -270,6 +272,38 @@ void main() {
     expect(followGroupNameError(' 📷摄影日常✨ '), isNull); // 7 runes trimmed
     expect(followGroupNameError('一二三四五六七八九'), FollowGroupNameError.tooLong);
     expect(followGroupNameError('12345678📷'), FollowGroupNameError.tooLong);
+  });
+
+  test('special follow and membership edits invalidate both viewer caches', () async {
+    final fixture = _EditorFixture();
+    final groups = fixture.groups;
+    addTearDown(groups.dispose);
+    addTearDown(ProfileMemoryCache.clear);
+    addTearDown(SpecialFollowCache.clear);
+    var reads = 0;
+    Future<bool> special() async {
+      final json = await SpecialFollowCache.read('123',
+          Uri.https('weibo.com', '/ajax/profile/detail', {'uid': '901'}),
+          (_) async {
+            reads++;
+            return {'ok': 1, 'data': {'special_follow': fixture.specialFollow}};
+          });
+      return json['data']['special_follow'] as bool;
+    }
+    void seed() => ProfileRelationCache.writeDetail('123', '901', const ProfileDetailRelation());
+    seed();
+    expect(await special(), isFalse);
+    expect(await special(), isFalse);
+    expect(reads, 1);
+    await groups.setSpecialFollow(fixture.owner!, '901', true);
+    expect(ProfileRelationCache.readDetail('123', '901'), isNull);
+    expect(await special(), isTrue);
+    expect(reads, 2);
+    seed();
+    await groups.addMembersToGroup(fixture.owner!, '302', ['901']);
+    expect(ProfileRelationCache.readDetail('123', '901'), isNull);
+    expect(await special(), isTrue);
+    expect(reads, 3);
   });
 
   test('FollowGroups write APIs verify payloads, identity, and sync callbacks',

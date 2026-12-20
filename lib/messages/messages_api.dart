@@ -420,7 +420,8 @@ WeiboPost? _supplementNotificationPost(WeiboPost? post, WeiboPost? other) {
     favoriteTags: post.favoriteTags ?? other.favoriteTags,
     canRepost: post.canRepost ?? other.canRepost,
     isLongText: post.isLongText || other.isLongText,
-    editCount: post.editCount > other.editCount ? post.editCount : other.editCount,
+    editCount:
+        post.editCount > other.editCount ? post.editCount : other.editCount,
     negativeFeedback: post.negativeFeedback ?? other.negativeFeedback,
     pinned: post.pinned,
     pinnedObservedAt: post.pinnedObservedAt,
@@ -627,7 +628,7 @@ class MessagesApi {
       return;
     }
     final entries = reminders.entries.toList();
-    var rateLimited = false;
+    FeedException? stopped;
     for (var i = 0; i < entries.length; i += 2) {
       final batch = entries.skip(i).take(2).toList();
       await Future.wait([
@@ -646,7 +647,7 @@ class MessagesApi {
                   source: DiagnosticSource.desktop);
             } on FeedException catch (error) {
               _finishFailure(span, error);
-              if (error.rateLimited) rateLimited = true;
+              if (stopsFetch(error)) stopped = error;
             } catch (error) {
               // Try every category and let the caller reconcile even if a response
               // was lost or only some of the resets succeeded.
@@ -654,7 +655,7 @@ class MessagesApi {
             }
           }(),
       ]);
-      if (rateLimited) break;
+      if (stopped != null) throw stopped!;
     }
     _ensureCurrent(identity);
   }
@@ -684,7 +685,8 @@ class MessagesApi {
       DiagnosticSource source,
     ) {
       if (read == null) return;
-      final list = source == DiagnosticSource.desktop ? desktopTasks : mobileTasks;
+      final list =
+          source == DiagnosticSource.desktop ? desktopTasks : mobileTasks;
       list.add(() async {
         final span = diagnostics?.begin(DiagnosticEvent.messages,
             target: target, source: source);
@@ -694,7 +696,7 @@ class MessagesApi {
           span?.finish(DiagnosticOutcome.succeeded, source: source);
         } on FeedException catch (error) {
           _finishFailure(span, error);
-          if (error.rateLimited) rethrow;
+          if (stopsFetch(error)) rethrow;
         } catch (error) {
           _finishFailure(span, error);
         }
@@ -761,16 +763,60 @@ class MessagesApi {
     Future<void> runHost(List<Future<void> Function()> hostTasks) async {
       for (var i = 0; i < hostTasks.length; i += 2) {
         final batch = hostTasks.skip(i).take(2).map((task) => task());
-        try {
-          await Future.wait(batch);
-        } on FeedException catch (error) {
-          if (error.rateLimited) break;
-        }
+        _ensureCurrent(identity);
+        await Future.wait(batch);
       }
     }
 
-    await Future.wait([runHost(mobileTasks), runHost(desktopTasks)]);
+    await runHost(mobileTasks);
+    await runHost(desktopTasks);
     _ensureCurrent(identity);
+  }
+
+  // Bounded in-memory set of posts confirmed deleted (e.g. by a detail open).
+  static final Set<String> _knownDeletedPosts = <String>{};
+  static void recordDeletedPost(String id) {
+    if (_knownDeletedPosts.length >= 500) {
+      _knownDeletedPosts.remove(_knownDeletedPosts.first);
+    }
+    _knownDeletedPosts.add(id);
+  }
+
+  static Future<bool?> knownDeletedPost(String id) async =>
+      _knownDeletedPosts.contains(id) ? true : null;
+
+  // Rate limits, challenges and account switches must not trigger a second
+  // site request; session/other failures may fall back to the other site.
+  static bool _stopsFallback(Object? error) =>
+      error is FeedException &&
+      (error.rateLimited ||
+          const {
+            FeedErrorKind.rateLimited,
+            FeedErrorKind.wafChallenge,
+            FeedErrorKind.accountChanged
+          }.contains(error.effectiveKind));
+
+  // Reads one site first (desktop preferred); falls back to the other only
+  // after a non-stopping failure. Result order stays (mobile, desktop).
+  Future<List<(String, MessagePage?, String?)>> _readPrimary(
+      Map<String, dynamic> positions,
+      String? cursor,
+      Future<(String, MessagePage?, String?)> Function(String) read,
+      Object? Function() failure) async {
+    final hasMobile = positions['mobile'] is String &&
+        !(cursor != null && cursor.startsWith('desktop:'));
+    final hasDesktop = positions['desktop'] is String &&
+        !(cursor != null && cursor.startsWith('mobile:'));
+    const skippedMobile = ('mobile', null, null);
+    const skippedDesktop = ('desktop', null, null);
+    if (hasDesktop) {
+      final desktop = await read('desktop');
+      if (desktop.$2 != null || !hasMobile || _stopsFallback(failure())) {
+        return [skippedMobile, desktop];
+      }
+      return [await read('mobile'), desktop];
+    }
+    return [hasMobile ? await read('mobile') : skippedMobile, skippedDesktop];
   }
 
   Future<bool?> checkPostDeleted(String id) async {
@@ -832,7 +878,7 @@ class MessagesApi {
       }
     }
 
-    final pages = await Future.wait([read('mobile'), read('desktop')]);
+    final pages = await _readPrimary(positions, cursor, read, () => failure);
     _ensureCurrent(identity);
     final completed = pages.map((page) => page.$2).nonNulls.toList();
     if (completed.isEmpty) {
@@ -998,7 +1044,7 @@ class MessagesApi {
       }
     }
 
-    final results = await Future.wait([read('mobile'), read('desktop')]);
+    final results = await _readPrimary(positions, cursor, read, () => failure);
     _ensureCurrent(identity);
     final completed = results.map((result) => result.$2).nonNulls.toList();
     if (completed.isEmpty)
@@ -1376,8 +1422,9 @@ class MessagesApi {
           imageAnchors: imageAnchors,
           webAnchors: webAnchors,
         );
-        final replyTarget =
-            likedComment.isNotEmpty ? likedComment : asMap(row['reply_comment']);
+        final replyTarget = likedComment.isNotEmpty
+            ? likedComment
+            : asMap(row['reply_comment']);
         final reply =
             plainText('${replyTarget['text'] ?? ''}', emojiImages: emojiImages);
         final numericId = RegExp(r'^[1-9]\d*$');

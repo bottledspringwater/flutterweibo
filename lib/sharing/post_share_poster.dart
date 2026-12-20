@@ -58,8 +58,7 @@ String formatExactPosterTime(String raw, {DateTime? parsed, DateTime? now}) {
     if (trimmed == '刚刚') {
       date = reference;
     } else {
-      final relative =
-          RegExp(r'^(\d+)\s*(分钟前|小时前|天前)$').firstMatch(trimmed);
+      final relative = RegExp(r'^(\d+)\s*(分钟前|小时前|天前)$').firstMatch(trimmed);
       if (relative != null) {
         final amount = int.tryParse(relative[1]!);
         if (amount != null) {
@@ -576,14 +575,12 @@ class PostSharePoster extends StatelessWidget {
           compact: square,
           cover: video.coverUrl == null
               ? null
-              : _networkImage(
-                  [
-                    if (upgradeWeiboImageToLarge(video.coverUrl!)
-                        case final upgraded?)
-                      upgraded,
-                    video.coverUrl!,
-                  ],
-                  width,
+              : _networkImage([
+                  if (upgradeWeiboImageToLarge(video.coverUrl!)
+                      case final upgraded?)
+                    upgraded,
+                  video.coverUrl!,
+                ], width,
                   height: height,
                   fallback: _imagePlaceholder(width, height, icon: false)),
         ),

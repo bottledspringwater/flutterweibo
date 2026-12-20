@@ -1491,7 +1491,12 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     }
   }
 
+  // Automatic shared-post preview fetches are capped per opened chat view.
+  static const _maxAutoPreviewFetches = 3;
+  final _autoFetchedPreviewIds = <String>{};
+
   void _clearPreviews() {
+    _autoFetchedPreviewIds.clear();
     _previews.clear();
     _resolvedPosts.clear();
   }
@@ -1502,8 +1507,17 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   }
 
   Future<WeiboPost?> _preview(String id) {
+    final scope = ReadingScope.of(context)?.owner.value;
+    final cached = scope == null || scope.isEmpty
+        ? null
+        : PostDetailCache.shared.detail(scope, id)?.post;
+    if (cached != null) {
+      _resolvedPosts[id] = cached;
+      return Future.value(cached);
+    }
     late final Future<WeiboPost?> request;
-    request = _detail.fetchPost(id).then<WeiboPost?>((detail) {
+    request =
+        _detail.fetchPost(id, skipDesktop: true).then<WeiboPost?>((detail) {
       if (mounted && identical(_previews[id], request)) {
         _resolvedPosts[id] = detail.post;
       }
@@ -1521,6 +1535,13 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   }
 
   Widget _sharedPostCard(String id, ChatLink link) {
+    final resolved = _resolvedPosts[id];
+    if (resolved == null &&
+        !_previews.containsKey(id) &&
+        _autoFetchedPreviewIds.length >= _maxAutoPreviewFetches) {
+      return _linkButton(link);
+    }
+    if (!_previews.containsKey(id)) _autoFetchedPreviewIds.add(id);
     if (!_previews.containsKey(id) && _previews.length >= 128) {
       _removePreview(_previews.keys.first);
     }

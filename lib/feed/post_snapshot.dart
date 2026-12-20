@@ -318,6 +318,12 @@ WeiboPost reconcilePostMedia(WeiboPost post, WeiboPost? fallback) {
     if (post.retweet case final quote?)
       'retweet': postToSnapshot(reconcilePostMedia(quote, fallback.retweet)),
   };
+  final mergedIdentity = post.identity.supplementFrom(fallback.identity);
+  if (mergedIdentity.known || !mergedIdentity.isEmpty) {
+    snapshot['identity'] = mergedIdentity.toSnapshot();
+  } else {
+    snapshot.remove('identity');
+  }
   if (snapshot['article'] == null && fallback.article != null) {
     snapshot['article'] = postToSnapshot(fallback)['article'];
   }

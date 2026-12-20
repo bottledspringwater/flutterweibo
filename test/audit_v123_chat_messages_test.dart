@@ -271,8 +271,11 @@ void main() {
       expect(waf.httpStatus, 403);
       _expectEverySpanFinished(log);
 
-      // A fresh transport avoids the rate-limit cooldown from the 403.
+      // Recreating a transport must not erase a session-level pause.
       transport.dispose();
+      expect(session.requests.isRateLimited, isTrue);
+      session.dispose();
+      session = WebSession(site: WeiboSite.desktop, store: _WebSessionStore());
       client = _WClient();
       transport = WebImTransport(
           session: session,
@@ -848,7 +851,8 @@ void main() {
     expect(second.items, hasLength(1));
     expect(second.hasMore, isFalse);
     expect(second.nextCursor, isNull);
-    expect(mobileCalls, ['1'], reason: 'mobile was never retried');
+    expect(mobileCalls, isEmpty,
+        reason: 'desktop is the single primary site; mobile is never read');
     expect(desktopCursors, [null, '9007199254740993']);
   });
 }

@@ -75,8 +75,8 @@ class SuperTopicApi {
     SuperTopicPage? mobile;
     try {
       mobile = await _fetchMobile(containerId, cursor: cursor);
-    } catch (_) {
-      if (!canFallback) rethrow;
+    } catch (error) {
+      if (!canFallback || stopsFetch(error)) rethrow;
     }
     if (mobile != null &&
         (!canFallback ||

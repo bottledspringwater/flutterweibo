@@ -86,10 +86,10 @@ void main() {
       '/ajax/comments/mentions'
     ),
   ]) {
-    test('$mobilePath merges desktop context and mobile photo by comment ID',
-        () async {
+    test('$mobilePath reads desktop only and keeps its context', () async {
+      var mobileCalls = 0;
       final api = MessagesApi(getJson: (uri) async {
-        expect(uri.path, mobilePath);
+        mobileCalls++;
         return _mobile([_comment('10')]);
       }, getDesktopJson: (uri) async {
         if (uri.path.endsWith('/config')) return {'ok': 1, 'data': '1'};
@@ -98,6 +98,7 @@ void main() {
       });
       final result = await api.fetch(kind, 1,
           commentCategory: comment, mentionCategory: mention);
+      expect(mobileCalls, 0, reason: 'single-site primary read');
       final entry = result.items.single;
       expect(entry.targetEntryId, '10');
       expect(entry.rootCommentId, '30');
@@ -107,13 +108,25 @@ void main() {
       expect(entry.replyMentionLinks.values.single, contains('\n9'));
       expect(entry.post?.text, '桌面原帖正文');
       expect(entry.toCache()['urlObjects'], _links);
+      expect(entry.identity.verification, Verification.personal);
+      expect(MessageEntry.fromCache(entry.toCache()).toCache()['urlObjects'],
+          _links);
+    });
+
+    test('$mobilePath falls back to mobile when desktop fails', () async {
+      final api = MessagesApi(getJson: (uri) async {
+        expect(uri.path, mobilePath);
+        return _mobile([_comment('10')]);
+      }, getDesktopJson: (uri) async {
+        throw const FeedException('desktop down');
+      });
+      final result = await api.fetch(kind, 1,
+          commentCategory: comment, mentionCategory: mention);
+      final entry = result.items.single;
       expect(entry.images.single.fullUrl, _photo);
       expect(entry.imageDataKnown, isTrue);
       expect(entry.emojiImages, contains('[笑]'));
       expect(entry.identity.membership, Membership.vip);
-      expect(entry.identity.verification, Verification.personal);
-      expect(MessageEntry.fromCache(entry.toCache()).toCache()['urlObjects'],
-          _links);
     });
   }
 
@@ -156,18 +169,12 @@ void main() {
     });
   }
 
-  test('unparseable mobile page stays pending while desktop can finish',
-      () async {
-    var broken = true;
+  test('desktop pages never touch mobile', () async {
     final mobilePages = <String?>[];
     final desktopCursors = <String?>[];
     final api = MessagesApi(getJson: (uri) async {
-      final page = uri.queryParameters['page'];
-      mobilePages.add(page);
-      if (page == '1') return _mobile([_comment('10')], max: 2);
-      return broken
-          ? {'ok': 1, 'data': false}
-          : _mobile([_comment('11')], max: 2);
+      mobilePages.add(uri.queryParameters['page']);
+      return _mobile([_comment('11')], max: 2);
     }, getDesktopJson: (uri) async {
       if (uri.path.endsWith('/config')) return {'ok': 1, 'data': '1'};
       final cursor = uri.queryParameters['max_id'];
@@ -181,18 +188,12 @@ void main() {
         api.fetch(MessageKind.reposts, page,
             cursor: cursor, mentionCategory: MentionCategory.comments);
     final first = await read(1);
+    expect(_positions(first), containsPair('desktop', '9007199254740993'));
+    expect(_positions(first), isNot(contains('mobile')));
     final second = await read(2, first.nextCursor);
     expect(second.items.single.targetEntryId, '12');
-    expect(second.hasMore, isTrue);
-    expect(_positions(second), containsPair('mobile', '2'));
-    expect(_positions(second), isNot(contains('desktop')));
-    await expectLater(
-        read(3, second.nextCursor), throwsA(isA<FeedException>()));
-    broken = false;
-    final last = await read(3, second.nextCursor);
-    expect(last.items.single.targetEntryId, '11');
-    expect(last.hasMore, isFalse);
-    expect(mobilePages, ['1', '2', '2', '2']);
+    expect(second.hasMore, isFalse);
+    expect(mobilePages, isEmpty);
     expect(desktopCursors, [null, '9007199254740993']);
   });
 
@@ -207,15 +208,13 @@ void main() {
     expect(result.source, 'mobile');
   });
 
-  test('a recovered desktop first page cannot confirm the mobile end',
+  test('a failed desktop first page falls back to mobile and desktop retries',
       () async {
     var desktopAttempts = 0;
+    final mobilePages = <String?>[];
     final api = MessagesApi(getJson: (uri) async {
-      return switch (uri.queryParameters['page']) {
-        '1' => _mobile([_comment('10')], max: 3),
-        '2' => _mobile([_comment('11')], max: 3),
-        _ => {'ok': 1, 'data': false},
-      };
+      mobilePages.add(uri.queryParameters['page']);
+      return _mobile([_comment('10')], max: 3);
     }, getDesktopJson: (uri) async {
       if (uri.path.endsWith('/config')) return {'ok': 1, 'data': '1'};
       expect(uri.queryParameters['max_id'], isNull);
@@ -226,16 +225,15 @@ void main() {
         api.fetch(MessageKind.reposts, page,
             cursor: cursor, mentionCategory: MentionCategory.comments);
     final first = await read(1);
+    expect(first.items.single.targetEntryId, '10');
     final continued = await read(2, first.nextCursor);
     expect(continued.items.single.targetEntryId, '11');
-    expect(_positions(continued), containsPair('mobile', '3'));
-    await expectLater(
-        read(3, continued.nextCursor), throwsA(isA<FeedException>()));
+    expect(continued.hasMore, isFalse);
     expect(desktopAttempts, 2);
+    expect(mobilePages, ['1']);
   });
 
-  test('an actorless desktop tombstone disables the matching mobile row',
-      () async {
+  test('an actorless desktop tombstone is a deleted row', () async {
     final api = MessagesApi(
       getJson: (_) async => _mobile([_comment('10')]),
       getDesktopJson: (uri) async => uri.path.endsWith('/config')
@@ -245,7 +243,6 @@ void main() {
             ]),
     );
     final entry = (await api.fetch(MessageKind.comments, 1)).items.single;
-    expect(entry.id, '10:2');
     expect(entry.deleted, isTrue);
     expect(entry.postDeleted, isTrue);
   });
@@ -259,11 +256,14 @@ void main() {
         '1', MessageKind.comments, CommentCategory.received);
     Future<MessageEntry> readApi(List<Map<String, dynamic>> mobile,
         List<Map<String, dynamic>> desktop) async {
+      // An empty desktop list means that site is unavailable (mobile fallback).
       final api = MessagesApi(
         getJson: (_) async => _mobile(mobile),
-        getDesktopJson: (uri) async => uri.path.endsWith('/config')
-            ? {'ok': 1, 'data': '1'}
-            : _desktop(desktop),
+        getDesktopJson: (uri) async => desktop.isEmpty
+            ? throw const FeedException('unavailable', needsSession: true)
+            : uri.path.endsWith('/config')
+                ? {'ok': 1, 'data': '1'}
+                : _desktop(desktop),
       );
       return (await api.fetch(MessageKind.comments, 1)).items.single;
     }

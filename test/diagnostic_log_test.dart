@@ -85,21 +85,22 @@ void main() {
     final api = MessagesApi(
       diagnostics: log,
       expectedUid: () => '123456789',
-      getJson: (_) async => {'ok': 1, 'data': false},
       getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
           ? {'ok': 1, 'data': '123456789'}
-          : {
-              'ok': 1,
-              'data': {
-                'comments': [
-                  {
-                    'idstr': '987654321',
-                    'text': 'private message',
-                    'user': {'idstr': '555', 'screen_name': 'private name'},
-                  },
-                ],
-              },
+          : {'ok': 1, 'data': false},
+      getJson: (_) async => {
+        'ok': 1,
+        'data': {
+          'maxPage': 1,
+          'data': [
+            {
+              'id': '987654321',
+              'text': 'private message',
+              'user': {'id': '555', 'screen_name': 'private name'},
             },
+          ],
+        },
+      },
     );
 
     final page = await api.fetch(MessageKind.comments, 1);
@@ -109,14 +110,14 @@ void main() {
         events,
         contains(allOf(
           containsPair('event', 'messageSource'),
-          containsPair('source', 'mobile'),
+          containsPair('source', 'desktop'),
           containsPair('outcome', 'invalidResponse'),
         )));
     expect(
         events.last,
         allOf(
           containsPair('event', 'messages'),
-          containsPair('source', 'desktop'),
+          containsPair('source', 'mobile'),
           containsPair('outcome', 'succeeded'),
           containsPair('count', 1),
         ));
@@ -134,15 +135,20 @@ void main() {
   test(
       'sanitizes paths and errorType, validates reason/stage, and never leaks UID or queries',
       () async {
-    expect(DiagnosticLog.sanitizePath('/api/container/getIndex?containerid=100808'),
+    expect(
+        DiagnosticLog.sanitizePath(
+            '/api/container/getIndex?containerid=100808'),
         '/api/container/getIndex');
-    expect(DiagnosticLog.sanitizePath('https://weibo.com/u/1234567890?from=home'),
+    expect(
+        DiagnosticLog.sanitizePath('https://weibo.com/u/1234567890?from=home'),
         '/u/:id');
     expect(DiagnosticLog.sanitizePath('/ajax/profile/0123456789abcdef0123/tab'),
         '/ajax/profile/:id/tab');
     expect(DiagnosticLog.sanitizePath('not-a-path'), isNull);
-    expect(DiagnosticLog.sanitizeErrorType('SocketException'), 'SocketException');
-    expect(DiagnosticLog.sanitizeErrorType('Bad exception with secret body'), isNull);
+    expect(
+        DiagnosticLog.sanitizeErrorType('SocketException'), 'SocketException');
+    expect(DiagnosticLog.sanitizeErrorType('Bad exception with secret body'),
+        isNull);
 
     final directory =
         await Directory.systemTemp.createTemp('weibo-sanitize-report-');
@@ -173,7 +179,8 @@ void main() {
     expect(entry['reason'], 'rateLimited');
     expect(entry['stage'], 'response');
     expect(entry['errorType'], 'FeedException');
-    final snippet = restored.formatRecentFailureSnippet(tag: '[desktop] HTTP 432');
+    final snippet =
+        restored.formatRecentFailureSnippet(tag: '[desktop] HTTP 432');
     expect(snippet, contains('/ajax/profile/:id'));
     expect(snippet, isNot(contains('987654321')));
     expect(snippet, isNot(contains('token123')));

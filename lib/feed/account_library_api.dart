@@ -233,7 +233,9 @@ class AccountLibraryApi {
     final scope = '${tab.name}:$tagId';
     var page = _page(uid, scope, cursor);
     final before = generation?.call();
-    for (var skipped = 0; skipped < 5; skipped++, page++) {
+    final favorites = tab == AccountLibraryTab.favorites;
+    final pageLimit = favorites ? 2 : 5;
+    for (var skipped = 0; skipped < pageLimit; skipped++, page++) {
       await _identity(uid, before);
       final observedAt = DateTime.now().microsecondsSinceEpoch;
       final json = await getJson(Uri.https('weibo.com', tab.path, {
@@ -258,7 +260,6 @@ class AccountLibraryApi {
           throw FeedException(tab.readError);
         }
       }
-      final favorites = tab == AccountLibraryTab.favorites;
       final parsed = FeedPage.fromJson({
         'ok': 1,
         'data': {
@@ -286,10 +287,18 @@ class AccountLibraryApi {
           (count != null && count > 0 && total != null
               ? (total / count).ceil()
               : null);
-      final next = rows.isNotEmpty && (lastPage == null || page < lastPage)
+      final hasNext = lastPage == null
+          ? rows.isNotEmpty
+          : page < lastPage && (favorites || rows.isNotEmpty);
+      final next = hasNext
           ? FeedCursor({'uid': uid, 'scope': scope, 'page': '${page + 1}'})
           : null;
-      if (posts.isEmpty && next != null) continue;
+      // Keep the cursor at the favorites limit for explicit continuation.
+      if (posts.isEmpty &&
+          next != null &&
+          (!favorites || skipped + 1 < pageLimit)) {
+        continue;
+      }
       return FeedPage(posts: posts, next: next);
     }
     // Bound scans of deleted-only responses with no trustworthy end marker.

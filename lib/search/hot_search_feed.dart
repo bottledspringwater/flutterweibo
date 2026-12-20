@@ -34,8 +34,7 @@ class HotSearchFeed extends StatefulWidget {
 
 class _HotSearchFeedState extends State<HotSearchFeed> {
   static final _boardCache = Expando<
-      Map<HotSearchBoard,
-          ({List<HotSearchEntry> rows, DateTime fetchedAt})>>();
+      Map<HotSearchBoard, ({List<HotSearchEntry> rows, DateTime fetchedAt})>>();
   static const _cacheTtl = Duration(minutes: 5);
 
   final _rows = <HotSearchBoard, List<HotSearchEntry>>{};

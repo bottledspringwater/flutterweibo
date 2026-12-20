@@ -1,3 +1,5 @@
+import 'dart:collection';
+import 'package:clock/clock.dart';
 import 'package:html/parser.dart' as html;
 
 import '../diagnostics/diagnostic_log.dart';
@@ -57,7 +59,10 @@ class ReplyTargetSummary {
   final String? uid, avatar;
   final String text, time;
   final List<PostImage> images;
-  final Map<String, String> emojiImages, mentionLinks, superTopicLinks, webLinks;
+  final Map<String, String> emojiImages,
+      mentionLinks,
+      superTopicLinks,
+      webLinks;
   final String? parentReplyId;
 }
 
@@ -85,7 +90,10 @@ class DetailEntry {
       this.replyTarget,
       this.folded = false,
       this.post});
-  final Map<String, String> emojiImages, mentionLinks, superTopicLinks, webLinks;
+  final Map<String, String> emojiImages,
+      mentionLinks,
+      superTopicLinks,
+      webLinks;
   final List<PostImage> images;
   final bool hasOwnPhotoText;
 
@@ -184,6 +192,90 @@ class DetailEntries {
   final String? maxIdType;
 }
 
+/// Short-lived, account-scoped LRU of post details and first-page comments.
+///
+/// Entries are keyed by `(scope, postId)`; callers must pass a non-null
+/// account scope so accounts never share entries. Any mutation of a post
+/// calls [invalidatePost], which also defeats in-flight fetches that began
+/// before the mutation.
+class PostDetailCache {
+  PostDetailCache(
+      {this.maxEntries = 40, this.ttl = const Duration(minutes: 3)});
+  static final shared = PostDetailCache();
+  final int maxEntries;
+  final Duration ttl;
+  final _entries = LinkedHashMap<String, _CachedPost>();
+  final _epochs = <String, int>{};
+  int _globalEpoch = 0;
+
+  static String _key(String scope, String id) => '$scope\u0000$id';
+
+  /// Token to pass back to [putDetail]/[putComments]; changes on invalidation.
+  int epoch(String id) => _globalEpoch * 1000003 + (_epochs[id] ?? 0);
+
+  _CachedPost? _fresh(String scope, String id) {
+    final key = _key(scope, id);
+    final entry = _entries.remove(key);
+    if (entry == null) return null;
+    entry.prune(clock.now(), ttl);
+    if (entry.detail == null && entry.comments == null) return null;
+    _entries[key] = entry;
+    return entry;
+  }
+
+  PostDetail? detail(String scope, String id) => _fresh(scope, id)?.detail;
+  DetailEntries? comments(String scope, String id) =>
+      _fresh(scope, id)?.comments;
+
+  _CachedPost _slot(String scope, String id) {
+    final key = _key(scope, id);
+    final entry = _entries.remove(key) ?? _CachedPost();
+    _entries[key] = entry;
+    while (_entries.length > maxEntries) {
+      _entries.remove(_entries.keys.first);
+    }
+    return entry;
+  }
+
+  void putDetail(String scope, String id, PostDetail detail, int token) {
+    if (token != epoch(id)) return;
+    _slot(scope, id)
+      ..detail = detail
+      ..detailAt = clock.now();
+  }
+
+  void putComments(String scope, String id, DetailEntries comments, int token) {
+    if (token != epoch(id)) return;
+    _slot(scope, id)
+      ..comments = comments
+      ..commentsAt = clock.now();
+  }
+
+  /// Drops [id] for every account scope.
+  void invalidatePost(String id) {
+    _epochs[id] = (_epochs[id] ?? 0) + 1;
+    final suffix = '\u0000$id';
+    _entries.removeWhere((key, _) => key.endsWith(suffix));
+  }
+
+  void clear() {
+    _globalEpoch++;
+    _entries.clear();
+  }
+}
+
+class _CachedPost {
+  PostDetail? detail;
+  DetailEntries? comments;
+  DateTime? detailAt, commentsAt;
+  void prune(DateTime now, Duration ttl) {
+    if (detailAt == null || now.difference(detailAt!) >= ttl) detail = null;
+    if (commentsAt == null || now.difference(commentsAt!) >= ttl) {
+      comments = null;
+    }
+  }
+}
+
 class PostDetailApi {
   PostDetailApi({required this.getJson, this.canReadDesktopMedia});
   final Future<Map<String, dynamic>> Function(Uri) getJson;
@@ -259,7 +351,37 @@ class PostDetailApi {
     String id, {
     WeiboPost? initial,
     bool skipDesktop = false,
+    bool reuseFresh = false,
   }) async {
+    final age = initial?.receivedAt == null
+        ? null
+        : DateTime.now().difference(initial!.receivedAt!);
+    if (reuseFresh &&
+        initial != null &&
+        initial.id == id &&
+        age != null &&
+        !age.isNegative &&
+        age < const Duration(minutes: 1) &&
+        initial.authorUid != null &&
+        (initial.identity.membership != Membership.vip ||
+            initial.identity.svipKnown) &&
+        (initial.retweet == null ||
+            initial.retweet!.identity.membership != Membership.vip ||
+            initial.retweet!.identity.svipKnown) &&
+        initial.text.trim().isNotEmpty &&
+        !initial.isLongText &&
+        initial.retweet?.isLongText != true &&
+        initial.canRepost != null &&
+        initial.liked != null &&
+        initial.favorited != null &&
+        (initial.favorited == true || canReadDesktopMedia?.call() != true) &&
+        !_mayHaveMoreMedia(initial)) {
+      return PostDetail(initial,
+          visibility: initial.visibilityLabel,
+          canRepost: initial.canRepost,
+          liked: initial.liked,
+          favorited: initial.favorited);
+    }
     final json =
         await getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': id}));
     _success(json, endpoint: '/statuses/show', source: 'mobile');
@@ -268,8 +390,9 @@ class PostDetailApi {
       throw const FeedException(Copy.unableToLoadTheRequestedPostTry);
     }
     Copy? warning;
+    bool stopExtras = false;
     Future<void> expand(Map<String, dynamic> post) async {
-      if (weiboFlag(post['isLongText']) != true) return;
+      if (stopExtras || weiboFlag(post['isLongText']) != true) return;
       final embedded = asMap(post['longText'])['longTextContent'];
       try {
         final content =
@@ -279,7 +402,8 @@ class PostDetailApi {
         post.remove('text_raw');
         post['text'] = content;
         post['isLongText'] = false;
-      } catch (_) {
+      } catch (error) {
+        stopExtras = stopsFetch(error);
         warning = Copy.couldNotLoadTheFullPostShowing;
       }
     }
@@ -297,8 +421,10 @@ class PostDetailApi {
     bool? liked = post.liked;
     bool? favorited = mobile.favorited;
     if (!skipDesktop &&
+        !stopExtras &&
         canReadDesktopMedia?.call() == true &&
-        (_mayHaveMoreMedia(mobile) || liked == null || favorited != true)) {
+        // Only media completeness justifies the extra cross-site request.
+        _mayHaveMoreMedia(mobile)) {
       final desktop = await _desktopPost(id);
       if (desktop != null) {
         post = reconcilePostMedia(post, desktop);
@@ -334,7 +460,8 @@ class PostDetailApi {
     try {
       final detail = await fetchPost(id, skipDesktop: true);
       return (liked: detail.liked, likes: detail.post.likes);
-    } catch (_) {
+    } catch (error) {
+      if (stopsFetch(error)) rethrow;
       return (liked: desktop?.liked, likes: desktop?.likes);
     }
   }
@@ -345,7 +472,8 @@ class PostDetailApi {
     try {
       final detail = await fetchPost(id, skipDesktop: true);
       return detail.favorited;
-    } catch (_) {
+    } catch (error) {
+      if (stopsFetch(error)) rethrow;
       return desktop?.favorited;
     }
   }
@@ -375,7 +503,8 @@ class PostDetailApi {
           : asMap(response['data']);
       if ('${row['idstr'] ?? row['id'] ?? ''}' == id)
         return WeiboPost.fromJson(row);
-    } catch (_) {
+    } catch (error) {
+      if (stopsFetch(error)) rethrow;
       // Keep the mobile response usable when desktop media is unavailable.
     }
     return null;
@@ -464,8 +593,7 @@ class PostDetailApi {
       'locale': 'zh-CN',
       ...params,
     }));
-    _success(json,
-        endpoint: '/ajax/statuses/buildComments', source: 'desktop');
+    _success(json, endpoint: '/ajax/statuses/buildComments', source: 'desktop');
     return json;
   }
 
@@ -609,14 +737,15 @@ class PostDetailApi {
       if (!_isEmptyMobileListResponse(json)) {
         _success(json, endpoint: '/comments/hotflow', source: 'mobile');
         final data = asMap(json['data']);
-        final parsed = _cursorEntries(data, data['data'], null, source: 'mobile');
+        final parsed =
+            _cursorEntries(data, data['data'], null, source: 'mobile');
         captureMetadata(parsed);
         mobileEntries = parsed.entries;
         mobileMaxIdType = parsed.maxIdType;
       }
     } else {
-      final json = await getJson(
-          Uri.https('m.weibo.cn', '/api/comments/show', {'id': id, 'page': '1'}));
+      final json = await getJson(Uri.https(
+          'm.weibo.cn', '/api/comments/show', {'id': id, 'page': '1'}));
       if (!_isEmptyMobileListResponse(json)) {
         _success(json, endpoint: '/api/comments/show', source: 'mobile');
         final data = asMap(json['data']);
@@ -657,8 +786,8 @@ class PostDetailApi {
           ...?cursor?.parameters,
           'flow': byTime ? '1' : '0',
         }..remove('_source');
-        final json = await _readDesktopComments(
-            commentId, authorUid, desktopParams);
+        final json =
+            await _readDesktopComments(commentId, authorUid, desktopParams);
         return _cursorEntries(json, json['data'], cursor,
             extra: const {'_source': 'desktop'},
             sortByTimeDesc: byTime,
@@ -709,7 +838,8 @@ class PostDetailApi {
             plainText('${asMap(rootMap['user'])['screen_name'] ?? ''}').trim();
         parentImages = parseCommentImages(rootMap);
         try {
-          rootComment = _parseEntries([rootMap], DetailTab.comments).firstOrNull;
+          rootComment =
+              _parseEntries([rootMap], DetailTab.comments).firstOrNull;
         } catch (_) {
           // A malformed optional root must not discard valid replies.
         }
@@ -803,8 +933,8 @@ class PostDetailApi {
                 row['card_type'] != null);
         if (looksLikeNotice) {
           sawNoticeRow = true;
-          final marker = plainText(
-              '${row['text'] ?? row['title'] ?? row['tips'] ?? ''}');
+          final marker =
+              plainText('${row['text'] ?? row['title'] ?? row['tips'] ?? ''}');
           if (marker.contains('折叠')) {
             inFoldedSection = true;
           }
@@ -1008,8 +1138,7 @@ class PostDetailApi {
       final user = item.user;
       final emojiImages = <String, String>{};
       final rawText = '${row['text'] ?? ''}';
-      final markup =
-          images.isEmpty ? rawText : stripCommentImageLabel(rawText);
+      final markup = images.isEmpty ? rawText : stripCommentImageLabel(rawText);
       final imageAnchors = <(int, int), String>{};
       final webAnchors = <(int, int), String>{};
       var text = plainText(
@@ -1036,7 +1165,8 @@ class PostDetailApi {
                 .trim();
         final rawReplyMarkup =
             '${item.replyComment['text'] ?? row['reply_original_text'] ?? ''}';
-        final summaryImages = List<PostImage>.unmodifiable(item.replyCommentImages);
+        final summaryImages =
+            List<PostImage>.unmodifiable(item.replyCommentImages);
         final summaryMarkup = summaryImages.isEmpty
             ? rawReplyMarkup
             : stripCommentImageLabel(rawReplyMarkup);
@@ -1304,8 +1434,7 @@ List<PostImage> stripInheritedCommentImages(
         ? const <PostImage>[]
         : images;
 
-bool _allImagesMatchTarget(
-        List<PostImage> candidate, List<PostImage> target) =>
+bool _allImagesMatchTarget(List<PostImage> candidate, List<PostImage> target) =>
     candidate.isNotEmpty &&
     target.isNotEmpty &&
     candidate.every((img) => target.any(img.matches));

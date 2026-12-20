@@ -160,11 +160,13 @@ class ProfileSectionsApi {
             tagFallbackContainer: true,
           );
         } catch (mobileError) {
-          if (_isAccountChanged(mobileError)) rethrow;
+          if (stopsFetch(mobileError) || _isAccountChanged(mobileError))
+            rethrow;
         }
       }
       return desktopPage;
     } catch (desktopError) {
+      if (stopsFetch(desktopError)) rethrow;
       if (cursor == null &&
           !_isAccountChanged(desktopError) &&
           fallback != null &&
@@ -177,7 +179,8 @@ class ProfileSectionsApi {
             tagFallbackContainer: true,
           );
         } catch (mobileError) {
-          if (_isAccountChanged(mobileError)) rethrow;
+          if (stopsFetch(mobileError) || _isAccountChanged(mobileError))
+            rethrow;
           if (content.posts.isNotEmpty ||
               content.images.isNotEmpty ||
               content.links.isNotEmpty) {
@@ -219,7 +222,7 @@ class ProfileSectionsApi {
               }
             }
           } catch (error) {
-            if (_isAccountChanged(error)) rethrow;
+            if (stopsFetch(error) || _isAccountChanged(error)) rethrow;
           }
         }
         try {
@@ -228,7 +231,7 @@ class ProfileSectionsApi {
           content.collect(data['list']);
           return content.page(_pageNext(data['list'], page, cursor));
         } catch (error) {
-          if (_isAccountChanged(error)) rethrow;
+          if (stopsFetch(error) || _isAccountChanged(error)) rethrow;
           if (cursor == null &&
               (section.fallbackContainer?.isEmpty ?? true) &&
               (content.posts.isNotEmpty ||

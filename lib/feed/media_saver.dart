@@ -367,12 +367,6 @@ class MediaSaver {
       }
       if (video && StreamTransfer.isManifest(uri, mime ?? '')) {
         StreamTransfer.validate(uri);
-        // Reuse the owner cache so offline playback, gallery and sharing use the
-        // same verified complete file. Guest exports own their temporary file.
-        if (_owner != null) {
-          await closeResponse();
-          return await _streamDownload(directory, url, uri);
-        }
         final bytes = <int>[];
         readingBody = true;
         await for (final chunk in body.timeout(const Duration(seconds: 30))) {
@@ -427,7 +421,8 @@ class MediaSaver {
           if (bytes > maximum) throw PlatformException(code: 'media_too_large');
           if (header.length < 32) {
             final need = 32 - header.length;
-            header.addAll(chunk.length <= need ? chunk : chunk.sublist(0, need));
+            header
+                .addAll(chunk.length <= need ? chunk : chunk.sublist(0, need));
           }
           output.add(chunk);
         }
@@ -470,7 +465,8 @@ class MediaSaver {
     _ensureCurrent();
     StreamTransfer.validate(uri);
     final store = _store, owner = _owner;
-    if (store != null && owner != null) {
+    // A probed playlist belongs to this export. The cache would fetch it again.
+    if (manifest == null && store != null && owner != null) {
       final lease = await store.media.obtainLease(owner, url,
           video: true, isActive: _active, transferProgress: _onProgress);
       if (lease == null) throw const HttpException('Media unavailable');
@@ -478,6 +474,10 @@ class MediaSaver {
     }
     final file = await _streams.run(uri, directory,
         manifest: manifest, isActive: _active, onProgress: _onProgress);
+    _ensureCurrent();
+    if (await file.length() > 256 * 1024 * 1024) {
+      throw PlatformException(code: 'media_too_large');
+    }
     _ensureCurrent();
     return (file: file, mime: 'video/mp4');
   }
@@ -523,9 +523,24 @@ class MediaSaver {
       if (['heic', 'heix', 'hevc', 'hevx', 'mif1', 'msf1']
           .any((brand) => starts(brand.codeUnits, 8))) return 'image/heic';
       if (starts('qt  '.codeUnits, 8)) return 'video/quicktime';
-      if (['isom', 'iso2', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ',
-            'mp4v', 'hev1', 'hvc1', '3gp4', '3gp5', 'MSNV', 'f4v ', 'dash']
-          .any((brand) => starts(brand.codeUnits, 8))) return 'video/mp4';
+      if ([
+        'isom',
+        'iso2',
+        'iso5',
+        'iso6',
+        'mp41',
+        'mp42',
+        'avc1',
+        'M4V ',
+        'mp4v',
+        'hev1',
+        'hvc1',
+        '3gp4',
+        '3gp5',
+        'MSNV',
+        'f4v ',
+        'dash'
+      ].any((brand) => starts(brand.codeUnits, 8))) return 'video/mp4';
       if (video == true &&
           !['avif', 'avis'].any((brand) => starts(brand.codeUnits, 8))) {
         return 'video/mp4';

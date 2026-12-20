@@ -11,7 +11,8 @@ class AppTheme extends ChangeNotifier {
     Future<String?> Function()? readPureBlack,
     Future<void> Function(String)? writePureBlack,
   })  : _read = read ??
-            (() => AppPreferencesStore.instance.read(_modeKey, legacy: _storage)),
+            (() =>
+                AppPreferencesStore.instance.read(_modeKey, legacy: _storage)),
         _write = write ??
             ((value) => AppPreferencesStore.instance
                 .write(_modeKey, value, legacy: _storage)),

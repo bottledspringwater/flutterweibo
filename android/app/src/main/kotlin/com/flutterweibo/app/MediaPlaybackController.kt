@@ -9,16 +9,25 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ActivityInfo
+import android.database.ContentObserver
 import android.graphics.drawable.Icon
+import android.hardware.SensorManager
 import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.LongSparseArray
 import android.util.Rational
+import android.view.OrientationEventListener
 import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.exoplayer.ExoPlayer
@@ -26,7 +35,6 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import io.flutter.plugins.videoplayer.VideoPlayer
 import io.flutter.plugins.videoplayer.VideoPlayerPlugin
 import kotlin.math.roundToInt
 
@@ -68,6 +76,40 @@ class MediaPlaybackController(
     private var lastIsPlaying = false
     private var lastIsLive = false
     private var backgroundPlaybackAllowed = false
+
+    private val orientationHandler = Handler(Looper.getMainLooper())
+    private var orientationSensorActive = false
+    private var candidateOrientation: String? = null
+    private var pendingOrientationRunnable: Runnable? = null
+    private var lastEmittedOrientation: String? = null
+    private var lastEmittedLocked: Boolean? = null
+    private var orientationOverridden = false
+    private var savedDisplayCutoutMode: Int? = null
+    private var savedSystemBarsBehavior: Int? = null
+
+    private val orientationListener by lazy {
+        object : OrientationEventListener(activity, SensorManager.SENSOR_DELAY_NORMAL) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (!orientationSensorActive || orientation == ORIENTATION_UNKNOWN) return
+                val detected = when (orientation) {
+                    in 335..359, in 0..25 -> "portrait"
+                    in 245..295 -> "landscape"
+                    in 65..115 -> "landscapeReverse"
+                    else -> return
+                }
+                debounceOrientation(detected)
+            }
+        }
+    }
+
+    // A stationary phone may produce no angle events when auto-rotate changes.
+    private val rotationObserver = object : ContentObserver(orientationHandler) {
+        override fun onChange(selfChange: Boolean) {
+            if (orientationSensorActive && pendingOrientationRunnable == null) {
+                lastEmittedOrientation?.let { debounceOrientation(it) }
+            }
+        }
+    }
 
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -144,7 +186,8 @@ class MediaPlaybackController(
                 .apply { isAccessible = true }.setBoolean(options, mix)
             val players = type.getDeclaredField("videoPlayers")
                 .apply { isAccessible = true }.get(plugin) as LongSparseArray<*>
-            val field = VideoPlayer::class.java.getDeclaredField("exoPlayer")
+            val field = Class.forName("io.flutter.plugins.videoplayer.VideoPlayer")
+                .getDeclaredField("exoPlayer")
                 .apply { isAccessible = true }
             val attributes = AudioAttributes.Builder()
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
@@ -164,8 +207,112 @@ class MediaPlaybackController(
         return hasAudiblePlayer
     }
 
+    private fun startOrientationSensor() {
+        if (orientationSensorActive || !orientationListener.canDetectOrientation()) return
+        orientationSensorActive = true
+        orientationListener.enable()
+        runCatching {
+            activity.contentResolver.registerContentObserver(
+                Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
+                false,
+                rotationObserver,
+            )
+        }
+    }
+
+    private fun stopOrientationSensor() {
+        if (!orientationSensorActive) return
+        orientationSensorActive = false
+        pendingOrientationRunnable?.let { orientationHandler.removeCallbacks(it) }
+        pendingOrientationRunnable = null
+        candidateOrientation = null
+        lastEmittedOrientation = null
+        lastEmittedLocked = null
+        orientationListener.disable()
+        runCatching { activity.contentResolver.unregisterContentObserver(rotationObserver) }
+    }
+
+    private fun rotationLocked(): Boolean = runCatching {
+        Settings.System.getInt(
+            activity.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1,
+        ) == 0
+    }.getOrDefault(false)
+
+    private fun debounceOrientation(detected: String) {
+        if (candidateOrientation == detected) return
+        pendingOrientationRunnable?.let { orientationHandler.removeCallbacks(it) }
+        pendingOrientationRunnable = null
+        candidateOrientation = null
+        if (detected == lastEmittedOrientation && rotationLocked() == lastEmittedLocked) return
+
+        candidateOrientation = detected
+        val pending = Runnable {
+            pendingOrientationRunnable = null
+            candidateOrientation = null
+            if (!orientationSensorActive) return@Runnable
+            val locked = rotationLocked()
+            if (detected == lastEmittedOrientation && locked == lastEmittedLocked) return@Runnable
+            lastEmittedOrientation = detected
+            lastEmittedLocked = locked
+            channel.invokeMethod(
+                "onPhysicalOrientationChanged",
+                mapOf("orientation" to detected, "systemRotationLocked" to locked),
+            )
+        }
+        pendingOrientationRunnable = pending
+        orientationHandler.postDelayed(pending, 220L)
+    }
+
+    private fun setVideoFullscreenOrientation(mode: String, immersive: Boolean) {
+        val target = when (mode) {
+            "landscape" -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            "landscapeReverse" -> ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+            "portrait" -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (activity.requestedOrientation != target) activity.requestedOrientation = target
+        orientationOverridden = target != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED || immersive
+
+        val window = activity.window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val cutoutMode = if (immersive) {
+            if (savedDisplayCutoutMode == null) {
+                savedDisplayCutoutMode = window.attributes.layoutInDisplayCutoutMode
+                savedSystemBarsBehavior = controller.systemBarsBehavior
+            }
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            savedSystemBarsBehavior?.let { controller.systemBarsBehavior = it }
+            savedSystemBarsBehavior = null
+            savedDisplayCutoutMode.also { savedDisplayCutoutMode = null }
+        }
+        val attrs = window.attributes
+        if (cutoutMode != null && attrs.layoutInDisplayCutoutMode != cutoutMode) {
+            attrs.layoutInDisplayCutoutMode = cutoutMode
+            window.attributes = attrs
+        }
+    }
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "startOrientationSensor" -> activity.runOnUiThread {
+                startOrientationSensor()
+                result.success(null)
+            }
+            "stopOrientationSensor" -> activity.runOnUiThread {
+                stopOrientationSensor()
+                result.success(null)
+            }
+            "setVideoFullscreenOrientation" -> activity.runOnUiThread {
+                val args = call.arguments as? Map<*, *>
+                val mode = args?.get("mode") as? String ?: "default"
+                setVideoFullscreenOrientation(mode, args?.get("immersive") == true)
+                result.success(null)
+            }
             "setKeepScreenOn" -> {
                 setKeepScreenOn(call.arguments == true)
                 result.success(null)
@@ -569,6 +716,10 @@ class MediaPlaybackController(
     }
 
     fun dispose() {
+        activity.runOnUiThread {
+            stopOrientationSensor()
+            if (orientationOverridden) setVideoFullscreenOrientation("default", false)
+        }
         setKeepScreenOn(false)
         if (receiverRegistered) {
             runCatching { activity.unregisterReceiver(remoteReceiver) }

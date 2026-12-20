@@ -1,4 +1,3 @@
-import 'package:flutterweibo/feed/feed_data.dart';
 import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -111,7 +110,7 @@ void main() {
     final receivedCalls = desktopReceived;
     await api.fetch(MessageKind.comments, 1);
     expect(mobileReceived, 2);
-    expect(mobileSent, 1);
+    expect(mobileSent, 0, reason: 'desktop answered; mobile is not read');
     expect(desktopReceived, receivedCalls + 1);
   });
 
@@ -128,7 +127,7 @@ void main() {
   });
 
   test(
-      'an empty last page cannot confirm completion while the other source fails',
+      'an empty desktop last page ends paging without consulting the other site',
       () async {
     final api = MessagesApi(
         getJson: (_) async => throw StateError('unavailable'),
@@ -146,10 +145,11 @@ void main() {
         });
     final first = await api.fetch(MessageKind.comments, 1,
         commentCategory: CommentCategory.sent);
-    await expectLater(
-        api.fetch(MessageKind.comments, 2,
-            cursor: first.nextCursor, commentCategory: CommentCategory.sent),
-        throwsA(isA<FeedException>()));
+    final last = await api.fetch(MessageKind.comments, 2,
+        cursor: first.nextCursor, commentCategory: CommentCategory.sent);
+    expect(last.items, isEmpty);
+    expect(last.nextCursor, isNull);
+    expect(last.source, 'desktop');
   });
 
   testWidgets('comment tabs load lazily and preserve their own cursor and rows',

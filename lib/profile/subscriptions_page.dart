@@ -1,4 +1,5 @@
 import '../reading/cached_image.dart';
+import '../reading/reading_store.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import 'dart:async';
 import 'package:clock/clock.dart';
@@ -10,6 +11,7 @@ import '../widgets/auto_pagination.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
 import '../feed/feed_data.dart';
+import '../feed/post_snapshot.dart';
 import '../feed/post_card.dart';
 import '../identity/user_identity.dart';
 import '../identity/user_name.dart';
@@ -35,6 +37,7 @@ class SubscriptionsPage extends StatefulWidget {
       this.tabController,
       this.isCurrentSession,
       this.store,
+      this.reading,
       this.detailApi,
       this.autoRefreshOnInit = true});
   final SubscriptionsApi api;
@@ -44,6 +47,7 @@ class SubscriptionsPage extends StatefulWidget {
   final TabPageController? tabController;
   final bool Function()? isCurrentSession;
   final SubscriptionStore? store;
+  final ReadingStore? reading;
   final PostDetailApi? detailApi;
   final bool autoRefreshOnInit;
   @override
@@ -57,9 +61,13 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
   String get _scope => 'subscriptions:${widget.api.uid}';
 
   late final _store = widget.store ?? SubscriptionStore(uid: widget.api.uid);
+  // The parent keys the page by account and both session generations.
+  late final _sourceApi = widget.api;
+  bool _revalidateSpecial = true;
   late final _feed = SubscriptionFeedController(
       loadUser: (uid, cursor) => widget.api.authorPosts(uid, cursor),
-      loadSpecial: (cursor) => widget.api.specialPosts(cursor));
+      loadSpecial: (cursor) =>
+          _sourceApi.specialPosts(cursor, revalidate: _revalidateSpecial));
   final _feedScroll = ScrollController(), _accountScroll = ScrollController();
   ScrollController get _timelineScroll =>
       widget.scrollController ?? _feedScroll;
@@ -116,7 +124,55 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     }
   }
 
+  static const _index = 'subscriptions:local:v1';
+
+  Future<void> _restoreLocal() async {
+    final store = widget.reading, users = _feedUserIds, owner = widget.api.uid;
+    if (store == null || users.isEmpty) return;
+    final generation = store.generation;
+    try {
+      final snapshots = await Future.wait([
+        store.loadSharedSnapshot(owner, _index),
+        store.loadTimeline(owner, 'latest'),
+      ]);
+      if (!_isCurrent ||
+          !identical(users, _feedUserIds) ||
+          !store.isCurrent(owner, generation)) return;
+      _feed.seedLocal(
+          snapshots.expand((data) => ReadingStore.decodePosts(data['posts'])));
+    } catch (_) {
+      // An unavailable cache must not block an explicit reload.
+    }
+  }
+
+  Future<void> _saveLocal(int? generation) async {
+    final store = widget.reading, owner = widget.api.uid;
+    if (!_isCurrent ||
+        store == null ||
+        generation == null ||
+        !store.isCurrent(owner, generation)) return;
+    final local = _feedUserIds.toSet();
+    final posts =
+        _feed.posts.where((p) => local.contains(p.authorUid)).take(100);
+    try {
+      await store.saveSharedSnapshot(
+          owner, _index, {'posts': posts.map(postToSnapshot).toList()},
+          expectedGeneration: generation);
+    } catch (_) {
+      // Persistence is optional.
+    }
+  }
+
+  Future<void> _loadMore() async {
+    final generation = widget.reading?.generation;
+    final users = _feedUserIds;
+    await _feed.loadMore();
+    if (_isCurrent && identical(users, _feedUserIds) && _feed.error == null)
+      await _saveLocal(generation);
+  }
+
   Future<void> _refreshFeed() async {
+    final generation = widget.reading?.generation;
     final users = _feedUserIds;
     final uid = widget.api.uid;
     final startedAt = clock.now();
@@ -136,6 +192,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
       _lastSyncedAt = changedDuringLoad ? startedAt : clock.now();
       bus.recordSuccess(_scope);
       if (!changedDuringLoad) {
+        unawaited(_saveLocal(generation));
         bus.clearDirty(AppMutationDomain.subscriptions, ownerUid: uid);
       }
     }
@@ -162,6 +219,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     final bus = AppMutationBus.instance;
     final dirty = bus.isDirty(AppMutationDomain.subscriptions,
         since: _lastSyncedAt, ownerUid: widget.api.uid);
+    _revalidateSpecial = dirty;
     final nearTop =
         !_timelineScroll.hasClients || _timelineScroll.offset <= 120.0;
     final stale = nearTop &&
@@ -173,11 +231,12 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                 _feed.error != null ||
                 _feedStale ||
                 stale))) {
-      unawaited(_refreshTimeline());
+      unawaited(_refreshTimeline(automatic: true));
     }
   }
 
-  Future<void> _refreshTimeline() async {
+  Future<void> _refreshTimeline({bool automatic = false}) async {
+    if (!automatic) _revalidateSpecial = true;
     if (_initializing || !_isCurrent) return;
     if (_initialError != null) {
       await _initialize();
@@ -218,6 +277,8 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         _initialError = null;
       });
       _configure();
+      if (widget.reading != null) await _restoreLocal();
+      if (!_isCurrent) return;
       if (widget.autoRefreshOnInit) {
         await _runFeedRefresh();
       } else {
@@ -241,6 +302,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     final includeSpecial = _store.includeSpecial;
     if (_feedIncludesSpecial == includeSpecial &&
         listEquals(userIds, _feedUserIds)) return false;
+    _revalidateSpecial = true;
     _feedUserIds = userIds;
     _feedIncludesSpecial = includeSpecial;
     _activeFeedRefresh = null;
@@ -581,7 +643,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                 _feed.error == null &&
                 _feed.hasMore,
             progress: (_feed.pages, _feed.posts.length),
-            onLoadMore: _feed.loadMore,
+            onLoadMore: _loadMore,
             child: ListView.builder(
                 key: PageStorageKey('subscription-timeline:${widget.api.uid}'),
                 controller: _timelineScroll,
@@ -626,7 +688,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
                       loading: _initializing || _feed.loading,
                       hasMore: _feed.hasMore,
                       error: _initialError ?? _feed.error?.displayMessage,
-                      onLoadMore: _feed.loadMore,
+                      onLoadMore: _loadMore,
                       onRetry:
                           _initialError == null ? _feed.retry : _initialize,
                       endLabel: _feed.posts.isEmpty

@@ -40,6 +40,7 @@ import UniformTypeIdentifiers
   private let mediaPlayback = MediaPlaybackController()
   private let imageVision = ImageVision()
   private let photoCompressor = PhotoCompressor()
+  private let nativeHttp = NativeHttpBridge()
   private let cloudBackup = CloudBackup()
   private let livePhotoSaver = LivePhotoSaver()
   private lazy var chatFiles = ChatFiles(presenter: {
@@ -47,6 +48,13 @@ import UniformTypeIdentifiers
       .filter { $0.activationState == .foregroundActive }
       .flatMap { $0.windows }.first(where: { $0.isKeyWindow })?.rootViewController
   })
+
+  override func application(
+    _ application: UIApplication,
+    supportedInterfaceOrientationsFor window: UIWindow?
+  ) -> UIInterfaceOrientationMask {
+    return mediaPlayback.supportedInterfaceOrientations(for: window)
+  }
 
   override func application(
     _ application: UIApplication,
@@ -71,6 +79,7 @@ import UniformTypeIdentifiers
     cloudBackup.register(messenger: engineBridge.applicationRegistrar.messenger())
     imageVision.register(messenger: engineBridge.applicationRegistrar.messenger())
     photoCompressor.register(messenger: engineBridge.applicationRegistrar.messenger())
+    nativeHttp.register(messenger: engineBridge.applicationRegistrar.messenger())
     audioRecorder.register(messenger: engineBridge.applicationRegistrar.messenger())
     mediaPlayback.register(messenger: engineBridge.applicationRegistrar.messenger())
     let translation = FlutterMethodChannel(

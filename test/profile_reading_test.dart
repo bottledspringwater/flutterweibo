@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
+import 'package:flutterweibo/profile/profile_api.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
 
@@ -76,6 +77,9 @@ Future<void> waitReadingReady(WidgetTester tester) async {
 }
 
 void main() {
+  // Each fixture uses the same viewer and author with different server data.
+  tearDown(ProfileMemoryCache.clear);
+
   for (final wheel in [false, true])
     testWidgets(
         'profile ${wheel ? 'mouse' : 'touch'} reopens at top and explicitly resumes an older cached row precisely',
