@@ -13,6 +13,17 @@ import '../feed/feed_data.dart';
 import 'cookie_backup.dart';
 import 'weibo_site.dart';
 
+bool _isDeletedCookieValue(String value) =>
+    value.isEmpty || value.toLowerCase() == 'deleted';
+
+int? _cookieExpiresMs(io.Cookie cookie) {
+  final age = cookie.maxAge;
+  if (age == null) return cookie.expires?.millisecondsSinceEpoch;
+  return age <= 0
+      ? 0
+      : DateTime.now().add(Duration(seconds: age)).millisecondsSinceEpoch;
+}
+
 class SessionSnapshot {
   const SessionSnapshot(
       {required this.cookieHeader,
@@ -31,6 +42,7 @@ abstract class SessionCookieStore {
   Future<String> userAgent();
   Future<void> write(io.Cookie cookie);
   Future<void> restoreCookie(Cookie cookie) async {
+    if (_isDeletedCookieValue('${cookie.value}')) return;
     final restored = io.Cookie(cookie.name, '${cookie.value}')
       ..domain = cookie.domain
       ..path = cookie.path ?? '/'
@@ -70,13 +82,34 @@ class NativeSessionCookieStore extends SessionCookieStore {
 
   @override
   Future<void> write(io.Cookie cookie) async {
+    final expiresDate = _cookieExpiresMs(cookie);
+    if (_isDeletedCookieValue(cookie.value) ||
+        (expiresDate != null &&
+            expiresDate <= DateTime.now().millisecondsSinceEpoch)) {
+      for (final domain in [
+        cookie.domain,
+        if (cookie.domain == null) '.${site.cookieDomain}',
+      ]) {
+        try {
+          await CookieManager.instance().deleteCookie(
+              url: _url,
+              name: cookie.name,
+              domain: domain,
+              path: cookie.path ?? '/');
+        } catch (_) {
+          // Try each scope independently, even if the first deletion failed.
+        }
+      }
+      return;
+    }
+
     final stored = await CookieManager.instance().setCookie(
       url: _url,
       name: cookie.name,
       value: cookie.value,
       domain: cookie.domain,
       path: cookie.path ?? '/',
-      expiresDate: cookie.expires?.millisecondsSinceEpoch,
+      expiresDate: expiresDate,
       maxAge: cookie.maxAge,
       isSecure: cookie.secure,
       isHttpOnly: cookie.httpOnly,
@@ -87,6 +120,7 @@ class NativeSessionCookieStore extends SessionCookieStore {
 
   @override
   Future<void> restoreCookie(Cookie cookie) async {
+    if (_isDeletedCookieValue('${cookie.value}')) return;
     final stored = await CookieManager.instance().setCookie(
         url: _url,
         name: cookie.name,
@@ -246,6 +280,26 @@ class WebSession extends ChangeNotifier {
     }
   }
 
+  /// Roll back unverified WebView writes without importing the native jar.
+  Future<void> reassertKnownCookies() {
+    final generation = _generation;
+    if (!canOpenContent) return Future.value();
+    return _writes = _writes.catchError((Object _) {}).then((_) async {
+      bool current() => canOpenContent && generation == _generation;
+      if (!current() || !_hydrated) return;
+      final known = _knownCookies.where(_usable);
+      // A failed SSO redirect can create a SUB where none existed. Without
+      // removing it, the next foreground restore would import that identity.
+      if (fingerprint(known) == null) {
+        await _store.write(io.Cookie('SUB', '')..maxAge = 0);
+      }
+      for (final cookie in known) {
+        if (!current()) return;
+        await _store.restoreCookie(cookie);
+      }
+    });
+  }
+
   Future<bool> restore({InAppWebViewController? controller}) {
     final generation = _generation;
     final operation = _writes.catchError((Object _) {}).then((_) async {
@@ -260,18 +314,34 @@ class WebSession extends ChangeNotifier {
           final saved = await _backup?.read() ?? <Cookie>[];
           if (!current()) return false;
           _knownCookies = saved;
-          final native = await _store.read(null);
-          for (final cookie in saved) {
+        }
+        final native = await _store.read(null);
+        if (!current()) return false;
+        final restoredMissing = <Cookie>[];
+        if (controller == null && _webFlows == 0) {
+          for (final cookie in List<Cookie>.of(_knownCookies)) {
             if (!current()) return false;
             if (!_usable(cookie) ||
-                native.any((c) => c.name == cookie.name && _usable(c)))
+                native.any((c) => c.name == cookie.name && _usable(c))) {
               continue;
+            }
             await _store.restoreCookie(cookie);
+            restoredMissing.add(cookie);
           }
-          if (!current()) return false;
-          _hydrated = true;
         }
-        final cookies = _withKnownMetadata(await _store.read(controller));
+        if (!current()) return false;
+        _hydrated = true;
+        var cookies = _withKnownMetadata(await _store.read(controller));
+        if (controller == null &&
+            _webFlows == 0 &&
+            restoredMissing.isNotEmpty) {
+          // WebKit may acknowledge writes before the next read sees them.
+          cookies = [
+            ...cookies,
+            for (final c in restoredMissing)
+              if (_usable(c) && !cookies.any((x) => x.name == c.name)) c,
+          ];
+        }
         final userAgent = _userAgent ?? await _store.userAgent();
         if (!current()) return false;
         _cookies = cookies;
@@ -369,43 +439,45 @@ class WebSession extends ChangeNotifier {
         }
         if (!current()) return;
         changed = true;
+        final expiresMs = _cookieExpiresMs(cookie);
+        final deleted = _isDeletedCookieValue(cookie.value) ||
+            (expiresMs != null &&
+                expiresMs <= DateTime.now().millisecondsSinceEpoch);
         _knownCookies.removeWhere((c) => c.name == cookie.name);
-        _knownCookies.add(Cookie(
-            name: cookie.name,
-            value: cookie.value,
-            domain: cookie.domain,
-            path: cookie.path ?? '/',
-            isSecure: cookie.secure,
-            isHttpOnly: cookie.httpOnly,
-            expiresDate: cookie.maxAge != null
-                ? DateTime.now()
-                    .add(Duration(seconds: cookie.maxAge!))
-                    .millisecondsSinceEpoch
-                : cookie.expires?.millisecondsSinceEpoch));
+        if (!deleted) {
+          _knownCookies.add(Cookie(
+              name: cookie.name,
+              value: cookie.value,
+              domain: cookie.domain,
+              path: cookie.path ?? '/',
+              isSecure: cookie.secure,
+              isHttpOnly: cookie.httpOnly,
+              expiresDate: expiresMs));
+        }
       }
       if (current() && changed) {
         final priorUsable = _cookies.where(_usable).toList();
         final hadSub = priorFingerprint != null;
-        final responseTouchedSub =
-            cookies.any((c) => c.name == 'SUB' && site.acceptsDomain(c.domain));
+        final touchedNames = {
+          for (final c in cookies)
+            if (site.acceptsDomain(c.domain)) c.name,
+        };
         var latest = _withKnownMetadata(await _store.read(null));
-        if (current() &&
-            hadSub &&
-            !responseTouchedSub &&
-            fingerprint(latest) == null) {
-          final restoredSub =
-              priorUsable.where((c) => c.name == 'SUB').toList();
-          for (final sub in restoredSub) {
-            if (!current()) return;
-            try {
-              await _store.restoreCookie(sub);
-            } catch (_) {}
+        final missingPrior = [
+          for (final c in priorUsable)
+            if (!touchedNames.contains(c.name) &&
+                !latest.any((x) => x.name == c.name))
+              c,
+        ];
+        for (final c in missingPrior) {
+          if (!current()) return;
+          try {
+            await _store.restoreCookie(c);
+          } catch (_) {
+            // Keep the backup so a foreground restore can retry.
           }
-          latest = [
-            ...restoredSub,
-            ...latest.where((c) => c.name != 'SUB'),
-          ];
         }
+        latest = [...missingPrior, ...latest];
         if (current()) {
           _cookies = latest;
           _knownCookies = List.of(latest);
@@ -427,7 +499,11 @@ class WebSession extends ChangeNotifier {
     return _writes;
   }
 
+  static bool hasCookieValue(Cookie cookie) =>
+      !_isDeletedCookieValue('${cookie.value}');
+
   bool _usable(Cookie cookie) =>
+      hasCookieValue(cookie) &&
       site.acceptsDomain(cookie.domain) &&
       (cookie.path == null || cookie.path == '/') &&
       (cookie.expiresDate == null ||

@@ -87,8 +87,16 @@ class ChatAttachmentLoader {
       }
       // Ask the native jar for this exact URL: host-only desktop cookies must
       // not be forwarded to its attachment subdomain.
-      final cookies = _usableCookies(await _cookiesFor(uri));
+      var cookies = _usableCookies(await _cookiesFor(uri));
       ensureCurrent();
+      if (!cookies.any((c) => c.name == 'SUB') &&
+          session.canOpenContent &&
+          session.loginFingerprint != null) {
+        await session.restore();
+        ensureCurrent();
+        cookies = _usableCookies(await _cookiesFor(uri));
+        ensureCurrent();
+      }
       if (cookies.isEmpty)
         throw const HttpException('Private attachment login unavailable');
       final client = _ensureClient();
@@ -184,6 +192,7 @@ class ChatAttachmentLoader {
       for (final cookie in cookies)
         if (token.hasMatch(cookie.name) &&
             cookie.value is String &&
+            WebSession.hasCookieValue(cookie) &&
             octets.hasMatch(cookie.value as String) &&
             !(cookie.isSessionOnly != true &&
                 cookie.expiresDate != null &&

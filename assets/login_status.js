@@ -17,13 +17,14 @@ try {
   const json = await response.json();
   const data = json && json.data;
   if (!json || (json.ok !== 1 && json.ok !== true) || !data) return false;
+  const expected = typeof expectedUid === 'undefined' || expectedUid === null || expectedUid === '' ? null : String(expectedUid);
   if (!mobile) {
-    const expected = typeof expectedUid === 'undefined' ? null : expectedUid;
     return (typeof data === 'string' || Number.isSafeInteger(data)) &&
-      /^[1-9]\d*$/.test(String(data)) && (!expected || String(data) === String(expected));
+      /^[1-9]\d*$/.test(String(data)) && (!expected || String(data) === expected);
   }
   if (!/^[1-9]\d*$/.test(String(data.uid || ''))) return false;
-  return data.login === true || data.login === 1 || data.login === '1';
+  return (!expected || String(data.uid) === expected) &&
+    (data.login === true || data.login === 1 || data.login === '1');
 } finally {
   clearTimeout(timeout);
 }

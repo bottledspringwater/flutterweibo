@@ -34,6 +34,77 @@ class MemoryCookieStore extends SessionCookieStore {
 }
 
 void main() {
+  const names = ['SUB', 'SSOLoginState', 'MLOGIN', 'XSRF-TOKEN'];
+  List<Cookie> sessionCookies() =>
+      [for (final name in names) Cookie(name: name, value: 'v-$name')];
+
+  for (final lag in [false, true]) {
+    test('foreground restore repairs evicted cookies (read lag: $lag)',
+        () async {
+      final store = lag
+          ? (MemoryCookieStore()..cookies = sessionCookies())
+          : _BackupTestStore(sessionCookies());
+      final backup = _MemoryCookieBackup([]);
+      final session = WebSession(store: store, backup: backup);
+      addTearDown(session.dispose);
+      await session.restore();
+      store.cookies = [];
+      expect(await session.restore(), isTrue);
+      expect(store is _BackupTestStore ? store.restoredNames : store.writes,
+          names);
+      expect(session.exportCookies().map((c) => c.name), names);
+      expect(backup.saved.map((c) => c.name), names);
+      expect(session.snapshot.xsrfToken, 'v-XSRF-TOKEN');
+    });
+  }
+
+  test('a web flow never reinstalls evicted credentials', () async {
+    final store = _BackupTestStore(sessionCookies());
+    final session = WebSession(store: store);
+    addTearDown(session.dispose);
+    await session.restore();
+    store.cookies = [];
+    await session.beginWebFlow();
+    expect(store.restoredNames, isEmpty);
+    session.endWebFlow();
+  });
+
+  test('response write repairs every untouched cookie lost by WebKit',
+      () async {
+    final store = _DropOnWriteStore(sessionCookies());
+    final backup = _MemoryCookieBackup([]);
+    final session = WebSession(store: store, backup: backup);
+    addTearDown(session.dispose);
+    await session.restore();
+    await session
+        .acceptResponseCookies([io.Cookie('OTHER', 'new')], session.generation);
+    expect(store.restoredNames, names);
+    expect(backup.saved.map((c) => c.name), [...names, 'OTHER']);
+  });
+
+  for (final deletion in [
+    io.Cookie('SUB', 'deleted'),
+    io.Cookie('SUB', 'DELETED'),
+    io.Cookie('SUB', ''),
+    io.Cookie('SUB', 'old')..maxAge = 0,
+  ]) {
+    test('SUB deletion (${deletion.value}, maxAge ${deletion.maxAge}) persists',
+        () async {
+      final store = _DropOnWriteStore(sessionCookies());
+      final backup = _MemoryCookieBackup([]);
+      final session = WebSession(store: store, backup: backup);
+      addTearDown(session.dispose);
+      await session.restore();
+      await session.acceptResponseCookies([deletion], session.generation);
+      expect(session.loginFingerprint, isNull);
+      expect(backup.saved.map((c) => c.name), names.skip(1));
+      store.cookies = [];
+      await session.restore();
+      expect(store.restoredNames, isNot(contains('SUB')));
+      expect(session.loginFingerprint, isNull);
+    });
+  }
+
   test('web session handoff rejects late cookies and pauses API snapshots',
       () async {
     final store = MemoryCookieStore();
@@ -179,7 +250,7 @@ void main() {
       path: '/',
       expiresDate: future.millisecondsSinceEpoch,
     );
-    final store = _DropSubOnWriteStore([initialSub]);
+    final store = _DropOnWriteStore([initialSub]);
     final backup = _MemoryCookieBackup([initialSub]);
     final session = WebSession(store: store, backup: backup);
     addTearDown(session.dispose);
@@ -237,14 +308,15 @@ class _BackupTestStore extends MemoryCookieStore {
   }
 }
 
-class _DropSubOnWriteStore extends _BackupTestStore {
-  _DropSubOnWriteStore(super.initial);
+class _DropOnWriteStore extends _BackupTestStore {
+  _DropOnWriteStore(super.initial);
 
   @override
   Future<void> write(io.Cookie cookie) async {
     await super.write(cookie);
-    // Simulate iOS WebKit dropping SUB while writing an unrelated cookie.
-    cookies = cookies.where((c) => c.name != 'SUB').toList();
+    // Simulate WebKit dropping all previous cookies during a write.
+    cookies = [];
+    if (cookie.maxAge == 0) return;
     if (cookie.expires == null || cookie.expires!.isAfter(DateTime.now())) {
       cookies.add(Cookie(
         name: cookie.name,

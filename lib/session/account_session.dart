@@ -13,6 +13,8 @@ class AccountSession extends ChangeNotifier {
       {required this.session,
       required this.getJson,
       this.fetchName,
+      this.silentRenew,
+      this.knownUid,
       this.fetchProfile,
       this.diagnostics,
       DateTime Function()? now})
@@ -28,6 +30,8 @@ class AccountSession extends ChangeNotifier {
   UserProfile? profile;
   final Future<UserProfile> Function(String uid)? fetchProfile;
   final Future<String> Function(String uid)? fetchName;
+  final Future<bool> Function(String expectedUid)? silentRenew;
+  final String? Function()? knownUid;
   final DiagnosticLog? diagnostics;
   final DateTime Function() _now;
   DateTime? _lastCheck;
@@ -118,29 +122,79 @@ class AccountSession extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      final ready = await session.restore();
+      var ready = await session.restore();
       if (!current()) return;
       // Let the UI restore its local landing before waiting for the network.
       await onLocalRestored?.call();
       if (!current()) return;
-      if (!ready) {
-        if (session.restoreFailed)
-          throw const FeedException(Copy.unableToRestoreLogin);
+      final candidateUid = expectedUid ?? uid ?? knownUid?.call();
+      var triedSilentRenew = false;
+      var renewed = false;
+      Future<bool> tryRenew() async {
+        final renew = silentRenew;
+        if (!current() ||
+            triedSilentRenew ||
+            candidateUid == null ||
+            renew == null) return false;
+        triedSilentRenew = true;
+        try {
+          renewed = await renew(candidateUid) && current();
+        } catch (_) {
+          // Keep the original authentication result if SSO is unavailable.
+        }
+        return renewed;
+      }
+
+      void signedOut() {
         uid = null;
         name = null;
         profile = null;
-        status = wasKnown ? AccountStatus.expired : AccountStatus.guest;
+        status = wasKnown ||
+                candidateUid != null ||
+                (matchesSavedAccount?.call() ?? false)
+            ? AccountStatus.expired
+            : AccountStatus.guest;
+      }
+
+      if ((!ready || session.loginFingerprint == null) &&
+          !session.restoreFailed &&
+          await tryRenew()) {
+        ready = await session.restore();
+      }
+      if (!current()) return;
+      if (!ready) {
+        if (session.restoreFailed)
+          throw const FeedException(Copy.unableToRestoreLogin);
+        signedOut();
       } else {
-        final json = await getJson(Uri.https('m.weibo.cn', '/api/config'));
+        Future<Map<String, dynamic>> config() async {
+          final json = await getJson(Uri.https('m.weibo.cn', '/api/config'));
+          requireSuccess(json);
+          return asMap(json['data']);
+        }
+
+        bool loggedOut(Object? value) =>
+            value == false || value == 0 || value == '0';
+        Map<String, dynamic> data;
+        try {
+          data = await config();
+        } on FeedException catch (error) {
+          if (!error.needsSession || error.rateLimited || !await tryRenew())
+            rethrow;
+          data = await config();
+        }
         if (!current()) return;
-        requireSuccess(json);
-        final data = asMap(json['data']);
+        if (loggedOut(data['login']) && await tryRenew()) {
+          data = await config();
+        }
+        if (!current()) return;
         final login = data['login'];
         if (login == true || login == 1 || login == '1') {
           final id = '${data['uid'] ?? ''}';
           if (!RegExp(r'^[1-9]\d*$').hasMatch(id))
             throw const FeedException(Copy.loginIdentityNotVerified);
-          if (expectedUid != null && expectedUid != id) {
+          if ((expectedUid != null && expectedUid != id) ||
+              (renewed && id != candidateUid)) {
             throw const FeedException(
                 Copy.theWebSessionsBelongToDifferentAccounts);
           }
@@ -170,13 +224,8 @@ class AccountSession extends ChangeNotifier {
               }
             }());
           }
-        } else if (login == false || login == 0 || login == '0') {
-          uid = null;
-          name = null;
-          profile = null;
-          status = wasKnown || (matchesSavedAccount?.call() ?? false)
-              ? AccountStatus.expired
-              : AccountStatus.guest;
+        } else if (loggedOut(login)) {
+          signedOut();
         } else {
           throw const FeedException(Copy.unexpectedLoginResponseFormat);
         }
