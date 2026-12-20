@@ -1,16 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
-enum UnicodeTextRunKind { ordinary, colorEmoji, isolatedSymbol }
+enum UnicodeTextRunKind { ordinary, colorEmoji, isolatedSymbol, combiningMarks }
 
 typedef UnicodeTextRun = ({String text, UnicodeTextRunKind kind});
 
-/// Splits [text] into unbroken Unicode grapheme clusters, coalescing any
-/// compound emoji + skin-tone modifier + ZWJ + gender/symbol + VS16 sequence
-/// so it can never split mid-sequence across adjacent spans.
+/// Coalesces compound emoji before separating cross-script ornaments
+/// that would otherwise be shaped in the same font as the base.
 List<String> splitUnicodeClusters(String text) {
   if (text.isEmpty) return const [];
   final raw = text.characters.toList(growable: false);
-  if (raw.length <= 1) return raw;
   final merged = <String>[];
   var i = 0;
   while (i < raw.length) {
@@ -19,10 +17,120 @@ List<String> splitUnicodeClusters(String text) {
       current += raw[i + 1];
       i++;
     }
-    merged.add(current);
+    _splitTrailingCrossScriptMarks(current, merged);
     i++;
   }
   return merged;
+}
+
+bool _isTibetanCodePoint(int cp) =>
+    (cp >= 0x0F00 && cp <= 0x0FFF) || cp == 0x25CC;
+
+bool _isTibetanCombiningMark(int cp) =>
+    (cp >= 0x0F18 && cp <= 0x0F19) ||
+    cp == 0x0F35 ||
+    cp == 0x0F37 ||
+    cp == 0x0F39 ||
+    (cp >= 0x0F3E && cp <= 0x0F3F) ||
+    (cp >= 0x0F71 && cp <= 0x0F84) ||
+    (cp >= 0x0F86 && cp <= 0x0F87) ||
+    (cp >= 0x0F8D && cp <= 0x0F97) ||
+    (cp >= 0x0F99 && cp <= 0x0FBC) ||
+    cp == 0x0FC6;
+
+bool isSyllabicAboveCombiningMarks(String marks) =>
+    marks.isNotEmpty &&
+    marks.runes.every((cp) =>
+        cp == 0x0F72 ||
+        (cp >= 0x0F7A && cp <= 0x0F80) ||
+        (cp >= 0x0F82 && cp <= 0x0F84) ||
+        (cp >= 0x0F86 && cp <= 0x0F87));
+
+bool _isNonEmojiCombiningMark(int cp) =>
+    _isTibetanCombiningMark(cp) ||
+    (cp >= 0x0300 && cp <= 0x036F) ||
+    (cp >= 0x0483 && cp <= 0x0489) ||
+    (cp >= 0x0591 && cp <= 0x05C7) ||
+    (cp >= 0x0610 && cp <= 0x061A) ||
+    (cp >= 0x064B && cp <= 0x065F) ||
+    cp == 0x0670 ||
+    (cp >= 0x06D6 && cp <= 0x06ED) ||
+    cp == 0x0E31 ||
+    (cp >= 0x0E34 && cp <= 0x0E3A) ||
+    (cp >= 0x0E47 && cp <= 0x0E4E) ||
+    (cp >= 0x1AB0 && cp <= 0x1AFF) ||
+    (cp >= 0x1DC0 && cp <= 0x1DFF) ||
+    (cp >= 0x20D0 && cp <= 0x20E2) ||
+    (cp >= 0x20E4 && cp <= 0x20FF) ||
+    (cp >= 0xFE20 && cp <= 0xFE2F);
+
+bool _isSelector(int cp) => cp == 0xFE0F || cp == 0xFE0E;
+bool _isRegionalIndicator(int cp) => cp >= 0x1F1E6 && cp <= 0x1F1FF;
+bool _isTag(int cp) => cp >= 0xE0020 && cp <= 0xE007F;
+
+// Called only for multi-rune clusters. Keep presentation and sequence
+// controls with the pictograph even when another script's marks follow.
+int _emojiPrefixRuneCount(List<int> runes) {
+  final first = runes.first;
+  if (first == 0x23 || first == 0x2A || (first >= 0x30 && first <= 0x39)) {
+    if (runes[1] == 0x20E3) return 2;
+    return runes.length >= 3 && _isSelector(runes[1]) && runes[2] == 0x20E3
+        ? 3
+        : 0;
+  }
+  if (first == 0xA9 || first == 0xAE || first == 0x2122) {
+    return _isSelector(runes[1]) ? 2 : 0;
+  }
+  if (_isRegionalIndicator(first))
+    return _isRegionalIndicator(runes[1]) ? 2 : 1;
+  if (!_isEmojiOrFuturePictograph(first)) return 0;
+  var i = 1;
+  if (_isTag(runes[i])) {
+    while (i < runes.length && _isTag(runes[i])) {
+      i++;
+    }
+    return i;
+  }
+  while (i < runes.length) {
+    if (_isSelector(runes[i]) || _isEmojiModifier(runes[i])) {
+      i++;
+    } else if (runes[i] == 0x200D &&
+        i + 1 < runes.length &&
+        (_isEmojiOrFuturePictograph(runes[i + 1]) ||
+            _isZwjTrailingSymbol(runes[i + 1]))) {
+      i += 2;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+void _splitTrailingCrossScriptMarks(String cluster, List<String> out) {
+  if (cluster.length == 1) {
+    out.add(cluster);
+    return;
+  }
+  final runes = cluster.runes.toList(growable: false);
+  if (runes.length <= 1) {
+    out.add(cluster);
+    return;
+  }
+  var prefix = _emojiPrefixRuneCount(runes);
+  if ((prefix == 0 || prefix == runes.length) &&
+      !_isTibetanCodePoint(runes.first)) {
+    prefix = runes.indexWhere(_isTibetanCombiningMark, 1);
+  }
+  if (prefix <= 0 || prefix == runes.length) {
+    out.add(cluster);
+    return;
+  }
+  var splitAt = 0;
+  for (var i = 0; i < prefix; i++) {
+    splitAt += runes[i] > 0xFFFF ? 2 : 1;
+  }
+  out.add(cluster.substring(0, splitAt));
+  out.add(cluster.substring(splitAt));
 }
 
 bool _shouldJoinEmojiCluster(String left, String right) {
@@ -69,7 +177,8 @@ bool _mayNeedEmojiFontIsolation(String text) {
         (unit >= 0x203C && unit <= 0x3299) ||
         unit == 0xFE0F ||
         unit == 0xFE0E ||
-        unit == 0x20E3 ||
+        (unit >= 0x0F18 && unit <= 0x0FC6) ||
+        (unit >= 0x20D0 && unit <= 0x20FF) ||
         unit == 0x200D) {
       return true;
     }
@@ -120,6 +229,9 @@ UnicodeTextRunKind classifyUnicodeCluster(String cluster) {
   if (cluster.isEmpty) return UnicodeTextRunKind.ordinary;
 
   final first = cluster.runes.first;
+  if (_isNonEmojiCombiningMark(first) && !cluster.contains('\u20E3')) {
+    return UnicodeTextRunKind.combiningMarks;
+  }
   if (cluster.endsWith('\uFE0E')) {
     return _isEmojiOrFuturePictograph(first)
         ? UnicodeTextRunKind.isolatedSymbol

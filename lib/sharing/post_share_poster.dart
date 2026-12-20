@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show listEquals;
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, listEquals;
+import 'package:material_ui/material_ui.dart' hide TargetPlatform;
 import 'package:qr/qr.dart';
 
 import '../detail/post_detail_api.dart';
@@ -15,7 +15,8 @@ import '../l10n/app_localizations.dart';
 import '../reading/cached_image.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
-import '../ui/app_theme_data.dart' show appDividerThickness;
+import '../ui/app_theme_data.dart'
+    show appDividerThickness, appFontFamilyFallback;
 
 export '../feed/feed_data.dart' show upgradeWeiboImageToLarge;
 
@@ -186,6 +187,7 @@ class PostSharePoster extends StatelessWidget {
             ? PosterBackground.dark
             : PosterBackground.white);
     final dark = background == PosterBackground.dark;
+    final outerPlatform = Theme.of(context).platform;
     final scheme = ColorScheme.fromSeed(
       seedColor: const Color(0xff41658f),
       brightness: dark ? Brightness.dark : Brightness.light,
@@ -199,7 +201,12 @@ class PostSharePoster extends StatelessWidget {
         textScaler: TextScaler.noScaling,
       ),
       child: Theme(
-        data: ThemeData(colorScheme: scheme),
+        data: ThemeData(
+            platform: outerPlatform,
+            colorScheme: scheme,
+            fontFamilyFallback: outerPlatform == TargetPlatform.android
+                ? appFontFamilyFallback
+                : null),
         child: Directionality(
           textDirection: TextDirection.ltr,
           child: DefaultTextStyle(
@@ -274,7 +281,8 @@ class PostSharePoster extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (post.author.isNotEmpty)
-                    Text('@${post.author.replaceFirst(RegExp(r"^@+"), "")}',
+                    SafeEmojiText(
+                        '@${post.author.replaceFirst(RegExp(r"^@+"), "")}',
                         style: const TextStyle(
                             fontSize: 13, fontWeight: FontWeight.w600)),
                   Text(link,
@@ -352,7 +360,7 @@ class PostSharePoster extends StatelessWidget {
                 ),
               ),
               if (metadata.isNotEmpty)
-                Text(metadata,
+                SafeEmojiText(metadata,
                     style: TextStyle(
                         fontSize: 11, color: scheme.onSurfaceVariant)),
             ],
@@ -433,7 +441,7 @@ class PostSharePoster extends StatelessWidget {
             isActive: isActive,
             fit: BoxFit.contain,
             semanticLabel: token,
-            fallback: Text(token, style: _bodyStyle),
+            fallback: SafeEmojiText(token, style: _bodyStyle),
           );
         },
       );

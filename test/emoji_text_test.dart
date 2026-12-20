@@ -16,12 +16,14 @@ import 'package:flutterweibo/emoji/emoji_text.dart';
 import 'package:flutterweibo/emoji/safe_emoji_text.dart';
 import 'package:flutterweibo/emoji/unicode_emoji_runs.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/reading/reading_text_settings.dart';
 import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/identity/user_name.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/sharing/post_share_poster.dart';
 import 'package:flutterweibo/supertopics/supertopic_link.dart';
+import 'package:flutterweibo/text/topic_links.dart';
 import 'package:flutterweibo/ui/app_theme_data.dart';
 
 const _afcTopic = '#亚冠联赛[超话]#';
@@ -31,6 +33,80 @@ const _afcPost = '📅 2026/27亚冠二级联赛\n🆚 上海申花的1/8决赛\
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  const sample = '🏰🎀ྀི ';
+  const marks = '\u0F80\u0F72';
+  test('separates cross-script marks in post 5377884413231775', () {
+    expect(splitUnicodeClusters('🎀$marks'), ['🎀', marks]);
+    expect(splitUnicodeClusters(sample), ['🏰', '🎀', marks, ' ']);
+    const color = UnicodeTextRunKind.colorEmoji;
+    const ordinary = UnicodeTextRunKind.ordinary;
+    const combining = UnicodeTextRunKind.combiningMarks;
+    expect(splitUnicodeTextRuns(sample), [
+      (text: '🏰🎀', kind: color),
+      (text: marks, kind: combining),
+      (text: ' ', kind: ordinary),
+    ]);
+    expect(splitUnicodeEmojiRuns(sample), [
+      (text: '🏰🎀', isEmoji: true),
+      (text: '$marks ', isEmoji: false),
+    ]);
+    expect(needsEmojiFontIsolation(sample), isTrue);
+    expect(hasUnicodeEmoji(sample), isTrue);
+  });
+
+  test('keeps sequence controls with their bases and isolates ornaments', () {
+    const color = UnicodeTextRunKind.colorEmoji;
+    const ordinary = UnicodeTextRunKind.ordinary;
+    const england = '🏴\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}';
+    for (final (base, suffix, kind) in const [
+      ('🎀', marks, color),
+      ('🩷', marks, color),
+      ('❤️', marks, color),
+      ('❤', marks, UnicodeTextRunKind.isolatedSymbol),
+      ('1️⃣', marks, color),
+      ('🇨🇳', marks, color),
+      ('🐦‍🔥', marks, color),
+      (england, marks, color),
+      ('©️', marks, color),
+      ('🫰🏻', marks, color),
+      ('✨', '\u0301', color),
+      ('😂', '\u20E0', color),
+      ('宝宝', marks, ordinary),
+      ('(｡•ᴗ•｡)', marks, ordinary),
+    ]) {
+      final value = '$base$suffix';
+      expect(splitUnicodeClusters(value), [...base.characters, suffix],
+          reason: value);
+      expect(
+          splitUnicodeTextRuns(value),
+          [
+            (text: base, kind: kind),
+            (text: suffix, kind: UnicodeTextRunKind.combiningMarks),
+          ],
+          reason: value);
+      expect(
+          splitUnicodeEmojiRuns(value),
+          kind == color
+              ? [
+                  (text: base, isEmoji: true),
+                  (text: suffix, isEmoji: false),
+                ]
+              : [(text: value, isEmoji: false)],
+          reason: value);
+      expect(needsEmojiFontIsolation(value), isTrue, reason: value);
+      expect(hasUnicodeEmoji(value), kind == color, reason: value);
+    }
+    const tibetan = 'བོད';
+    expect(splitUnicodeClusters(tibetan), ['བོ', 'ད']);
+    expect(splitUnicodeTextRuns(tibetan), [(text: tibetan, kind: ordinary)]);
+    expect(splitUnicodeEmojiRuns(tibetan), [(text: tibetan, isEmoji: false)]);
+    expect(needsEmojiFontIsolation(tibetan), isFalse);
+    expect(hasUnicodeEmoji(tibetan), isFalse);
+    expect(isSyllabicAboveCombiningMarks(marks), isTrue);
+    expect(isSyllabicAboveCombiningMarks(''), isFalse);
+    expect(isSyllabicAboveCombiningMarks('$marks\u0301'), isFalse);
+  });
 
   test('splits the AFC post into emoji and ordinary text runs', () {
     expect(hasUnicodeEmoji(_afcPost), isTrue);
@@ -194,6 +270,115 @@ void main() {
     );
 
     for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+      final apple = platform == TargetPlatform.iOS;
+      final font = apple ? 'Apple Color Emoji' : appEmojiFontFamily;
+      testWidgets(
+          'ornaments preserve width, semantics and topic taps on $platform',
+          (tester) async {
+        Widget host(Widget child) => MaterialApp(
+              theme: ThemeData(platform: platform),
+              home: Scaffold(
+                  body: Center(
+                      child: IntrinsicWidth(
+                          child: IntrinsicHeight(child: child)))),
+            );
+        const style = TextStyle(fontSize: 21);
+        for (final widget in const [
+          EmojiText(sample,
+              style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
+          SafeEmojiText(sample,
+              style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ]) {
+          await tester.pumpWidget(host(widget));
+          final root =
+              tester.widget<Text>(find.byType(Text)).textSpan! as TextSpan;
+          final castle = root.children!.first as TextSpan;
+          expect(castle.text, '🏰');
+          expect(castle.style!.fontFamily, font);
+          final finder = find.byType(EmojiCombiningOrnament);
+          final ornament = tester.widget<EmojiCombiningOrnament>(finder);
+          expect(ornament.base, '🎀');
+          expect(ornament.marks, marks);
+          expect(ornament.baseStyle!.fontFamily, font);
+          expect(ornament.marksStyle.locale, const Locale('bo'));
+          expect(ornament.isApple, apple);
+          expect(find.bySemanticsLabel('🎀$marks'), findsOneWidget);
+          final width = tester.getSize(finder).width;
+          await tester
+              .pumpWidget(host(const SafeEmojiText('🎀', style: style)));
+          expect(width,
+              closeTo(tester.getSize(find.byType(RichText)).width, 0.01));
+        }
+        final normalWidth = tester.getSize(find.byType(RichText)).width;
+        final settings = ReadingTextSettings();
+        addTearDown(settings.dispose);
+        Future<void> checkScale(Widget child, double factor) async {
+          await tester.pumpWidget(host(SafeEmojiText('🎀',
+              style: style, textScaler: TextScaler.linear(factor))));
+          final expected = tester.getSize(find.byType(RichText)).width;
+          expect(expected, closeTo(normalWidth * factor, 0.01));
+          await tester.pumpWidget(host(child));
+          final finder = find.byType(EmojiCombiningOrnament);
+          expect(tester.getSize(finder).width, closeTo(expected, 0.01));
+          final box = tester.renderObject<RenderBox>(finder);
+          final right = box.localToGlobal(Offset(box.size.width, 0));
+          expect(right.dx - box.localToGlobal(Offset.zero).dx,
+              closeTo(expected, 0.01));
+        }
+
+        const scaler = TextScaler.linear(1.5);
+        await checkScale(
+            const SafeEmojiText(sample, style: style, textScaler: scaler), 1.5);
+        final reading = ReadingTextScope(
+            settings: settings,
+            child: const EmojiText(sample, style: style, reading: true));
+        await checkScale(
+            MediaQuery(
+                data: const MediaQueryData(textScaler: scaler), child: reading),
+            1.5);
+        settings.value = ReadingTextSize.extraLarge;
+        await checkScale(reading, settings.value.factor!);
+
+        await tester.pumpWidget(host(const SafeEmojiText(' $marks')));
+        expect(find.byType(EmojiCombiningOrnament), findsNothing);
+        final standalone =
+            tester.widget<Text>(find.byType(Text)).textSpan! as TextSpan;
+        expect(standalone.toPlainText(), ' $marks');
+        expect(standalone.children!.last.style!.locale, const Locale('bo'));
+
+        final opened = <String>[];
+        const topic = '#🎀ྀི话题#';
+        await tester.pumpWidget(host(
+            TopicLinkScope(onOpen: opened.add, child: const EmojiText(topic))));
+        await tester.tap(find.byType(EmojiCombiningOrnament));
+        expect(opened, [topic]);
+      });
+
+      testWidgets(
+          'selecting and editing keep original ornament offsets on $platform',
+          (tester) async {
+        await tester.pumpWidget(MaterialApp(
+            theme: ThemeData(platform: platform),
+            home: const Scaffold(body: SafeEmojiSelectableText(sample))));
+        final selectable = find.byType(SelectableText);
+        final controller = EmojiSafeTextEditingController(text: sample);
+        addTearDown(controller.dispose);
+        for (final root in [
+          tester.widget<SelectableText>(selectable).textSpan!,
+          controller.buildTextSpan(
+              context: tester.element(selectable), withComposing: true),
+        ]) {
+          expect(root.toPlainText(), sample);
+          final spans = root.children!.cast<TextSpan>();
+          expect(spans.map((s) => s.text), ['🏰🎀', marks, ' ']);
+          expect(spans.first.style!.fontFamily, font);
+          expect(spans[1].style!.locale, const Locale('bo'));
+          expect(spans[1].style!.fontFamily, isNot(font));
+          expect(spans[1].style!.fontFamilyFallback,
+              apple ? ['Kailasa', 'Apple Symbols'] : ['sans-serif']);
+        }
+      });
+
       final isIOS = platform == TargetPlatform.iOS;
       final emojiFont = isIOS ? 'Apple Color Emoji' : 'NotoColorEmojiNew';
       final emojiFallback = isIOS ? const <String>[] : ['Noto Color Emoji'];

@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
 import 'package:flutterweibo/emoji/emoji_text.dart';
+import 'package:flutterweibo/emoji/safe_emoji_text.dart';
+import 'package:flutterweibo/ui/app_theme_data.dart';
 import 'package:flutterweibo/feed/live_photo_indicator.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -212,6 +214,44 @@ void main() {
     expect((posterPixelRatioFor(4102.33) * 4102.33).ceil(), 10000);
     expect(posterPixelRatioFor(10000), 1.2);
   });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+        'poster 5377884413231775 isolates source and ornament on $platform',
+        (tester) async {
+      const value = WeiboPost(
+          id: '5377884413231775',
+          author: '你要多喜欢自己一点',
+          source: '🐕iPhone客户端',
+          text: '🏰🎀ྀི ');
+      await tester.pumpWidget(app(Theme(
+          data: ThemeData(platform: platform),
+          child: const Align(
+              child: PostSharePoster(
+                  post: value, options: defaultPosterOptions)))));
+      expect(tester.getSize(find.byType(PostSharePoster)).width, 390);
+      final ornament = tester
+          .widget<EmojiCombiningOrnament>(find.byType(EmojiCombiningOrnament));
+      final android = platform == TargetPlatform.android;
+      final font = android ? appEmojiFontFamily : 'Apple Color Emoji';
+      expect(ornament.base, '🎀');
+      expect(ornament.marks, 'ྀི');
+      expect(ornament.baseStyle!.fontFamily, font);
+      final source = find.byWidgetPredicate(
+          (w) => w is SafeEmojiText && w.data == value.source);
+      final theme = Theme.of(tester.element(source));
+      expect(theme.platform, platform);
+      expect(theme.textTheme.bodyMedium!.fontFamilyFallback,
+          android ? appFontFamilyFallback : isNot(appFontFamilyFallback));
+      final metadata = tester.widget<Text>(
+          find.descendant(of: source, matching: find.byType(Text)));
+      final children =
+          (metadata.textSpan! as TextSpan).children!.cast<TextSpan>();
+      expect(children.map((s) => s.text), ['🐕', 'iPhone客户端']);
+      expect(children.first.style!.fontFamily, font);
+      expect(children.last.style?.fontFamily, isNot(font));
+    });
+  }
 
   testWidgets('poster uses fixed width, text scale, DPI and no membership',
       (tester) async {

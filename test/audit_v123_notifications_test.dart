@@ -170,6 +170,7 @@ void main() {
         const Duration(days: 1).inMilliseconds;
     await store.bind(_owner);
     await store.setEnabled(true);
+    await store.setQuietHours(false);
   });
   tearDown(() async {
     await store.close();
