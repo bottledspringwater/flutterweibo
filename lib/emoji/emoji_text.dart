@@ -196,9 +196,10 @@ class _EmojiTextState extends State<EmojiText> {
   String? _superTopicIdFor(String topic) {
     if (widget.superTopicLinks.isEmpty) return null;
     if (widget.superTopicLinks[topic] case final id?) return id;
-    final inner = topic.length >= 2 && topic.startsWith('#') && topic.endsWith('#')
-        ? topic.substring(1, topic.length - 1).trim()
-        : topic;
+    final inner =
+        topic.length >= 2 && topic.startsWith('#') && topic.endsWith('#')
+            ? topic.substring(1, topic.length - 1).trim()
+            : topic;
     if (widget.superTopicLinks[inner] case final id?) return id;
     if (inner.endsWith('[超话]')) {
       final name = inner.substring(0, inner.length - 4).trim();
@@ -265,7 +266,8 @@ class _EmojiTextState extends State<EmojiText> {
 
     void appendText(int start, int end) {
       if (start == end) return;
-      for (final mention in segmentMentionsFor(text.substring(start, end), start)) {
+      for (final mention
+          in segmentMentionsFor(text.substring(start, end), start)) {
         if (mention.target case final target?) {
           hasRich = true;
           final recognizer = hasMentionHandler
@@ -291,8 +293,7 @@ class _EmojiTextState extends State<EmojiText> {
                     recognizer =
                         recognize(() => _onOpenSuperTopic?.call(superId));
                   } else if (hasTopicHandler) {
-                    recognizer =
-                        recognize(() => _onOpenTopic?.call(topicText));
+                    recognizer = recognize(() => _onOpenTopic?.call(topicText));
                   }
                 }
                 final highlighted =

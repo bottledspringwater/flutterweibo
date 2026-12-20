@@ -14,6 +14,7 @@ class FavoriteTagsController extends ChangeNotifier {
   int? favoritesCount, untaggedCount;
   bool loading = false, attempted = false, writing = false;
   bool _disposed = false, _lastRefresh = true;
+  Object? _catalogGeneration;
   int _revision = 0;
   bool get hasMore => next != null;
   bool get complete => attempted && !loading && error == null && !hasMore;
@@ -37,26 +38,29 @@ class FavoriteTagsController extends ChangeNotifier {
 
   Future<bool> nameExists(String name, {String? exceptId}) async {
     final before = api.generation?.call();
-    final seen = <String>{};
-    FeedCursor? cursor;
-    for (var pageNumber = 0; pageNumber < 10; pageNumber++) {
-      if (pageNumber > 0 && useBackgroundWork) {
-        await Future<void>.delayed(const Duration(milliseconds: 150));
-      }
-      final page = await api.fetchTags(uid, cursor);
+    for (var reads = 0;; reads++) {
       if (_disposed || before != api.generation?.call()) {
         throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck);
       }
-      if (page.tags.any((tag) => !seen.add(tag.id))) {
-        throw const FeedException(Copy.favoriteTagsUnavailable);
-      }
-      if (page.tags.any((tag) => tag.id != exceptId && tag.name == name)) {
+      final current = attempted && _catalogGeneration == before;
+      if (current &&
+          tags.any((tag) => tag.id != exceptId && tag.name == name)) {
         return true;
       }
-      cursor = page.next;
-      if (cursor == null) break;
+      if (current && complete) return false;
+      // A partial directory cannot establish absence. Keep its cursor for retry.
+      if (loading || reads >= 10) {
+        throw const FeedException(Copy.favoriteTagsUnavailable);
+      }
+      if (reads > 0 && useBackgroundWork) {
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+      }
+      if (_disposed || before != api.generation?.call() || loading) {
+        throw const FeedException(Copy.favoriteTagsUnavailable);
+      }
+      await _load(!current || (error != null && _lastRefresh));
+      if (error case final failure?) throw failure;
     }
-    return false;
   }
 
   Future<void> reconcile({
@@ -77,6 +81,8 @@ class FavoriteTagsController extends ChangeNotifier {
 
   Future<void> _load(bool refresh) async {
     if (_disposed || loading && (!refresh || _lastRefresh)) return;
+    final generation = api.generation?.call();
+    refresh = refresh || generation != _catalogGeneration;
     final revision = ++_revision;
     final cursor = refresh ? null : next;
     _lastRefresh = refresh;
@@ -86,6 +92,10 @@ class FavoriteTagsController extends ChangeNotifier {
     try {
       final page = await api.fetchTags(uid, cursor);
       if (_disposed || revision != _revision) return;
+      if (generation != api.generation?.call()) {
+        throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck);
+      }
+      _catalogGeneration = generation;
       final ids = refresh ? <String>{} : tags.map((t) => t.id).toSet();
       if (page.tags.any((t) => !ids.add(t.id)))
         throw const FeedException(Copy.favoriteTagsUnavailable);

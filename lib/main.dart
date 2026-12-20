@@ -1,4 +1,5 @@
 import 'update/app_updater.dart';
+import 'session/request_scheduler.dart';
 import 'navigation/home_top_bar_glass_settings.dart';
 import 'navigation/tab_swipe_settings.dart';
 import 'navigation/top_tab_double_tap_settings.dart';
@@ -68,6 +69,8 @@ import 'l10n/app_language.dart';
 import 'l10n/ui_text.dart';
 import 'dart:async';
 import 'dart:convert';
+import 'package:clock/clock.dart';
+import 'profile/subscription_feed.dart';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -97,6 +100,7 @@ import 'messages/chat_attachment_loader.dart';
 import 'messages/chat_pages.dart';
 import 'messages/chat_draft_store.dart';
 import 'messages/unread_counts.dart';
+import 'messages/unread_freshness.dart';
 import 'profile/profile_page.dart';
 import 'profile/new_followers_page.dart';
 import 'profile/new_followers_api.dart';
@@ -373,7 +377,9 @@ class WeiboProbeApp extends StatefulWidget {
 class _WeiboProbeAppState extends State<WeiboProbeApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _feedPageKey = GlobalKey<_FeedProbePageState>();
-  final _mobileSession = WebSession();
+  late final RequestScope _requests =
+      RequestScope.persistent(() => _mobileSession.loginFingerprint);
+  late final WebSession _mobileSession = WebSession(requestScope: _requests);
   final _draftsBox = DraftsBoxStore(_FeedProbePageState._draftStorage);
   final _emojiStore = EmojiCatalogStore();
   late final ReadingStore _reading =
@@ -381,7 +387,8 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
   final _readingText = ReadingTextSettings();
   final _timelineImages = TimelineImageSettings();
   final _keywordFilters = KeywordFilters();
-  final _desktopSession = WebSession(site: WeiboSite.desktop);
+  late final _desktopSession =
+      WebSession(site: WeiboSite.desktop, requestScope: _requests);
   late final _blockTransport = WeiboTransport(_desktopSession);
   late final _liveApi = WeiboLiveApi(getDesktopJson: _blockTransport.getJson);
   late final ChatAttachmentLoader _chatAttachments = ChatAttachmentLoader(
@@ -439,18 +446,36 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
 
   late final _actionTransport =
       WeiboTransport(_mobileSession, diagnostics: DiagnosticLog.app);
+  Future<T> _profileWrite<T>(Uri uri, Future<T> Function() write) async {
+    final owner = _feedPageKey.currentState?._account.uid;
+    try {
+      return await write();
+    } finally {
+      ProfileMemoryCache.invalidate(owner);
+      if (owner != null &&
+          (uri.path.contains('friendships') ||
+              uri.path.contains('block') ||
+              uri.path.contains('blacklist'))) {
+        SpecialFollowCache.invalidate(owner);
+      }
+    }
+  }
+
   late final _actions = PostActionsApi(
       getJson: _actionTransport.getJson,
-      postForm: _actionTransport.postForm,
+      postForm: (uri, fields) =>
+          _profileWrite(uri, () => _actionTransport.postForm(uri, fields)),
       uploadPostPhoto: _actionTransport.uploadPostPhoto,
       uploadPreparedPostPhoto: _actionTransport.uploadPostPhoto,
       uploadDesktopPhoto: _blockTransport.uploadDesktopPostPhoto,
       uploadChatPhoto: _actionTransport.uploadChatPhoto,
       desktopGetJson: _blockTransport.getJson,
-      desktopPostForm: _blockTransport.postForm,
-      desktopPostJson: _blockTransport.postJson,
-      guardedDesktopPost: (uri, fields, check) =>
-          _blockTransport.postForm(uri, fields, beforeSend: check),
+      desktopPostForm: (uri, fields) =>
+          _profileWrite(uri, () => _blockTransport.postForm(uri, fields)),
+      desktopPostJson: (uri, fields) =>
+          _profileWrite(uri, () => _blockTransport.postJson(uri, fields)),
+      guardedDesktopPost: (uri, fields, check) => _profileWrite(
+          uri, () => _blockTransport.postForm(uri, fields, beforeSend: check)),
       desktopGeneration: () => _desktopSession.generation,
       generation: () => _mobileSession.generation);
   @override
@@ -983,9 +1008,10 @@ class _FeedProbePageState extends State<FeedProbePage>
           _desktopTransport.postJson(uri, fields, beforeSend: beforeSend),
       guardedPostForm: (uri, fields, beforeSend) =>
           _desktopTransport.postForm(uri, fields, beforeSend: beforeSend),
+      invalidateDirectory: _invalidateDirectory,
       onGroupsChanged: () {
         if (mounted) {
-          unawaited(_discoverBoards(force: true, bypassCooldown: true));
+          unawaited(_discoverBoards(force: true, directoryInvalidated: true));
         }
       });
 
@@ -1004,8 +1030,10 @@ class _FeedProbePageState extends State<FeedProbePage>
   late final _officialPreferences = OfficialPreferencesSettings(
       owner: () => _officialOwner, getJson: _getJson);
   late final _officialBlocking = OfficialBlockingSettings(
-      onRulesChanged: () =>
-          unawaited(_officialFilters.refresh(supersede: true)),
+      onRulesChanged: () {
+        ProfileMemoryCache.invalidate(_officialOwner?.$1);
+        unawaited(_officialFilters.refresh(supersede: true));
+      },
       owner: () => _officialOwner,
       getJson: _getJson,
       guardedPostJson: (uri, fields, beforeSend) =>
@@ -1042,6 +1070,7 @@ class _FeedProbePageState extends State<FeedProbePage>
         onOpenOfficialEditor: _openOfficialProfileWeb,
       ),
     ));
+    ProfileMemoryCache.invalidate(owner.$1, owner.$1);
     if (mounted && _officialOwner == owner) await _account.refreshProfile();
   }
 
@@ -1071,8 +1100,32 @@ class _FeedProbePageState extends State<FeedProbePage>
   NewFollowersSeenSession? _followerSeen;
   final _newFollowersUnread = ValueNotifier<int?>(null);
   Timer? _unreadTimer;
+  var _freshUnread = UnreadFreshness();
   int _unreadLifecycleRevision = 0;
   int _unreadRevision = 0;
+  // Rapid category switches coalesce their reminder-clear POST and unread
+  // re-read into a single batch after a short quiet period.
+  Timer? _reminderClearTimer;
+  UnreadCounts? _pendingReminderMask;
+  static const _reminderClearDebounce = Duration(milliseconds: 2500);
+
+  void _cancelReminderClear() {
+    _reminderClearTimer?.cancel();
+    _reminderClearTimer = null;
+    _pendingReminderMask = null;
+  }
+
+  UnreadCounts _mergeReminderMask(UnreadCounts? a, UnreadCounts b) {
+    if (a == null) return b;
+    int bit(int? x, int? y) => (x ?? 0) != 0 || (y ?? 0) != 0 ? 1 : 0;
+    return UnreadCounts(
+        comments: bit(a.comments, b.comments),
+        likes: bit(a.likes, b.likes),
+        mentions: bit(a.mentions, b.mentions),
+        mentionPosts: bit(a.mentionPosts, b.mentionPosts),
+        mentionComments: bit(a.mentionComments, b.mentionComments));
+  }
+
   int _chatReadRevision = 0;
   int _chatSyncRevision = 0;
   int _unreadFailures = 0;
@@ -1100,9 +1153,9 @@ class _FeedProbePageState extends State<FeedProbePage>
 
   void _resumeUnread() {
     _unreadTimer?.cancel();
-    unawaited(_refreshUnread());
-    _unreadTimer =
-        Timer.periodic(const Duration(seconds: 60), (_) => _refreshUnread());
+    unawaited(_refreshUnread(automatic: true));
+    _unreadTimer = Timer.periodic(const Duration(seconds: 60),
+        (_) => _refreshUnread(automatic: true, polling: true));
   }
 
   @override
@@ -1110,9 +1163,12 @@ class _FeedProbePageState extends State<FeedProbePage>
     final runtime = widget.notifications;
     if (runtime != null) {
       final active = state == AppLifecycleState.resumed;
-      final grace = state == AppLifecycleState.inactive && useBackgroundWork
+      final recent = active ? Duration.zero : _freshUnread.handoff;
+      final grace = state == AppLifecycleState.inactive &&
+              useBackgroundWork &&
+              recent < const Duration(seconds: 5)
           ? const Duration(seconds: 5)
-          : Duration.zero;
+          : recent;
       unawaited(runtime
           .setForeground(active, grace: grace)
           .catchError((Object _) {}));
@@ -1156,12 +1212,10 @@ class _FeedProbePageState extends State<FeedProbePage>
       },
       discoverBoards: () {
         if (current() && !_restoring && !_welcomeOpen) {
-          final previous = _lastBoardDiscovery;
-          if (previous != null &&
-              DateTime.now().difference(previous) >= const Duration(hours: 6)) {
-            unawaited(_discoverBoards());
+          unawaited(_discoverBoards());
+          if (FeedRefreshSettings.autoRefreshOnResume.value) {
+            unawaited(_ensureLoaded(allowStaleRefresh: true));
           }
-          unawaited(_ensureLoaded(allowStaleRefresh: true));
         }
       },
     );
@@ -1266,8 +1320,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       }
     }
 
-    unawaited(() async {
-      observe(update.cleared);
+    Future<void> flush(UnreadCounts mask) async {
       if (_desktopSession.isReadyForRequests &&
           _desktopSession.hasCookies &&
           _desktopSession.generation == desktop &&
@@ -1281,7 +1334,7 @@ class _FeedProbePageState extends State<FeedProbePage>
                       throw const FeedException(Copy.yourAccountHasChanged);
                     }
                   }),
-              current: update.mask);
+              current: mask);
         } catch (_) {}
       }
       await Future<void>.delayed(const Duration(milliseconds: 300));
@@ -1297,11 +1350,27 @@ class _FeedProbePageState extends State<FeedProbePage>
           return;
         observe(_applyUnreadCounts(refreshed, seen));
       } catch (_) {}
-    }());
+    }
+
+    // The badge clears immediately; network work is debounced and merged.
+    observe(update.cleared);
+    _pendingReminderMask =
+        _mergeReminderMask(_pendingReminderMask, update.mask);
+    _reminderClearTimer?.cancel();
+    _reminderClearTimer = Timer(_reminderClearDebounce, () {
+      _reminderClearTimer = null;
+      final mask = _pendingReminderMask;
+      _pendingReminderMask = null;
+      if (mask == null || !current() || revision != _unreadRevision) return;
+      unawaited(flush(mask));
+    });
   }
 
   UnreadCounts _applyUnreadCounts(
       UnreadCounts result, NewFollowersSeenSession seen) {
+    final uid = _account.uid;
+    if (uid != null)
+      _freshUnread.observe(uid, _session.generation, _unreadRevision, result);
     final merged = result.groups == null && _unread.groups != null
         ? result.withGroups(_unread.groups)
         : result;
@@ -1313,7 +1382,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     return merged;
   }
 
-  Future<void> _refreshUnread() async {
+  Future<void> _refreshUnread(
+      {bool automatic = false, bool polling = false}) async {
     final uid = _account.uid;
     final generation = _session.generation;
     final fingerprint = _session.loginFingerprint;
@@ -1331,6 +1401,10 @@ class _FeedProbePageState extends State<FeedProbePage>
         (lifecycle != null && lifecycle != AppLifecycleState.resumed) ||
         !_account.isLoggedIn ||
         uid == null) return;
+    if (automatic &&
+        _freshUnread.recent(uid, generation, unreadRevision,
+                polling: polling) !=
+            null) return;
     final request = (uid, generation);
     final seen = _followerSeenFor(uid, generation);
     _readingUnread = request;
@@ -1339,6 +1413,9 @@ class _FeedProbePageState extends State<FeedProbePage>
       final epoch = await runtime?.store
           .read()
           .then<String?>((prefs) => prefs.epoch, onError: (Object _) => null);
+      if (!seen.isCurrent() ||
+          unreadRevision != _unreadRevision ||
+          lifecycleRevision != _unreadLifecycleRevision) return;
       final result = await UnreadCounts.fetch(
           (uri) => _transport.getJson(uri, background: true), uid);
       if (!seen.isCurrent()) return;
@@ -1592,6 +1669,7 @@ class _FeedProbePageState extends State<FeedProbePage>
 
     final previous = _unread;
     _unreadRevision++;
+    _cancelReminderClear();
     _markingNotificationsRead = true;
     try {
       final cachedBatches = await Future.wait([
@@ -1657,17 +1735,18 @@ class _FeedProbePageState extends State<FeedProbePage>
       var confirmed = await UnreadCounts.fetch(_getJson, uid);
       if (!current()) return null;
       if (!confirmed.notificationsRead) {
-        await _messagesApi.clearUnreadCategories(
-          confirmed,
-          getMobile: _getJson,
-          getDesktop: desktopReady ? _desktopTransport.getJson : null,
-        );
+        // Verify the mobile clears before visiting any remaining desktop
+        // inbox. A successful page read alone does not prove the badge cleared.
+        await _messagesApi.clearUnreadCategories(confirmed,
+            getMobile: _getJson);
         if (!current()) return null;
         await Future<void>.delayed(const Duration(milliseconds: 200));
         if (!current()) return null;
         confirmed = await UnreadCounts.fetch(_getJson, uid);
         if (!current()) return null;
-        if (!confirmed.notificationsRead) {
+        if (!confirmed.notificationsRead && desktopReady) {
+          await _messagesApi.clearUnreadCategories(confirmed,
+              getDesktop: _desktopTransport.getJson);
           await Future<void>.delayed(const Duration(milliseconds: 300));
           if (!current()) return null;
           confirmed = await UnreadCounts.fetch(_getJson, uid);
@@ -1747,7 +1826,9 @@ class _FeedProbePageState extends State<FeedProbePage>
         _canReadNotificationBaseline(
             identity.uid, identity.fingerprint, generation);
     if (!current()) return null;
-    var counts = await UnreadCounts.fetch(_getJson, identity.uid);
+    var counts =
+        _freshUnread.recent(identity.uid, generation, unreadRevision) ??
+            await UnreadCounts.fetch(_getJson, identity.uid);
     if (counts.groups == null && current()) {
       final runtime = widget.notifications;
       final prefs = await runtime?.store.read().then<NotificationPreferences?>(
@@ -2085,6 +2166,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     try {
       return await _desktopApi.fetchFeed(latest: false, cursor: cursor);
     } catch (desktopError) {
+      if (stopsFetch(desktopError)) rethrow;
       final isAccountChanged = desktopError is FeedException &&
           (desktopError.effectiveKind == FeedErrorKind.accountChanged ||
               desktopError.displayMessage == Copy.yourAccountHasChanged);
@@ -2202,7 +2284,7 @@ class _FeedProbePageState extends State<FeedProbePage>
   final _boardFeeds = <int, FeedController>{};
   int _boardDiscovery = 0;
   DateTime? _lastBoardDiscovery;
-  bool _discoveredWithDesktop = false;
+  bool _discovering = false;
 
   Iterable<FeedController> get _allFeeds => [..._feeds, ..._boardFeeds.values];
 
@@ -2264,7 +2346,7 @@ class _FeedProbePageState extends State<FeedProbePage>
   }
 
   static const _boardAutoRefreshInterval = Duration(minutes: 5);
-  static const _boardPanelDiscoverCooldown = Duration(seconds: 15);
+
   final _feedScrolls = <int, ScrollController>{};
 
   bool _isBoardNearTop(int id) {
@@ -2277,25 +2359,64 @@ class _FeedProbePageState extends State<FeedProbePage>
     return position.pixels - leadingEdge <= 120;
   }
 
+  void _invalidateDirectory() {
+    _transport.invalidateDirectory();
+    _desktopTransport.invalidateDirectory();
+    _api.clearChannels();
+  }
+
   Future<void> _discoverBoards(
-      {bool force = false, bool bypassCooldown = false}) async {
+      {bool force = false, bool directoryInvalidated = false}) async {
     if (_changingSession) return;
     final uid = _account.isLoggedIn ? _account.uid : null;
     if (uid == null) return;
     final canReadDesktop = _desktopSession.hasCookies;
-    final previous = _lastBoardDiscovery;
-    final minAge =
-        force ? _boardPanelDiscoverCooldown : const Duration(hours: 6);
-    if (!bypassCooldown &&
-        canReadDesktop == _discoveredWithDesktop &&
-        previous != null &&
-        DateTime.now().difference(previous) < minAge) {
-      return;
-    }
+    if (!force &&
+        (_discovering ||
+            (_boards.length > homeBoards.length &&
+                BoardCatalogCache.fresh(_lastBoardDiscovery)))) return;
+    if (force && !directoryInvalidated) _invalidateDirectory();
     final request = ++_boardDiscovery;
     final mobile = _session.generation, desktop = _desktopSession.generation;
-    _lastBoardDiscovery = DateTime.now();
-    _discoveredWithDesktop = canReadDesktop;
+    bool current() =>
+        mounted &&
+        request == _boardDiscovery &&
+        mobile == _session.generation &&
+        desktop == _desktopSession.generation &&
+        uid == _account.uid &&
+        !_changingSession;
+    _discovering = true;
+    try {
+      if (!force && _lastBoardDiscovery == null) {
+        final cached = await BoardCatalogCache.read(uid);
+        if (!current()) return;
+        if (cached != null) {
+          final restored = {...homeBoards};
+          for (final board in cached.boards) {
+            restored[_boardIds.putIfAbsent(
+                board.key, () => 100 + _boardIds.length)] = board;
+          }
+          setState(() {
+            _boards = restored;
+            _lastBoardDiscovery = cached.at;
+            _boardCatalogResolved = true;
+          });
+          return;
+        }
+      }
+      if (force) {
+        _lastBoardDiscovery = null;
+        await BoardCatalogCache.clear(uid);
+        if (!current()) return;
+      }
+      await _fetchBoards(uid, canReadDesktop, force, current);
+    } finally {
+      if (request == _boardDiscovery) _discovering = false;
+    }
+  }
+
+  Future<void> _fetchBoards(String uid, bool canReadDesktop, bool force,
+      bool Function() current) async {
     Future<List<HomeBoard>?> read(
         Future<List<HomeBoard>> Function() fetch) async {
       try {
@@ -2314,12 +2435,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       read(() => api.discoverMobile(signedIn: true)),
       if (canReadDesktop) read(() => api.discoverDesktop(uid)),
     ]);
-    if (!mounted ||
-        request != _boardDiscovery ||
-        mobile != _session.generation ||
-        desktop != _desktopSession.generation ||
-        uid != _account.uid ||
-        _changingSession) return;
+    if (!current()) return;
     final mobileBoards = results.first;
     final desktopBoards = results.length == 2 ? results.last : null;
     final merged = <int, HomeBoard>{...homeBoards};
@@ -2362,6 +2478,16 @@ class _FeedProbePageState extends State<FeedProbePage>
       _boards = merged;
       _boardCatalogResolved = true;
     });
+    if (mobileBoards != null || desktopBoards != null) {
+      final at = clock.now();
+      _lastBoardDiscovery = at;
+      await BoardCatalogCache.write(
+          uid,
+          at,
+          merged.values.where((board) =>
+              board.key.startsWith('mobile-group:') ||
+              board.key.startsWith('desktop-group:')));
+    }
   }
 
   bool _boardHasSession(int index) {
@@ -2869,6 +2995,8 @@ class _FeedProbePageState extends State<FeedProbePage>
   }
 
   void _onAccountChanged() {
+    if (_account.isLoggedIn && _account.uid != null)
+      _session.requestScope?.verified(_account.uid!);
     _officialNotificationSettings.accountChanged();
     _officialAccountChanged();
     if (!_startupServicesPending && !_foregroundRecheck && !_changingSession) {
@@ -2902,9 +3030,11 @@ class _FeedProbePageState extends State<FeedProbePage>
         _resetEditHistoryOwner(_displayedUid, previousUid);
       }
       _boardDiscovery++;
+      _discovering = false;
       _lastBoardDiscovery = null;
       _boards = homeBoards;
       _boardCatalogResolved = false;
+      _freshUnread = UnreadFreshness();
       _unread = const UnreadCounts();
       _unreadFailures = 0;
       _unreadRetryAfter = null;
@@ -2942,6 +3072,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       _sessionGeneration = _session.generation;
       _followerSeen = null;
       _newFollowersUnread.value = null;
+      _freshUnread = UnreadFreshness();
       _unread = const UnreadCounts();
       _verifiedTimelineSession = null;
       _lastBoardDiscovery = null;
@@ -2992,7 +3123,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     return tracked;
   }
 
-  Future<void> _ensureLoaded({bool allowStaleRefresh = true}) async {
+  Future<void> _ensureLoaded({required bool allowStaleRefresh}) async {
     final index = _activeFeed;
     if (_changingSession ||
         index == null ||
@@ -3144,6 +3275,7 @@ class _FeedProbePageState extends State<FeedProbePage>
   Future<void> _switchAccount(SavedAccount target) async {
     if (_changingSession || _restoring) return;
     _changingSession = true;
+    _cancelReminderClear();
     SavedAccount? outgoing;
     var handoffStarted = false;
     var switched = false;
@@ -3219,6 +3351,7 @@ class _FeedProbePageState extends State<FeedProbePage>
   Future<void> _openSession() async {
     if (_changingSession) return;
     _changingSession = true;
+    _cancelReminderClear();
     var completedLogin = false;
     var handoffStarted = false;
     SavedAccount? outgoing;
@@ -3641,6 +3774,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
 
     return SubscriptionsPage(
+      reading: widget.reading,
       key: ValueKey((uid, mobile, desktop)),
       embedded: scrollController != null,
       scrollController: scrollController,
@@ -3656,13 +3790,21 @@ class _FeedProbePageState extends State<FeedProbePage>
         uid: uid,
         getJson: (uri) async {
           checkSession();
-          final result = await _getJson(uri);
+          final result =
+              await SpecialFollowCache.read(uid, uri, (request) async {
+            checkSession();
+            final json = await _getJson(request);
+            checkSession();
+            return json;
+          });
           checkSession();
           return result;
         },
         post: (uri, fields) async {
           checkSession();
           final result = await _desktopTransport.postForm(uri, fields);
+          SpecialFollowCache.invalidate(uid);
+          ProfileMemoryCache.invalidate(uid);
           checkSession();
           return result;
         },
@@ -4323,9 +4465,12 @@ class _FeedProbePageState extends State<FeedProbePage>
   final _pendingLogoutCacheOwners = <String>{};
 
   Future<void> _deleteLogoutOwnerCaches(String uid) async {
+    ProfileMemoryCache.invalidate(uid);
+    SpecialFollowCache.invalidate(uid);
     await Future.wait([
       _searchHistory.clear(uid),
       _followerSeenStore.clear(uid),
+      BoardCatalogCache.clear(uid),
       _followGroups.clearCache(uid),
       _officialFilters.clearCache(uid),
       _messageCache.clear(owner: uid),
@@ -4343,6 +4488,7 @@ class _FeedProbePageState extends State<FeedProbePage>
             ? _offlineMessageUid
             : null);
     _changingSession = true;
+    _cancelReminderClear();
     var handoffStarted = false;
     try {
       if (settingsUid != null) {
@@ -4407,6 +4553,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     WidgetsBinding.instance.removeObserver(this);
     _timelinePageLimit.dispose();
     _unreadTimer?.cancel();
+    _cancelReminderClear();
     unawaited(_guestCookies.stop().catchError((Object _) {}));
     for (final feed in _allFeeds) {
       feed.dispose();
@@ -4473,7 +4620,7 @@ class _FeedProbePageState extends State<FeedProbePage>
                 _skippedColdStartFeed = subscriptionsHomeBoardId;
               }
             }
-            unawaited(_ensureLoaded());
+            unawaited(_ensureLoaded(allowStaleRefresh: previous != index));
           },
           onLogin: _openSession,
           onSearch: _openSearch,
@@ -4611,4 +4758,71 @@ class _FeedProbePageState extends State<FeedProbePage>
             });
           },
         );
+}
+
+/// Only discovered groups are persisted. Built-in boards come from the app.
+abstract final class BoardCatalogCache {
+  static const ttl = Duration(days: 7);
+  static const _storage = secure.FlutterSecureStorage(
+    aOptions: secure.AndroidOptions(resetOnError: false),
+  );
+  static String _key(String uid) => 'weibo.boards.catalog.$uid';
+  static bool fresh(DateTime? at) {
+    final now = clock.now();
+    return at != null && !at.isAfter(now) && now.difference(at) < ttl;
+  }
+
+  static Future<({DateTime at, List<HomeBoard> boards})?> read(
+      String uid) async {
+    try {
+      final raw =
+          await AppPreferencesStore.instance.read(_key(uid), legacy: _storage);
+      if (raw == null) return null;
+      final data = asMap(jsonDecode(raw));
+      final at = DateTime.tryParse('${data['at']}');
+      if (at == null || !fresh(at) || data['uid'] != uid) return null;
+      final boards = <HomeBoard>[];
+      for (final item in data['groups'] as List) {
+        final row = asMap(item);
+        final id = row['id'] as String, label = row['label'] as String;
+        if (!HomeBoardsApi.isGroupId(id) || label.trim().isEmpty) return null;
+        final desktop = row['desktop'] as bool;
+        boards.add(HomeBoard(
+            '${desktop ? 'desktop' : 'mobile'}-group:$id',
+            label,
+            desktop ? HomeSource.desktopGroup : HomeSource.mobileGroup,
+            id));
+      }
+      return boards.isEmpty ? null : (at: at, boards: boards);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> write(
+      String uid, DateTime at, Iterable<HomeBoard> boards) async {
+    try {
+      await AppPreferencesStore.instance.write(
+          _key(uid),
+          jsonEncode({
+            'uid': uid,
+            'at': at.toUtc().toIso8601String(),
+            'groups': [
+              for (final b in boards)
+                {'id': b.target, 'label': b.label, 'desktop': b.usesDesktop}
+            ]
+          }),
+          legacy: _storage);
+    } catch (_) {
+      // Storage failures must not block live discovery.
+    }
+  }
+
+  static Future<void> clear(String uid) async {
+    try {
+      await AppPreferencesStore.instance.delete(_key(uid), legacy: _storage);
+    } catch (_) {
+      // Keep discovery available if storage is unavailable.
+    }
+  }
 }

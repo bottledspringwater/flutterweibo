@@ -122,8 +122,8 @@ class OfficialPrivacyPreferences {
         if (key == 'privacy.comment') {
           final privacyType = _integer(_path(data, 'privacy.privacy_type'));
           if (privacyType == -1) {
-            options
-                .add(OfficialPrivacyOption(3, strings.officialOptionMyFollowers));
+            options.add(
+                OfficialPrivacyOption(3, strings.officialOptionMyFollowers));
           } else if (privacyType != null &&
               privacyType >= 0 &&
               privacyType <= 4) {
@@ -137,7 +137,8 @@ class OfficialPrivacyPreferences {
             ]);
           }
           if (_truthy(_path(data, 'privacy.tiefen'))) {
-            options.add(OfficialPrivacyOption(6, strings.officialOptionCoreFans));
+            options
+                .add(OfficialPrivacyOption(6, strings.officialOptionCoreFans));
           }
         }
         if (key == 'privacy.status_visible') {

@@ -195,7 +195,7 @@ void main() {
   });
 
   test(
-      'syncAccount reuses fresh persisted cache within 6 hours without hitting network',
+      'syncAccount reuses fresh persisted cache within 72 hours without hitting network',
       () async {
     final first = Fixture();
     addTearDown(first.service.dispose);
@@ -204,6 +204,7 @@ void main() {
     expect(first.identityReads, 2);
 
     final second = Fixture()
+      ..now = first.now.add(const Duration(hours: 71))
       ..offline = true
       ..cache['11'] = first.cache['11']!;
     addTearDown(second.service.dispose);
@@ -211,6 +212,10 @@ void main() {
     expect(second.identityReads, 0);
     expect(second.service.failed, isFalse);
     expect(second.service.snapshot!.posts.keys, ['123', '124']);
+    second.now = first.now.add(const Duration(hours: 72));
+    second.offline = false;
+    await second.service.syncAccount();
+    expect(second.pages, ['1', '2']);
   });
 
   testWidgets('a visible official keyword placeholder lifts at expiry',
@@ -237,6 +242,17 @@ void main() {
     fixture.now = DateTime.utc(2026, 12, 25);
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('Visible body'), findsOneWidget);
+  });
+
+  test('a confirmed edit invalidates persisted rules before offline refresh',
+      () async {
+    final fixture = Fixture();
+    addTearDown(fixture.service.dispose);
+    await fixture.service.syncAccount();
+    fixture.offline = true;
+    await fixture.service.refresh(supersede: true);
+    expect(fixture.service.snapshot, isNull);
+    expect(fixture.cache, isEmpty);
   });
 
   test('assistant empty and unknown entries stay safe', () async {

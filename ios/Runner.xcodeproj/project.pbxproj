@@ -15,6 +15,7 @@
         AB2612070000000000000041 /* MediaPlaybackController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2612070000000000000042 /* MediaPlaybackController.swift */; };
         AB2612030000000000000021 /* ImageVision.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2612030000000000000022 /* ImageVision.swift */; };
         AB2612030000000000000023 /* PhotoCompressor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2612030000000000000024 /* PhotoCompressor.swift */; };
+        AB2612080000000000000051 /* NativeHttpBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2612080000000000000052 /* NativeHttpBridge.swift */; };
         AB2612030000000000000011 /* CloudBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB2612030000000000000012 /* CloudBackup.swift */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		1E2F4ABFFF1E50CE67B7A2F4 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 507E1EFF91CDF35AD019AEA7 /* Pods_RunnerTests.framework */; };
@@ -63,6 +64,7 @@
         AB2612070000000000000042 /* MediaPlaybackController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaPlaybackController.swift; sourceTree = "<group>"; };
         AB2612030000000000000022 /* ImageVision.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageVision.swift; sourceTree = "<group>"; };
         AB2612030000000000000024 /* PhotoCompressor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoCompressor.swift; sourceTree = "<group>"; };
+        AB2612080000000000000052 /* NativeHttpBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHttpBridge.swift; sourceTree = "<group>"; };
         AB2612030000000000000012 /* CloudBackup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudBackup.swift; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
@@ -169,6 +171,7 @@
                 AB2612070000000000000042 /* MediaPlaybackController.swift */,
                 AB2612030000000000000022 /* ImageVision.swift */,
                 AB2612030000000000000024 /* PhotoCompressor.swift */,
+                AB2612080000000000000052 /* NativeHttpBridge.swift */,
                 AB2612030000000000000012 /* CloudBackup.swift */,
                 AB281128D1A6000000000004 /* NativeDiagnostics.swift */,
                 AB281128D1A6000000000002 /* NativeDiagnosticsCore.swift */,
@@ -428,6 +431,7 @@
                 AB2612070000000000000041 /* MediaPlaybackController.swift in Sources */,
                 AB2612030000000000000021 /* ImageVision.swift in Sources */,
                 AB2612030000000000000023 /* PhotoCompressor.swift in Sources */,
+                AB2612080000000000000051 /* NativeHttpBridge.swift in Sources */,
                 AB2612030000000000000011 /* CloudBackup.swift in Sources */,
                 AB281128D1A6000000000003 /* NativeDiagnostics.swift in Sources */,
                 AB281128D1A6000000000001 /* NativeDiagnosticsCore.swift in Sources */,
@@ -536,7 +540,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
-				MARKETING_VERSION = 1.27;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -557,9 +561,9 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.27;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.flutterweibo.app.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -575,9 +579,9 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.27;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.flutterweibo.app.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -591,9 +595,9 @@
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.27;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = com.flutterweibo.app.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -721,7 +725,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
-				MARKETING_VERSION = 1.27;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -744,7 +748,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CLANG_ENABLE_MODULES = YES;
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
-				MARKETING_VERSION = 1.27;
+				MARKETING_VERSION = "$(FLUTTER_BUILD_NAME)";
 				ENABLE_BITCODE = NO;
 				INFOPLIST_FILE = Runner/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (

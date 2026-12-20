@@ -15,6 +15,53 @@ FeedPage page(List<WeiboPost> posts, [String? cursor]) => FeedPage(
 
 void main() {
   test(
+      'failed revalidation keeps subscribed previews only and retry replaces old content',
+      () async {
+    var offline = false;
+    var body = 'old';
+    final feed = SubscriptionFeedController(loadUser: (uid, _) async {
+      if (offline) throw const FeedException('offline');
+      return page(
+          [WeiboPost(id: '88', authorUid: uid, author: 'A', text: body)]);
+    }, loadSpecial: (_) async {
+      if (offline) throw const FeedException('offline');
+      return page([
+        const WeiboPost(id: '99', authorUid: '2', author: 'B', text: 'special')
+      ]);
+    });
+    feed.configure(['1'], includeSpecial: true);
+    await feed.refresh();
+    expect(feed.posts.length, 2);
+    offline = true;
+    await feed.refresh();
+    expect(feed.posts.single.text, 'old');
+    offline = false;
+    body = 'edited';
+    await feed.retry();
+    expect(feed.posts.map((p) => p.text), ['special', 'edited']);
+    feed.dispose();
+  });
+  test('refresh rotates a large list rather than polling all authors',
+      () async {
+    final fetched = <String>[];
+    final feed = SubscriptionFeedController(
+        loadUser: (uid, cursor) async {
+          fetched.add(uid);
+          return page([
+            WeiboPost(id: uid, authorUid: uid, author: 'author', text: 'text')
+          ]);
+        },
+        loadSpecial: (_) async => page([]));
+    feed.configure([for (var i = 1; i <= 50; i++) '$i'], includeSpecial: false);
+    for (var i = 1; i <= 13; i++) {
+      await feed.refresh();
+      expect(fetched.length, 4 * i);
+    }
+    expect(fetched.toSet().length, 50);
+    expect(feed.posts.length, 50);
+    feed.dispose();
+  });
+  test(
       'merges source pages without losing buffers or repeating overlapping posts',
       () async {
     final calls = <String>[];
@@ -185,6 +232,9 @@ void main() {
     controller.configure(['1'], includeSpecial: true);
     await controller.refresh();
     expect(controller.posts.map((p) => p.id), ['100', '90']);
+    expect(calls, 1);
+    expect(controller.hasMore, isTrue);
+    await controller.loadMore();
     expect(calls, 2);
     controller.dispose();
   });
@@ -204,8 +254,21 @@ void main() {
     controller.configure(['1', '2', '3', '4', '5', '6', '7', '8'],
         includeSpecial: false);
     await controller.refresh();
-    expect(maximum, lessThanOrEqualTo(4));
+    expect(maximum, lessThanOrEqualTo(2));
+    expect(controller.posts.length, SubscriptionFeedController.batchSize);
+    await controller.loadMore();
     expect(controller.posts.length, 8);
     controller.dispose();
+  });
+  test('identical post page with changing cursor stops pagination', () async {
+    var count = 0;
+    final feed = SubscriptionFeedController(
+        loadUser: (_, __) async => page([post(10)], '${++count}'),
+        loadSpecial: (_) async => page([]));
+    feed.configure(['2'], includeSpecial: false);
+    await feed.refresh();
+    expect(count, 2);
+    expect(feed.hasMore, isFalse);
+    feed.dispose();
   });
 }

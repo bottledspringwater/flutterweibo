@@ -15,30 +15,42 @@ final _latest = Uri.parse(
     'https://api.github.com/repos/bottledspringwater/flutterweibo/releases/latest');
 const _timeout = Duration(seconds: 15);
 
-String _version(String input) => input
-    .trim()
-    .replaceFirst(RegExp(r'^[vV]'), '')
-    .split(RegExp(r'[+-]'))
-    .first;
+String _version(String input) =>
+    input.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+
+String formatDisplayAppVersion(String input) => _version(input)
+    .replaceFirstMapped(RegExp(r'^(\d+\.\d+)\.0(?=-|$)'), (m) => m[1]!);
 
 int compareAppVersions(String a, String b) {
-  List<int> parts(String input) {
-    final cleaned = _version(input);
-    if (cleaned.isEmpty) return const [0];
-    return cleaned
-        .split('.')
-        .map((part) =>
-            int.tryParse(RegExp(r'^\d+').stringMatch(part.trim()) ?? '') ?? 0)
-        .toList();
-  }
-
-  final left = parts(a), right = parts(b);
-  for (var i = 0; i < left.length || i < right.length; i++) {
-    final result = (i < left.length ? left[i] : 0)
-        .compareTo(i < right.length ? right[i] : 0);
+  final left = _version(a).split('-'), right = _version(b).split('-');
+  List<BigInt> core(String value) => value
+      .split('.')
+      .map((part) => BigInt.tryParse(part) ?? BigInt.zero)
+      .toList();
+  final x = core(left.first), y = core(right.first);
+  for (var i = 0; i < x.length || i < y.length; i++) {
+    final result = (i < x.length ? x[i] : BigInt.zero)
+        .compareTo(i < y.length ? y[i] : BigInt.zero);
     if (result != 0) return result;
   }
-  return 0;
+
+  if (left.length == 1 || right.length == 1) {
+    return right.length.compareTo(left.length);
+  }
+  // Only the first hyphen separates the core from the pre-release.
+  final preA = left.skip(1).join('-').split('.');
+  final preB = right.skip(1).join('-').split('.');
+  final digits = RegExp(r'^\d+$');
+  for (var i = 0; i < preA.length && i < preB.length; i++) {
+    final a = preA[i], b = preB[i];
+    if (a == b) continue;
+    final numericA = digits.hasMatch(a), numericB = digits.hasMatch(b);
+    if (numericA != numericB) return numericA ? -1 : 1;
+    if (!numericA) return a.compareTo(b);
+    final result = BigInt.parse(a).compareTo(BigInt.parse(b));
+    if (result != 0) return result;
+  }
+  return preA.length.compareTo(preB.length);
 }
 
 String cleanReleaseNotes(String rawBody) => rawBody

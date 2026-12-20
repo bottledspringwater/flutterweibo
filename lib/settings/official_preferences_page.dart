@@ -91,7 +91,8 @@ class OfficialPreferencesSection extends StatelessWidget {
         final items = prefs?.privacy.itemsFor(strings) ?? const [];
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           note(strings.officialPrefsReadOnlyNote),
-          if (settings.owner() == null) note(strings.officialPrefsSignInRequired),
+          if (settings.owner() == null)
+            note(strings.officialPrefsSignInRequired),
           if (settings.failed)
             note(prefs == null
                 ? strings.officialPrefsLoadFailed
@@ -147,7 +148,8 @@ class OfficialPreferencesSection extends StatelessWidget {
         subtitle: [
           value,
           if (desc.isNotEmpty) desc,
-          if (options.isNotEmpty) strings.officialPrefsAvailableChoices(options),
+          if (options.isNotEmpty)
+            strings.officialPrefsAvailableChoices(options),
           if (item.disabled) strings.officialPrefsReadOnlyAccount,
         ].join('\n'));
   }

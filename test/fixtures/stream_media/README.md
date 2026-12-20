@@ -13,7 +13,7 @@ These tiny media bytes were generated locally from FFmpeg lavfi `color=c=blue:s=
 
 Generation used an independently downloaded host-only FFmpeg 8.0 binary from [OSXExperts](https://www.osxexperts.net/). Its GPL-enabled encoder is a development tool only; no host executable or GPL codec is bundled in the app. The app uses the separately pinned LGPL minimal FFmpegKit plugin and only copies compressed streams.
 
-Host tool binary SHA-256 values matched the publisher's page:
+The generation commands are retained in `/Users/yu/Documents/Codex/weibo-stream-evidence/fixture-generation.log`. Host tool binary SHA-256 values matched the publisher's page:
 
 - ffmpeg: `df3f1e3facdc1ae0ad0bd898cdfb072fbc9641bf47b11f172844525a05db8d11`
 - ffprobe: `5228e651e2bd67bb55819b27f6138351587b16d2b87446007bf35b7cf930d891`

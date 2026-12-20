@@ -2669,7 +2669,8 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
                                   title: strings.appUpdateCheck,
                                   value: updater.hasUpdate
                                       ? strings.appUpdateAvailable(
-                                          updater.release!.version)
+                                          formatDisplayAppVersion(
+                                              updater.release!.version))
                                       : versionLabel,
                                   onTap: () =>
                                       showAppUpdateSheet(context, updater),
@@ -2778,20 +2779,11 @@ class _ClientShellState extends State<ClientShell> with RestorationMixin {
   Future<String?> _appVersion() async {
     try {
       final info = await PackageInfo.fromPlatform();
-      if (info.version.isNotEmpty) return _formatShortVersion(info.version);
+      if (info.version.isNotEmpty) return formatDisplayAppVersion(info.version);
     } catch (_) {
       // The app can be used without platform package metadata.
     }
     return null;
-  }
-
-  static String _formatShortVersion(String raw) {
-    final trimmed = raw.trim();
-    final parts = trimmed.split('.');
-    if (parts.length == 3 && parts[2] == '0') {
-      return '${parts[0]}.${parts[1]}';
-    }
-    return trimmed;
   }
 
   Future<T?> _chooseSetting<T>(BuildContext context, String title,

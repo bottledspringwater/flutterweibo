@@ -167,12 +167,61 @@ void main() {
     binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
     dir.deleteSync(recursive: true);
   });
-  test('numeric versions ignore suffixes and pad missing segments', () {
+  test('numeric versions compare core first and pad missing segments', () {
     expect(compareAppVersions('v1.27', '1.27.0'), 0);
     expect(compareAppVersions('v1.28', '1.27.0'), greaterThan(0));
     expect(compareAppVersions('V1.27.1-rc+4', '1.27.0'), greaterThan(0));
     expect(compareAppVersions('v1.26', '1.27.0'), lessThan(0));
   });
+  test('display versions shorten only a zero patch and preserve pre-release',
+      () {
+    expect(formatDisplayAppVersion('v1.29.0+32'), '1.29');
+    expect(formatDisplayAppVersion('1.29.0-dev.1'), '1.29-dev.1');
+    expect(formatDisplayAppVersion(' V1.29.0-rc.1+32 '), '1.29-rc.1');
+    expect(formatDisplayAppVersion('1.29.1'), '1.29.1');
+    expect(formatDisplayAppVersion('1.29'), '1.29');
+    expect(formatDisplayAppVersion('1.29.0.1'), '1.29.0.1');
+  });
+
+  test('SemVer orders identifiers, prefixes and stable releases', () {
+    const versions = [
+      '1.29.0-1',
+      '1.29.0-2',
+      '1.29.0-10',
+      '1.29.0-11a',
+      '1.29.0-A',
+      '1.29.0-alpha',
+      '1.29.0-alpha.1',
+      '1.29.0-alpha.beta',
+      '1.29.0-beta',
+      '1.29.0-beta.2',
+      '1.29.0-beta.11',
+      '1.29.0-dev.1',
+      '1.29.0-rc.1',
+      '1.29.0-rc-1',
+      '1.29',
+      '1.29.1-dev.1',
+    ];
+    for (var i = 0; i < versions.length; i++) {
+      for (var j = 0; j < versions.length; j++) {
+        expect(
+            compareAppVersions(versions[i], versions[j]).sign, i.compareTo(j),
+            reason: '${versions[i]} vs ${versions[j]}');
+      }
+    }
+    expect(compareAppVersions(' V1.29-dev.1+32 ', '1.29.0-dev.1+33'), 0);
+    expect(compareAppVersions('1.29.0', '1.29-dev.1'), greaterThan(0));
+    expect(
+        compareAppVersions('1-99999999999999999999', '1-100000000000000000000'),
+        lessThan(0));
+  });
+
+  test('GitHub tags retain pre-release precedence', () {
+    final release = GitHubReleaseInfo.fromJson(
+        _release()..['tag_name'] = 'v1.29.0-rc.1+32');
+    expect(release.version, '1.29.0-rc.1');
+  });
+
   test('APK selection skips incompatible Flutter split builds', () {
     GitHubReleaseInfo release(List<String> names) =>
         GitHubReleaseInfo.fromJson({

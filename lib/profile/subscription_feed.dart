@@ -1,3 +1,5 @@
+import 'package:clock/clock.dart';
+import '../session/request_scheduler.dart';
 import 'package:flutter/foundation.dart';
 
 import '../diagnostics/diagnostic_log.dart';
@@ -45,8 +47,7 @@ class SubscriptionFeedController extends ChangeNotifier {
 
   /// Rate limits and expired sessions affect every source alike: stop issuing
   /// further requests in this load instead of hammering the remaining sources.
-  bool get _halted =>
-      _error != null && (_error!.rateLimited || _error!.needsSession);
+  bool get _halted => _error != null && stopsFetch(_error!);
 
   /// A started source whose pages carry no orderable row (e.g. pinned-only)
   /// stops blocking healthy sources after this many pages.
@@ -70,19 +71,42 @@ class SubscriptionFeedController extends ChangeNotifier {
     if (listEquals(ids, _userIds) &&
         includeSpecial == _includeSpecial &&
         _sources.isNotEmpty) return;
+    _offset = 0;
     _userIds = ids;
     _includeSpecial = includeSpecial;
     _reset();
     notifyListeners();
   }
 
+  // Never walk the entire subscription list to render the first screen.
+  static const batchSize = 4;
+  int _offset = 0;
+  final _previews = <String, Set<String>>{};
+
+  void seedLocal(Iterable<WeiboPost> posts) {
+    if (_disposed || _attempted) return;
+    final allowed = _userIds.toSet();
+    for (final post in posts) {
+      if (post.id.isNotEmpty &&
+          allowed.contains(post.authorUid) &&
+          _seen.add(post.id)) {
+        _posts.add(post);
+        _previews.putIfAbsent(post.authorUid!, () => {}).add(post.id);
+      }
+    }
+    _posts.sort(_compare);
+    notifyListeners();
+  }
+
   void _reset() {
     _generation++;
     _sources = [
-      for (final id in _userIds) _Source(id),
-      if (_includeSpecial) _Source(null)
+      if (_includeSpecial) _Source(null),
+      for (var i = 0; i < _userIds.length; i++)
+        _Source(_userIds[(i + _offset) % _userIds.length]),
     ];
     _posts.clear();
+    _previews.clear();
     _seen.clear();
     _stagedPosts = null;
     _loading = false;
@@ -94,12 +118,16 @@ class SubscriptionFeedController extends ChangeNotifier {
 
   Future<void> refresh() async {
     if (_disposed || _loading) return;
-    final previousPosts = List<WeiboPost>.of(_posts);
-    final previousSeen = Set<String>.of(_seen);
-    final previousSources = List<_Source>.of(_sources);
+    // Special-only authors must be verified again. Do not stage them
+    // during refresh or restore an old relationship on network failure.
+    final local = _userIds.toSet();
+    final previousPosts =
+        _posts.where((p) => local.contains(p.authorUid)).toList();
     final previousPages = _pages;
     final previousRefreshedAt = lastRefreshedAt;
     _reset();
+    final width = batchSize - (_includeSpecial ? 1 : 0);
+    if (_userIds.length > width) _offset = (_offset + width) % _userIds.length;
     if (previousPosts.isNotEmpty) {
       _stagedPosts = previousPosts;
     }
@@ -107,13 +135,28 @@ class SubscriptionFeedController extends ChangeNotifier {
     await _load(isRefresh: true);
     if (_disposed || generation != _generation) return;
     if (_posts.isEmpty && _error != null && previousPosts.isNotEmpty) {
-      // Keep the previously loaded chronological reading window intact when a
-      // refresh fails completely.
+      // Keep the failed sources retryable, not their obsolete cursors.
       _posts.addAll(previousPosts);
-      _seen.addAll(previousSeen);
-      _sources = previousSources;
+      _seen.addAll(previousPosts.map((p) => p.id));
+      for (final post in previousPosts) {
+        _previews.putIfAbsent(post.authorUid!, () => {}).add(post.id);
+      }
       _pages = previousPages;
       lastRefreshedAt = previousRefreshedAt;
+    } else {
+      // Keep local rows only for subscribed sources not refreshed this round.
+      final pending = _sources
+          .where((s) => !s.started)
+          .map((s) => s.uid)
+          .whereType<String>()
+          .toSet();
+      for (final post in previousPosts) {
+        if (pending.contains(post.authorUid) && _seen.add(post.id)) {
+          _posts.add(post);
+          _previews.putIfAbsent(post.authorUid!, () => {}).add(post.id);
+        }
+      }
+      _posts.sort(_compare);
     }
     _stagedPosts = null;
     notifyListeners();
@@ -137,6 +180,20 @@ class SubscriptionFeedController extends ChangeNotifier {
     _attempted = true;
     notifyListeners();
     var emitted = 0;
+    var remaining = batchSize;
+    var specialFetched = false;
+    Future<bool> batch(Iterable<_Source> sources) async {
+      final selected = sources
+          .where((s) => s.uid != null || !specialFetched)
+          .take(remaining)
+          .toList();
+      if (selected.isEmpty) return false;
+      remaining -= selected.length;
+      specialFetched |= selected.any((s) => s.uid == null);
+      await _fetchSources(selected, generation);
+      return true;
+    }
+
     try {
       // Bound work for empty or pinned-only pages while keeping their cursors
       // live. A later automatic page continues from the retained progress.
@@ -150,8 +207,8 @@ class SubscriptionFeedController extends ChangeNotifier {
         final initial = _sources
             .where((source) => !source.started && !source.failed)
             .toList();
-        if (initial.isNotEmpty) {
-          await _fetchSources(initial, generation);
+        if (initial.isNotEmpty && remaining > 0) {
+          await batch(initial);
           if (_disposed || generation != _generation) return;
           if (_halted) break;
         }
@@ -165,15 +222,12 @@ class SubscriptionFeedController extends ChangeNotifier {
               .where((source) => !source.ended && !source.failed)
               .toList();
           if (active.isEmpty) break;
-          await _fetchSources(active, generation);
+          if (!await batch(active)) break;
           continue;
         }
         final candidate = candidates.first;
         final blockers = _sources.where((source) {
-          if (source.ended) return false;
-          // Allow results from healthy sources when another source could not
-          // load even its first page. Keep its failure and cursor for retry.
-          if (source.failed && !source.started) return false;
+          if (source.ended || !source.started) return false;
           // Bound blocking by a source that keeps returning no orderable row
           // so healthy sources can still emit.
           if (source.watermark == null &&
@@ -187,8 +241,8 @@ class SubscriptionFeedController extends ChangeNotifier {
         if (blockers.isNotEmpty) {
           final fetchable = blockers.where((source) => !source.failed).toList();
           if (fetchable.isEmpty) break;
-          await _fetchSources(fetchable, generation);
-          continue;
+          if (await batch(fetchable)) continue;
+          // A partial batch is re-sorted as subsequent sources arrive.
         }
         if (_seen.add(candidate.id)) {
           _posts.add(candidate);
@@ -232,10 +286,21 @@ class SubscriptionFeedController extends ChangeNotifier {
         final source = sources[index++];
         final cursor = source.cursor;
         try {
-          final result = source.uid == null
-              ? await loadSpecial(cursor)
-              : await loadUser(source.uid!, cursor);
+          final result = await ReadDemand.whileCurrent(
+              () => !_disposed && generation == _generation && !_halted,
+              () => source.uid == null
+                  ? loadSpecial(cursor)
+                  : loadUser(source.uid!, cursor));
           if (_disposed || generation != _generation) return;
+          if (!source.started && source.uid != null) {
+            // Replace local previews atomically once this author's first page
+            // is available, including when a post was edited or removed.
+            final localIds = _previews.remove(source.uid);
+            if (localIds != null) {
+              _posts.removeWhere((p) => localIds.contains(p.id));
+              _seen.removeAll(localIds);
+            }
+          }
           source.started = true;
           source.failed = false;
           for (final post in result.posts) {
@@ -254,9 +319,17 @@ class SubscriptionFeedController extends ChangeNotifier {
           if (source.watermark == null) {
             source.nullWatermarkPages++;
           }
+          final ids = result.posts
+              .map((p) => p.id)
+              .where((id) => id.isNotEmpty)
+              .toList()
+            ..sort();
+          final repeated =
+              ids.isNotEmpty && !source.signatures.add(ids.join(','));
           final next = result.next;
           final key = next == null ? null : _cursorKey(next);
-          source.ended = next == null ||
+          source.ended = repeated ||
+              next == null ||
               next.sameAs(cursor) ||
               source.visited.contains(key);
           if (key != null) source.visited.add(key);
@@ -326,9 +399,149 @@ class _Source {
   _Source(this.uid);
   final String? uid;
   final List<WeiboPost> buffer = [];
-  final Set<String> visited = {};
+  final Set<String> visited = {}, signatures = {};
   FeedCursor? cursor;
   WeiboPost? watermark;
   bool started = false, ended = false, failed = false;
   int nullWatermarkPages = 0;
+}
+
+typedef _ReadJson = Future<Map<String, dynamic>> Function(Uri);
+
+/// Only the subscription reader uses these answers. Profile editors and
+/// write preflights always read live state.
+class SpecialFollowCache {
+  static const ttl = Duration(hours: 24);
+  static final _accounts = <String, SpecialFollowCache>{};
+  static void invalidate(String uid) => _accounts.remove(uid);
+  static void clear() => _accounts.clear();
+  static SpecialFollowCache _for(String uid) =>
+      _accounts.putIfAbsent(uid, SpecialFollowCache.new);
+
+  final _verified = <String, (DateTime, Map<String, dynamic>)>{};
+  String? _listId;
+  (DateTime, Set<String>)? _members;
+  Future<Set<String>?>? _pending;
+  bool _attempted = false;
+
+  static bool _fresh(DateTime at) {
+    final age = clock.now().difference(at);
+    return !age.isNegative && age < ttl;
+  }
+
+  static Future<Map<String, dynamic>> read(
+      String owner, Uri uri, _ReadJson get) async {
+    if (owner.isEmpty || uri.host != 'weibo.com') return get(uri);
+    final cache = _for(owner);
+    if (uri.path == '/ajax/feed/allGroups') {
+      final json = await get(uri);
+      if (weiboFlag(json['ok']) == true) cache._directory(json);
+      return json;
+    }
+    final uid = uri.queryParameters['uid'];
+    if (uri.path != '/ajax/profile/detail' ||
+        uid == null ||
+        !RegExp(r'^[1-9]\d*$').hasMatch(uid)) return get(uri);
+    final hit = cache._verified[uid];
+    if (hit != null && _fresh(hit.$1)) return hit.$2;
+    final members = await cache._resolve(get);
+    if (members != null) {
+      final special = members.contains(uid);
+      return {
+        'ok': 1,
+        'data': {
+          'uid': uid,
+          'special_follow': special,
+          'user': {'idstr': uid, 'special_follow': special}
+        }
+      };
+    }
+    final result = await get(uri);
+    final data = asMap(result['data']);
+    final user = asMap(data['user']);
+    final returned = user['idstr'] ?? user['id'] ?? data['uid'];
+    if (weiboFlag(result['ok']) == true &&
+        (returned == null || '$returned' == uid) &&
+        weiboFlag(data['special_follow'] ?? user['special_follow']) != null) {
+      cache._verified.removeWhere((_, entry) => !_fresh(entry.$1));
+      cache._verified[uid] = (clock.now(), result);
+    }
+    return result;
+  }
+
+  void _directory(Map<String, dynamic> json) {
+    final groups = json['groups'] ?? asMap(json['data'])['groups'];
+    if (groups is! List) return;
+    String? id;
+    for (final section in groups) {
+      final rows = asMap(section)['group'];
+      if (rows is! List) continue;
+      for (final raw in rows) {
+        final row = asMap(raw);
+        if ((row['title'] ?? row['name']) != '特别关注') continue;
+        final candidate =
+            '${row['list_id'] ?? row['idstr'] ?? row['gid'] ?? ''}';
+        if (RegExp(r'^[1-9]\d*$').hasMatch(candidate)) id = candidate;
+      }
+    }
+    if (id != _listId) {
+      _listId = id;
+      _members = null;
+      _pending = null;
+      _verified.clear();
+    }
+    _attempted = false;
+  }
+
+  Future<Set<String>?> _resolve(_ReadJson get) async {
+    final id = _listId;
+    if (id == null) return null;
+    final hit = _members;
+    if (hit != null && _fresh(hit.$1)) return hit.$2;
+    if (_pending != null) return _pending;
+    if (_attempted && hit == null) return null;
+    return _pending = _resolveList(id, get);
+  }
+
+  Future<Set<String>?> _resolveList(String id, _ReadJson get) async {
+    _attempted = true;
+    _members = null;
+    try {
+      final ids = await _loadMembers(id, get);
+      if (id != _listId || ids == null) return null;
+      _members = (clock.now(), ids);
+      return ids;
+    } catch (error) {
+      if (stopsFetch(error)) rethrow;
+      return null;
+    } finally {
+      if (id == _listId) _pending = null;
+    }
+  }
+
+  Future<Set<String>?> _loadMembers(String id, _ReadJson get) async {
+    final result = <String>{};
+    for (var page = 1; page <= 10; page++) {
+      final json = await get(Uri.https('weibo.com',
+          '/ajax/profile/getGroupMembers', {'list_id': id, 'page': '$page'}));
+      requireSuccess(json);
+      final data = json['data'] is Map ? asMap(json['data']) : json;
+      final rows = data['users'] ?? json['users'];
+      if (rows is! List) return null;
+      for (final raw in rows) {
+        final row = asMap(raw);
+        final uid = '${row['idstr'] ?? row['id'] ?? ''}';
+        if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) || !result.add(uid))
+          return null;
+      }
+      final total = integer(data['total_number'] ?? json['total_number']);
+      final next = integer(data['next_cursor'] ?? json['next_cursor']);
+      if (next == 0 ||
+          rows.isEmpty ||
+          (next == null && total == result.length)) {
+        return total == null || total == result.length ? result : null;
+      }
+    }
+    return null;
+  }
 }

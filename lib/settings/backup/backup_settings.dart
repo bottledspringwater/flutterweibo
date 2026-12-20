@@ -121,8 +121,7 @@ class BackupSettings {
         loopVideo: VideoPlaybackSettings.loopVideo.value,
         muteLivePhoto: VideoPlaybackSettings.muteLivePhoto.value,
         videoGestures: VideoPlaybackSettings.gesturesEnabled.value,
-        videoBackgroundExit:
-            VideoPlaybackSettings.backgroundExitBehavior.value,
+        videoBackgroundExit: VideoPlaybackSettings.backgroundExitBehavior.value,
         videoPageExit: VideoPlaybackSettings.pageExitBehavior.value,
         stripPhotoExif: PhotoExifSettings.enabled.value,
         backgroundBlur: BackgroundBlurSettings.enabled.value,
@@ -187,7 +186,7 @@ class BackupSettings {
           () => RepostGroupingSettings.setEnabled(old.groupReposts));
       await write(
         () => FeedRefreshSettings.setAutoRefreshOnColdStart(
-            value.autoRefreshOnColdStart ?? true),
+            value.autoRefreshOnColdStart ?? old.autoRefreshOnColdStart!),
         () => FeedRefreshSettings.setAutoRefreshOnColdStart(
             old.autoRefreshOnColdStart!),
       );

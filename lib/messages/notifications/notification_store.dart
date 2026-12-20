@@ -252,8 +252,8 @@ class NotificationStore {
             final old = await _read(tx);
             if (old.enabled == enabled) return <int>[];
             await _retire(tx, old.ids);
-            await _write(
-                tx, old.copy(enabled: enabled, epoch: _token(), idBase: _base()),
+            await _write(tx,
+                old.copy(enabled: enabled, epoch: _token(), idBase: _base()),
                 invalidate: true);
             return old.ids;
           }));
@@ -310,7 +310,7 @@ class NotificationStore {
   Future<void> foreground(bool active) => foregroundWithGrace(active);
 
   Future<void> foregroundWithGrace(bool active,
-      {Duration grace = Duration.zero}) async =>
+          {Duration grace = Duration.zero}) async =>
       _withBusyRetry(() async => (await _db).transaction((tx) async {
             final until = active
                 ? _now().add(foregroundWindow).millisecondsSinceEpoch
@@ -390,47 +390,46 @@ class NotificationStore {
 
     try {
       check();
-      return await _withBusyRetry(
-          () async => (await _db).transaction((tx) async {
-                if (!await _active(tx, lease)) return false;
-                check();
-                var written = false;
-                final prefs = await _read(tx);
-                notify = notify &&
-                    prefs.foregroundUntil <= _now().millisecondsSinceEpoch;
-                if (!notify) await tx.delete('outbox');
-                for (final e in counts.entries) {
-                  final count = e.value;
-                  if (count == null || count < 0 || !prefs.kinds.contains(e.key)) {
-                    continue;
-                  }
-                  final old = await tx.query('counters',
-                      where: 'kind=?', whereArgs: [e.key.name]);
-                  final before = old.firstOrNull?['count'] as int?;
-                  await tx.insert(
-                      'counters', {'kind': e.key.name, 'count': count},
-                      conflictAlgorithm: ConflictAlgorithm.replace);
-                  written = true;
-                  final id = prefs.idBase + e.key.index;
-                  if (count == 0 || (before != null && count < before)) {
-                    await tx.delete('outbox', where: 'id=?', whereArgs: [id]);
-                  }
-                  if (notify && before != null && count > before) {
-                    await tx.insert(
-                        'outbox',
-                        {
-                          'id': id,
-                          'epoch': prefs.epoch,
-                          'kind': e.key.name,
-                          'count': count,
-                          'version': _random.nextInt(0x7ffffffe) + 1
-                        },
-                        conflictAlgorithm: ConflictAlgorithm.replace);
-                  }
-                }
-                check();
-                return written;
-              }));
+      return await _withBusyRetry(() async =>
+          (await _db).transaction((tx) async {
+            if (!await _active(tx, lease)) return false;
+            check();
+            var written = false;
+            final prefs = await _read(tx);
+            notify = notify &&
+                prefs.foregroundUntil <= _now().millisecondsSinceEpoch;
+            if (!notify) await tx.delete('outbox');
+            for (final e in counts.entries) {
+              final count = e.value;
+              if (count == null || count < 0 || !prefs.kinds.contains(e.key)) {
+                continue;
+              }
+              final old = await tx
+                  .query('counters', where: 'kind=?', whereArgs: [e.key.name]);
+              final before = old.firstOrNull?['count'] as int?;
+              await tx.insert('counters', {'kind': e.key.name, 'count': count},
+                  conflictAlgorithm: ConflictAlgorithm.replace);
+              written = true;
+              final id = prefs.idBase + e.key.index;
+              if (count == 0 || (before != null && count < before)) {
+                await tx.delete('outbox', where: 'id=?', whereArgs: [id]);
+              }
+              if (notify && before != null && count > before) {
+                await tx.insert(
+                    'outbox',
+                    {
+                      'id': id,
+                      'epoch': prefs.epoch,
+                      'kind': e.key.name,
+                      'count': count,
+                      'version': _random.nextInt(0x7ffffffe) + 1
+                    },
+                    conflictAlgorithm: ConflictAlgorithm.replace);
+              }
+            }
+            check();
+            return written;
+          }));
     } on _StoppedObservation {
       return false;
     }

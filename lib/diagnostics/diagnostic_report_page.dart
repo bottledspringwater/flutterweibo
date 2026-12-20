@@ -1,3 +1,4 @@
+import '../session/request_scheduler.dart';
 import '../l10n/ui_text.dart';
 import 'dart:convert';
 import 'dart:io';
@@ -119,6 +120,7 @@ class _DiagnosticReportPageState extends State<DiagnosticReportPage> {
       final report = <String>[
         ui(context, Copy.weiboClientDiagnosticReport),
         strings.reportFormat2,
+        RequestStats.app.summary(),
         ui(context, Copy.appVersion0,
             [version == '未知' ? ui(context, Copy.unknown) : version]),
         ui(context, Copy.system01,
@@ -192,44 +194,43 @@ class _DiagnosticReportPageState extends State<DiagnosticReportPage> {
     return Scaffold(
       appBar: AppBar(title: Text(strings.settingsRuntimeDiagnostics)),
       body: SafeArea(
-          top: false,
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              const UiText(
-                  Copy.theReportIncludesRecentDiagnosticsWithSensitive),
-              const SizedBox(height: 20),
-              AppSection(children: [
-                for (final (label, controller) in [
-                  (Copy.stepsToReproduce, _steps),
-                  (Copy.expectedResult, _expected),
-                  (Copy.actualResult, _actual),
-                ])
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                    child: TextField(
-                      controller: controller,
-                      minLines: 2,
-                      maxLines: 4,
-                      maxLength: 1000,
-                      decoration: InputDecoration(
-                        labelText: ui(context, label),
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                      ),
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            const UiText(Copy.theReportIncludesRecentDiagnosticsWithSensitive),
+            const SizedBox(height: 20),
+            AppSection(children: [
+              for (final (label, controller) in [
+                (Copy.stepsToReproduce, _steps),
+                (Copy.expectedResult, _expected),
+                (Copy.actualResult, _actual),
+              ])
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+                  child: TextField(
+                    controller: controller,
+                    minLines: 2,
+                    maxLines: 4,
+                    maxLength: 1000,
+                    decoration: InputDecoration(
+                      labelText: ui(context, label),
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      filled: false,
                     ),
                   ),
-              ]),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _previewing ? null : _preview,
-                child: const UiText(Copy.previewReport),
-              ),
-            ],
-          ),
+                ),
+            ]),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _previewing ? null : _preview,
+              child: const UiText(Copy.previewReport),
+            ),
+          ],
         ),
-      );
+      ),
+    );
   }
 }

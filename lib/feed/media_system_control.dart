@@ -25,6 +25,22 @@ class MediaRemoteCommand {
   final bool? isPlaying;
 }
 
+enum PhysicalDeviceOrientation { portrait, landscape, landscapeReverse }
+
+enum VideoFullscreenOrientation {
+  systemDefault,
+  portrait,
+  landscape,
+  landscapeReverse,
+}
+
+class PhysicalOrientationEvent {
+  const PhysicalOrientationEvent(this.orientation, {this.systemRotationLocked});
+
+  final PhysicalDeviceOrientation orientation;
+  final bool? systemRotationLocked;
+}
+
 /// Platform channel bridge for OS system media volume, hardware screen
 /// brightness, system Picture-in-Picture, and lock-screen / notification
 /// background playback controls.
@@ -37,6 +53,83 @@ abstract final class MediaSystemControl {
       StreamController<MediaRemoteCommand>.broadcast();
 
   static Stream<MediaRemoteCommand> get remoteCommands => _commands.stream;
+
+  static final ValueNotifier<PhysicalOrientationEvent?> physicalOrientation =
+      ValueNotifier<PhysicalOrientationEvent?>(null);
+  static final StreamController<PhysicalOrientationEvent>
+      _physicalOrientations =
+      StreamController<PhysicalOrientationEvent>.broadcast();
+
+  static Stream<PhysicalOrientationEvent> get physicalOrientationChanges =>
+      _physicalOrientations.stream;
+
+  static final Set<String> _orientationSensorOwners = <String>{};
+  static String? _fullscreenOrientationOwner;
+
+  static Future<void> setOrientationSensorFor(
+      String owner, bool enabled) async {
+    final wasEmpty = _orientationSensorOwners.isEmpty;
+    final changed = enabled
+        ? _orientationSensorOwners.add(owner)
+        : _orientationSensorOwners.remove(owner);
+    if (!changed) return;
+    if (enabled && wasEmpty) {
+      ensureInitialized();
+      try {
+        await channel.invokeMethod<void>('startOrientationSensor');
+      } catch (_) {}
+    } else if (!enabled && _orientationSensorOwners.isEmpty) {
+      physicalOrientation.value = null;
+      ensureInitialized();
+      try {
+        await channel.invokeMethod<void>('stopOrientationSensor');
+      } catch (_) {}
+    }
+  }
+
+  static Future<void> setVideoFullscreenOrientation({
+    required String owner,
+    required VideoFullscreenOrientation mode,
+    bool immersive = false,
+  }) async {
+    if (mode == VideoFullscreenOrientation.systemDefault) {
+      if (_fullscreenOrientationOwner != null &&
+          _fullscreenOrientationOwner != owner) {
+        return;
+      }
+      _fullscreenOrientationOwner = null;
+    } else {
+      _fullscreenOrientationOwner = owner;
+    }
+    final wire = switch (mode) {
+      VideoFullscreenOrientation.systemDefault => 'default',
+      VideoFullscreenOrientation.portrait => 'portrait',
+      VideoFullscreenOrientation.landscape => 'landscape',
+      VideoFullscreenOrientation.landscapeReverse => 'landscapeReverse',
+    };
+    ensureInitialized();
+    try {
+      await channel.invokeMethod<void>('setVideoFullscreenOrientation', {
+        'mode': wire,
+        'immersive': immersive,
+      });
+    } catch (_) {}
+    try {
+      await SystemChrome.setEnabledSystemUIMode(
+        immersive ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+        overlays: immersive ? null : SystemUiOverlay.values,
+      );
+    } catch (_) {}
+  }
+
+  static Future<void> resetVideoFullscreenOrientationFor(String owner) async {
+    if (_fullscreenOrientationOwner != owner) return;
+    await setVideoFullscreenOrientation(
+      owner: owner,
+      mode: VideoFullscreenOrientation.systemDefault,
+      immersive: false,
+    );
+  }
 
   static final Set<String> _keepScreenOnOwners = <String>{};
   static bool? _lastKeepScreenOn;
@@ -143,6 +236,9 @@ abstract final class MediaSystemControl {
     _keepScreenOnDirty = false;
     _nowPlayingOwner = null;
     _autoPipOwner = null;
+    _orientationSensorOwners.clear();
+    _fullscreenOrientationOwner = null;
+    physicalOrientation.value = null;
   }
 
   static bool _initialized = false;
@@ -184,6 +280,25 @@ abstract final class MediaSystemControl {
             positionMs: pos,
             isPlaying: playing,
           ));
+        }
+        return null;
+      case 'onPhysicalOrientationChanged':
+        final args = call.arguments;
+        final name = args is Map ? args['orientation'] : args;
+        final orientation = switch (name) {
+          'portrait' => PhysicalDeviceOrientation.portrait,
+          'landscape' => PhysicalDeviceOrientation.landscape,
+          'landscapeReverse' => PhysicalDeviceOrientation.landscapeReverse,
+          _ => null,
+        };
+        if (orientation != null) {
+          final locked = args is Map ? args['systemRotationLocked'] : null;
+          final event = PhysicalOrientationEvent(
+            orientation,
+            systemRotationLocked: locked is bool ? locked : null,
+          );
+          physicalOrientation.value = event;
+          _physicalOrientations.add(event);
         }
         return null;
       default:

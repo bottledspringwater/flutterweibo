@@ -183,6 +183,24 @@ class WeiboLiveApi {
         _ => 0,
       };
 
+  static const _limitCodes = {418, 429, 432};
+  static const _limited = FeedException('Rate limited', rateLimited: true);
+
+  static Map<String, dynamic> _checkedRoom(Map<String, dynamic> json) {
+    final code = integer(json['error_code'] ?? json['errno'] ?? json['code']);
+    if (_limitCodes.contains(code) ||
+        code == 10023 ||
+        json['rate_limited'] == true ||
+        json['rateLimited'] == true ||
+        RegExp(r'请求过于频繁|访问频次超过限制|too many requests|rate[_ -]?limit',
+                caseSensitive: false)
+            .hasMatch(
+                '${json['msg'] ?? json['message'] ?? json['error'] ?? json['error_msg']}')) {
+      throw _limited;
+    }
+    return json;
+  }
+
   Future<Map<String, dynamic>?> _fetchLiveJson(
     Uri uri, {
     required String referer,
@@ -190,9 +208,9 @@ class WeiboLiveApi {
     if (getDesktopJson case final readDesktop?) {
       try {
         final json = await readDesktop(uri).timeout(_timeout);
-        if (json.isNotEmpty) return json;
+        if (json.isNotEmpty) return _checkedRoom(json);
       } on FeedException catch (error) {
-        if (error.rateLimited) return null;
+        if (error.rateLimited) rethrow;
       } catch (_) {
         // Fall back to direct unauthenticated fetch for public live rooms.
       }
@@ -212,11 +230,16 @@ class WeiboLiveApi {
       final response = await request.close().timeout(_timeout);
       if (response.statusCode != HttpStatus.ok) {
         await response.listen((_) {}).cancel();
+        if (_limitCodes.contains(response.statusCode)) throw _limited;
         return null;
       }
       final body = await utf8.decodeStream(response).timeout(_timeout);
       final decoded = jsonDecode(body);
-      return decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+      return decoded is Map
+          ? _checkedRoom(Map<String, dynamic>.from(decoded))
+          : null;
+    } on FeedException {
+      rethrow;
     } catch (_) {
       return null;
     } finally {

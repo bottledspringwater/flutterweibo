@@ -10,9 +10,11 @@ void main() {
       'profile follow verifies state, disables duplicates and confirms unfollow',
       (tester) async {
     var following = false;
+    var headerFetches = 0;
     final writes = <String>[];
     final pending = Completer<void>();
     Future<Map<String, dynamic>> get(Uri uri) async {
+      if (uri.queryParameters['type'] == 'uid') headerFetches++;
       if (uri.path == '/api/config')
         return {
           'ok': 1,
@@ -46,6 +48,7 @@ void main() {
             ],
             home: ProfilePage(uid: '12', getJson: get))));
     await tester.pumpAndSettle();
+    expect(headerFetches, 1);
     final button = find.byKey(const ValueKey('profile-follow'));
     expect(button, findsOneWidget);
     await tester.tap(button);

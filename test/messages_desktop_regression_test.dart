@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/messages/messages_api.dart';
@@ -28,10 +27,8 @@ void main() {
     expect(result.nextCursor, contains('\"mobile\":\"2\"'));
   });
 
-  test('mentions merge a slower source and retry only the failed source',
+  test('mentions read desktop first, fall back to mobile, and retry desktop',
       () async {
-    final mobilePending = Completer<Map<String, dynamic>>();
-    final desktopRead = Completer<void>();
     var mobileCalls = 0;
     var desktopListCalls = 0;
     var failDesktop = false;
@@ -54,14 +51,13 @@ void main() {
     final api = MessagesApi(
       getJson: (_) async {
         mobileCalls++;
-        return mobileCalls == 1 ? mobilePending.future : mobileRows();
+        return mobileRows();
       },
       getDesktopJson: (uri) async {
         if (failDesktop) throw Exception('desktop unavailable');
         if (uri.path == '/ajax/statuses/config')
           return {'ok': 1, 'data': '123'};
         desktopListCalls++;
-        if (!desktopRead.isCompleted) desktopRead.complete();
         return {
           'ok': 1,
           'data': {
@@ -74,22 +70,11 @@ void main() {
         };
       },
     );
-    var completed = false;
-    final loading = api.fetch(MessageKind.reposts, 1).then((page) {
-      completed = true;
-      return page;
-    });
-    await desktopRead.future;
-    expect(completed, isFalse,
-        reason:
-            'A useful fast response must still allow slower source supplementation');
-    mobilePending.complete(mobileRows());
-    final first = await loading;
-    expect(first.items.map((entry) => entry.id),
-        ['shared:2', 'mobile:2', 'desktop:2']);
-    expect(first.items.first.text, 'mobile body');
-    expect(first.items.first.avatar, 'https://example.com/avatar.jpg');
+    // Desktop is the single primary site: mobile is not touched on success.
+    final first = await api.fetch(MessageKind.reposts, 1);
+    expect(first.items.map((entry) => entry.id), ['shared:2', 'desktop:2']);
     expect(first.hasMore, isFalse);
+    expect(mobileCalls, 0);
 
     failDesktop = true;
     final refreshed = await api.fetch(MessageKind.reposts, 1);
@@ -103,9 +88,8 @@ void main() {
         await api.fetch(MessageKind.reposts, 2, cursor: refreshed.nextCursor);
     expect(retried.items.map((entry) => entry.id), ['shared:2', 'desktop:2']);
     expect(retried.hasMore, isFalse);
-    expect(mobileCalls, 2,
-        reason:
-            'Completed mobile source must not restart when desktop recovers');
+    expect(mobileCalls, 1,
+        reason: 'Mobile is only a fallback while desktop is failing');
     expect(desktopListCalls, 2);
   });
 
@@ -114,7 +98,7 @@ void main() {
     {'unexpected': []}
   ]) {
     test(
-        'fallback checks identity and starts desktop cursor independently $mobileData',
+        'desktop-first read checks identity and pages by its own cursor $mobileData',
         () async {
       final requests = <Uri>[];
       final api = MessagesApi(
@@ -140,8 +124,7 @@ void main() {
               }
             };
           });
-      final first =
-          await api.fetch(MessageKind.comments, 8, cursor: 'mobile:8');
+      final first = await api.fetch(MessageKind.comments, 1);
       expect(requests.last.queryParameters, isEmpty);
       expect(first.nextCursor,
           contains('\"desktop\":\"opaque:9007199254740993\"'));
@@ -149,7 +132,8 @@ void main() {
       await api.fetch(MessageKind.comments, 9, cursor: first.nextCursor);
       expect(
           requests.last.queryParameters, {'max_id': 'opaque:9007199254740993'});
-      expect(requests.where((u) => u.host == 'm.weibo.cn').length, count + 1);
+      expect(requests.where((u) => u.host == 'm.weibo.cn').length, count,
+          reason: 'desktop is the single primary site; mobile is untouched');
     });
   }
   test('unavailable mobile identity does not block working desktop', () async {
@@ -270,7 +254,7 @@ void main() {
         });
     expect((await api.fetch(MessageKind.likes, 1)).items.single.text, '赞了你的微博');
   });
-  test('likes include unique records and independently page both sites',
+  test('likes read desktop first and page by the desktop cursor',
       () async {
     Map<String, dynamic> notice(String id) => {
           'id': id,
@@ -307,7 +291,7 @@ void main() {
     expect(first.hasMore, isTrue);
     final second =
         await api.fetch(MessageKind.likes, 2, cursor: first.nextCursor);
-    expect(second.items.map((entry) => entry.id), ['3:2', '4:2']);
+    expect(second.items.map((entry) => entry.id), ['4:2']);
     expect(second.hasMore, isFalse);
   });
 

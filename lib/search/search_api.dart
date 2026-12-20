@@ -1,3 +1,4 @@
+import '../session/request_scheduler.dart';
 import '../feed/feed_data.dart';
 import '../identity/user_identity.dart';
 import '../l10n/copy.dart';
@@ -147,12 +148,13 @@ class SearchApi {
           ? Uri.https('weibo.com', '/ajax/side/search', {'q': query})
           : Uri.https('m.weibo.cn', '/api/search/suggest', {'keyword': query});
       try {
-        final json = await getJson(uri);
+        final json =
+            await ReadDemand.whileCurrent(isCurrent, () => getJson(uri));
         if (isCurrent?.call() == false) break;
         final result = SearchSuggestions.fromJson(json, desktop: desktop);
         if (!result.isEmpty) return result;
       } on FeedException catch (error) {
-        if (desktop && error.rateLimited) break;
+        if (desktop && stopsFetch(error)) break;
       } catch (_) {
         // An unavailable source should not interrupt editing or submission.
       }
@@ -260,7 +262,9 @@ class SearchApi {
       if (read == null) {
         throw const FeedException(Copy.searchFailedCheckYourConnectionAndTry);
       }
-      final uri = Uri.https('s.weibo.com', '/weibo',
+      final uri = Uri.https(
+          's.weibo.com',
+          '/weibo',
           advancedFilter.toQueryParameters(query,
               page: page, now: now, kind: kind));
       return parseDesktopSearchHtml(await read(uri));
@@ -271,7 +275,7 @@ class SearchApi {
     try {
       return await _mobileSearch(query, kind, page);
     } on FeedException catch (error) {
-      if (kind != SearchKind.superTopics || error.needsSession) rethrow;
+      if (kind != SearchKind.superTopics || stopsFetch(error)) rethrow;
       final result = await SuperTopicApi(getJson: getJson)
           .search(query, cursor: FeedCursor({'page': '$page'}));
       return SearchResult(

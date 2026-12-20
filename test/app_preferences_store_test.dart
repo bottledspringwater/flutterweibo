@@ -751,21 +751,31 @@ void main() {
       expect(order.value, value);
     }
     await store.write('weibo.feed.refresh_order', 'unknown');
-    FeedRefreshSettings.resetForTest(refreshOrder: FeedRefreshOrder.oldestFirst);
+    FeedRefreshSettings.resetForTest(
+        refreshOrder: FeedRefreshOrder.oldestFirst);
     await FeedRefreshSettings.load();
     expect(order.value, FeedRefreshOrder.newestFirst);
   });
 
-  test('FeedRefreshSettings defaults to true and persists false across restart',
+  test('FeedRefreshSettings defaults off and persists explicit settings',
       () async {
     addTearDown(FeedRefreshSettings.resetForTest);
     final tempDir =
         await Directory.systemTemp.createTemp('app-prefs-cold-refresh-');
     addTearDown(() => tempDir.delete(recursive: true));
-    AppPreferencesStore.instance.configureForTest(directory: () async => tempDir);
+    AppPreferencesStore.instance
+        .configureForTest(directory: () async => tempDir);
 
     await FeedRefreshSettings.load();
+    expect(FeedRefreshSettings.autoRefreshOnColdStart.value, isFalse);
+    expect(FeedRefreshSettings.autoRefreshOnResume.value, isFalse);
+    await FeedRefreshSettings.setAutoRefreshOnResume(true);
+    await FeedRefreshSettings.setAutoRefreshOnColdStart(true);
+    FeedRefreshSettings.resetForTest(autoRefreshOnColdStart: false);
+    await FeedRefreshSettings.load();
     expect(FeedRefreshSettings.autoRefreshOnColdStart.value, isTrue);
+    expect(FeedRefreshSettings.autoRefreshOnResume.value, isTrue);
+    await FeedRefreshSettings.setAutoRefreshOnResume(false);
 
     await FeedRefreshSettings.setAutoRefreshOnColdStart(false);
     expect(FeedRefreshSettings.autoRefreshOnColdStart.value, isFalse);

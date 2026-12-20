@@ -97,7 +97,8 @@ class _WidgetReadingStore extends ReadingStore {
 
 void main() {
   for (final mobileFavorite in [null, false]) {
-    test('detail merges desktop favorites when mobile says $mobileFavorite',
+    test(
+        'detail skips desktop for ordinary posts when mobile says $mobileFavorite',
         () async {
       final reads = <String>[];
       final api = PostDetailApi(
@@ -112,9 +113,8 @@ void main() {
       );
 
       final detail = await api.fetchPost('123');
-      expect(reads, ['/statuses/show', '/ajax/statuses/show']);
-      expect(detail.favorited, isTrue);
-      expect(detail.post.favorited, isTrue);
+      expect(reads, ['/statuses/show']);
+      expect(detail.favorited, mobileFavorite);
       expect(detail.post.favoritedObservedAt, isNull);
     });
   }

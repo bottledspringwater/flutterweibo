@@ -16,3 +16,8 @@
 -keep class io.flutter.plugins.videoplayer.VideoPlayerPlugin { *; }
 -keep class io.flutter.plugins.videoplayer.VideoPlayerOptions { *; }
 -keep class io.flutter.plugins.videoplayer.VideoPlayer { *; }
+
+# Embedded Cronet loads its implementation reflectively and calls back from JNI.
+-keep class org.chromium.net.** { *; }
+-keep class org.chromium.base.** { *; }
+-dontwarn org.chromium.**

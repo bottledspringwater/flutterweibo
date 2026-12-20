@@ -422,8 +422,8 @@ class _PostSharePageState extends State<PostSharePage> {
       _ensureActive();
       // Hot comments requested from the options sheet may still be loading.
       if (_options.value.includeHotComments) {
-        await _hotCommentsRequest
-            ?.timeout(const Duration(seconds: 6), onTimeout: () {});
+        await _hotCommentsRequest?.timeout(const Duration(seconds: 6),
+            onTimeout: () {});
         _ensureActive();
       }
       _capturedComments = _hotComments;

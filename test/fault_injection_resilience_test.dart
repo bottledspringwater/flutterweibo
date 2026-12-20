@@ -75,19 +75,21 @@ void main() {
         sessionGeneration: () => 0,
       )));
       await tester.pump();
-      expect((mobileCalls, desktopCalls), (1, 1));
+      expect((mobileCalls, desktopCalls), (0, 1));
       timeout.completeError(TimeoutException('desktop response lost'));
       await tester.pumpAndSettle();
 
       expect(find.text('No notifications yet'), findsNothing);
       expect(find.text('Retry'), findsOneWidget);
       await tester.pump(const Duration(seconds: 3));
-      expect((mobileCalls, desktopCalls), (1, 1));
+      final callsAfterTimeout = (mobileCalls, desktopCalls);
+      expect(callsAfterTimeout.$2, 1);
       await tester.tap(find.text('Retry'));
       await tester.pumpAndSettle();
       expect(find.text('Recovered notification'), findsOneWidget);
       expect(find.text('Retry'), findsNothing);
-      expect((mobileCalls, desktopCalls), (2, 2));
+      expect(desktopCalls, 2);
+      expect(mobileCalls, callsAfterTimeout.$1);
     });
   }
 

@@ -1,3 +1,5 @@
+import com.android.build.api.variant.FilterConfiguration
+import com.android.build.api.variant.VariantOutputConfiguration
 import java.io.FileInputStream
 import java.util.Properties
 
@@ -30,7 +32,7 @@ android {
         minSdk = 29 // Android 10; applies to Debug, Profile, and Release.
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
-        versionName = flutter.versionName.removeSuffix(".0")
+        versionName = Regex("""^(\d+\.\d+)\.0(?=-|$)""").replace(flutter.versionName, "$1")
     }
 
     signingConfigs {
@@ -61,6 +63,32 @@ android {
     }
 }
 
+// Flutter's legacy applicationVariants callback otherwise overwrites split codes.
+extra["force-version-code-ignoring-abi"] = true
+
+androidComponents {
+    onVariants { variant ->
+        val baseBuild = flutter.versionCode
+        variant.outputs.forEach { output ->
+            val abi = if (output.outputType == VariantOutputConfiguration.OutputType.SINGLE) {
+                null
+            } else {
+                output.filters.singleOrNull { it.filterType == FilterConfiguration.FilterType.ABI }
+                    ?.identifier
+            }
+            val abiOffset = when (abi) {
+                null -> 0
+                "armeabi-v7a" -> 1
+                "arm64-v8a" -> 2
+                "x86" -> 3
+                "x86_64" -> 4
+                else -> error("Unknown APK ABI: $abi")
+            }
+            output.versionCode.set(baseBuild * 1000 + abiOffset)
+        }
+    }
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
@@ -80,4 +108,6 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    // Embedded Chromium network stack (HTTP/2, QUIC, Brotli) without Play Services.
+    implementation("org.chromium.net:cronet-embedded:143.7445.0")
 }

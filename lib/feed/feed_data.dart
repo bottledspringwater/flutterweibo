@@ -31,6 +31,34 @@ enum FeedErrorKind {
   unknown,
 }
 
+bool stopsFetch(Object error) =>
+    error is FeedException &&
+    (error.rateLimited ||
+        error.needsSession ||
+        const {
+          FeedErrorKind.accountChanged,
+          FeedErrorKind.rateLimited,
+          FeedErrorKind.wafChallenge,
+          FeedErrorKind.sessionExpired
+        }.contains(error.effectiveKind));
+
+const restrictionCodes = {418, 429, 432, 100005, 100006, 20003};
+bool restrictedResponse(Map<String, dynamic> json, {bool webIm = false}) {
+  final code = DiagnosticLog.numericCode(json['errno']) ??
+      DiagnosticLog.numericCode(json['error_code']) ??
+      DiagnosticLog.numericCode(json['ok']);
+  final data = json['data'];
+  final message = json['msg'] ?? json['message'] ?? json['errmsg'];
+  // WebIM also uses 20003 as a business error without a restriction signal.
+  return (restrictionCodes.contains(code) && !(webIm && code == 20003)) ||
+      (json['ok'] == 0 || json['ok'] == '0') &&
+          ((data is Map &&
+                  data['url'] is String &&
+                  (data['url'] as String).isNotEmpty) ||
+              message is String &&
+                  RegExp(r'请求(过于|太)?频繁|操作(过于|太)频繁').hasMatch(message));
+}
+
 class FeedException implements Exception {
   const FeedException(
     this.displayMessage, {
@@ -635,6 +663,7 @@ class WeiboPost {
     this.favoriteTags,
     this.canRepost,
     this.isLongText = false,
+    this.receivedAt,
     this.editCount = 0,
     this.negativeFeedback,
     this.pinned,
@@ -706,6 +735,8 @@ class WeiboPost {
   // Null is an unknown assignment, while an empty list is explicitly untagged.
   final List<FavoriteTag>? favoriteTags;
   final bool isLongText;
+  // Only a live response can skip the initial detail read, never a disk snapshot.
+  final DateTime? receivedAt;
   final int editCount;
   final PostNegativeFeedback? negativeFeedback;
 
@@ -823,6 +854,7 @@ class WeiboPost {
           : DateTime.now().microsecondsSinceEpoch,
       visibilityLabel: visibilityLabel.isEmpty ? null : visibilityLabel,
       isLongText: weiboFlag(json['isLongText']) == true,
+      receivedAt: DateTime.now(),
       editCount: _parseEditCount(json),
       negativeFeedback: _parseNegativeFeedback(json),
       liked: weiboFlag(json['liked']) ?? weiboFlag(json['attitudes_status']),
@@ -1785,14 +1817,10 @@ void requireSuccess(
   String? source,
 }) {
   if (json['ok'] == 1 || json['ok'] == true) return;
-  final data = json['data'];
-  final dataUrl = data is Map ? data['url'] : null;
   final errno = integer(json['errno'] ?? json['error_code']);
   final ok = DiagnosticLog.numericCode(json['ok']);
   final code = errno ?? ok;
-  final rateLimited =
-      const {418, 429, 432, 100005, 100006, 20003}.contains(errno) ||
-          (json['ok'] == 0 && dataUrl is String && dataUrl.isNotEmpty);
+  final rateLimited = restrictedResponse(json);
   final needsSession =
       json['ok'] == -100 || json['ok'] == '-100' || json['url'] != null;
   final safeEndpoint = DiagnosticLog.sanitizePath(endpoint);

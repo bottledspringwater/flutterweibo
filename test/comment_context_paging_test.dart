@@ -43,10 +43,14 @@ Map<String, dynamic> positions(MessagePage page) => Map<String, dynamic>.from(
     jsonDecode(page.nextCursor!.substring('comments:'.length)));
 
 void main() {
-  test('same comment keeps desktop reply context and mobile image together',
+  test('desktop-first read keeps reply context and never touches mobile',
       () async {
+    var mobileCalls = 0;
     final api = MessagesApi(
-        getJson: (_) async => mobile([row('10', photo: true)]),
+        getJson: (_) async {
+          mobileCalls++;
+          return mobile([row('10', photo: true)]);
+        },
         getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
             ? {'ok': 1, 'data': '1'}
             : desktop([row('10', context: true)]));
@@ -55,72 +59,101 @@ void main() {
     expect(entry.reply, 'previous comment');
     expect(entry.replyId, '5');
     expect(entry.replyAuthor, 'previous author');
-    expect(entry.images.single.fullUrl,
-        'https://wx1.sinaimg.cn/large/example.jpg');
+    expect(mobileCalls, 0);
     final restored = MessageEntry.fromCache(entry.toCache());
     expect(restored.replyId, '5');
     expect(restored.replyAuthor, 'previous author');
+  });
+
+  test('mobile fallback keeps reply context and image when desktop fails',
+      () async {
+    final api = MessagesApi(
+        getJson: (_) async => mobile([row('10', context: true, photo: true)]),
+        getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
+            ? {'ok': 1, 'data': '1'}
+            : throw const FeedException('desktop unavailable'));
+    final entry = (await api.fetch(MessageKind.comments, 1)).items.single;
+    expect(entry.reply, 'previous comment');
+    expect(entry.replyId, '5');
+    expect(entry.replyAuthor, 'previous author');
+    expect(entry.images.single.fullUrl,
+        'https://wx1.sinaimg.cn/large/example.jpg');
+    final restored = MessageEntry.fromCache(entry.toCache());
     expect(restored.images.single.fullUrl, entry.images.single.fullUrl);
   });
 
-  test('failed source retains its cursor while the other source advances',
+  test('cursor pages only the active desktop source; failed page is retryable',
       () async {
     var fail = false;
-    final mobilePages = <String>[];
+    var mobileCalls = 0;
     final desktopPages = <String?>[];
     final api = MessagesApi(getJson: (uri) async {
-      final page = uri.queryParameters['page']!;
-      mobilePages.add(page);
-      if (page == '2' && fail) throw const FeedException('temporary failure');
-      return mobile([row(page == '1' ? '10' : '9')], maxPage: 2);
+      mobileCalls++;
+      return mobile([row('1')]);
     }, getDesktopJson: (uri) async {
       if (uri.path == '/ajax/statuses/config') return {'ok': 1, 'data': '1'};
       final cursor = uri.queryParameters['max_id'];
       desktopPages.add(cursor);
+      if (cursor != null && fail) {
+        throw const FeedException('temporary failure');
+      }
       return desktop([row(cursor == null ? '10' : '8', context: true)],
           cursor == null ? 'opaque' : null);
     });
     final first = await api.fetch(MessageKind.comments, 1);
-    expect(positions(first)['mobile'], '2');
     expect(positions(first)['desktop'], 'opaque');
     fail = true;
+    await expectLater(
+        api.fetch(MessageKind.comments, 2, cursor: first.nextCursor),
+        throwsA(isA<FeedException>()));
+    fail = false;
     final second =
         await api.fetch(MessageKind.comments, 2, cursor: first.nextCursor);
     expect(second.items.single.targetEntryId, '8');
-    expect(positions(second)['mobile'], '2');
-    expect(positions(second).containsKey('desktop'), false);
-    fail = false;
-    final third =
-        await api.fetch(MessageKind.comments, 3, cursor: second.nextCursor);
-    expect(third.items.single.targetEntryId, '9');
-    expect(third.hasMore, false);
-    expect(mobilePages, ['1', '2', '2']);
-    expect(desktopPages, [null, 'opaque']);
+    expect(second.hasMore, false);
+    expect(desktopPages, [null, 'opaque', 'opaque']);
+    expect(mobileCalls, 0);
+  });
+
+  test('mobile fallback pages with its own cursor when desktop is down',
+      () async {
+    final mobilePages = <String>[];
+    final api = MessagesApi(getJson: (uri) async {
+      final page = uri.queryParameters['page']!;
+      mobilePages.add(page);
+      return mobile([row(page == '1' ? '10' : '9')], maxPage: 2);
+    }, getDesktopJson: (uri) async {
+      if (uri.path == '/ajax/statuses/config') return {'ok': 1, 'data': '1'};
+      throw const FeedException('desktop unavailable');
+    });
+    final first = await api.fetch(MessageKind.comments, 1);
+    expect(first.items.single.targetEntryId, '10');
+    expect(first.hasMore, true);
+    final second =
+        await api.fetch(MessageKind.comments, 2, cursor: first.nextCursor);
+    expect(second.items.single.targetEntryId, '9');
+    expect(positions(second).containsKey('mobile'), false);
+    expect(mobilePages, ['1', '2']);
   });
 
   test(
-      'empty mobile response cannot hide desktop data or turn a failed page into end',
+      'unusable mobile fallback cannot hide an unavailable desktop or end paging',
       () async {
-    var failed = true;
+    var mobileCalls = 0;
     final api = MessagesApi(
-        getJson: (_) async => failed
-            ? throw const FeedException('temporary mobile error')
-            : mobile([]),
+        getJson: (_) async {
+          mobileCalls++;
+          return mobile([]);
+        },
         getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
             ? {'ok': 1, 'data': '1'}
-            : desktop([row('10')]));
+            : desktop([row('10')], 'next'));
     final first = await api.fetch(MessageKind.comments, 1);
     expect(first.items, hasLength(1));
     expect(first.hasMore, true);
-    final next = first.nextCursor;
-    await expectLater(api.fetch(MessageKind.comments, 2, cursor: next),
-        throwsA(isA<FeedException>()));
-    failed = false;
-    expect((await api.fetch(MessageKind.comments, 2, cursor: next)).hasMore,
-        false);
+    expect(mobileCalls, 0, reason: 'desktop answered, so mobile is skipped');
 
-    // An unavailable first-page mobile feed (ok: 1, data: false) still shows
-    // desktop data and terminates cleanly without a dead mobile cursor.
+    // Desktop-only mode (mobile unavailable) terminates cleanly.
     final unavailable = MessagesApi(
         getJson: (_) async => {'ok': 1, 'data': false},
         getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
@@ -190,38 +223,43 @@ void main() {
     expect(missing.retainingDeletedContent(old).images, hasLength(1));
     expect(cleared.retainingDeletedContent(old).images, isEmpty);
   });
-  test(
-      'a timed-out source does not overwrite the completed result when it finishes late',
+  test('a timed-out desktop falls back to mobile and cannot overwrite it later',
       () async {
     final delayed = Completer<Map<String, dynamic>>();
     final api = MessagesApi(
         commentSourceTimeout: const Duration(milliseconds: 10),
-        getJson: (_) => delayed.future,
-        getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
-            ? {'ok': 1, 'data': '1'}
-            : desktop([row('10', context: true)]));
+        getJson: (_) async => mobile([row('10', photo: true)]),
+        getDesktopJson: (uri) => uri.path == '/ajax/statuses/config'
+            ? Future.value({'ok': 1, 'data': '1'})
+            : delayed.future);
     final result = await api.fetch(MessageKind.comments, 1);
     expect(result.items.single.targetEntryId, '10');
-    expect(positions(result)['mobile'], '1');
-    delayed.complete(mobile([row('9')]));
+    expect(result.items.single.images, hasLength(1));
+    delayed.complete(desktop([row('9', context: true)]));
     await Future<void>.delayed(Duration.zero);
     expect(result.items.single.targetEntryId, '10');
   });
 
-  test(
-      'explicit deletion without an actor coalesces with the other site record',
+  test('explicit deletion is read from whichever single site answered',
       () async {
-    final api = MessagesApi(
-        getJson: (_) async => mobile([
-              {'idstr': '10', 'deleted': 1}
-            ]),
+    final deletedRow = {'idstr': '10', 'deleted': 1};
+    final fallback = MessagesApi(
+        getJson: (_) async => mobile([deletedRow]),
         getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
             ? {'ok': 1, 'data': '1'}
-            : desktop([row('10')]));
-    final result = await api.fetch(MessageKind.comments, 1);
+            : throw const FeedException('desktop unavailable'));
+    final result = await fallback.fetch(MessageKind.comments, 1);
     expect(result.items, hasLength(1));
     expect(result.items.single.deleted, true);
-    expect(result.items.single.id, '10:2');
+    expect(result.items.single.id, startsWith('10:'));
+
+    final primary = MessagesApi(
+        getJson: (_) async => throw StateError('mobile must not be read'),
+        getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
+            ? {'ok': 1, 'data': '1'}
+            : desktop([deletedRow]));
+    final desktopResult = await primary.fetch(MessageKind.comments, 1);
+    expect(desktopResult.items.single.deleted, true);
   });
 
   test('old cached notifications decode without the added context fields', () {
@@ -241,10 +279,10 @@ void main() {
       'comment notifications show the replied author, context and image',
       (tester) async {
     final api = MessagesApi(
-        getJson: (_) async => mobile([row('10', photo: true)]),
+        getJson: (_) async => mobile([row('10', context: true, photo: true)]),
         getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
             ? {'ok': 1, 'data': '1'}
-            : desktop([row('10', context: true)]));
+            : throw const FeedException('desktop unavailable'));
     await tester.pumpWidget(MaterialApp(
         locale: const Locale('zh'),
         supportedLocales: const [Locale('zh'), Locale('en')],

@@ -20,18 +20,35 @@ abstract final class FeedRefreshSettings {
       ValueNotifier<FeedRefreshOrder>(FeedRefreshOrder.newestFirst);
   static ValueListenable<FeedRefreshOrder> get refreshOrder => _refreshOrder;
 
-  static final _autoRefreshOnColdStart = ValueNotifier<bool>(true);
+  static final _autoRefreshOnColdStart = ValueNotifier<bool>(false);
 
   static ValueListenable<bool> get autoRefreshOnColdStart =>
       _autoRefreshOnColdStart;
 
+  static const _resumeKey = 'weibo.feed.auto_refresh_on_resume';
+  static final _resume = ValueNotifier<bool>(false);
+  static ValueListenable<bool> get autoRefreshOnResume => _resume;
+
+  static Future<void> setAutoRefreshOnResume(bool value) async {
+    await AppPreferencesStore.instance
+        .write(_resumeKey, '$value', legacy: _storage);
+    _resume.value = value;
+  }
+
   static Future<void> load() async {
+    try {
+      _resume.value = await AppPreferencesStore.instance
+              .read(_resumeKey, legacy: _storage) ==
+          'true';
+    } catch (_) {
+      _resume.value = false;
+    }
     try {
       final raw = await AppPreferencesStore.instance
           .read(_autoRefreshOnColdStartKey, legacy: _storage);
-      _autoRefreshOnColdStart.value = raw == null ? true : raw != 'false';
+      _autoRefreshOnColdStart.value = raw == 'true';
     } catch (_) {
-      _autoRefreshOnColdStart.value = true;
+      _autoRefreshOnColdStart.value = false;
     }
     try {
       final raw = await AppPreferencesStore.instance
@@ -61,6 +78,7 @@ abstract final class FeedRefreshSettings {
       {bool autoRefreshOnColdStart = true,
       FeedRefreshOrder refreshOrder = FeedRefreshOrder.newestFirst}) {
     _refreshOrder.value = refreshOrder;
+    _resume.value = false;
     _autoRefreshOnColdStart.value = autoRefreshOnColdStart;
   }
 }

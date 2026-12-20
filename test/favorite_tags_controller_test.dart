@@ -1,3 +1,4 @@
+import 'package:flutterweibo/feed/feed_data.dart';
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/account_library_api.dart';
@@ -11,6 +12,41 @@ Map<String, dynamic> page(List<int> ids, int total) => {
       'total_number': total
     };
 void main() {
+  test('a bounded lookup stays unknown and resumes from the next page',
+      () async {
+    final reads = <int>[];
+    final state = FavoriteTagsController(
+        uid: '42',
+        api: AccountLibraryApi(getJson: (uri) async {
+          if (uri.path == '/ajax/statuses/config') return {'ok': 1, 'data': 42};
+          reads.add(int.parse(uri.queryParameters['page']!));
+          return page([reads.last], 11);
+        }));
+    addTearDown(state.dispose);
+    await expectLater(
+        state.nameExists('missing'), throwsA(isA<FeedException>()));
+    expect(state.complete, false);
+    expect(await state.nameExists('missing'), false);
+    expect(await state.nameExists('missing'), false);
+    expect(reads, List.generate(11, (i) => i + 1));
+  });
+  test('lookups reuse partial and exhausted directories', () async {
+    final reads = <String>[];
+    final state = FavoriteTagsController(
+        uid: '42',
+        api: AccountLibraryApi(getJson: (uri) async {
+          if (uri.path == '/ajax/statuses/config') return {'ok': 1, 'data': 42};
+          reads.add(uri.queryParameters['page']!);
+          return page([int.parse(reads.last)], 2);
+        }));
+    addTearDown(state.dispose);
+    await state.refresh();
+    expect(await state.nameExists('标签1'), true);
+    expect(reads, ['1']);
+    expect(await state.nameExists('missing'), false);
+    expect(await state.nameExists('标签2', exceptId: '2'), false);
+    expect(reads, ['1', '2']);
+  });
   test('directory appends pages and stops automatic retry on repeated results',
       () async {
     var duplicate = true;

@@ -1,3 +1,4 @@
+import '../session/request_scheduler.dart';
 import 'package:clock/clock.dart';
 
 import '../diagnostics/diagnostic_log.dart';
@@ -52,6 +53,7 @@ import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
 import 'follow_group_editor.dart';
 import 'follow_groups.dart';
+import 'subscription_feed.dart';
 import 'profile_api.dart';
 import 'profile_people_page.dart';
 import '../ui/app_ui.dart';
@@ -1045,7 +1047,45 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
   }
 
-  late final _api = ProfileApi(getJson: _getJson);
+  // Only share the two immutable header responses for this load. Action
+  // preflight and post-write verification deliberately bypass this map.
+  final _headerReads = <Uri, Future<Map<String, dynamic>>>{};
+  Future<Map<String, dynamic>> _headerJson(Uri uri) {
+    if (uri.path == '/ajax/profile/info' ||
+        (uri.path == '/api/container/getIndex' &&
+            uri.queryParameters['type'] == 'uid' &&
+            !uri.queryParameters.containsKey('containerid'))) {
+      final generation = _generation;
+      return _headerReads.putIfAbsent(
+          uri,
+          () => ReadDemand.whileCurrent(
+                  () =>
+                      _isSessionCurrent &&
+                      (generation == _generation || generation == 0), () async {
+                if ((_cacheOwner != null || _generation <= 1) &&
+                    uri.host == 'm.weibo.cn' &&
+                    uri.queryParameters['value'] == widget.uid) {
+                  try {
+                    final desktop = _headerJson(Uri.https('weibo.com',
+                        '/ajax/profile/info', {'uid': widget.uid}));
+                    // Keep a slow optional desktop endpoint from stalling guest profiles.
+                    final json = _cacheOwner == null
+                        ? await desktop
+                            .timeout(const Duration(milliseconds: 40))
+                        : await desktop;
+                    final header = ProfileApi.mobileHeader(json, widget.uid);
+                    if (header != null) return header;
+                  } catch (_) {
+                    // A mobile-only session can still load the profile.
+                  }
+                }
+                return _getJson(uri);
+              }));
+    }
+    return _getJson(uri);
+  }
+
+  late final _api = ProfileApi(getJson: _headerJson, viewerUid: _cacheOwner);
   late final _detail = PostDetailApi(getJson: _getJson);
   bool _originalOnly = false;
   List<ProfileSection> _sections = const [], _desktopSections = const [];
@@ -1523,60 +1563,71 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                       profileFilters: const {'hasori': '1'});
           return FeedPage(posts: result.posts, next: result.next);
         }
-        if (cursor == null) {
+        if (cursor != null) return _loadPosts(cursor);
+        final first = await _api.cached(widget.uid, 'firstFeed', () async {
           _feedUsesDesktopFallback = false;
           unawaited(_refreshOwnPins());
-        }
-        Future<FeedPage> loadDesktopPosts(ProfileSection section) async {
-          final desktopSection = ProfileSection(
-            id: section.id,
-            label: section.label,
-            desktopName: section.desktopName ?? 'feed',
-          );
-          final page = await ProfileSectionsApi(getJson: _getJson)
-              .fetch(widget.uid, desktopSection, cursor: cursor);
-          return FeedPage(posts: page.posts, next: page.next);
-        }
-
-        final container = _profile?.containerId;
-        if (container == null) {
-          final section = _sections
-              .where((s) => s.isPosts && s.desktopName != null)
-              .firstOrNull;
-          if (section == null)
-            throw const FeedException(Copy.postsAreUnavailableForThisUser);
-          return loadDesktopPosts(section);
-        }
-        if (cursor != null && _feedUsesDesktopFallback) {
-          final section = _sections
-                  .where((s) => s.isPosts && s.desktopName != null)
-                  .firstOrNull ??
-              const ProfileSection(id: 'feed', label: '', desktopName: 'feed');
-          return loadDesktopPosts(section);
-        }
-        try {
-          return await _api.posts(widget.uid, container, cursor);
-        } catch (mobileError) {
-          final isAccountChanged = mobileError is FeedException &&
-              (mobileError.effectiveKind == FeedErrorKind.accountChanged ||
-                  mobileError.displayMessage == Copy.yourAccountHasChanged);
-          if (cursor == null && _isSessionCurrent && !isAccountChanged) {
-            final section = _sections
-                    .where((s) => s.isPosts && s.desktopName != null)
-                    .firstOrNull ??
-                const ProfileSection(
-                    id: 'feed', label: '', desktopName: 'feed');
-            try {
-              final fallback = await loadDesktopPosts(section);
-              _feedUsesDesktopFallback = true;
-              return fallback;
-            } catch (_) {
-              // Keep the primary mobile error when desktop fallback also fails.
-            }
-          }
-          throw mobileError;
-        }
+          final page = await _loadPosts(null);
+          return (page, _feedUsesDesktopFallback);
+        });
+        _feedUsesDesktopFallback = first.$2;
+        return first.$1;
       });
+
+  Future<FeedPage> _loadPosts(FeedCursor? cursor) async {
+    Future<FeedPage> loadDesktopPosts(ProfileSection section) async {
+      final desktopSection = ProfileSection(
+        id: section.id,
+        label: section.label,
+        desktopName: section.desktopName ?? 'feed',
+      );
+      final page = await ProfileSectionsApi(getJson: _getJson)
+          .fetch(widget.uid, desktopSection, cursor: cursor);
+      return FeedPage(posts: page.posts, next: page.next);
+    }
+
+    final container = _profile?.containerId;
+    if (container == null) {
+      final section = _sections
+          .where((s) => s.isPosts && s.desktopName != null)
+          .firstOrNull;
+      if (section == null)
+        throw const FeedException(Copy.postsAreUnavailableForThisUser);
+      return loadDesktopPosts(section);
+    }
+    if (cursor != null && _feedUsesDesktopFallback) {
+      final section = _sections
+              .where((s) => s.isPosts && s.desktopName != null)
+              .firstOrNull ??
+          const ProfileSection(id: 'feed', label: '', desktopName: 'feed');
+      return loadDesktopPosts(section);
+    }
+    try {
+      return await _api.posts(widget.uid, container, cursor);
+    } catch (mobileError) {
+      final isAccountChanged = mobileError is FeedException &&
+          (mobileError.effectiveKind == FeedErrorKind.accountChanged ||
+              mobileError.displayMessage == Copy.yourAccountHasChanged);
+      if (cursor == null &&
+          _isSessionCurrent &&
+          !isAccountChanged &&
+          !stopsFetch(mobileError)) {
+        final section = _sections
+                .where((s) => s.isPosts && s.desktopName != null)
+                .firstOrNull ??
+            const ProfileSection(id: 'feed', label: '', desktopName: 'feed');
+        try {
+          final fallback = await loadDesktopPosts(section);
+          _feedUsesDesktopFallback = true;
+          return fallback;
+        } catch (_) {
+          // Keep the primary mobile error when desktop fallback also fails.
+        }
+      }
+      throw mobileError;
+    }
+  }
+
   UserProfile? _profile;
   int? _engagement;
   bool? _desktopFollowMe;
@@ -1651,6 +1702,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     }
     final actions = PostActions.maybeOf(context);
     if (_followActions != actions) {
+      if (_followActions != null) _headerReads.clear();
       _followActions = actions;
       _followState = null;
       _blockState = null;
@@ -1711,7 +1763,8 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     final actions = _followActions;
     if (!_isSessionCurrent || actions == null || _restricted) return;
     try {
-      final state = await actions.readFollowState(widget.uid);
+      final state = await _api.cached(widget.uid, 'follow',
+          () => actions.readFollowState(widget.uid, readProfile: _headerJson));
       if (_isSessionCurrent && request == _followRequest) {
         setState(() => _followState = state);
       }
@@ -1746,8 +1799,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         );
         if (!_isSessionCurrent || confirmed != true) return;
       }
+      _headerReads.clear();
       final result = await actions.setFollowing(widget.uid, !following,
           expectedUid: state.owner, expectedFollowing: following);
+      ProfileMemoryCache.invalidate(state.owner, widget.uid);
+      SpecialFollowCache.invalidate(state.owner);
       if (!_isSessionCurrent) return;
       setState(() {
         _followState = result;
@@ -1772,7 +1828,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
                   ? error.displayMessage
                   : Copy.followResultUnconfirmed),
           tone: AppToastTone.error);
-      unawaited(_loadFollowState());
+      if (!stopsFetch(error)) unawaited(_loadFollowState());
     } finally {
       if (_isSessionCurrent) setState(() => _changingFollow = false);
     }
@@ -1784,7 +1840,11 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     return _blockRead = () async {
       if (!_isSessionCurrent || actions?.desktopGetJson == null) return;
       try {
-        final state = await actions!.readBlockState(widget.uid);
+        final state = await _api.cached(
+            widget.uid,
+            'block',
+            () =>
+                actions!.readBlockState(widget.uid, readProfile: _headerJson));
         if (!_isSessionCurrent || request != _blockRequest) return;
         setState(() {
           _blockState = state;
@@ -1819,11 +1879,14 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         destructive: !unblock,
       );
       if (!_isSessionCurrent || confirmed != true) return;
+      _headerReads.clear();
       if (unblock) {
         await actions.unblockUser(uid: widget.uid, expectedOwner: state.owner);
       } else {
         await actions.blockUser(widget.uid, expectedOwner: state.owner);
       }
+      ProfileMemoryCache.invalidate(state.owner, widget.uid);
+      SpecialFollowCache.invalidate(state.owner);
       if (!_isSessionCurrent) return;
       setState(() {
         _blocked = !unblock;
@@ -1863,6 +1926,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         await filters.muteAccount(
             widget.uid, _profile?.name ?? widget.initialName ?? widget.uid);
       }
+      ProfileMemoryCache.invalidate(_cacheOwner, widget.uid);
       if (mounted)
         showAppToast(context,
             muted ? strings.filterAccountUnmuted : strings.filterAccountMuted,
@@ -2055,13 +2119,17 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
 
   Future<void> _load() async {
     if (!_isSessionCurrent || _loading || _changingFollow) return;
+    if (_loadedInitial || _postsDirty) {
+      _headerReads.clear();
+      ProfileMemoryCache.invalidate(_cacheOwner, widget.uid);
+    }
     _loadedInitial = true;
     final startedAt = clock.now();
     final refresh = _profile != null;
     final generation = ++_generation;
     final cachedRelation = refresh
         ? null
-        : ProfileRelationCache.readDetail(_relationCacheOwner, widget.uid);
+        : ProfileRelationCache.readDetail(_cacheOwner, widget.uid);
     setState(() {
       _loading = true;
       _error = null;
@@ -2073,8 +2141,7 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
         _relation = cachedRelation?.hasSummary == true ? cachedRelation : null;
       }
     });
-    // Start optional desktop enrichment in parallel with mobile profile fetch
-    // so the header appears in a single RTT.
+    // Share the desktop response with the header and relationship reads.
     unawaited(_loadEngagement(
       generation,
       loadDetail: !widget.embedded &&
@@ -2207,10 +2274,6 @@ class _ProfilePageState extends State<ProfilePage> with WidgetsBindingObserver {
     try {
       final relation = await _api.fetchDesktopDetail(widget.uid);
       if (_isSessionCurrent && generation == _generation) {
-        final owner = _relationCacheOwner;
-        if (owner != null && owner != widget.uid) {
-          ProfileRelationCache.writeDetail(owner, widget.uid, relation);
-        }
         _changeReadingGeometry(() {
           _relation = relation.hasSummary ? relation : null;
         });

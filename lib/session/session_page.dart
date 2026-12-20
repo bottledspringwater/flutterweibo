@@ -44,6 +44,14 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
       canComplete: () => _canCheck);
   bool _webReady = false;
   bool _ownsFlow = false;
+  String? _desktopUserAgent;
+  String get _resolvedDesktopUserAgent {
+    final resolved = _desktopUserAgent ?? widget.session.userAgent;
+    return resolved != null && resolved.isNotEmpty
+        ? resolved
+        : WeiboSite.desktopUserAgentFor(platform: defaultTargetPlatform);
+  }
+
   Copy? _pageError;
   final _navigationError = ValueNotifier<Copy?>(null);
   bool _navigationForbidden = false;
@@ -74,6 +82,14 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     _ownsFlow = true;
     await widget.session.beginWebFlow();
     if (!mounted || !_ownsFlow) return;
+    if (widget.session.site == WeiboSite.desktop) {
+      try {
+        _desktopUserAgent = await widget.session.resolveUserAgent();
+      } catch (_) {
+        // Fall back to the platform default desktop UA below.
+      }
+      if (!mounted || !_ownsFlow) return;
+    }
     try {
       _loginScript = await rootBundle.loadString('assets/login_status.js');
     } catch (_) {
@@ -452,7 +468,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
         initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
             userAgent: widget.session.site == WeiboSite.desktop
-                ? WeiboSite.desktopUserAgent
+                ? _resolvedDesktopUserAgent
                 : null,
             preferredContentMode: widget.session.site == WeiboSite.desktop
                 ? UserPreferredContentMode.DESKTOP

@@ -77,7 +77,8 @@ class WeiboSearchController extends ChangeNotifier {
     } else if (value == SearchKind.history && !current.attempted) {
       _localQuery = _onlineQuery;
     }
-    if (value == SearchKind.history || (_canSearch(value) && !current.attempted)) {
+    if (value == SearchKind.history ||
+        (_canSearch(value) && !current.attempted)) {
       await _load(value, refresh: true);
     } else {
       notifyListeners();

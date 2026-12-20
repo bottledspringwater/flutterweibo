@@ -23,6 +23,8 @@ class SubscriptionsApi {
   final Future<Map<String, dynamic>> Function(Uri) getJson;
   final Future<Map<String, dynamic>> Function(Uri, Map<String, String>) post;
   final _specialStatusCache = <String, ({bool special, DateTime expiresAt})>{};
+  FeedPage? _pendingSpecial;
+  int _chunk = 0, _revision = 0;
   static const _specialCacheTtl = Duration(minutes: 5);
 
   Future<void> _verifyAccount() async {
@@ -107,13 +109,15 @@ class SubscriptionsApi {
     return special;
   }
 
-  Future<bool> _readSpecialStatus(String target, {bool allowCache = false}) async {
+  Future<bool> _readSpecialStatus(String target,
+      {bool allowCache = false}) async {
     if (allowCache) {
       final cached = _specialStatusCache[target];
       if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
         return cached.special;
       }
     }
+    final revision = _revision;
     final json = await getJson(
         Uri.https('weibo.com', '/ajax/profile/info', {'uid': target}));
     requireSuccess(json);
@@ -122,6 +126,9 @@ class SubscriptionsApi {
     if ('${user['idstr'] ?? user['id']}' != target || special == null) {
       throw const FeedException(Copy.unableToReadUserDetails);
     }
+    if (revision != _revision)
+      throw const FeedException(Copy.yourAccountHasChanged,
+          kind: FeedErrorKind.accountChanged);
     _specialStatusCache[target] = (
       special: special,
       expiresAt: DateTime.now().add(_specialCacheTtl),
@@ -146,6 +153,7 @@ class SubscriptionsApi {
     if (weiboFlag(result['result']) != true) {
       throw const FeedException(Copy.actionFailedCheckYourLoginOrComplete);
     }
+    _revision++;
     _specialStatusCache[target] = (
       special: enabled,
       expiresAt: DateTime.now().add(_specialCacheTtl),
@@ -170,15 +178,47 @@ class SubscriptionsApi {
   }
 
   /// Resolves the signed-in account's existing Special Follow group dynamically.
-  Future<FeedPage> specialPosts(FeedCursor? cursor) async {
-    if (cursor == null) _specialStatusCache.clear();
+  Future<FeedPage> specialPosts(FeedCursor? cursor,
+      {bool revalidate = true}) async {
+    if (cursor == null) _revision++;
+    final revision = _revision;
+    void current() {
+      if (revision != _revision)
+        throw const FeedException(Copy.yourAccountHasChanged,
+            kind: FeedErrorKind.accountChanged);
+    }
+
+    if (cursor == null && revalidate) _specialStatusCache.clear();
     await _verifyAccount();
+    current();
+    final chunk = cursor?.parameters['_localSpecial'];
+    final FeedPage page;
+    if (chunk != null) {
+      if (chunk != '$_chunk' || _pendingSpecial == null) {
+        throw const FeedException(Copy.unableToReadUserDetails);
+      }
+      page = _pendingSpecial!;
+    } else {
+      page =
+          await HomeBoardsApi(getJson).fetch(homeBoards[4]!, cursor, uid: uid);
+    }
+    // Bound profile lookups while retaining the rest of the page in memory.
+    // Never forward the local continuation token to a server.
+    current();
+    final now = DateTime.now();
+    final checks = <String>{};
+    var end = 0;
+    for (final post in page.posts) {
+      final id = post.authorUid;
+      if (id != null &&
+          RegExp(r'^[1-9]\d*$').hasMatch(id) &&
+          _specialStatusCache[id]?.expiresAt.isAfter(now) != true &&
+          checks.add(id) &&
+          checks.length > 3) break;
+      end++;
+    }
     final result =
-        await HomeBoardsApi(getJson).fetch(homeBoards[4]!, cursor, uid: uid);
-    // A group response alone is not proof of current Special Follow membership.
-    // Confirm each outer author's current relationship before exposing any row.
-    // Reuse verified results across pagination rounds within a short TTL;
-    // fresh cursor==null refreshes always revalidate live from the server.
+        FeedPage(posts: page.posts.take(end).toList(), next: page.next);
     final authors = result.posts
         .map((post) => post.authorUid)
         .whereType<String>()
@@ -195,13 +235,12 @@ class SubscriptionsApi {
       while (index < authors.length && fatal == null) {
         final author = authors[index++];
         try {
-          if (await _readSpecialStatus(author, allowCache: cursor != null)) {
+          if (await _readSpecialStatus(author, allowCache: true)) {
             allowed.add(author);
           }
         } catch (error, stack) {
           // Session / rate-limit failures apply to every author: abort.
-          if (error is FeedException &&
-              (error.needsSession || error.rateLimited)) {
+          if (stopsFetch(error)) {
             fatal ??= error;
             fatalStack ??= stack;
             return;
@@ -222,10 +261,17 @@ class SubscriptionsApi {
       Error.throwWithStackTrace(firstFailure!, firstStack!);
     }
     await _verifyAccount();
+    current();
+    _pendingSpecial = end < page.posts.length
+        ? FeedPage(posts: page.posts.skip(end).toList(), next: page.next)
+        : null;
+    _chunk++;
     return FeedPage(
         posts: result.posts
             .where((post) => allowed.contains(post.authorUid))
             .toList(),
-        next: result.next);
+        next: _pendingSpecial == null
+            ? result.next
+            : FeedCursor({'_localSpecial': '$_chunk'}));
   }
 }

@@ -65,7 +65,18 @@ class MediaViewerController extends ChangeNotifier {
 
   bool get showsControls => controlsVisible && dragOffset == 0 && !closing;
 
-  bool get dismissEnabled => _dismissEnabled && !closing;
+  bool _landscapeFullscreen = false;
+  VoidCallback? onExitFullscreenRequested;
+  bool get isLandscapeFullscreen => _landscapeFullscreen;
+  set isLandscapeFullscreen(bool value) {
+    if (value == _landscapeFullscreen) return;
+    _landscapeFullscreen = value;
+    if (value && dragOffset > 0) cancelDrag();
+    notifyListeners();
+  }
+
+  bool get dismissEnabled =>
+      _dismissEnabled && !_landscapeFullscreen && !closing;
   set dismissEnabled(bool value) {
     if (_dismissEnabled == value) return;
     _dismissEnabled = value;
@@ -314,22 +325,26 @@ class _MediaViewerScaffoldState extends State<MediaViewerScaffold>
       onPointerDown: widget.controller._pointerDown,
       onPointerUp: widget.controller._pointerEnd,
       onPointerCancel: widget.controller._pointerEnd,
-      child: PopScope(
-          onPopInvokedWithResult: (didPop, result) {
-            if (didPop) widget.controller._close();
-          },
-          child: AnnotatedRegion<SystemUiOverlayStyle>(
-              value: SystemUiOverlayStyle.light.copyWith(
-                  statusBarColor: Colors.transparent,
-                  systemNavigationBarColor: Colors.transparent),
-              child: AnimatedBuilder(
-                  animation: widget.controller,
-                  builder: (context, _) {
-                    final c = widget.controller, offset = c.dragOffset;
-                    final progress =
-                        (offset / MediaQuery.sizeOf(context).height)
-                            .clamp(0.0, 1.0);
-                    return Scaffold(
+      child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle.light.copyWith(
+              statusBarColor: Colors.transparent,
+              systemNavigationBarColor: Colors.transparent),
+          child: AnimatedBuilder(
+              animation: widget.controller,
+              builder: (context, _) {
+                final c = widget.controller, offset = c.dragOffset;
+                final progress = (offset / MediaQuery.sizeOf(context).height)
+                    .clamp(0.0, 1.0);
+                return PopScope(
+                    canPop: !c.isLandscapeFullscreen,
+                    onPopInvokedWithResult: (didPop, result) {
+                      if (didPop) {
+                        c._close();
+                      } else if (c.isLandscapeFullscreen) {
+                        c.onExitFullscreenRequested?.call();
+                      }
+                    },
+                    child: Scaffold(
                         backgroundColor: Colors.transparent,
                         extendBodyBehindAppBar: true,
                         extendBody: true,
@@ -389,8 +404,8 @@ class _MediaViewerScaffoldState extends State<MediaViewerScaffold>
                                 child: MediaViewerPlaybackControls(
                                     controller: c,
                                     child: widget.bottomControls!)),
-                        ]));
-                  }))));
+                        ])));
+              })));
 }
 
 class MediaViewerPlaybackControls extends StatelessWidget {

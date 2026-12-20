@@ -1856,10 +1856,9 @@ void _selfProfileTests() {
         if (uri.path == '/api/container/getIndex') {
           if (uri.queryParameters['containerid'] == 'posts') {
             throw const FeedException(
-              Copy.weiboRateLimitedTryAgainLater,
-              rateLimited: true,
-              kind: FeedErrorKind.rateLimited,
-              httpStatus: 418,
+              Copy.weiboServerErrorTryAgainLater,
+              kind: FeedErrorKind.serverError,
+              httpStatus: 500,
               endpoint: '/api/container/getIndex',
               source: 'mobile',
             );
@@ -1918,8 +1917,9 @@ void _selfProfileTests() {
   });
 
   testWidgets(
-      'profile keeps primary mobile error and diagnostic tag when desktop fallback also fails',
+      'profile rate limit retains diagnostic tag without a desktop retry',
       (tester) async {
+    var fallbackCalls = 0;
     await tester.pumpWidget(_localized(ProfilePage(
       uid: '12',
       getJson: (uri) async {
@@ -1958,6 +1958,7 @@ void _selfProfileTests() {
           };
         }
         if (uri.path == '/ajax/statuses/mymblog') {
+          fallbackCalls++;
           throw const FeedException(
             Copy.weiboServerErrorTryAgainLater,
             kind: FeedErrorKind.serverError,
@@ -1970,6 +1971,7 @@ void _selfProfileTests() {
       },
     )));
     await tester.pumpAndSettle();
+    expect(fallbackCalls, 0);
 
     expect(find.text('请求过于频繁或触发微博验证，请稍后再试'), findsOneWidget);
     expect(

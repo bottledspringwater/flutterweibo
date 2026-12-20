@@ -109,7 +109,8 @@ ReplyChain buildStrongReplyChain({
         deleted: true,
         summary: currentSummary,
       ));
-      currentId = (existing?.replyToId ?? currentSummary?.parentReplyId)?.trim();
+      currentId =
+          (existing?.replyToId ?? currentSummary?.parentReplyId)?.trim();
       currentSummary = existing?.replyTarget;
     } else if (existing != null) {
       ancestorsReversed.add(LoadedReplyChainNode(entry: existing));

@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:flutter/widgets.dart' show Locale;
 
@@ -745,6 +747,7 @@ class ChatRemoteApi {
     var cleared = 0;
     var rateLimited = false;
     var needsSession = false;
+    var offline = false;
     for (var i = 0; i < tasks.length; i += 2) {
       final batch = tasks.skip(i).take(2).toList();
       await Future.wait([
@@ -756,13 +759,25 @@ class ChatRemoteApi {
             } on FeedException catch (error) {
               if (error.rateLimited) rateLimited = true;
               if (error.needsSession) needsSession = true;
+              if (error.rateLimited ||
+                  const {
+                    FeedErrorKind.network,
+                    FeedErrorKind.timeout,
+                    FeedErrorKind.rateLimited
+                  }.contains(error.effectiveKind)) {
+                offline = true;
+              }
+            } on SocketException {
+              offline = true;
+            } on TimeoutException {
+              offline = true;
             } catch (_) {
               // Individual chat failures leave remaining unread conversations to proceed.
             }
           }(),
       ]);
       _checkCurrent();
-      if (rateLimited || needsSession) break;
+      if (rateLimited || needsSession || offline) break;
     }
     return (
       attempted: tasks.length,

@@ -122,12 +122,14 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (updater.currentVersion.isNotEmpty)
-                      Text('${s.appUpdateCurrent}: v${updater.currentVersion}',
+                      Text(
+                          '${s.appUpdateCurrent}: v${formatDisplayAppVersion(updater.currentVersion)}',
                           style: theme.textTheme.bodyMedium
                               ?.copyWith(color: colors.onSurfaceVariant)),
                     if (release != null) ...[
                       const SizedBox(height: 6),
-                      Text('${s.appUpdateLatest}: v${release.version}',
+                      Text(
+                          '${s.appUpdateLatest}: v${formatDisplayAppVersion(release.version)}',
                           style: theme.textTheme.titleMedium),
                       if (apk != null)
                         Text([apk.abi, if (apk.size > 0) _mb(apk.size)]

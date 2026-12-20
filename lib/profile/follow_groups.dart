@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'profile_api.dart';
+import 'subscription_feed.dart';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -69,9 +71,9 @@ class FollowGroupsScope extends InheritedWidget {
 
   final FollowGroups? Function() resolveGroups;
 
-  static FollowGroups? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<FollowGroupsScope>()
-          ?.resolveGroups();
+  static FollowGroups? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<FollowGroupsScope>()
+      ?.resolveGroups();
 
   @override
   bool updateShouldNotify(FollowGroupsScope oldWidget) =>
@@ -126,6 +128,7 @@ class FollowGroups extends ChangeNotifier {
     this.guardedPostJson,
     this.guardedPostForm,
     this.onGroupsChanged,
+    this.invalidateDirectory,
     FlutterSecureStorage? storage,
   })  : _owner = owner,
         _storage = storage;
@@ -137,12 +140,13 @@ class FollowGroups extends ChangeNotifier {
   final bool Function() hasDesktopCredential;
   final Future<Map<String, dynamic>> Function(Uri) getJson;
   final Future<Map<String, dynamic>> Function(
-      Uri uri, Map<String, dynamic> fields, void Function() beforeSend)?
+          Uri uri, Map<String, dynamic> fields, void Function() beforeSend)?
       guardedPostJson;
   final Future<Map<String, dynamic>> Function(
-      Uri uri, Map<String, String> fields, void Function() beforeSend)?
+          Uri uri, Map<String, String> fields, void Function() beforeSend)?
       guardedPostForm;
   final VoidCallback? onGroupsChanged;
+  final VoidCallback? invalidateDirectory;
   final FlutterSecureStorage? _storage;
 
   bool get canEdit => guardedPostJson != null && hasDesktopCredential();
@@ -249,7 +253,8 @@ class FollowGroups extends ChangeNotifier {
           await _verifyDesktop(opened, api);
           result = await api.desktopFollowGroups();
           if (result.isNotEmpty) await _verifyDesktop(opened, api);
-        } catch (_) {
+        } catch (error) {
+          if (stopsFetch(error)) rethrow;
           result = [];
         }
       }
@@ -409,8 +414,9 @@ class FollowGroups extends ChangeNotifier {
     final api = HomeBoardsApi((uri) => readForOwner(opened, uri));
     await _verifyDesktop(opened, api);
     final bool allFollowing = _isAllFollowingGroup(group);
-    final resolvedListId =
-        allFollowing ? group.board.target : (listId ?? await _memberListId(opened, group));
+    final resolvedListId = allFollowing
+        ? group.board.target
+        : (listId ?? await _memberListId(opened, group));
     final response = await readForOwner(
       opened,
       allFollowing
@@ -499,8 +505,7 @@ class FollowGroups extends ChangeNotifier {
     final name = plainText('${row['name'] ?? row['title'] ?? ''}').trim();
     if (name.isEmpty) return null;
     final mode = '${row['mode'] ?? ''}'.trim().toLowerCase();
-    final isPublic =
-        mode == 'public' || weiboFlag(row['isOpen']) == true;
+    final isPublic = mode == 'public' || weiboFlag(row['isOpen']) == true;
     return EditableFollowGroup(
       listId: id,
       name: name,
@@ -545,8 +550,7 @@ class FollowGroups extends ChangeNotifier {
       if (json['ok'] == -100 || json['url'] != null) {
         requireSuccess(json);
       }
-      final serverMsg =
-          _sanitizeServerMessage(json['msg'] ?? json['message']);
+      final serverMsg = _sanitizeServerMessage(json['msg'] ?? json['message']);
       if (serverMsg != null) {
         throw FeedException(serverMsg);
       }
@@ -911,16 +915,27 @@ class FollowGroups extends ChangeNotifier {
       throw const FeedException(Copy.followGroupsActionFailed);
     }
     _markGroupsDirty(opened);
+    if (owner == opened && !_disposed) {
+      invalidateDirectory?.call();
+      onGroupsChanged?.call();
+    }
+    AppMutationBus.instance
+        .markDirty(AppMutationDomain.subscriptions, ownerUid: opened.$1);
   }
 
-  void _markGroupsDirty(FollowGroupsOwner opened) =>
-      AppMutationBus.instance.markDirty(AppMutationDomain.followGroups,
-          ownerUid: opened.$1);
+  void _markGroupsDirty(FollowGroupsOwner opened) {
+    ProfileMemoryCache.invalidate(opened.$1);
+    SpecialFollowCache.invalidate(opened.$1);
+    AppMutationBus.instance
+        .markDirty(AppMutationDomain.followGroups, ownerUid: opened.$1);
+  }
 
   Future<void> _syncAfterGroupMutation(
     FollowGroupsOwner opened, {
     List<String>? preferredCustomOrder,
   }) async {
+    if (owner != opened || _disposed) return;
+    invalidateDirectory?.call();
     try {
       await _applyGroupMutation(opened, preferredCustomOrder);
     } catch (_) {
@@ -977,9 +992,8 @@ class FollowGroups extends ChangeNotifier {
             final gid = prev?.board.target ?? item.listId;
             final usesDesktop = prev?.board.usesDesktop ?? true;
             final prefix = usesDesktop ? 'desktop' : 'mobile';
-            final source = usesDesktop
-                ? HomeSource.desktopGroup
-                : HomeSource.mobileGroup;
+            final source =
+                usesDesktop ? HomeSource.desktopGroup : HomeSource.mobileGroup;
             return FollowGroup(
               HomeBoard('$prefix-group:$gid', item.name, source, gid),
               isDefault: false,
@@ -1001,7 +1015,8 @@ class FollowGroups extends ChangeNotifier {
         return 0;
       });
     }
-    final updated = List<FollowGroup>.unmodifiable([...defaults, ...customList]);
+    final updated =
+        List<FollowGroup>.unmodifiable([...defaults, ...customList]);
     _groups = updated;
     _failed = false;
     notifyListeners();

@@ -48,6 +48,7 @@ class MainActivity : FlutterActivity() {
     private var mediaPlaybackController: MediaPlaybackController? = null
     private var notificationKeepAliveController: NotificationKeepAliveController? = null
     private var recentsPrivacyChannel: MethodChannel? = null
+    private var nativeHttpBridge: NativeHttpBridge? = null
     private val displayManager by lazy { getSystemService(DisplayManager::class.java) }
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
     private val keyguardManager by lazy { getSystemService(KeyguardManager::class.java) }
@@ -200,6 +201,7 @@ class MainActivity : FlutterActivity() {
     }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        nativeHttpBridge = NativeHttpBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         NativeDiagnostics.register(application, flutterEngine.dartExecutor.binaryMessenger)
         recentsPrivacyChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/recents_privacy")
         recentsPrivacyChannel?.setMethodCallHandler { call, result ->
@@ -395,6 +397,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         notificationKeepAliveController?.detach()
         notificationKeepAliveController = null
+        nativeHttpBridge?.dispose()
+        nativeHttpBridge = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

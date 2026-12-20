@@ -1,5 +1,4 @@
 import 'package:clock/clock.dart';
-import 'package:flutter/foundation.dart';
 
 import '../l10n/copy.dart';
 import '../identity/user_identity.dart';
@@ -81,7 +80,8 @@ class ProfileDetailRelation {
   final ProfileRelationGroup followedByFollowing;
   final String friendInfo;
 
-  bool get hasSummary => followedByFollowing.isNotEmpty || friendInfo.isNotEmpty;
+  bool get hasSummary =>
+      followedByFollowing.isNotEmpty || friendInfo.isNotEmpty;
 }
 
 class ProfileCommonFollowsOverview {
@@ -99,78 +99,92 @@ class ProfileCommonFollowsOverview {
 /// Short-lived in-memory cache for profile mutual/common relationship summaries
 /// and lists, keyed by `(ownerUid, targetUid)` so sessions stay isolated.
 abstract final class ProfileRelationCache {
-  static const _ttl = Duration(minutes: 3);
-  static const _maxEntries = 48;
-
-  static final _details =
-      <(String, String), ({ProfileDetailRelation value, DateTime at})>{};
-  static final _commons =
-      <(String, String), ({ProfileCommonFollowsOverview value, DateTime at})>{};
-
-  static ProfileDetailRelation? readDetail(String? ownerUid, String targetUid) {
-    if (ownerUid == null || ownerUid.isEmpty) return null;
-    final key = (ownerUid, targetUid);
-    final entry = _details[key];
-    if (entry == null) return null;
-    if (clock.now().difference(entry.at) > _ttl) {
-      _details.remove(key);
-      return null;
-    }
-    return entry.value;
-  }
+  static ProfileDetailRelation? readDetail(
+          String? ownerUid, String targetUid) =>
+      ProfileMemoryCache.forTarget(ownerUid, targetUid)?._values['detail']
+          as ProfileDetailRelation?;
 
   static void writeDetail(
-    String? ownerUid,
-    String targetUid,
-    ProfileDetailRelation value,
-  ) {
-    if (ownerUid == null || ownerUid.isEmpty) return;
-    final key = (ownerUid, targetUid);
-    if (!_details.containsKey(key) && _details.length >= _maxEntries) {
-      _details.remove(_details.keys.first);
-    }
-    _details[key] = (value: value, at: clock.now());
+      String? ownerUid, String targetUid, ProfileDetailRelation value) {
+    ProfileMemoryCache.forTarget(ownerUid, targetUid)?._values['detail'] =
+        value;
   }
 
   static ProfileCommonFollowsOverview? readCommon(
-    String? ownerUid,
-    String targetUid,
-  ) {
-    if (ownerUid == null || ownerUid.isEmpty) return null;
-    final key = (ownerUid, targetUid);
-    final entry = _commons[key];
-    if (entry == null) return null;
-    if (clock.now().difference(entry.at) > _ttl) {
-      _commons.remove(key);
-      return null;
-    }
-    return entry.value;
-  }
+          String? ownerUid, String targetUid) =>
+      ProfileMemoryCache.forTarget(ownerUid, targetUid)?._values['common']
+          as ProfileCommonFollowsOverview?;
 
   static void writeCommon(
-    String? ownerUid,
-    String targetUid,
-    ProfileCommonFollowsOverview value,
-  ) {
-    if (ownerUid == null || ownerUid.isEmpty) return;
-    final key = (ownerUid, targetUid);
-    if (!_commons.containsKey(key) && _commons.length >= _maxEntries) {
-      _commons.remove(_commons.keys.first);
-    }
-    _commons[key] = (value: value, at: clock.now());
+      String? ownerUid, String targetUid, ProfileCommonFollowsOverview value) {
+    ProfileMemoryCache.forTarget(ownerUid, targetUid)?._values['common'] =
+        value;
   }
 
-  @visibleForTesting
+  static void clear() => ProfileMemoryCache.clear();
+}
+
+/// Entries expire together. Removing an entry also detaches in-flight writes.
+class ProfileMemoryCache {
+  ProfileMemoryCache._() : created = clock.now();
+  static const ttl = Duration(minutes: 3);
+  static final _entries = <(String, String), ProfileMemoryCache>{};
+  final DateTime created;
+  final _values = <Object, Object>{};
+
+  static ProfileMemoryCache? forTarget(String? viewer, String uid) {
+    if (viewer == null || viewer.isEmpty) return null;
+    final key = (viewer, uid);
+    var entry = _entries.remove(key);
+    final age = entry == null ? null : clock.now().difference(entry.created);
+    if (age == null || age.isNegative || age >= ttl)
+      entry = ProfileMemoryCache._();
+    if (_entries.length >= 30) _entries.remove(_entries.keys.first);
+    return _entries[key] = entry!;
+  }
+
+  static void invalidate(String? viewer, [String? uid]) {
+    if (viewer == null) return;
+    _entries.removeWhere(
+        (key, _) => key.$1 == viewer && (uid == null || key.$2 == uid));
+  }
+
   static void clear() {
-    _details.clear();
-    _commons.clear();
+    _entries.clear();
+  }
+
+  Future<T> read<T extends Object>(
+      Object key, Future<T> Function() load) async {
+    final hit = _values[key];
+    if (hit != null) return hit as T;
+    final value = await load();
+    _values[key] = value;
+    return value;
   }
 }
 
+typedef DesktopProfileInfo = ({
+  int? engagement,
+  List<ProfileSection> sections,
+  List<String> covers,
+  String ipLocation,
+  bool? isFollowing,
+  bool? followMe,
+});
+
 class ProfileApi {
-  ProfileApi({required this.getJson});
+  ProfileApi({required this.getJson, this.viewerUid});
+  final String? viewerUid;
   final Future<Map<String, dynamic>> Function(Uri) getJson;
-  Future<UserProfile> fetch(String uid) async {
+
+  Future<T> cached<T extends Object>(
+          String uid, Object key, Future<T> Function() load) =>
+      ProfileMemoryCache.forTarget(viewerUid, uid)?.read(key, load) ?? load();
+
+  Future<UserProfile> fetch(String uid) =>
+      cached(uid, 'profile', () => _fetch(uid));
+
+  Future<UserProfile> _fetch(String uid) async {
     if (!RegExp(r'^\d+$').hasMatch(uid))
       throw const FeedException(Copy.invalidUserId);
     final json = await getJson(Uri.https('m.weibo.cn',
@@ -216,15 +230,10 @@ class ProfileApi {
             : null);
   }
 
-  Future<
-      ({
-        int? engagement,
-        List<ProfileSection> sections,
-        List<String> covers,
-        String ipLocation,
-        bool? isFollowing,
-        bool? followMe,
-      })> fetchDesktop(String uid) async {
+  Future<DesktopProfileInfo> fetchDesktop(String uid) =>
+      cached(uid, 'desktop', () => _fetchDesktop(uid));
+
+  Future<DesktopProfileInfo> _fetchDesktop(String uid) async {
     if (!RegExp(r'^\d+$').hasMatch(uid))
       throw const FeedException(Copy.invalidUserId);
     final json = await getJson(
@@ -266,7 +275,10 @@ class ProfileApi {
   }
 
   /// Fetches desktop extended relationship info (`followers` you follow and `friend_info`).
-  Future<ProfileDetailRelation> fetchDesktopDetail(String uid) async {
+  Future<ProfileDetailRelation> fetchDesktopDetail(String uid) =>
+      cached(uid, 'detail', () => _fetchDesktopDetail(uid));
+
+  Future<ProfileDetailRelation> _fetchDesktopDetail(String uid) async {
     if (!RegExp(r'^\d+$').hasMatch(uid)) {
       throw const FeedException(Copy.invalidUserId);
     }
@@ -286,8 +298,8 @@ class ProfileApi {
       }
     }
     final list = List<ProfileRelationUser>.unmodifiable(users.values);
-    final total =
-        integer(followers['total_number']) ?? (list.isEmpty ? null : list.length);
+    final total = integer(followers['total_number']) ??
+        (list.isEmpty ? null : list.length);
     return ProfileDetailRelation(
       followedByFollowing: ProfileRelationGroup(users: list, total: total),
       friendInfo: plainText('${data['friend_info'] ?? ''}').trim(),
@@ -300,7 +312,9 @@ class ProfileApi {
     if (!RegExp(r'^[A-Za-z0-9_-]{1,300}$').hasMatch(containerId) || page < 1) {
       throw const FeedException(Copy.unableToLoadUsers);
     }
-    final json = await getJson(Uri.https('m.weibo.cn', '/api/container/getIndex',
+    final json = await getJson(Uri.https(
+        'm.weibo.cn',
+        '/api/container/getIndex',
         {'containerid': containerId, 'page': '$page'}));
     requireSuccess(json);
     final data = asMap(json['data']);
@@ -333,8 +347,10 @@ class ProfileApi {
     if (!RegExp(r'^\d+$').hasMatch(uid)) {
       throw const FeedException(Copy.invalidUserId);
     }
-    final json = await getJson(Uri.https('m.weibo.cn',
-        '/api/container/getIndex', {'containerid': '231051_-_followers_-_$uid'}));
+    final json = await getJson(Uri.https(
+        'm.weibo.cn',
+        '/api/container/getIndex',
+        {'containerid': '231051_-_followers_-_$uid'}));
     requireSuccess(json);
     final data = asMap(json['data']);
     return _extractMobileRelationSection(
@@ -373,6 +389,7 @@ class ProfileApi {
       try {
         return await fetchDesktopDetail(uid);
       } catch (e) {
+        if (stopsFetch(e)) rethrow;
         firstError ??= e;
         return null;
       }
@@ -383,6 +400,7 @@ class ProfileApi {
       try {
         return await call();
       } catch (e) {
+        if (stopsFetch(e)) rethrow;
         firstError ??= e;
         return null;
       }
@@ -395,7 +413,8 @@ class ProfileApi {
     ]);
 
     final desktopDetail = results[0] as ProfileDetailRelation?;
-    var mutual = results[1] as ProfileRelationGroup? ?? const ProfileRelationGroup();
+    var mutual =
+        results[1] as ProfileRelationGroup? ?? const ProfileRelationGroup();
     var knownFollowers =
         results[2] as ProfileRelationGroup? ?? const ProfileRelationGroup();
 
@@ -404,8 +423,8 @@ class ProfileApi {
     }
 
     if (desktopDetail != null && desktopDetail.followedByFollowing.isNotEmpty) {
-      knownFollowers =
-          mergeRelationGroups(desktopDetail.followedByFollowing, knownFollowers);
+      knownFollowers = mergeRelationGroups(
+          desktopDetail.followedByFollowing, knownFollowers);
     }
 
     Future<ProfileRelationGroup> hydrateMore(ProfileRelationGroup group) async {
@@ -434,7 +453,8 @@ class ProfileApi {
       }
     }
 
-    if (mutual.moreContainerId != null || knownFollowers.moreContainerId != null) {
+    if (mutual.moreContainerId != null ||
+        knownFollowers.moreContainerId != null) {
       final hydrated = await Future.wait([
         hydrateMore(mutual),
         hydrateMore(knownFollowers),
@@ -652,16 +672,55 @@ class ProfileApi {
         : null;
   }
 
-  Future<FeedPage> posts(
-          String uid, String container, FeedCursor? cursor) async =>
-      FeedPage.fromJson(
-          await getJson(Uri.https('m.weibo.cn', '/api/container/getIndex', {
-        'type': 'uid',
-        'value': uid,
-        'containerid': container,
-        'openApp': '0',
-        ...?cursor?.parameters,
-      })));
+  Future<FeedPage> posts(String uid, String container, FeedCursor? cursor) {
+    Future<FeedPage> load() async => FeedPage.fromJson(
+            await getJson(Uri.https('m.weibo.cn', '/api/container/getIndex', {
+          'type': 'uid',
+          'value': uid,
+          'containerid': container,
+          'openApp': '0',
+          ...?cursor?.parameters,
+        })));
+    return cursor == null ? cached(uid, ('posts', container), load) : load();
+  }
+
+  /// Adapt only a matching desktop profile with an explicit posts container.
+  static Map<String, dynamic>? mobileHeader(
+      Map<String, dynamic> json, String uid) {
+    if (weiboFlag(json['ok']) != true) return null;
+    final data = asMap(json['data']), user = asMap(data['user']);
+    if ('${user['idstr'] ?? user['id']}' != uid ||
+        user['screen_name'] is! String ||
+        (user['screen_name'] as String).trim().isEmpty) return null;
+    final tabs = asMap(data['tabsInfo'])['tabs'];
+    final rows = <dynamic>[
+      if (tabs is List) ...tabs,
+      if (data['tabList'] is List)
+        for (final raw in data['tabList'] as List)
+          if (const ['feed', 'weibo'].contains(asMap(raw)['name']))
+            {
+              ...asMap(raw),
+              'tab_type': 'weibo',
+              'title': asMap(raw)['tabName']
+            },
+    ];
+    final container =
+        data['statuses_containerid'] ?? user['statuses_containerid'];
+    if (container != null)
+      rows.add({'tab_type': 'weibo', 'containerid': container});
+    if (!rows.any((raw) {
+      final tab = asMap(raw);
+      return tab['tab_type'] == 'weibo' &&
+          '${tab['containerid'] ?? ''}'.trim().isNotEmpty;
+    })) return null;
+    return {
+      'ok': 1,
+      'data': {
+        'userInfo': user,
+        'tabsInfo': {'tabs': rows}
+      }
+    };
+  }
 }
 
 String canonicalProfileSection(String key,
@@ -773,8 +832,7 @@ List<ProfileSection> mergeProfileSections(
         .map((mobileSection) => mobileSection.container)
         .whereType<String>()
         .firstOrNull;
-    final useMobilePrimary =
-        section.id == 'newVideo' || !section.isSupported;
+    final useMobilePrimary = section.id == 'newVideo' || !section.isSupported;
     result.add(ProfileSection(
         id: section.id,
         label: section.label,

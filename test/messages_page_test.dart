@@ -617,9 +617,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(fetchCount, 1);
 
-    // Returning after >= 90s triggers silent background sync.
+    // Returning after >= 5min triggers silent background sync.
     await tester.pumpWidget(buildHost(visible: false));
-    await tester.pump(const Duration(seconds: 95));
+    await tester.pump(const Duration(seconds: 305));
     items = [
       {
         'idstr': '2',

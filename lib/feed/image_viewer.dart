@@ -288,7 +288,9 @@ class _ImageViewerState extends State<ImageViewer> {
               controller: _pages,
               // Keep the page drag from taking over a horizontal pan or
               // two-finger scale gesture.
-              physics: _canPanHorizontally || chrome.isMultitouchSequence
+              physics: _canPanHorizontally ||
+                      chrome.isMultitouchSequence ||
+                      chrome.isLandscapeFullscreen
                   ? const NeverScrollableScrollPhysics()
                   : null,
               itemCount: _media.length,

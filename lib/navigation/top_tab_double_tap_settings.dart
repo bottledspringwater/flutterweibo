@@ -55,8 +55,7 @@ abstract final class TopTabDoubleTapSettings {
       TopTabDoubleTapMode.off => 'off',
     };
     Future<void> write() async {
-      await AppPreferencesStore.instance
-          .write(_key, token, legacy: _storage);
+      await AppPreferencesStore.instance.write(_key, token, legacy: _storage);
       _apply(next);
     }
 
@@ -74,7 +73,9 @@ abstract final class TopTabDoubleTapSettings {
   @visibleForTesting
   static void resetForTest({bool enabled = true, TopTabDoubleTapMode? mode}) {
     _apply(mode ??
-        (enabled ? TopTabDoubleTapMode.scrollAndRefresh : TopTabDoubleTapMode.off));
+        (enabled
+            ? TopTabDoubleTapMode.scrollAndRefresh
+            : TopTabDoubleTapMode.off));
     _pendingWrite = null;
   }
 }

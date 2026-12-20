@@ -24,68 +24,63 @@ class OfflineDatabase {
 
   Future<Database> _open() async {
     try {
-      return await openDatabase(path,
-          version: 6,
-          singleInstance: false,
+      return await openDatabase(path, version: 6, singleInstance: false,
           onConfigure: (db) async {
-            await db.execute('PRAGMA foreign_keys=ON');
-            await db.execute('PRAGMA busy_timeout=1000');
-            try {
-              await db.rawQuery('PRAGMA journal_mode=WAL');
-            } catch (_) {}
-            try {
-              await db.execute('PRAGMA synchronous=NORMAL');
-            } catch (_) {}
-          },
-          onCreate: (db, _) async {
-            await db.execute(
-                'CREATE TABLE documents(owner TEXT, key TEXT, body TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL, protected INTEGER NOT NULL DEFAULT 0, category TEXT NOT NULL, PRIMARY KEY(owner,key))');
-            await db.execute(
-                'CREATE TABLE posts(owner TEXT, id TEXT, body TEXT NOT NULL, PRIMARY KEY(owner,id))');
-            await db.execute(
-                'CREATE TABLE refs(owner TEXT, key TEXT, post TEXT, PRIMARY KEY(owner,key,post), FOREIGN KEY(owner,key) REFERENCES documents(owner,key) ON DELETE CASCADE)');
-            await _createRefsIndex(db);
-            await db.execute(
-                'CREATE TABLE media_pins(path TEXT, tag TEXT, PRIMARY KEY(path,tag))');
-            await db.execute(
-                'CREATE TABLE media_aliases(owner TEXT, key TEXT, path TEXT, PRIMARY KEY(owner,key))');
-            await db.execute(
-                'CREATE TABLE post_edges(owner TEXT, parent TEXT, child TEXT, PRIMARY KEY(owner,parent,child))');
-            await _createMediaAccess(db);
-          },
-          onUpgrade: (db, old, _) async {
-            if (old < 2)
-              await db.execute(
-                  'CREATE TABLE IF NOT EXISTS media_pins(path TEXT, tag TEXT, PRIMARY KEY(path,tag))');
-            if (old < 3)
-              await db.execute(
-                  'CREATE TABLE IF NOT EXISTS media_aliases(owner TEXT, key TEXT, path TEXT, PRIMARY KEY(owner,key))');
-            if (old < 4) {
-              await db.execute(
-                  'CREATE TABLE IF NOT EXISTS post_edges(owner TEXT, parent TEXT, child TEXT, PRIMARY KEY(owner,parent,child))');
-              var offset = 0;
-              while (true) {
-                final rows =
-                    await db.query('posts', limit: 100, offset: offset);
-                if (rows.isEmpty) break;
-                for (final row in rows)
-                  for (final child in _references(
-                      await _decodeRowInBackground(row['body']))) {
-                    await db.insert(
-                        'post_edges',
-                        {
-                          'owner': row['owner'],
-                          'parent': row['id'],
-                          'child': child
-                        },
-                        conflictAlgorithm: ConflictAlgorithm.ignore);
-                  }
-                offset += rows.length;
+        await db.execute('PRAGMA foreign_keys=ON');
+        await db.execute('PRAGMA busy_timeout=1000');
+        try {
+          await db.rawQuery('PRAGMA journal_mode=WAL');
+        } catch (_) {}
+        try {
+          await db.execute('PRAGMA synchronous=NORMAL');
+        } catch (_) {}
+      }, onCreate: (db, _) async {
+        await db.execute(
+            'CREATE TABLE documents(owner TEXT, key TEXT, body TEXT NOT NULL, bytes INTEGER NOT NULL, accessed INTEGER NOT NULL, protected INTEGER NOT NULL DEFAULT 0, category TEXT NOT NULL, PRIMARY KEY(owner,key))');
+        await db.execute(
+            'CREATE TABLE posts(owner TEXT, id TEXT, body TEXT NOT NULL, PRIMARY KEY(owner,id))');
+        await db.execute(
+            'CREATE TABLE refs(owner TEXT, key TEXT, post TEXT, PRIMARY KEY(owner,key,post), FOREIGN KEY(owner,key) REFERENCES documents(owner,key) ON DELETE CASCADE)');
+        await _createRefsIndex(db);
+        await db.execute(
+            'CREATE TABLE media_pins(path TEXT, tag TEXT, PRIMARY KEY(path,tag))');
+        await db.execute(
+            'CREATE TABLE media_aliases(owner TEXT, key TEXT, path TEXT, PRIMARY KEY(owner,key))');
+        await db.execute(
+            'CREATE TABLE post_edges(owner TEXT, parent TEXT, child TEXT, PRIMARY KEY(owner,parent,child))');
+        await _createMediaAccess(db);
+      }, onUpgrade: (db, old, _) async {
+        if (old < 2)
+          await db.execute(
+              'CREATE TABLE IF NOT EXISTS media_pins(path TEXT, tag TEXT, PRIMARY KEY(path,tag))');
+        if (old < 3)
+          await db.execute(
+              'CREATE TABLE IF NOT EXISTS media_aliases(owner TEXT, key TEXT, path TEXT, PRIMARY KEY(owner,key))');
+        if (old < 4) {
+          await db.execute(
+              'CREATE TABLE IF NOT EXISTS post_edges(owner TEXT, parent TEXT, child TEXT, PRIMARY KEY(owner,parent,child))');
+          var offset = 0;
+          while (true) {
+            final rows = await db.query('posts', limit: 100, offset: offset);
+            if (rows.isEmpty) break;
+            for (final row in rows)
+              for (final child
+                  in _references(await _decodeRowInBackground(row['body']))) {
+                await db.insert(
+                    'post_edges',
+                    {
+                      'owner': row['owner'],
+                      'parent': row['id'],
+                      'child': child
+                    },
+                    conflictAlgorithm: ConflictAlgorithm.ignore);
               }
-            }
-            if (old < 5) await _createMediaAccess(db);
-            if (old < 6) await _createRefsIndex(db);
-          });
+            offset += rows.length;
+          }
+        }
+        if (old < 5) await _createMediaAccess(db);
+        if (old < 6) await _createRefsIndex(db);
+      });
     } catch (_) {
       _opening = null;
       rethrow;
@@ -312,13 +307,14 @@ class OfflineDatabase {
     DatabaseExecutor tx,
     String owner,
     List<
-        ({
-          String id,
-          Map<String, dynamic> row,
-          Object? pin,
-          Object? pinObservedAt,
-          Map<String, Object?> incomingAudience,
-        })> extractedPosts, {
+            ({
+              String id,
+              Map<String, dynamic> row,
+              Object? pin,
+              Object? pinObservedAt,
+              Map<String, Object?> incomingAudience,
+            })>
+        extractedPosts, {
     required bool authoritative,
     required Batch batch,
   }) async {
@@ -382,8 +378,7 @@ class OfflineDatabase {
           }
           row['shortLinks'] = previous['shortLinks'] ?? <String, String>{};
         } else if (row['text'] == previous['text'] &&
-            (row['shortLinks'] is! Map ||
-                (row['shortLinks'] as Map).isEmpty) &&
+            (row['shortLinks'] is! Map || (row['shortLinks'] as Map).isEmpty) &&
             previous['shortLinks'] is Map &&
             (previous['shortLinks'] as Map).isNotEmpty) {
           row['shortLinks'] = previous['shortLinks'];

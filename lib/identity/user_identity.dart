@@ -18,6 +18,7 @@ class UserIdentity {
       this.rank,
       this.verification,
       this.known = false,
+      this.svipKnown = false,
       bool? membershipKnown,
       bool? verificationKnown})
       : membershipKnown = membershipKnown ?? known,
@@ -26,6 +27,7 @@ class UserIdentity {
   final int? rank;
   final Verification? verification;
   final bool known;
+  final bool svipKnown;
   final bool membershipKnown, verificationKnown;
   bool get isEmpty => membership == null && verification == null;
 
@@ -34,9 +36,14 @@ class UserIdentity {
   UserIdentity supplementFrom(UserIdentity? previous) {
     if (previous == null) return this;
     final hasMembership = membershipKnown || membership != null;
+    final keepPreviousTier = !hasMembership ||
+        (membership == Membership.vip &&
+            !svipKnown &&
+            previous.membership == Membership.svip);
     final hasVerification = verificationKnown || verification != null;
     return UserIdentity(
-      membership: hasMembership ? membership : previous.membership,
+      membership: keepPreviousTier ? previous.membership : membership,
+      svipKnown: keepPreviousTier ? previous.svipKnown : svipKnown,
       rank: hasMembership ? rank : previous.rank,
       verification: hasVerification ? verification : previous.verification,
       known: known || previous.known,
@@ -51,10 +58,26 @@ class UserIdentity {
         : value is String
             ? int.tryParse(value)
             : null;
-    final type = number(user['mbtype']), rank = number(user['mbrank']);
-    final svip = number(user['svip']);
+    Map? vipData;
+    final icons = user['icon_list'];
+    if (icons is List) {
+      for (final entry in icons) {
+        if (entry is Map &&
+            '${entry['type']}'.toLowerCase() == 'vip' &&
+            entry['data'] is Map) {
+          vipData = entry['data'] as Map;
+          break;
+        }
+      }
+    }
+    final type = number(user['mbtype']) ?? number(vipData?['mbtype']);
+    final rank = number(user['mbrank']) ?? number(vipData?['mbrank']);
+    final svip = number(user['svip']) ?? number(vipData?['svip']);
+    final vvip = number(user['vvip']) ?? number(vipData?['vvip']);
     final active =
         type != null && type > 2 && rank != null && rank > 0 && rank <= 99;
+    final hasExplicitSvip = svip != null || vvip != null;
+    final svipKnown = active && hasExplicitSvip;
     final verified = user['verified'] == true ||
         user['verified'] == 1 ||
         user['verified'] == '1';
@@ -88,11 +111,12 @@ class UserIdentity {
     return UserIdentity(
       membership: !active
           ? null
-          : svip == 1
+          : svip == 1 || (svip == null && vvip == 1)
               ? Membership.svip
               : svip == null || svip == 0
                   ? Membership.vip
                   : Membership.member,
+      svipKnown: svipKnown,
       rank: active ? rank : null,
       verification: verification,
       known: membershipKnown || verificationKnown,
@@ -103,6 +127,7 @@ class UserIdentity {
 
   Map<String, dynamic> toSnapshot() => {
         'known': known,
+        'svipKnown': svipKnown,
         'membershipKnown': membershipKnown,
         'verificationKnown': verificationKnown,
         'membership': membership?.name,
@@ -118,6 +143,7 @@ class UserIdentity {
     final rank = value['rank'];
     return UserIdentity(
       known: value['known'] == true,
+      svipKnown: value['svipKnown'] == true,
       membershipKnown: value['membershipKnown'] is bool
           ? value['membershipKnown'] as bool
           : value['known'] == true,

@@ -6,6 +6,63 @@ import 'package:flutterweibo/profile/subscriptions_api.dart';
 
 void main() {
   test(
+      'special authors are checked in bounded chunks without repeating the group read',
+      () async {
+    int profiles = 0, groups = 0;
+    final api = SubscriptionsApi(
+        uid: '1',
+        post: (_, __) async => fail('no writes'),
+        getJson: (uri) async {
+          expect(uri.queryParameters.containsKey('_localSpecial'), false);
+          if (uri.path == '/ajax/statuses/config')
+            return {'ok': 1, 'data': '1'};
+          if (uri.path == '/api/config/list')
+            return {
+              'ok': 1,
+              'data': {
+                'groups': [
+                  {'name': '特别关注', 'gid': '987654'}
+                ]
+              }
+            };
+          if (uri.path == '/ajax/profile/info') {
+            profiles++;
+            final id = uri.queryParameters['uid'];
+            return {
+              'ok': 1,
+              'data': {
+                'user': {'idstr': id, 'special_follow': id != '4'}
+              }
+            };
+          }
+          groups++;
+          return {
+            'ok': 1,
+            'data': {
+              'statuses': [
+                for (var i = 2; i <= 8; i++)
+                  {
+                    'idstr': '$i',
+                    'text': 'ok',
+                    'user': {'idstr': '$i', 'screen_name': 'user'}
+                  }
+              ],
+              'max_id': '1'
+            }
+          };
+        });
+    var first = await api.specialPosts(null);
+    expect(profiles, 3);
+    expect(first.posts.map((p) => p.id), ['2', '3']);
+    final next = await api.specialPosts(first.next);
+    expect(profiles, 6);
+    expect(next.posts.map((p) => p.id), ['5', '6', '7']);
+    final end = await api.specialPosts(next.next);
+    expect(profiles, 7);
+    expect(end.next?.parameters['max_id'], '1');
+    expect(groups, 1);
+  });
+  test(
       'following preserves identity across sparse duplicates and honors expiry',
       () async {
     Map<String, dynamic> active(String id) => {
@@ -147,6 +204,9 @@ void main() {
     expect(checked.toSet(), {'2', '3'});
     expect(checked.length, 2);
     expect(result.next!.parameters['max_id'], '60');
+    final warm = await api.specialPosts(null, revalidate: false);
+    expect(warm.posts.length, 2);
+    expect(checked.length, 2);
     stillSpecial = false;
     final refreshed = await api.specialPosts(null);
     expect(refreshed.posts, isEmpty);

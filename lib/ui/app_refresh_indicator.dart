@@ -73,7 +73,8 @@ class AppRefreshController {
 }
 
 class AppRefreshSlot extends InheritedWidget {
-  const AppRefreshSlot({super.key, required this.controller, required super.child});
+  const AppRefreshSlot(
+      {super.key, required this.controller, required super.child});
 
   final AppRefreshController controller;
 

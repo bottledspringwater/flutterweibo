@@ -56,8 +56,7 @@ abstract final class FeedActionsSettings {
           .read(_longPressRepostCommentKey, legacy: _storage);
       final legacyLike = await AppPreferencesStore.instance
           .read(_legacyLongPressFeedLikeKey, legacy: _storage);
-      _longPressRepostComment.value =
-          unified == 'true' || legacyLike == 'true';
+      _longPressRepostComment.value = unified == 'true' || legacyLike == 'true';
     } catch (_) {
       _longPressRepostComment.value = false;
     }

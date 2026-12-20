@@ -37,7 +37,8 @@ class AppMutationBus extends ChangeNotifier {
       return timestamp != null && (since == null || timestamp.isAfter(since));
     }
 
-    return changed('*') || (owner != null && owner.isNotEmpty && changed(owner));
+    return changed('*') ||
+        (owner != null && owner.isNotEmpty && changed(owner));
   }
 
   void clearDirty(AppMutationDomain domain, {String? ownerUid}) {

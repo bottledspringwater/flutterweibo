@@ -533,14 +533,8 @@ class _PostCardState extends State<PostCard> {
     setState(() => _busy = true);
     try {
       if (action == PostAction.like) {
-        var liked = _liked ?? post.liked;
-        var count = _likes ?? post.likes;
-        if (liked == null && getJson != null) {
-          final status =
-              await PostDetailApi(getJson: getJson!).fetchLikeStatus(id);
-          liked = status.liked;
-          if (status.likes != null) count = status.likes!;
-        }
+        final liked = _liked ?? post.liked;
+        final count = _likes ?? post.likes;
         if (!current()) return;
         // If neither desktop nor mobile returned an explicit like flag,
         // treat the displayed unliked button as false: `/api/attitudes/create`

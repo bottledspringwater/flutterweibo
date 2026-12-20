@@ -106,6 +106,7 @@ class NotificationKeepAliveService : Service() {
         var wakeLock: PowerManager.WakeLock? = null
         var engine: FlutterEngine? = null
         var channel: MethodChannel? = null
+        var nativeHttp: NativeHttpBridge? = null
     }
 
     private val prefs by lazy { preferences(this) }
@@ -333,6 +334,8 @@ class NotificationKeepAliveService : Service() {
         loader.ensureInitializationComplete(applicationContext, null)
         val engine = FlutterEngine(applicationContext)
         pending.engine = engine
+        // The headless check calls Weibo too; give it the same native transport.
+        pending.nativeHttp = NativeHttpBridge(applicationContext, engine.dartExecutor.binaryMessenger)
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, HEADLESS_CHANNEL)
         pending.channel = channel
         channel.setMethodCallHandler { call, result ->
@@ -378,6 +381,8 @@ class NotificationKeepAliveService : Service() {
         pending.watchdog?.let(mainHandler::removeCallbacks)
         try {
             pending.channel?.setMethodCallHandler(null)
+            pending.nativeHttp?.dispose()
+            pending.nativeHttp = null
             pending.engine?.destroy()
         } catch (e: RuntimeException) {
             Log.w(TAG, "Couldn't close headless Flutter engine", e)
