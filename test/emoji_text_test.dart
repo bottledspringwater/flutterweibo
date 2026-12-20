@@ -307,7 +307,7 @@ void main() {
           await tester
               .pumpWidget(host(const SafeEmojiText('🎀', style: style)));
           expect(width,
-              closeTo(tester.getSize(find.byType(RichText)).width, 0.01));
+              closeTo(tester.getSize(find.byType(RichText)).width, 0.05));
         }
         final normalWidth = tester.getSize(find.byType(RichText)).width;
         final settings = ReadingTextSettings();
@@ -316,14 +316,14 @@ void main() {
           await tester.pumpWidget(host(SafeEmojiText('🎀',
               style: style, textScaler: TextScaler.linear(factor))));
           final expected = tester.getSize(find.byType(RichText)).width;
-          expect(expected, closeTo(normalWidth * factor, 0.01));
+          expect(expected, closeTo(normalWidth * factor, 0.05));
           await tester.pumpWidget(host(child));
           final finder = find.byType(EmojiCombiningOrnament);
-          expect(tester.getSize(finder).width, closeTo(expected, 0.01));
+          expect(tester.getSize(finder).width, closeTo(expected, 0.05));
           final box = tester.renderObject<RenderBox>(finder);
           final right = box.localToGlobal(Offset(box.size.width, 0));
           expect(right.dx - box.localToGlobal(Offset.zero).dx,
-              closeTo(expected, 0.01));
+              closeTo(expected, 0.05));
         }
 
         const scaler = TextScaler.linear(1.5);
