@@ -488,10 +488,12 @@ class _ArticleLinkTextState extends State<_ArticleLinkText> {
           style: widget.style,
           children: [
             for (final span in widget.spans)
-              ...buildEmojiSafeTextSpans(
+              ...buildEmojiSafeInlineSpans(
                 context,
                 span.text,
                 styles: fontStyles,
+                rootStyle: widget.style,
+                textScaler: widget.scaler,
                 style: span.url == null ? null : linkStyle,
                 recognizer:
                     span.url == null ? null : _recognizers[recognizerIndex++],

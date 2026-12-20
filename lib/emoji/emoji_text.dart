@@ -372,6 +372,7 @@ class _EmojiTextState extends State<EmojiText> {
     _SegmentPlan plan,
     Color accent,
     double size, {
+    required TextScaler? textScaler,
     required bool needsIsolation,
     required TextStyle? textStyle,
   }) {
@@ -389,10 +390,12 @@ class _EmojiTextState extends State<EmojiText> {
         return;
       }
 
-      spans.addAll(buildEmojiSafeTextSpans(
+      spans.addAll(buildEmojiSafeInlineSpans(
         context,
         text,
         styles: fontStyles,
+        rootStyle: textStyle,
+        textScaler: textScaler,
         style: style,
         recognizer: recognizer,
       ));
@@ -522,7 +525,9 @@ class _EmojiTextState extends State<EmojiText> {
     return Text.rich(
       TextSpan(
         children: _buildSpans(context, plan, accent, size,
-            needsIsolation: needsIsolation, textStyle: textStyle),
+            needsIsolation: needsIsolation,
+            textStyle: textStyle,
+            textScaler: scaler),
       ),
       style: textStyle,
       strutStyle: widget.strutStyle,

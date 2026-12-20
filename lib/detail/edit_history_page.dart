@@ -201,13 +201,14 @@ Widget _diffText(
             !boundaries.contains(match.end)) {
           continue;
         }
-        spans.addAll(buildEmojiSafeTextSpans(
+        spans.addAll(buildEmojiSafeInlineSpans(
             context, text.substring(cursor, start + match.start),
             style: style));
         inline(match[0]!, start + match.start);
         cursor = start + match.end;
       }
-      spans.addAll(buildEmojiSafeTextSpans(context, text.substring(cursor, end),
+      spans.addAll(buildEmojiSafeInlineSpans(
+          context, text.substring(cursor, end),
           style: style));
     }
 
