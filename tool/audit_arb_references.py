@@ -24,6 +24,8 @@ def main():
 
     references = set()
     for directory in ('lib', 'test', 'integration_test'):
+        if not (ROOT / directory).is_dir():
+            continue
         for source in (ROOT / directory).rglob('*.dart'):
             if source.parent == ROOT / 'lib/l10n' and source.name.startswith('app_localizations'):
                 continue
