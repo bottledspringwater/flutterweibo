@@ -20,10 +20,12 @@ class SessionPage extends StatefulWidget {
       required this.session,
       this.expectedUid,
       this.autoReturn = false,
+      this.verifyWebIm = false,
       this.desktopFallback});
   final WebSession session;
   final String? expectedUid;
   final bool autoReturn;
+  final bool verifyWebIm;
   final WebSession? desktopFallback;
   @override
   State<SessionPage> createState() => _SessionPageState();
@@ -38,6 +40,8 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
   bool _foreground = true;
   bool _pageLoaded = false;
   WebUri? _currentUrl;
+  bool _sawWebImAuthRedirect = false;
+  bool _returnedToWebIm = false;
   String? _loginScript;
   late final _login = LoginCompletion(
       verify: _verifyLogin,
@@ -274,6 +278,36 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     if (mounted && _ownsFlow && !_desktopLoginComplete) await _checkLogin();
   }
 
+  bool get _verifyWebIm =>
+      widget.verifyWebIm && widget.session.site == WeiboSite.desktop;
+
+  Uri get _initialUri => _verifyWebIm
+      ? Uri.https('api.weibo.com', '/chat/')
+      : Uri.parse(widget.session.site.origin);
+
+  bool _isWebImAuthUrl(WebUri? url) {
+    if (url == null) return false;
+    final host = url.host;
+    if (host == 'passport.weibo.com' || host == 'login.sina.com.cn') {
+      return true;
+    }
+    return host == WeiboSite.desktop.host &&
+        (url.path.startsWith('/newlogin') || url.path.startsWith('/login'));
+  }
+
+  bool get _isWebImLandingOnDesktop =>
+      _verifyWebIm &&
+      _sawWebImAuthRedirect &&
+      !_returnedToWebIm &&
+      _currentUrl?.host == WeiboSite.desktop.host &&
+      !_isWebImAuthUrl(_currentUrl);
+
+  void _trackWebImNavigation(WebUri? url) {
+    if (_verifyWebIm && _isWebImAuthUrl(url)) {
+      _sawWebImAuthRedirect = true;
+    }
+  }
+
   bool get _shouldCheck =>
       mounted &&
       _ownsFlow &&
@@ -282,25 +316,43 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
       _web != null &&
       _loginScript != null &&
       _currentUrl?.scheme == 'https' &&
-      _currentUrl?.host == widget.session.site.host;
+      (_currentUrl?.host ==
+              (_verifyWebIm ? 'api.weibo.com' : widget.session.site.host) ||
+          _isWebImLandingOnDesktop);
   bool get _canCheck =>
       _shouldCheck && ModalRoute.of(context)?.isCurrent == true;
 
   Future<bool> _verifyLogin() async {
     if (!_canCheck) return false;
+    final landing = _isWebImLandingOnDesktop;
+    final webIm = _verifyWebIm && !landing;
+    final site = landing ? WeiboSite.desktop : widget.session.site;
     final result = await _web!.callAsyncJavaScript(
       functionBody: _loginScript!,
       arguments: {
-        'origin': widget.session.site.origin.replaceFirst(RegExp(r'/$'), ''),
-        'path': widget.session.site == WeiboSite.mobile
-            ? '/api/config'
-            : '/ajax/statuses/config',
-        'mobile': widget.session.site == WeiboSite.mobile,
+        'origin': webIm
+            ? 'https://api.weibo.com'
+            : site.origin.replaceFirst(RegExp(r'/$'), ''),
+        'path': webIm
+            ? '/webim/query_primary_info.json'
+            : site == WeiboSite.mobile
+                ? '/api/config'
+                : '/ajax/statuses/config',
+        'mobile': site == WeiboSite.mobile,
+        if (_verifyWebIm) 'webIm': webIm,
         'expectedUid': widget.expectedUid,
       },
     ).timeout(const Duration(seconds: 15));
     if (result == null || result.error != null)
       throw StateError('Identity unavailable');
+    if (landing) {
+      if (result.value == true && _canCheck) {
+        _returnedToWebIm = true;
+        unawaited(_web!.loadUrl(
+            urlRequest: URLRequest(url: WebUri(_initialUri.toString()))));
+      }
+      return false;
+    }
     return result.value == true;
   }
 
@@ -403,12 +455,14 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
       unawaited(web.reload());
     } else {
       setState(() {
+        _sawWebImAuthRedirect = false;
+        _returnedToWebIm = false;
         _navigationError.value = null;
         _navigationForbidden = false;
         _progress = 0;
       });
       unawaited(web.loadUrl(
-          urlRequest: URLRequest(url: WebUri(widget.session.site.origin))));
+          urlRequest: URLRequest(url: WebUri(_initialUri.toString()))));
     }
   }
 
@@ -466,7 +520,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
       );
 
   Widget _buildWebView() => InAppWebView(
-        initialUrlRequest: URLRequest(url: WebUri(widget.session.site.origin)),
+        initialUrlRequest: URLRequest(url: WebUri(_initialUri.toString())),
         initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
             userAgent: widget.session.site == WeiboSite.desktop
@@ -505,6 +559,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
           _checkTimer?.cancel();
           _login.invalidate();
           setState(() {
+            _trackWebImNavigation(url);
             _currentUrl = url;
             _pageLoaded = false;
             _progress = 0;
@@ -515,12 +570,14 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
         },
         onLoadStop: (web, url) {
           if (!mounted || !_ownsFlow || _navigationError.value != null) return;
+          _trackWebImNavigation(url);
           _currentUrl = url;
           _pageLoaded = true;
           _checkLogin();
         },
         onUpdateVisitedHistory: (web, url, isReload) {
           if (!mounted || !_ownsFlow) return;
+          _trackWebImNavigation(url);
           _currentUrl = url;
           _login.invalidate();
           if (_pageLoaded) _checkLogin();

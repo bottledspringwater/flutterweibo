@@ -317,6 +317,11 @@ void main() {
     expect(client.requests, hasLength(2));
     expect(client.requests.first.$2.path, '/webim/query_primary_info.json');
     for (final item in client.requests) {
+      final headers = item.$3.headers.values;
+      expect(
+          headers[io.HttpHeaders.refererHeader], 'https://api.weibo.com/chat/');
+      expect(headers['Sec-Fetch-Site'], 'same-origin');
+      expect(headers.containsKey('Origin'), isFalse);
       expect(item.$2.queryParameters['source'], '209678993');
       expect(item.$3.followRedirects, isFalse);
       expect(
@@ -380,6 +385,11 @@ void main() {
     identity();
     client.responses.add(_Response('{"id":"77"}'));
     await transport.post(send, {'uid': '9', 'text': 'a & b=中'}, '1');
+    final headers = client.requests.last.$3.headers.values;
+    expect(
+        headers[io.HttpHeaders.refererHeader], 'https://api.weibo.com/chat/');
+    expect(headers['Sec-Fetch-Site'], 'same-origin');
+    expect(headers['Origin'], 'https://api.weibo.com');
     final form = Uri.splitQueryString(client.requests.last.$3.body.toString());
     expect(form, {'uid': '9', 'text': 'a & b=中', 'source': '209678993'});
     for (final body in ['{}', '{"unexpected":"value"}', '<html>login</html>']) {

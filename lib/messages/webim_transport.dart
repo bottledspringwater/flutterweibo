@@ -84,7 +84,7 @@ class WebImTransport {
 
   bool _disposed = false;
   static const _timeout = Duration(seconds: 20);
-  static final _chatReferer = Uri.https('chat.weibo.com', '/');
+  static final _chatReferer = Uri.https('api.weibo.com', '/chat/');
 
   static const _identityCacheTtl = Duration(minutes: 5);
   ({_Context context, DateTime expiresAt})? _cachedIdentity;
@@ -394,7 +394,9 @@ class WebImTransport {
       request.headers
           .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
       request.headers.set(HttpHeaders.refererHeader, _chatReferer.toString());
-      request.headers.set('Origin', 'https://chat.weibo.com');
+      if (write) {
+        request.headers.set('Origin', 'https://api.weibo.com');
+      }
       WeiboSite.applyBrowserFetchHeaders(request.headers,
           userAgent: context.userAgent,
           target: uri,

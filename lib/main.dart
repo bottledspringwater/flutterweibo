@@ -1980,12 +1980,25 @@ class _FeedProbePageState extends State<FeedProbePage>
     _reverifyingDesktop = true;
     try {
       _ssoRenewer.resetCooldown();
-      if (await _renewDesktopSession(uid) && current()) {
+      final renewed = await _renewDesktopSession(uid);
+      var desktopAlreadyValid = renewed && current();
+      if (!desktopAlreadyValid &&
+          current() &&
+          _desktopSession.loginFingerprint != null) {
+        try {
+          desktopAlreadyValid = await _verifyDesktopOwner(uid);
+        } catch (_) {
+          desktopAlreadyValid = false;
+        }
+      }
+      if (desktopAlreadyValid && current()) {
         try {
           await _webIm.verifyAccount(uid);
           return;
-        } catch (_) {
-          // A valid desktop login may still lack WebIM credentials.
+        } on FeedException catch (error) {
+          if (!error.needsSession) return;
+        } on Object catch (_) {
+          return;
         }
       }
       if (!current()) return;
@@ -1993,7 +2006,10 @@ class _FeedProbePageState extends State<FeedProbePage>
       if (!current()) return;
       final route = MaterialPageRoute<bool>(
           builder: (_) => SessionPage(
-              session: _desktopSession, expectedUid: uid, autoReturn: true));
+              session: _desktopSession,
+              expectedUid: uid,
+              autoReturn: true,
+              verifyWebIm: desktopAlreadyValid));
       final completed = await Navigator.of(context).push(route);
       await route.completed;
       if (completed != true || !current()) return;
