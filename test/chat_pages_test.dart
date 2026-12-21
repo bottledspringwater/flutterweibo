@@ -17,11 +17,18 @@ import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 
 void main() {
-  for (final silent in [true, false]) {
-    testWidgets('WebIM restores DM details with silent renewal $silent',
+  for (final (silent, manual) in [
+    (true, false),
+    (false, true),
+    (false, false)
+  ]) {
+    testWidgets(
+        'WebIM restores DM details with silent renewal $silent and manual success $manual',
         (tester) async {
       var reads = 0, renewals = 0, verified = false;
       final renewal = Completer<bool>();
+      final reverify = Completer<void>();
+      var attempts = 0;
       final api = ChatApi(
           uid: '1',
           sendText: (_, __) async {},
@@ -68,7 +75,9 @@ void main() {
               },
               onOpenSession: () async => fail('mobile login must stay intact'),
               onReverifyWebIm: () async {
-                verified = true;
+                attempts++;
+                await reverify.future;
+                verified = manual;
               })));
       await tester.pumpAndSettle();
       final banner = find.byKey(const Key('chat-webim-session-banner'));
@@ -79,11 +88,17 @@ void main() {
       await tester.pumpAndSettle();
       if (!silent) {
         expect(banner, findsOneWidget);
-        await tester.tap(find.byKey(const Key('chat-webim-reverify')));
+        final button = find.byKey(const Key('chat-webim-reverify'));
+        await tester.tap(button);
+        await tester.pump();
+        expect(tester.widget<TextButton>(button).onPressed, isNull);
+        await tester.tap(button);
+        expect(attempts, 1);
+        reverify.complete();
         await tester.pumpAndSettle();
       }
-      expect(banner, findsNothing);
-      expect(verified, isTrue);
+      expect(banner, silent || manual ? findsNothing : findsOneWidget);
+      expect(verified, silent || manual);
       expect(reads, 2);
       expect(renewals, 1);
     });

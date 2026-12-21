@@ -116,6 +116,7 @@ Future<_TestWebPlatform> _openSession(
   WidgetTester tester,
   WebSession session, {
   String? expectedUid,
+  Completer<bool?>? webImResult,
   Brightness brightness = Brightness.light,
   bool pureBlack = false,
   bool missingLoginScript = false,
@@ -145,8 +146,21 @@ Future<_TestWebPlatform> _openSession(
       ...GlobalMaterialLocalizations.delegates,
     ],
     theme: buildAppTheme(brightness, pureBlack: pureBlack),
-    home: SessionPage(session: session, expectedUid: expectedUid),
+    home: webImResult == null
+        ? SessionPage(session: session, expectedUid: expectedUid)
+        : const SizedBox(),
   ));
+  if (webImResult != null) {
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    webImResult.complete(navigator.push<bool>(MaterialPageRoute(
+        builder: (_) => SessionPage(
+            session: session,
+            expectedUid: expectedUid,
+            autoReturn: true,
+            verifyWebIm: true))));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
   await tester.pump();
   await tester.pump();
   expect(find.byType(InAppWebView), findsOneWidget);
@@ -251,6 +265,36 @@ void main() {
     platform.controller.verification
         .complete(CallAsyncJavaScriptResult(value: false));
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('WebIM verifies the API profile and returns after saving',
+      (tester) async {
+    final store = _TestCookies();
+    final session = WebSession(site: WeiboSite.desktop, store: store);
+    addTearDown(session.dispose);
+    final result = Completer<bool?>();
+    final platform = await _openSession(tester, session,
+        expectedUid: '123', webImResult: result);
+    final params = platform.view.params;
+    final url = params.initialUrlRequest!.url!;
+    expect(url.toString(), 'https://api.weibo.com/chat/');
+    params.onLoadStop!(platform.web, url);
+    await tester.pump();
+    expect(platform.controller.verificationArguments.single, {
+      'origin': 'https://api.weibo.com',
+      'path': '/webim/query_primary_info.json',
+      'mobile': false,
+      'webIm': true,
+      'expectedUid': '123',
+    });
+    platform.controller.verification
+        .complete(CallAsyncJavaScriptResult(value: true));
+    await tester.pump();
+    expect(find.byType(InAppWebView), findsOneWidget);
+    store.saving.complete([Cookie(name: 'SUB', value: 'test-session')]);
+    await tester.pumpAndSettle();
+    expect(find.byType(SessionPage), findsNothing);
+    expect(await result.future, isTrue);
   });
 
   testWidgets('same-account reminder and active verification stay compact',

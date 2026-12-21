@@ -963,6 +963,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       _groupEnrichAttempts.clear();
       _webImRenewal = null;
       _webImNeedsSession = false;
+      _reverifyingWebIm = false;
       _webImBannerDismissed = false;
       _dmEnrichAttempts.clear();
       _messageReplies.clear();
@@ -1389,6 +1390,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   final _messageRowKeys = <String, GlobalKey>{};
   Future<bool>? _webImRenewal;
   bool _webImNeedsSession = false;
+  bool _reverifyingWebIm = false;
   bool _webImBannerDismissed = false;
   ChatReplyRef? _replyTarget;
   String? _highlightedMessageId;
@@ -1445,13 +1447,20 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   }
 
   Future<void> _reverifyWebIm() async {
+    if (_reverifyingWebIm) return;
     final thread = _threadIdentity;
     final action = widget.onReverifyWebIm ?? widget.onOpenSession;
     if (action == null) return;
-    await action();
-    if (!mounted || !_current || _threadIdentity != thread) return;
-    setState(() => _webImNeedsSession = false);
-    await _enrichWebImDetails(_messages, force: true);
+    setState(() => _reverifyingWebIm = true);
+    try {
+      await action();
+      if (!mounted || !_current || _threadIdentity != thread) return;
+      await _enrichWebImDetails(_messages, force: true, allowSilentRenew: false);
+    } finally {
+      if (mounted && _threadIdentity == thread) {
+        setState(() => _reverifyingWebIm = false);
+      }
+    }
   }
 
   Future<void> _enrichWebImDetails(List<ChatMessage> items,
@@ -2730,7 +2739,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                   key: const Key('chat-webim-reverify'),
                   style: TextButton.styleFrom(
                       visualDensity: VisualDensity.compact),
-                  onPressed: _reverifyWebIm,
+                  onPressed: _reverifyingWebIm ? null : _reverifyWebIm,
                   child: Text(strings.chatReverifySession),
                 ),
           dismiss: IconButton(
