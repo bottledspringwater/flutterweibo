@@ -81,6 +81,7 @@ class NotificationBackgroundRunner {
   bool _backoffClamped = false;
   bool _networkFailed = false;
   bool _rateLimitFailed = false;
+  int? _localPauseUntilMs;
   String? _epoch;
   final _leases = NotificationLeaseTracker();
   late final int _startedAtMs;
@@ -253,6 +254,15 @@ class NotificationBackgroundRunner {
     if (_rateLimitFailed) {
       next = _backoffState.rateLimitFailed(_now().millisecondsSinceEpoch,
           epoch: _epoch ?? _handle?.epoch);
+    } else if (_localPauseUntilMs case final localUntil?) {
+      final deferred = _backoffState.deferUntil(
+          localUntil, _now().millisecondsSinceEpoch,
+          epoch: _epoch ?? _handle?.epoch);
+      if (deferred.retryAtMs <= _now().millisecondsSinceEpoch &&
+          _backoffState.isIdle) {
+        return;
+      }
+      next = deferred;
     } else if (_networkFailed) {
       next = _backoffState.failed(_now().millisecondsSinceEpoch,
           epoch: _epoch ?? _handle?.epoch);
@@ -321,7 +331,11 @@ class NotificationBackgroundRunner {
       if (error.rateLimited) {
         _terminal = BackgroundCheckState.failed;
         _reason = BackgroundCheckReason.rateLimited;
-        _rateLimitFailed = true;
+        if (error.localPauseUntilMs != null) {
+          _localPauseUntilMs = error.localPauseUntilMs;
+        } else {
+          _rateLimitFailed = true;
+        }
         span.finish(DiagnosticOutcome.failed);
       } else if (isAccountChange(error)) {
         // Another account is signed in now: its schedule is not ours to stop.

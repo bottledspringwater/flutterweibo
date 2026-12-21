@@ -101,6 +101,50 @@ void main() {
     gate.complete();
     await Future.wait([first, second]);
   });
+
+  test('overlapping activations serialize and install the later jars',
+      () async {
+    final store = RestorableStore();
+    final session = WebSession(store: store);
+    addTearDown(session.dispose);
+    final login = LoginSessions([session]);
+    Cookie sub(String value) =>
+        Cookie(name: 'SUB', value: value, domain: '.weibo.cn');
+    final first = login.activate([
+      [sub('a')]
+    ]);
+    final second = login.activate([
+      [sub('b')]
+    ]);
+    await Future.wait([first, second]);
+    expect(store.cookies.single.value, 'b');
+    await session.restore();
+    expect(session.snapshot.cookieHeader, 'SUB=b');
+  });
+
+  test('queued activation still runs after an earlier activation fails',
+      () async {
+    final store = RestorableStore();
+    final session = WebSession(store: store);
+    addTearDown(session.dispose);
+    final login = LoginSessions([session]);
+    Cookie sub(String value) =>
+        Cookie(name: 'SUB', value: value, domain: '.weibo.cn');
+    final failing = login.activate([
+      [sub('a')]
+    ],
+        beforeClear: Future<void>.delayed(const Duration(milliseconds: 10), () {
+          throw StateError('boom');
+        }));
+    final recovery = login.activate([
+      [sub('b')]
+    ]);
+    await expectLater(failing, throwsA(isA<Exception>()));
+    await recovery;
+    expect(store.cookies.single.value, 'b');
+    await session.restore();
+    expect(session.snapshot.cookieHeader, 'SUB=b');
+  });
 }
 
 class SharedStore extends SessionCookieStore {

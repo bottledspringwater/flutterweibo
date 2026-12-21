@@ -23,7 +23,28 @@ import 'native_http_client.dart';
 import 'web_session.dart';
 import 'weibo_site.dart';
 
-const _rateLimitStatuses = {403, 418, 429, 432};
+const _hardRateStatuses = {418, 429, 432};
+const _rateLimitStatuses = {403, ..._hardRateStatuses};
+const _writeAuthErrorCodes = {-100, 10006, 21301, 21315, 21327, 21332, 21336};
+
+int? _writeAuthCode(Map<String, dynamic>? json) {
+  if (json == null) return null;
+  if (DiagnosticLog.numericCode(json['ok']) == -100) return -100;
+  for (final key in const ['errno', 'error_code', 'code']) {
+    final code = DiagnosticLog.numericCode(json[key]);
+    if (_writeAuthErrorCodes.contains(code)) return code;
+  }
+  return null;
+}
+
+int? _writeAuthCodeFromBody(String body) {
+  try {
+    final decoded = jsonDecode(body);
+    return decoded is Map<String, dynamic> ? _writeAuthCode(decoded) : null;
+  } on FormatException {
+    return null;
+  }
+}
 
 const _photoUploadMime = {
   'jpg': 'image/jpeg',
@@ -245,6 +266,7 @@ class _SessionTransportCoordinator {
       ({int generation, DateTime expiresAt, Map<String, dynamic> payload})>{};
 
   bool get isRateLimited => scheduler.isRateLimited;
+  DateTime? get rateLimitedUntil => scheduler.rateLimitedUntil;
   void noteRateLimit([Duration? delay]) => scheduler.noteRateLimit(delay);
   void noteSuccess() => scheduler.noteSuccess();
   void release() => scheduler.release();
@@ -541,6 +563,8 @@ class WeiboTransport {
         throw FeedException(
           Copy.weiboRateLimitedTryAgainLater,
           rateLimited: true,
+          localPauseUntilMs:
+              coordinator.rateLimitedUntil?.millisecondsSinceEpoch,
           kind: FeedErrorKind.rateLimited,
           endpoint: safePath,
           source: sourceName,
@@ -570,6 +594,7 @@ class WeiboTransport {
       throw FeedException(
         Copy.weiboRateLimitedTryAgainLater,
         rateLimited: true,
+        localPauseUntilMs: coordinator.rateLimitedUntil?.millisecondsSinceEpoch,
         kind: FeedErrorKind.rateLimited,
         endpoint: safePath,
         source: sourceName,
@@ -1559,10 +1584,10 @@ class WeiboTransport {
       }
       _checkGeneration(generation);
       final authStatus = status == 401 || _isRedirect(status);
-      final rateStatus = _rateLimitStatuses.contains(status);
-      if (rateStatus) coordinator.noteRateLimit(serverDelay(response));
+      final hardRateStatus = _hardRateStatuses.contains(status);
+      if (hardRateStatus) coordinator.noteRateLimit(serverDelay(response));
       final String body;
-      if (authStatus || rateStatus) {
+      if (authStatus || hardRateStatus) {
         _discardResponse(response);
         body = '';
       } else {
@@ -1575,22 +1600,28 @@ class WeiboTransport {
         _checkGeneration(generation);
       }
       final json = _desktopPhotoUploadJson(body);
-      final code = DiagnosticLog.numericCode(json?['errno']) ??
+      final authCode = status == 403 ? _writeAuthCode(json) : null;
+      final code = authCode ??
+          DiagnosticLog.numericCode(json?['errno']) ??
           DiagnosticLog.numericCode(json?['error_code']) ??
           DiagnosticLog.numericCode(json?['code']) ??
           DiagnosticLog.numericCode(json?['ok']);
       final needsSession = authStatus ||
           code == -100 ||
+          (status == 403 && _writeAuthErrorCodes.contains(code)) ||
           _desktopPhotoLoginResponse.hasMatch(body.replaceAll(r'\/', '/'));
-      final rateLimited = rateStatus ||
-          restrictionCodes.contains(code) ||
-          (json != null && restrictedResponse(json));
+      final rateLimited = status == 403
+          ? !needsSession
+          : hardRateStatus ||
+              restrictionCodes.contains(code) ||
+              (json != null && restrictedResponse(json));
       if (needsSession) {
         coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(generation);
       }
-      if (rateLimited && !rateStatus)
+      if (rateLimited && !hardRateStatus) {
         coordinator.noteRateLimit(serverDelay(response));
+      }
       if (needsSession || rateLimited) {
         throw FeedException(
           Copy.composerPhotoUploadFailed,
@@ -1981,7 +2012,7 @@ class WeiboTransport {
               ? photoUploadTimeout(photoSize ?? 0, minimum: _timeout)
               : null);
       http = response.statusCode;
-      if (_rateLimitStatuses.contains(http)) {
+      if (_hardRateStatuses.contains(http)) {
         coordinator.noteRateLimit(serverDelay(response));
       }
       if (generation != session.generation || _isRedirect(http)) {
@@ -2005,6 +2036,22 @@ class WeiboTransport {
       if (http == 401) {
         coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(generation);
+      }
+      if (http == 403) {
+        final authCode = _writeAuthCodeFromBody(body);
+        if (authCode != null) {
+          coordinator.invalidateIdentityCache();
+          session.reportAuthenticationRejection(generation);
+          throw FeedException(Copy.unableToConfirmTheResultRefreshBefore,
+              needsSession: true,
+              rateLimited: false,
+              kind: FeedErrorKind.sessionExpired,
+              httpStatus: http,
+              weiboCode: authCode,
+              endpoint: safePath,
+              source: diagSource.name);
+        }
+        coordinator.noteRateLimit(serverDelay(response));
       }
       final json = decodeWeiboWriteJson(http, body,
           endpoint: safePath, source: diagSource.name);
@@ -2031,7 +2078,7 @@ class WeiboTransport {
       );
       return json;
     } on FeedException catch (error) {
-      // HTTP rate limits were recorded as soon as their headers arrived.
+      // HTTP limits were handled above, after inspecting the body for 403.
       if (acquired &&
           error.rateLimited &&
           !coordinator.isRateLimited &&
