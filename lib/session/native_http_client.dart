@@ -234,13 +234,17 @@ class NativeHttpClientRequest implements HttpClientRequest {
   final _body = BytesBuilder(copy: true);
   final _done = Completer<HttpClientResponse>();
   Future<void>? _pendingStream;
+  bool _listened = false;
   bool _closing = false;
   bool _aborted = false;
   bool _dispatched = false;
   Object? _abortError;
 
   @override
-  Future<HttpClientResponse> get done => _done.future;
+  Future<HttpClientResponse> get done {
+    _listened = true;
+    return _done.future;
+  }
 
   @override
   HttpConnectionInfo? get connectionInfo => null;
@@ -301,11 +305,13 @@ class NativeHttpClientRequest implements HttpClientRequest {
           .invokeMethod<void>('abort', {'requestId': _id}).then<void>((_) {},
               onError: (Object _) {}));
     }
+    if (!_listened) _done.future.ignore();
     _done.completeError(_abortError!, stackTrace);
   }
 
   @override
   Future<HttpClientResponse> close() {
+    _listened = true;
     if (!_closing) {
       _closing = true;
       unawaited(_send());

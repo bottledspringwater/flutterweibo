@@ -118,6 +118,44 @@ void main() {
         'ok': 1,
         'data': {'login': login, 'uid': uid}
       };
+  test('only root authentication cookies are promoted', () {
+    final store = NativeSessionCookieStore(site: WeiboSite.desktop);
+    expect(store.effectiveCookieDomain('SUB', null), '.weibo.com');
+    expect(store.effectiveCookieDomain('ALF', 'Weibo.COM'), '.weibo.com');
+    expect(
+        store.effectiveCookieDomain('SUB', 'api.weibo.com'), 'api.weibo.com');
+    expect(store.effectiveCookieDomain('other', null), isNull);
+    expect(NativeSessionCookieStore().effectiveCookieDomain('SUBP', null),
+        '.weibo.cn');
+  });
+
+  test('Android cookies retain inferred SSO domain and value', () async {
+    port.jars['https://passport.weibo.com/'] = [
+      Cookie(name: 'SUB', value: 'token'),
+      Cookie(name: 'other', value: 'local')
+    ];
+    port.jars['https://passport.weibo.cn/'] = [
+      Cookie(name: 'SUB', value: 'cn')
+    ];
+    port.jars['https://login.sina.com.cn/'] = [
+      Cookie(name: 'LT', value: 'ticket')
+    ];
+    expect({
+      for (final c in await vault.captureFromNative()) c.value: c.domain
+    }, {
+      'token': '.weibo.com',
+      'local': 'passport.weibo.com',
+      'cn': '.weibo.cn',
+      'ticket': '.sina.com.cn'
+    });
+  });
+  test('desktop renewal succeeds during a pause and clears it', () async {
+    desktop.requests.noteRateLimit();
+    expect(await renewer(attempt: (_, __) async => true).renewDesktop('123'),
+        isTrue);
+    expect(desktop.requests.isRateLimited, isFalse);
+  });
+
   test('foreground recheck repairs WebKit eviction without expiring', () async {
     const names = ['SUB', 'SSOLoginState', 'MLOGIN', 'XSRF-TOKEN', 'SUBP'];
     store.cookies = [

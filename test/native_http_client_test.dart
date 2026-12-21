@@ -178,6 +178,17 @@ void main() {
       expect(await failure('protocol'), isA<HttpException>());
     });
 
+    test('pre-close abort remains observable without leaking async errors',
+        () async {
+      final client = NativeWeiboHttpClient();
+      addTearDown(client.close);
+      final request = await client.getUrl(Uri.https('weibo.com', '/'));
+      request.abort();
+      await Future<void>.delayed(Duration.zero);
+      await expectLater(request.done, throwsA(isA<HttpException>()));
+      await expectLater(request.close(), throwsA(isA<HttpException>()));
+    });
+
     test('abort while in flight fails the request and notifies native',
         () async {
       final gate = Completer<Object?>();

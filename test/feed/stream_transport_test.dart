@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/stream_manifest.dart';
 import 'package:flutterweibo/feed/stream_transfer.dart';
@@ -57,7 +58,12 @@ class _Request implements HttpClientRequest {
   @override
   final _Headers headers = _Headers();
   @override
-  Future<HttpClientResponse> close() async => response;
+  Future<HttpClientResponse> close() async =>
+      pendingClose ?? Future.value(response);
+  Future<HttpClientResponse>? pendingClose;
+  bool aborted = false;
+  @override
+  void abort([Object? exception, StackTrace? stackTrace]) => aborted = true;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -65,6 +71,7 @@ class _Request implements HttpClientRequest {
 class _Client implements HttpClient {
   _Client(this.respond);
   final _Response Function(Uri) respond;
+  Completer<void>? opening;
   final requested = <Uri>[];
   final requests = <_Request>[];
   bool closed = false;
@@ -75,6 +82,7 @@ class _Client implements HttpClient {
     requested.add(uri);
     final request = _Request(respond(uri));
     requests.add(request);
+    if (opening != null) await opening!.future;
     return request;
   }
 
@@ -88,6 +96,31 @@ class _Client implements HttpClient {
 }
 
 void main() {
+  for (final lateOpen in [true, false]) {
+    test('timeout aborts request (late open=$lateOpen)', () {
+      fakeAsync((time) {
+        final client = _Client((_) => _Response(200, {}))
+          ..opening = Completer<void>();
+        final result = StreamTransfer(client: () => client)
+            .fetch(Uri.parse('https://video.weibo.com/start'));
+        Object? failure;
+        result.then<void>((_) => fail('unexpected response'),
+            onError: (Object e) {
+          failure = e;
+        });
+        time.flushMicrotasks();
+        final request = client.requests.single;
+        request.pendingClose = Completer<HttpClientResponse>().future;
+        if (!lateOpen) client.opening!.complete();
+        time.elapse(const Duration(seconds: 31));
+        expect(failure, isA<TimeoutException>());
+        if (lateOpen) client.opening!.complete();
+        time.flushMicrotasks();
+        expect(request.aborted, isTrue);
+      });
+    });
+  }
+
   test('trusted redirects stay controlled and send no authentication headers',
       () async {
     final client = _Client((uri) => uri.path == '/start'

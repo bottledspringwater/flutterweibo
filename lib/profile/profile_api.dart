@@ -389,7 +389,9 @@ class ProfileApi {
       try {
         return await fetchDesktopDetail(uid);
       } catch (e) {
-        if (stopsFetch(e)) rethrow;
+        if (e is FeedException &&
+            (e.effectiveKind == FeedErrorKind.accountChanged ||
+                e.displayMessage == Copy.yourAccountHasChanged)) rethrow;
         firstError ??= e;
         return null;
       }

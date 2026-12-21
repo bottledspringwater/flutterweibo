@@ -309,11 +309,23 @@ void main() {
     expect(await store.read('2'), ['other account']);
   });
 
-  test('rateLimited desktop suggestion error skips mobile fallback', () async {
+  for (final limited in [true, false]) {
+    test('desktop suggestion failure still queries mobile (limited=$limited)',
+        () async {
+      final result = await SearchApi(getJson: (uri) async {
+        if (uri.host == 'weibo.com')
+          throw FeedException('desktop',
+              rateLimited: limited, needsSession: !limited);
+        return suggestions('suggestion', 'mobile');
+      }).suggest('query');
+      expect(result.keywords, ['mobile']);
+    });
+  }
+  test('account change stops suggestion fallback', () async {
     final requests = <Uri>[];
     final api = SearchApi(getJson: (uri) async {
       requests.add(uri);
-      throw const FeedException('rate limited', rateLimited: true);
+      throw const FeedException('changed', kind: FeedErrorKind.accountChanged);
     });
     final result = await api.suggest('weibo');
     expect(result.isEmpty, isTrue);

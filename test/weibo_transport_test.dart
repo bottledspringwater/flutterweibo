@@ -127,6 +127,30 @@ class _TestHttpClient implements io.HttpClient {
 }
 
 void main() {
+  test('desktop UID config 403 rejects auth without a pause', () async {
+    final client =
+        _TestHttpClient((_, __, ___) async => _TestResponse(403, ''));
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.desktop, store: _TestCookieStore(WeiboSite.desktop));
+      final transport = WeiboTransport(session);
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+      var rejected = false;
+      session.onAuthenticationRejected = () => rejected = true;
+      await expectLater(
+          transport.getJson(
+              Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'})),
+          throwsA(isA<FeedException>()
+              .having((e) => e.needsSession, 'needsSession', true)
+              .having((e) => e.rateLimited, 'limited', false)
+              .having((e) => e.effectiveKind, 'kind',
+                  FeedErrorKind.sessionExpired)));
+      expect(rejected, isTrue);
+      expect(transport.isRateLimited, isFalse);
+    }, createHttpClient: (_) => client);
+  });
+
   test(
       'mobile limit blocks desktop writes and WebIM admission in the same account',
       () async {

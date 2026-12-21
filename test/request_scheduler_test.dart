@@ -14,6 +14,31 @@ import 'package:flutterweibo/session/request_scheduler.dart';
 void main() {
   final stopped = throwsA(
       isA<FeedException>().having((e) => e.rateLimited, 'limited', true));
+  test('mobile and desktop pauses are independent across restarts', () async {
+    final root = await Directory.systemTemp.createTemp();
+    addTearDown(() => root.delete(recursive: true));
+    RequestScheduler gate(String prefix) => (RequestScope(() => 'same',
+            scopePrefix: prefix, directory: () async => root)
+          ..verified('1'))
+        .current;
+    final desktop = gate('desktop'), mobile = gate('mobile');
+    desktop.noteRateLimit();
+    expect(mobile.isRateLimited, isFalse);
+    await desktop.persisted;
+    await mobile.acquire(checkCurrent: () {});
+    mobile.release();
+    await expectLater(gate('desktop').acquire(checkCurrent: () {}), stopped);
+    mobile.noteRateLimit();
+    await mobile.persisted;
+    desktop.noteRateLimit();
+    await desktop.clearRateLimit();
+    expect(desktop.isRateLimited, isFalse);
+    final fresh = gate('desktop');
+    await fresh.acquire(checkCurrent: () {});
+    fresh.release();
+    await expectLater(gate('mobile').acquire(checkCurrent: () {}), stopped);
+  });
+
   test('limiter stops media, interaction, search and inbox fallback', () async {
     var calls = 0;
     Future<Map<String, dynamic>> read(Uri uri) async {
@@ -144,6 +169,9 @@ void main() {
     withClock(Clock.fixed(now), () {
       expect(retryDelay('180'), const Duration(minutes: 3));
       expect(retryDelay(HttpDate.format(now.add(const Duration(hours: 2)))),
+          const Duration(hours: 2));
+      expect(retryDelay('999999999'), const Duration(hours: 2));
+      expect(retryDelay(HttpDate.format(now.add(const Duration(days: 3)))),
           const Duration(hours: 2));
       expect(retryDelay('invalid'), isNull);
       expect(retryDelay('-10'), isNull);

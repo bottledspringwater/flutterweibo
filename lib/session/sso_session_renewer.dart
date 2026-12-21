@@ -101,9 +101,47 @@ class SsoCookieVault {
   static (String, String, String) _key(Cookie c) =>
       (c.name, normalizedSsoDomain(c)!, c.path ?? '/');
 
+  static Cookie normalizeNativeSsoCookie(String origin, Cookie cookie) {
+    if (cookie.domain?.trim().isNotEmpty == true) return cookie;
+    const weiboAuth = {
+      'ALF',
+      'SCF',
+      'SSO',
+      'SSOLoginState',
+      'SUB',
+      'SUBP',
+      'SUP',
+      'SUS'
+    };
+    const sinaAuth = {
+      'ALC',
+      'ALF',
+      'LT',
+      'SCF',
+      'SSO',
+      'SUB',
+      'SUBP',
+      'SUP',
+      'SUS'
+    };
+    final domain = switch (origin) {
+      _sina =>
+        sinaAuth.contains(cookie.name) ? '.sina.com.cn' : 'login.sina.com.cn',
+      _com =>
+        weiboAuth.contains(cookie.name) ? '.weibo.com' : 'passport.weibo.com',
+      _cn =>
+        weiboAuth.contains(cookie.name) ? '.weibo.cn' : 'passport.weibo.cn',
+      _ => null,
+    };
+    if (domain == null) return cookie;
+    return Cookie.fromMap({...cookie.toMap(), 'domain': domain})!;
+  }
+
   Future<List<Cookie>> _native() async {
     final jars = await Future.wait([
-      for (final origin in [_cn, _com, _sina]) _port.getAll(origin)
+      for (final origin in [_cn, _com, _sina])
+        _port.getAll(origin).then((cookies) =>
+            cookies.map((cookie) => normalizeNativeSsoCookie(origin, cookie)))
     ]);
     return List.unmodifiable({
       for (final cookie in usableSsoCookies(jars.expand((jar) => jar)))
@@ -186,7 +224,6 @@ class SilentSsoRenewer {
     if (_disposed ||
         (!useBackgroundWork && _attempt == null && !_allowInTests) ||
         !target.canOpenContent ||
-        target.requests.isRateLimited ||
         !RegExp(r'^[1-9]\d*$').hasMatch(uid)) return Future.value(false);
     final key = (site, uid);
     final last = _failures[key];
@@ -198,8 +235,7 @@ class SilentSsoRenewer {
         !_disposed &&
         mobile == mobileSession.generation &&
         desktop == desktopSession.generation &&
-        target.canOpenContent &&
-        !target.requests.isRateLimited;
+        target.canOpenContent;
     return _pending.putIfAbsent(key, () {
       final result = _tail.then((_) async {
         if (!current()) return false;
@@ -212,6 +248,8 @@ class SilentSsoRenewer {
         }
         if (!current()) return false;
         if (success) {
+          await target.requests.clearRateLimit();
+          if (!current()) return false;
           _failures.remove(key);
           _diagnostics.record(
               DiagnosticEvent.sessionCheck, DiagnosticOutcome.authenticated,

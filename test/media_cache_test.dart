@@ -138,6 +138,29 @@ void main() {
     expect(lease, isNotNull);
     lease!.release();
   });
+  test('a late media response is closed after timeout', () async {
+    final pending = Completer<MediaResponse>();
+    final cache = MediaCache(store, fetch: (_) => pending.future);
+    var closes = 0;
+    await runZoned(() async {
+      await expectLater(
+          cache.obtain('1', url), throwsA(isA<TimeoutException>()));
+    },
+        zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, duration, callback) =>
+                parent.createTimer(
+                    zone,
+                    duration == const Duration(seconds: 30)
+                        ? Duration.zero
+                        : duration,
+                    callback)));
+    pending.complete(MediaResponse(
+        bytes: const Stream.empty(),
+        contentType: 'image/jpeg',
+        close: () => closes++));
+    await Future<void>.delayed(Duration.zero);
+    expect(closes, 1);
+  });
   test('leaving and returning to an owner invalidates the previous media job',
       () async {
     final started = Completer<void>(), gate = Completer<void>();

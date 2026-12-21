@@ -378,9 +378,14 @@ class WeiboProbeApp extends StatefulWidget {
 class _WeiboProbeAppState extends State<WeiboProbeApp> {
   final _navigatorKey = GlobalKey<NavigatorState>();
   final _feedPageKey = GlobalKey<_FeedProbePageState>();
-  late final RequestScope _requests =
-      RequestScope.persistent(() => _mobileSession.loginFingerprint);
-  late final WebSession _mobileSession = WebSession(requestScope: _requests);
+  late final RequestScope _mobileRequests = RequestScope.persistent(
+      () => _mobileSession.loginFingerprint,
+      scopePrefix: 'mobile');
+  late final RequestScope _desktopRequests = RequestScope.persistent(
+      () => _desktopSession.loginFingerprint,
+      scopePrefix: 'desktop');
+  late final WebSession _mobileSession =
+      WebSession(requestScope: _mobileRequests);
   final _draftsBox = DraftsBoxStore(_FeedProbePageState._draftStorage);
   final _emojiStore = EmojiCatalogStore();
   late final ReadingStore _reading =
@@ -389,8 +394,9 @@ class _WeiboProbeAppState extends State<WeiboProbeApp> {
   final _timelineImages = TimelineImageSettings();
   final _keywordFilters = KeywordFilters();
   late final _desktopSession =
-      WebSession(site: WeiboSite.desktop, requestScope: _requests);
-  late final _blockTransport = WeiboTransport(_desktopSession);
+      WebSession(site: WeiboSite.desktop, requestScope: _desktopRequests);
+  late final _blockTransport =
+      WeiboTransport(_desktopSession, diagnostics: DiagnosticLog.app);
   late final _liveApi = WeiboLiveApi(getDesktopJson: _blockTransport.getJson);
   late final ChatAttachmentLoader _chatAttachments = ChatAttachmentLoader(
       session: _desktopSession,
@@ -1405,7 +1411,6 @@ class _FeedProbePageState extends State<FeedProbePage>
         _markingNotificationsRead ||
         _changingSession ||
         _transport.isRateLimited ||
-        _desktopTransport.isRateLimited ||
         (_unreadRetryAfter != null && now.isBefore(_unreadRetryAfter!)) ||
         (lifecycle != null && lifecycle != AppLifecycleState.resumed) ||
         !_account.isLoggedIn ||
@@ -1718,15 +1723,19 @@ class _FeedProbePageState extends State<FeedProbePage>
       await Future.wait([
         () async {
           if (!desktopReady) return;
-          checkWriteOwner();
-          await _messagesApi.clearNotificationReminders(
-            (uri, fields) => _desktopTransport.postForm(
-              uri,
-              {for (final entry in fields.entries) entry.key: '${entry.value}'},
-              beforeSend: checkWriteOwner,
-            ),
-            current: previous,
-          );
+          try {
+            checkWriteOwner();
+            await _messagesApi.clearNotificationReminders(
+              (uri, fields) => _desktopTransport.postForm(
+                uri,
+                {for (final entry in fields.entries) entry.key: '${entry.value}'},
+                beforeSend: checkWriteOwner,
+              ),
+              current: previous,
+            );
+          } catch (_) {
+            if (!current()) rethrow;
+          }
         }(),
         () async {
           chatOutcome = await _clearChatUnread(
@@ -1907,6 +1916,7 @@ class _FeedProbePageState extends State<FeedProbePage>
       final ok = '${json['data']}' == uid &&
           _desktopSession.loginFingerprint == fingerprint &&
           _desktopSession.generation == generation;
+      if (ok) _desktopSession.requestScope?.verified(uid);
       if (!ok && identical(_desktopAccountCheck?.verified, verified)) {
         _desktopAccountCheck = null;
       }
@@ -1926,18 +1936,83 @@ class _FeedProbePageState extends State<FeedProbePage>
     return verified;
   }
 
-  Future<void> _renewDesktopSession(String uid) async {
+  final _desktopRenewals = <String, Future<bool>>{};
+  bool _reverifyingDesktop = false;
+
+  Future<bool> _renewDesktopSession(String uid) {
+    final mobile = _session.generation;
     bool current() =>
         mounted &&
         !_restoring &&
         !_changingSession &&
         _account.isLoggedIn &&
-        _account.verifiedUid == uid;
-    if (!current()) return;
-    if (await _ssoRenewer.renewDesktop(uid) && current()) {
-      _desktopAccountCheck = null;
+        _account.verifiedUid == uid &&
+        _session.generation == mobile;
+    if (!current()) return Future.value(false);
+    return _desktopRenewals.putIfAbsent(uid, () async {
+      try {
+        if (!await _ssoRenewer.renewDesktop(uid) || !current()) return false;
+        await _desktopVerified(uid);
+        return current();
+      } finally {
+        _desktopRenewals.remove(uid);
+      }
+    });
+  }
+
+  Future<void> _desktopVerified(String uid) async {
+    _desktopSession.requestScope?.verified(uid);
+    _desktopAccountCheck = null;
+    _verifiedTimelineSession = null;
+    await _desktopSession.requests.clearRateLimit();
+    if (mounted && !_changingSession && _account.verifiedUid == uid)
       _refreshSavedAccount();
+  }
+
+  Future<void> _reverifyDesktopForWebIm(String uid) async {
+    final mobile = _session.generation;
+    bool current() =>
+        mounted &&
+        !_changingSession &&
+        _account.verifiedUid == uid &&
+        _session.generation == mobile;
+    if (_reverifyingDesktop || !current()) return;
+    _reverifyingDesktop = true;
+    try {
+      _ssoRenewer.resetCooldown();
+      if (await _renewDesktopSession(uid) && current()) {
+        try {
+          await _webIm.verifyAccount(uid);
+          return;
+        } catch (_) {
+          // A valid desktop login may still lack WebIM credentials.
+        }
+      }
+      if (!current()) return;
+      await _ssoVault.restoreToNative();
+      if (!current()) return;
+      final route = MaterialPageRoute<bool>(
+          builder: (_) => SessionPage(
+              session: _desktopSession, expectedUid: uid, autoReturn: true));
+      final completed = await Navigator.of(context).push(route);
+      await route.completed;
+      if (completed != true || !current()) return;
+      await _ssoVault.captureFromNative();
+      if (!current()) return;
+      await _desktopSession.restore();
+      if (current() &&
+          !_desktopSession.restoreFailed &&
+          _desktopSession.loginFingerprint != null) await _desktopVerified(uid);
+    } finally {
+      _reverifyingDesktop = false;
     }
+  }
+
+  Future<void> _clearLoginPauses() async {
+    await Future.wait([
+      _session.requests.clearRateLimit(),
+      _desktopSession.requests.clearRateLimit()
+    ]);
   }
 
   Future<SavedAccount?> _saveCurrentAccount(
@@ -2049,7 +2124,9 @@ class _FeedProbePageState extends State<FeedProbePage>
   late final _detailApi = PostDetailApi(
       getJson: _getJson,
       canReadDesktopMedia: () =>
-          _account.isLoggedIn && _desktopSession.hasCookies);
+          _account.isLoggedIn &&
+          _desktopSession.loginFingerprint != null &&
+          !_desktopTransport.isRateLimited);
   late final _api = WeiboApi(getJson: _getJson);
   ({int generation, String? serverUid, bool needsSession})? _lastAccountConfig;
   late final _account = AccountSession(
@@ -2205,7 +2282,6 @@ class _FeedProbePageState extends State<FeedProbePage>
     try {
       return await _desktopApi.fetchFeed(latest: false, cursor: cursor);
     } catch (desktopError) {
-      if (stopsFetch(desktopError)) rethrow;
       final isAccountChanged = desktopError is FeedException &&
           (desktopError.effectiveKind == FeedErrorKind.accountChanged ||
               desktopError.displayMessage == Copy.yourAccountHasChanged);
@@ -2213,6 +2289,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           !_changingSession &&
           _account.isLoggedIn &&
           _session.hasCookies &&
+          !_transport.isRateLimited &&
           !isAccountChanged) {
         try {
           return await _api.fetchFeed(FeedKind.following, null);
@@ -2226,7 +2303,7 @@ class _FeedProbePageState extends State<FeedProbePage>
 
   Future<FeedPage> _loadLatest(FeedCursor? cursor) async {
     final uid = _account.uid;
-    final mobile = _session.generation, desktop = _desktopSession.generation;
+    final mobile = _session.generation;
     if (widget.reading == null) {
       return _desktopApi.fetchFeed(latest: true, cursor: cursor);
     }
@@ -2234,28 +2311,67 @@ class _FeedProbePageState extends State<FeedProbePage>
       throw const FeedException(Copy.logInToViewYourFollowingFeed,
           needsSession: true);
     }
-    bool current() =>
-        mounted &&
-        !_changingSession &&
-        _account.isLoggedIn &&
-        _account.uid == uid &&
-        _session.generation == mobile &&
-        _desktopSession.generation == desktop;
-    if (_verifiedTimelineSession != (uid, mobile, desktop)) {
-      final identity = await _desktopTransport.getJson(
-          Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
-      requireSuccess(identity);
-      if ('${identity['data']}' != uid || !current()) {
-        throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
+    Future<FeedPage> fetchDesktop() async {
+      final desktop = _desktopSession.generation;
+      bool current() =>
+          mounted &&
+          !_changingSession &&
+          _account.isLoggedIn &&
+          _account.uid == uid &&
+          _session.generation == mobile &&
+          _desktopSession.generation == desktop;
+      if (_verifiedTimelineSession != (uid, mobile, desktop)) {
+        final identity = await _desktopTransport.getJson(
+            Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+        requireSuccess(identity);
+        if ('${identity['data']}' != uid || !current()) {
+          throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
+              needsSession: true);
+        }
+        _desktopSession.requestScope?.verified(uid);
+        _verifiedTimelineSession = (uid, mobile, desktop);
+      }
+      final page = await _desktopApi.fetchFeed(latest: true, cursor: cursor);
+      if (!current()) {
+        throw const FeedException(Copy.yourAccountHasChanged,
             needsSession: true);
       }
-      _verifiedTimelineSession = (uid, mobile, desktop);
+      return page;
     }
-    final page = await _desktopApi.fetchFeed(latest: true, cursor: cursor);
-    if (!current()) {
-      throw const FeedException(Copy.yourAccountHasChanged, needsSession: true);
+
+    try {
+      try {
+        return await fetchDesktop();
+      } on FeedException catch (error) {
+        if (!error.needsSession ||
+            error.rateLimited ||
+            error.effectiveKind == FeedErrorKind.accountChanged ||
+            error.displayMessage == Copy.yourAccountHasChanged ||
+            _session.generation != mobile ||
+            !await _renewDesktopSession(uid)) rethrow;
+        return await fetchDesktop();
+      }
+    } catch (error) {
+      final changed = error is FeedException &&
+          (error.effectiveKind == FeedErrorKind.accountChanged ||
+              error.displayMessage == Copy.yourAccountHasChanged);
+      if (cursor == null &&
+          !changed &&
+          mounted &&
+          !_changingSession &&
+          _account.isLoggedIn &&
+          _account.uid == uid &&
+          _session.generation == mobile &&
+          _session.hasCookies &&
+          !_transport.isRateLimited) {
+        try {
+          return await _api.fetchFeed(FeedKind.following, null);
+        } catch (_) {
+          // Preserve the desktop error if both sources fail.
+        }
+      }
+      rethrow;
     }
-    return page;
   }
 
   final _timelinePageLimit = ValueNotifier(1);
@@ -2349,19 +2465,17 @@ class _FeedProbePageState extends State<FeedProbePage>
             final board = _boards[id];
             if (board == null)
               throw const FeedException(Copy.thisHomeFeedIsNoLongerAvailable);
-            final owner =
-                (_account.uid, _session.generation, _desktopSession.generation);
+            final owner = (_account.uid, _session.generation);
+            final (uid, mobile) = owner;
+            var desktop = _desktopSession.generation;
             void checkOwner() {
               if (!mounted ||
                   _changingSession ||
-                  owner !=
-                      (
-                        _account.uid,
-                        _session.generation,
-                        _desktopSession.generation
-                      )) {
+                  owner != (_account.uid, _session.generation) ||
+                  (board.usesDesktop &&
+                      desktop != _desktopSession.generation)) {
                 throw const FeedException(Copy.yourAccountHasChanged,
-                    needsSession: true);
+                    needsSession: true, kind: FeedErrorKind.accountChanged);
               }
             }
 
@@ -2374,7 +2488,22 @@ class _FeedProbePageState extends State<FeedProbePage>
                     return result;
                   })
                 : _boardsApi;
-            return api.fetch(board, cursor, uid: owner.$1);
+            Future<FeedPage> fetch() async {
+              checkOwner();
+              final page = await api.fetch(board, cursor, uid: uid);
+              checkOwner();
+              return page;
+            }
+
+            try {
+              return await fetch();
+            } on FeedException catch (error) {
+              if (!board.usesDesktop ||
+                  uid == null ||
+                  !await _renewDesktopRead(error, uid, mobile)) rethrow;
+              desktop = _desktopSession.generation;
+              return fetch();
+            }
           });
       if (persistent) {
         controller.timelineRefreshPageLimit = _timelinePageLimit.value;
@@ -3016,8 +3145,8 @@ class _FeedProbePageState extends State<FeedProbePage>
       _lastBoardDiscovery = null;
       _feeds[2].reset();
       _feeds[3].reset();
-      for (final feed in _boardFeeds.values) {
-        feed.reset();
+      for (final entry in _boardFeeds.entries) {
+        if (_boards[entry.key]?.usesDesktop == true) entry.value.reset();
       }
     }
     final fingerprint = _desktopSession.loginFingerprint;
@@ -3292,6 +3421,7 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
     await _desktopSession.restore();
     await _pairSelectedDesktop(account.uid);
+    await _clearLoginPauses();
   }
 
   Future<void> _pairSelectedDesktop(String uid) async {
@@ -3433,6 +3563,7 @@ class _FeedProbePageState extends State<FeedProbePage>
           throw const FeedException(Copy.loginIdentityNotVerified);
         }
         await _pairSelectedDesktop(uid);
+        await _clearLoginPauses();
         await _saveHandoffAccount();
       } else {
         await _recoverAccountHandoff(outgoing);
@@ -4086,11 +4217,24 @@ class _FeedProbePageState extends State<FeedProbePage>
             tabController: tabController));
   }
 
+  Future<bool> _renewDesktopRead(
+      FeedException error, String uid, int mobile) async {
+    if (!error.needsSession ||
+        error.rateLimited ||
+        error.effectiveKind == FeedErrorKind.accountChanged ||
+        error.displayMessage == Copy.yourAccountHasChanged ||
+        !mounted ||
+        _changingSession ||
+        _account.uid != uid ||
+        _session.generation != mobile) return false;
+    return _renewDesktopSession(uid);
+  }
+
   Future<Map<String, dynamic>> _searchJson(Uri uri) async {
     if (uri.path != '/ajax/statuses/search') return _getJson(uri);
     final uid = _account.uid;
     final mobile = _session.generation;
-    final desktop = _desktopSession.generation;
+    var desktop = _desktopSession.generation;
     if (!_account.isLoggedIn || uid == null || _changingSession) {
       throw const FeedException(Copy.logInToViewYourFollowingFeed,
           needsSession: true);
@@ -4105,17 +4249,28 @@ class _FeedProbePageState extends State<FeedProbePage>
       }
     }
 
-    final identity = await _desktopTransport.getJson(
-        Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
-    requireSuccess(identity);
-    checkAccount();
-    if ('${identity['data']}' != uid) {
-      throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
-          needsSession: true);
+    Future<Map<String, dynamic>> fetch() async {
+      checkAccount();
+      final identity = await _desktopTransport.getJson(
+          Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+      requireSuccess(identity);
+      checkAccount();
+      if ('${identity['data']}' != uid) {
+        throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
+            needsSession: true);
+      }
+      final result = await _getJson(uri);
+      checkAccount();
+      return result;
     }
-    final result = await _getJson(uri);
-    checkAccount();
-    return result;
+
+    try {
+      return await fetch();
+    } on FeedException catch (error) {
+      if (!await _renewDesktopRead(error, uid, mobile)) rethrow;
+      desktop = _desktopSession.generation;
+      return fetch();
+    }
   }
 
   SearchPage _searchPage(String query,
@@ -4197,6 +4352,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     final fingerprint = _session.loginFingerprint;
     return ChatInbox(
       onOpenSession: _openSession,
+      onRenewWebIm: () => _renewDesktopSession(uid),
+      onReverifyWebIm: () => _reverifyDesktopForWebIm(uid),
       key: ValueKey((uid, generation)),
       markReadRevision: _chatReadRevision,
       syncRevision: _chatSyncRevision,
@@ -4353,6 +4510,8 @@ class _FeedProbePageState extends State<FeedProbePage>
     await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => ChatThread(
             onOpenSession: _openSession,
+            onRenewWebIm: () => _renewDesktopSession(services.api.uid),
+            onReverifyWebIm: () => _reverifyDesktopForWebIm(services.api.uid),
             api: services.api,
             chat: chat,
             cache: _messageCache,
