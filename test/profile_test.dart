@@ -4,6 +4,37 @@ import 'package:flutterweibo/profile/profile_api.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 
 void main() {
+  test('desktop throttling keeps healthy common follow cards', () async {
+    final api = ProfileApi(getJson: (uri) async {
+      if (uri.host == 'weibo.com')
+        throw const FeedException('limited', rateLimited: true);
+      return {
+        'ok': 1,
+        'data': {
+          'cards': [
+            {
+              'card_type': 11,
+              'title': '共同关注(1)',
+              'card_group': [
+                {
+                  'card_type': 10,
+                  'user': {'idstr': '201', 'screen_name': 'Alice'}
+                }
+              ]
+            }
+          ]
+        }
+      };
+    });
+    expect(
+        (await api.fetchCommonFollowsOverview('12'))
+            .mutualFollowing
+            .users
+            .single
+            .name,
+        'Alice');
+  });
+
   test('profile cover resolves the uncropped image used by the mobile website',
       () async {
     Future<String?> cover(String url) async {

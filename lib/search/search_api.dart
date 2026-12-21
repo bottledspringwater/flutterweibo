@@ -154,7 +154,9 @@ class SearchApi {
         final result = SearchSuggestions.fromJson(json, desktop: desktop);
         if (!result.isEmpty) return result;
       } on FeedException catch (error) {
-        if (desktop && stopsFetch(error)) break;
+        if (desktop &&
+            (error.effectiveKind == FeedErrorKind.accountChanged ||
+                error.displayMessage == Copy.yourAccountHasChanged)) break;
       } catch (_) {
         // An unavailable source should not interrupt editing or submission.
       }

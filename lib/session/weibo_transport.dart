@@ -621,6 +621,8 @@ class WeiboTransport {
     var decoding = false;
     HttpClientRequest? configuring;
     var acquired = false;
+    final desktopConfig = session.site == WeiboSite.desktop &&
+        uri.path == '/ajax/statuses/config';
     var notedRateLimit = false;
     Duration? retryAfter;
     void recordRateLimit([Duration? delay]) {
@@ -688,11 +690,14 @@ class WeiboTransport {
           statusCode = http = response.statusCode;
           lastStatusCode = statusCode;
           retryAfter = serverDelay(response);
-          if (_rateLimitStatuses.contains(statusCode)) {
+          if (_rateLimitStatuses.contains(statusCode) &&
+              !(desktopConfig && statusCode == 403)) {
             recordRateLimit(retryAfter);
           }
           if (session.generation == generation &&
-              (statusCode == 401 || _isRedirect(statusCode))) {
+              (statusCode == 401 ||
+                  _isRedirect(statusCode) ||
+                  (desktopConfig && statusCode == 403))) {
             coordinator.invalidateIdentityCache();
             session.reportAuthenticationRejection(generation);
           }
@@ -731,6 +736,15 @@ class WeiboTransport {
       }
       await session.acceptResponseCookies(responseCookies, generation);
       _checkGeneration(generation);
+      if (desktopConfig && statusCode == 403) {
+        throw FeedException(Copy.aWebpageWasReturnedOpenTheLogin,
+            needsSession: true,
+            rateLimited: false,
+            kind: FeedErrorKind.sessionExpired,
+            httpStatus: 403,
+            endpoint: safePath,
+            source: diagSource.name);
+      }
       decoding = true;
       final json = backgroundDecode && body.length >= largeJsonThreshold
           ? await decodeInBackground(
@@ -947,7 +961,7 @@ class WeiboTransport {
           configuringSearch = null;
           final response = await _closeRequest(request);
           status = http = response.statusCode;
-          if (_rateLimitStatuses.contains(status)) {
+          if (const {418, 429, 432}.contains(status)) {
             coordinator.noteRateLimit(serverDelay(response));
           }
           if (session.generation != generation || status != 200) {
@@ -957,21 +971,26 @@ class WeiboTransport {
                 ? Uri.tryParse(
                     response.headers.value(HttpHeaders.locationHeader) ?? '')
                 : null;
+            final redirect =
+                location == null ? null : target.resolveUri(location);
             final authRejected = status == 401 ||
-                (location != null &&
-                    target.resolveUri(location).host == 'passport.weibo.com');
+                status == 403 ||
+                (redirect != null &&
+                    (const {
+                          'passport.weibo.com',
+                          'login.sina.com.cn',
+                          'visitor.passport.weibo.cn'
+                        }.contains(redirect.host) ||
+                        (redirect.host == 'weibo.com' &&
+                            const {'/login', '/newlogin'}
+                                .contains(redirect.path))));
             if (authRejected) {
               coordinator.invalidateIdentityCache();
               session.reportAuthenticationRejection(generation);
-            }
-            if (authRejected || status == 403) {
               throw FeedException(
                 Copy.logInToContinue,
                 needsSession: true,
-                rateLimited: status == 403,
-                kind: status == 403
-                    ? FeedErrorKind.rateLimited
-                    : FeedErrorKind.sessionExpired,
+                kind: FeedErrorKind.sessionExpired,
                 httpStatus: status,
                 endpoint: safePath,
                 source: 'search',
@@ -1165,17 +1184,20 @@ class WeiboTransport {
         _browserHeaders(request.headers, userAgent, target,
             Uri.parse(WeiboSite.desktop.origin),
             navigation: true);
-        if (target.host == session.site.host && cookieHeader.isNotEmpty) {
+        final sentCookies =
+            target.host == session.site.host && cookieHeader.isNotEmpty;
+        if (sentCookies) {
           request.headers.set(HttpHeaders.cookieHeader, cookieHeader);
         }
         final response = await _closeRequest(request);
-        if (_rateLimitStatuses.contains(response.statusCode)) {
+        if (const {418, 429, 432}.contains(response.statusCode)) {
           coordinator.noteRateLimit(serverDelay(response));
         }
         if (session.generation != generation) {
           _discardResponse(response);
           return null;
         }
+        if (sentCookies) _checkArticleAuth(response, target, generation);
         if (_isRedirect(response.statusCode)) {
           final location = response.headers.value(HttpHeaders.locationHeader);
           _discardResponse(response);
@@ -1226,6 +1248,21 @@ class WeiboTransport {
         coordinator.release();
         if (coordinator.isRateLimited) await coordinator.scheduler.persisted;
       }
+    }
+  }
+
+  void _checkArticleAuth(
+      HttpClientResponse response, Uri target, int generation) {
+    final status = response.statusCode;
+    final location = _isRedirect(status)
+        ? response.headers.value(HttpHeaders.locationHeader)
+        : null;
+    if (status == 401 ||
+        status == 403 ||
+        (location != null &&
+            _isWeiboArticleGateHost(target.resolve(location)))) {
+      _coordinator.invalidateIdentityCache();
+      session.reportAuthenticationRejection(generation);
     }
   }
 
@@ -1300,7 +1337,10 @@ class WeiboTransport {
           request.headers.set(HttpHeaders.cookieHeader, cookie);
         }
         final response = await _closeRequest(request);
-        if (_rateLimitStatuses.contains(response.statusCode)) {
+        if (cookie.isNotEmpty && session.generation == generation) {
+          _checkArticleAuth(response, target, generation);
+        }
+        if (const {418, 429, 432}.contains(response.statusCode)) {
           _discardResponse(response);
           _coordinator.noteRateLimit(serverDelay(response));
           return null;

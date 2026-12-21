@@ -180,6 +180,29 @@ void main() {
     expect(await store.media.cached('1', url), isNull);
     expect(await store.media.cached('2', url), isNull);
   });
+  test('WebIM verification retries after failure then shares success',
+      () async {
+    var calls = 0;
+    final verified = ChatAttachmentLoader(
+        session: session,
+        owner: () => '1',
+        getJson: (_) async => {'ok': 1, 'data': '1'},
+        cookiesFor: (_) async => cookies,
+        verifyWebIm: (_) async {
+          if (++calls == 1) throw const HttpException('expired');
+        });
+    final uri = Uri.https('api.weibo.com', '/amrdata/fixture');
+    await HttpOverrides.runZoned(() async {
+      await expectLater(
+          verified.fetch(uri, '1'), throwsA(isA<HttpException>()));
+      await Future.wait(List.generate(3, (_) async {
+        final response = await verified.fetch(uri, '1');
+        await response.bytes.drain<void>();
+        response.close?.call();
+      }));
+    }, createHttpClient: (_) => client);
+    expect(calls, 2);
+  });
   test('attachment rejection does not invalidate the existing login', () async {
     var rejected = 0;
     session.onAuthenticationRejected = () => rejected++;

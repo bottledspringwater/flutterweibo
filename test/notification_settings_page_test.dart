@@ -13,6 +13,7 @@ import 'package:flutterweibo/messages/notifications/notification_settings.dart';
 import 'package:flutterweibo/messages/notifications/notification_settings_page.dart';
 import 'package:flutterweibo/messages/notifications/notification_store.dart';
 import 'package:flutterweibo/messages/notifications/notification_types.dart';
+import 'package:flutterweibo/messages/notifications/weibo_notification_settings.dart';
 
 class _Delivery implements NotificationDelivery {
   int testRequests = 0;
@@ -138,6 +139,42 @@ void main() {
       });
     });
   }
+
+  testWidgets('resume respects the official settings refresh interval',
+      (tester) async {
+    var reads = 0;
+    final official = WeiboNotificationSettings(
+      owner: () => ('1', 1, 1),
+      readCache: (_) async => null,
+      writeCache: (_, __) async {},
+      getJson: (uri) async {
+        reads++;
+        return uri.path == '/ajax/statuses/config'
+            ? {'ok': 1, 'data': '1'}
+            : {
+                'ok': 1,
+                'settings': {'in_like': 2}
+              };
+      },
+    );
+    addTearDown(official.dispose);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _withSettings(tester, (settings) async {
+      await official.refresh();
+      final initial = reads;
+      expect(initial, greaterThan(0));
+      await tester.pumpWidget(_app(
+          NotificationSettingsPage(settings: settings, official: official),
+          'en'));
+      await _settleSettings(tester);
+      expect(reads, greaterThan(initial));
+      final opened = reads;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _settleSettings(tester);
+      expect(reads, opened);
+    });
+  });
 
   testWidgets('Android battery status opens settings and refreshes on resume',
       (tester) async {

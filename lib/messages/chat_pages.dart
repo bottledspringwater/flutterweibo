@@ -83,6 +83,8 @@ class ChatInbox extends StatefulWidget {
     this.draftStorage,
     this.remote,
     this.onOpenSession,
+    this.onRenewWebIm,
+    this.onReverifyWebIm,
     this.onSelected,
     this.onGroupUnreadObserved,
     this.onConversationRead,
@@ -97,6 +99,8 @@ class ChatInbox extends StatefulWidget {
     this.draftStorage,
     this.remote,
     this.onOpenSession,
+    this.onRenewWebIm,
+    this.onReverifyWebIm,
     this.sessionListenable,
     this.isSessionVerified,
   })  : _requests = true,
@@ -116,6 +120,8 @@ class ChatInbox extends StatefulWidget {
   final FlutterSecureStorage? draftStorage;
   final ChatRemoteApi? remote;
   final Future<void> Function()? onOpenSession;
+  final Future<bool> Function()? onRenewWebIm;
+  final Future<void> Function()? onReverifyWebIm;
   final ScrollController? scroll;
   final List<Widget> leadingItems;
   final bool _requests;
@@ -332,6 +338,8 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     final left = await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => ChatThread(
             onOpenSession: widget.onOpenSession,
+            onRenewWebIm: widget.onRenewWebIm,
+            onReverifyWebIm: widget.onReverifyWebIm,
             api: api,
             chat: chat,
             cache: cache,
@@ -453,6 +461,8 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         body: SafeArea(
             child: ChatInbox._requests(
                 onOpenSession: widget.onOpenSession,
+                onRenewWebIm: widget.onRenewWebIm,
+                onReverifyWebIm: widget.onReverifyWebIm,
                 api: api,
                 cache: widget.cache,
                 draftStorage: widget.draftStorage,
@@ -579,6 +589,8 @@ class ChatThread extends StatefulWidget {
       this.drafts,
       this.remote,
       this.onOpenSession,
+      this.onRenewWebIm,
+      this.onReverifyWebIm,
       this.picker});
   final ChatApi api;
   final ChatConversation chat;
@@ -586,6 +598,8 @@ class ChatThread extends StatefulWidget {
   final ChatDraftStore? drafts;
   final ChatRemoteApi? remote;
   final Future<void> Function()? onOpenSession;
+  final Future<bool> Function()? onRenewWebIm;
+  final Future<void> Function()? onReverifyWebIm;
   final ImagePicker? picker;
 
   @override
@@ -947,6 +961,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       _groupMessageEnrichments.clear();
       _groupMessageReactions.clear();
       _groupEnrichAttempts.clear();
+      _webImRenewal = null;
       _webImNeedsSession = false;
       _webImBannerDismissed = false;
       _dmEnrichAttempts.clear();
@@ -1025,7 +1040,6 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                 _messageReplies[message.id] = reply;
             }
           });
-          unawaited(_enrichWebImDetails(_messages, force: false));
         }
       }
     } finally {
@@ -1225,11 +1239,10 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
           maxBoundary: boundary, force: userInitiated || afterSend));
       await _persistMessages();
     } catch (error) {
-      if (mounted &&
-          _current &&
-          _threadIdentity == requestedThread &&
-          !silent) {
-        setState(() => _readError = _errorText(error));
+      if (mounted && _current && _threadIdentity == requestedThread) {
+        if (!silent) setState(() => _readError = _errorText(error));
+        if (_messages.isNotEmpty)
+          unawaited(_enrichWebImDetails(_messages, force: false));
       }
     } finally {
       if (mounted && _threadIdentity == requestedThread)
@@ -1374,6 +1387,7 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
   final _messageReplies = <String, ChatReplyRef>{};
   final _dmEnrichAttempts = <(String?, String)>{};
   final _messageRowKeys = <String, GlobalKey>{};
+  Future<bool>? _webImRenewal;
   bool _webImNeedsSession = false;
   bool _webImBannerDismissed = false;
   ChatReplyRef? _replyTarget;
@@ -1432,14 +1446,18 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
 
   Future<void> _reverifyWebIm() async {
     final thread = _threadIdentity;
-    await widget.onOpenSession!();
+    final action = widget.onReverifyWebIm ?? widget.onOpenSession;
+    if (action == null) return;
+    await action();
     if (!mounted || !_current || _threadIdentity != thread) return;
     setState(() => _webImNeedsSession = false);
     await _enrichWebImDetails(_messages, force: true);
   }
 
   Future<void> _enrichWebImDetails(List<ChatMessage> items,
-      {String? maxBoundary, bool force = false}) async {
+      {String? maxBoundary,
+      bool force = false,
+      bool allowSilentRenew = true}) async {
     final remote = widget.remote;
     if (remote == null || items.isEmpty || _explicitHistory) return;
     final thread = _threadIdentity;
@@ -1486,6 +1504,19 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
       if (!mounted || !_current || _threadIdentity != thread) return;
       attempts.remove(key);
       if (error is FeedException && error.needsSession) {
+        final renew = widget.onRenewWebIm;
+        if (allowSilentRenew && renew != null) {
+          final pending = _webImRenewal ??=
+              Future<bool>.sync(renew).catchError((Object _) => false);
+          final renewed = await pending;
+          if (identical(_webImRenewal, pending)) _webImRenewal = null;
+          if (!mounted || !_current || _threadIdentity != thread) return;
+          if (renewed) {
+            await _enrichWebImDetails(items,
+                maxBoundary: maxBoundary, force: true, allowSilentRenew: false);
+            return;
+          }
+        }
         setState(() => _webImNeedsSession = true);
       }
     }
@@ -2686,28 +2717,32 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
     });
   }
 
-  Widget _webImSessionBanner(AppLocalizations strings) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      child: AppInlineBanner(
-        key: const Key('chat-webim-session-banner'),
-        message: strings.chatWebImSessionBanner,
-        trailing: widget.onOpenSession == null
-            ? null
-            : TextButton(
-                key: const Key('chat-webim-reverify'),
-                style:
-                    TextButton.styleFrom(visualDensity: VisualDensity.compact),
-                onPressed: _reverifyWebIm,
-                child: Text(strings.chatReverifySession),
-              ),
-        dismiss: IconButton(
-          tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-          key: const Key('chat-webim-banner-dismiss'),
-          visualDensity: VisualDensity.compact,
-          onPressed: () => setState(() => _webImBannerDismissed = true),
-          icon: const Icon(Icons.close_rounded, size: 18),
-        ),
-      ));
+  Widget _webImSessionBanner(AppLocalizations strings) {
+    final action = widget.onReverifyWebIm ?? widget.onOpenSession;
+    return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: AppInlineBanner(
+          key: const Key('chat-webim-session-banner'),
+          message: strings.chatWebImSessionBanner,
+          trailing: action == null
+              ? null
+              : TextButton(
+                  key: const Key('chat-webim-reverify'),
+                  style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact),
+                  onPressed: _reverifyWebIm,
+                  child: Text(strings.chatReverifySession),
+                ),
+          dismiss: IconButton(
+            tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+            key: const Key('chat-webim-banner-dismiss'),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() => _webImBannerDismissed = true),
+            icon: const Icon(Icons.close_rounded, size: 18),
+          ),
+        ));
+  }
+
   Widget _searchResults(BuildContext context, AppLocalizations strings) {
     final matches = _query.isEmpty
         ? const <ChatMessage>[]

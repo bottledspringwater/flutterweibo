@@ -61,10 +61,53 @@ class NativeSessionCookieStore extends SessionCookieStore {
   NativeSessionCookieStore({this.site = WeiboSite.mobile});
   final WeiboSite site;
   WebUri get _url => WebUri(site.origin);
+  static const crossSubdomainAuthCookies = {
+    'SUB',
+    'SUBP',
+    'ALF',
+    'SCF',
+    'ALC',
+    'SSOLoginState',
+    'SSO',
+    'SUP',
+    'SUS',
+  };
+
+  String? effectiveCookieDomain(String name, String? rawDomain) {
+    if (crossSubdomainAuthCookies.contains(name)) {
+      final clean =
+          rawDomain?.trim().toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+      if (clean == null || clean.isEmpty || clean == site.cookieDomain)
+        return '.${site.cookieDomain}';
+    }
+    return rawDomain;
+  }
+
   @override
-  Future<List<Cookie>> read(InAppWebViewController? controller) =>
-      CookieManager.instance()
-          .getCookies(url: _url, webViewController: controller);
+  Future<List<Cookie>> read(InAppWebViewController? controller) async {
+    final cookies = await CookieManager.instance()
+        .getCookies(url: _url, webViewController: controller);
+    if (controller == null) return cookies;
+    final normalized = cookies.toList();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final (index, cookie) in cookies.indexed) {
+      if (_isDeletedCookieValue('${cookie.value}') ||
+          (cookie.expiresDate != null && cookie.expiresDate! <= now) ||
+          !crossSubdomainAuthCookies.contains(cookie.name) ||
+          cookie.domain?.startsWith('.') == true) continue;
+      final domain = effectiveCookieDomain(cookie.name, cookie.domain);
+      if (domain == cookie.domain) continue;
+      try {
+        await restoreCookie(cookie);
+        normalized[index] =
+            Cookie.fromMap({...cookie.toMap(), 'domain': domain})!;
+      } catch (_) {
+        // Keep the original login cookie if promotion is unavailable.
+      }
+    }
+    return normalized;
+  }
+
   @override
   Future<String> userAgent() async {
     if (site != WeiboSite.desktop) {
@@ -86,10 +129,7 @@ class NativeSessionCookieStore extends SessionCookieStore {
     if (_isDeletedCookieValue(cookie.value) ||
         (expiresDate != null &&
             expiresDate <= DateTime.now().millisecondsSinceEpoch)) {
-      for (final domain in [
-        cookie.domain,
-        if (cookie.domain == null) '.${site.cookieDomain}',
-      ]) {
+      for (final domain in {cookie.domain, '.${site.cookieDomain}', null}) {
         try {
           await CookieManager.instance().deleteCookie(
               url: _url,
@@ -107,7 +147,7 @@ class NativeSessionCookieStore extends SessionCookieStore {
       url: _url,
       name: cookie.name,
       value: cookie.value,
-      domain: cookie.domain,
+      domain: effectiveCookieDomain(cookie.name, cookie.domain),
       path: cookie.path ?? '/',
       expiresDate: expiresDate,
       maxAge: cookie.maxAge,
@@ -125,7 +165,7 @@ class NativeSessionCookieStore extends SessionCookieStore {
         url: _url,
         name: cookie.name,
         value: '${cookie.value}',
-        domain: cookie.domain,
+        domain: effectiveCookieDomain(cookie.name, cookie.domain),
         path: cookie.path ?? '/',
         expiresDate: cookie.expiresDate,
         isSecure: cookie.isSecure ?? true,

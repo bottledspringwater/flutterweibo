@@ -21,6 +21,41 @@ Map<String, dynamic> post(String id, [String text = '内容']) => {
     };
 
 void main() {
+  test('a mobile fallback session error never retries the same container',
+      () async {
+    var mobile = 0;
+    final api = ProfileSectionsApi(getJson: (uri) async {
+      if (uri.host == 'weibo.com') return {'ok': 1, 'data': {'list': []}};
+      mobile++;
+      throw const FeedException('expired', needsSession: true);
+    });
+    const section = ProfileSection(id: 'home', label: 'Home',
+        desktopName: 'home', fallbackContainer: '23028312');
+    await expectLater(api.fetch('12', section), throwsA(isA<FeedException>()));
+    expect(mobile, 1);
+  });
+
+  test('expired desktop section can read its mobile first page', () async {
+    final api = ProfileSectionsApi(getJson: (uri) async {
+      if (uri.host == 'weibo.com')
+        throw const FeedException('expired', needsSession: true);
+      return {
+        'ok': 1,
+        'data': {
+          'cards': [
+            {'card_type': 9, 'mblog': post('12')}
+          ]
+        }
+      };
+    });
+    const section = ProfileSection(
+        id: 'home',
+        label: 'Home',
+        desktopName: 'home',
+        fallbackContainer: '23028312');
+    expect((await api.fetch('12', section)).posts.single.id, '12');
+  });
+
   test('article uses feature 10 and ends on an empty server page', () async {
     final requests = <Uri>[];
     var rows = [post('1')];

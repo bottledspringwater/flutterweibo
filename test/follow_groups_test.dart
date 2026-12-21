@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/feed/home_boards.dart';
 import 'package:flutterweibo/identity/user_identity.dart';
@@ -180,6 +181,21 @@ Widget app(Widget home) => MaterialApp(
     );
 
 void main() {
+  test('expired desktop directory falls back to mobile groups', () async {
+    final fixture = Fixture();
+    final groups = FollowGroups(
+        owner: () => fixture.owner,
+        hasDesktopCredential: () => true,
+        getJson: (uri) async {
+          if (uri.path == '/ajax/feed/allGroups')
+            throw const FeedException('expired', needsSession: true);
+          return fixture.get(uri);
+        });
+    addTearDown(groups.dispose);
+    await groups.refresh();
+    expect(groups.groups!.last.board.label, fallback);
+  });
+
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
   test('home discovery keeps custom groups on both sites', () async {

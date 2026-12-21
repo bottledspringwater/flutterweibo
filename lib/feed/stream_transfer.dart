@@ -96,9 +96,13 @@ class StreamTransfer {
         late final HttpClientResponse response;
         for (var attempt = 0;; attempt++) {
           try {
-            final request = await client
-                .getUrl(current)
-                .timeout(const Duration(seconds: 30));
+            final opening = client.getUrl(current);
+            final request = await opening.timeout(const Duration(seconds: 30),
+                onTimeout: () {
+              unawaited(opening.then((r) => r.abort(), onError: (Object _) {}));
+              throw TimeoutException(
+                  'Stream open timed out', const Duration(seconds: 30));
+            });
             request.followRedirects = false;
             request.headers
                 .set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
@@ -111,8 +115,13 @@ class StreamTransfer {
               request.headers.set(
                   HttpHeaders.rangeHeader, 'bytes=${range.start}-${range.end}');
             }
-            response =
-                await request.close().timeout(const Duration(seconds: 30));
+            try {
+              response =
+                  await request.close().timeout(const Duration(seconds: 30));
+            } catch (_) {
+              request.abort();
+              rethrow;
+            }
             break;
           } on SocketException {
             if (customClient != null || attempt != 0) rethrow;

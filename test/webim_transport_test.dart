@@ -13,6 +13,12 @@ import 'package:flutterweibo/session/weibo_site.dart';
 import 'package:flutterweibo/settings/photo_exif_settings.dart';
 
 class _Store extends SessionCookieStore {
+  final restored = <String>[];
+  @override
+  Future<void> restoreCookie(Cookie cookie) async {
+    restored.add(cookie.name);
+  }
+
   @override
   Future<List<Cookie>> read(InAppWebViewController? controller) async =>
       [Cookie(name: 'SUB', value: 'desktop-only', domain: '.weibo.com')];
@@ -109,6 +115,7 @@ class _Client implements io.HttpClient {
 void main() {
   const search = '/webim/2/direct_messages/messageboxsearch.json';
   const send = '/webim/2/direct_messages/new.json';
+  late _Store store;
   late WebSession session;
   late _Client client;
   late WebImTransport transport;
@@ -116,7 +123,7 @@ void main() {
   setUp(() {
     owner = '1';
     apiCookie = 'api-only';
-    session = WebSession(site: WeiboSite.desktop, store: _Store());
+    session = WebSession(site: WeiboSite.desktop, store: store = _Store());
     client = _Client();
     transport = WebImTransport(
         session: session,
@@ -137,6 +144,72 @@ void main() {
   });
   void identity([String uid = '1']) =>
       client.responses.add(_Response('{"profile":{"id":"$uid"}}'));
+  for (final status in [400, 404, 408, 410, 412, 413, 422]) {
+    test('WebIM $status keeps the login intact', () async {
+      var rejected = 0;
+      session.onAuthenticationRejected = () => rejected++;
+      client.responses.add(_Response('', statusCode: status));
+      await expectLater(
+          transport.verifyAccount('1'),
+          throwsA(isA<FeedException>()
+              .having((e) => e.kind, 'kind', FeedErrorKind.invalidResponse)
+              .having((e) => e.needsSession, 'auth', false)
+              .having((e) => e.httpStatus, 'status', status)));
+      expect(rejected, 0);
+      expect(session.requests.isRateLimited, isFalse);
+    });
+  }
+  for (final status in [401, 403, 302, 200]) {
+    test('WebIM GET rejects expired auth without a pause ($status)', () async {
+      var rejected = 0;
+      session.onAuthenticationRejected = () => rejected++;
+      client.responses.add(_Response(
+          status == 200 ? '{"error_code":21332}' : '',
+          statusCode: status));
+      await expectLater(
+          transport.verifyAccount('1'),
+          throwsA(isA<FeedException>()
+              .having((e) => e.needsSession, 'needsSession', true)
+              .having(
+                  (e) => e.effectiveKind, 'kind', FeedErrorKind.sessionExpired)
+              .having((e) => e.rateLimited, 'limited', false)));
+      expect(rejected, 1);
+      expect(session.requests.isRateLimited, isFalse);
+    });
+  }
+  test('missing API SUB reasserts desktop cookies before rejection', () async {
+    apiCookie = '';
+    var rejected = false;
+    session.onAuthenticationRejected = () => rejected = true;
+    await expectLater(
+        transport.verifyAccount('1'),
+        throwsA(
+            isA<FeedException>().having((e) => e.needsSession, 'auth', true)));
+    expect(store.restored, contains('SUB'));
+    expect(rejected, isTrue);
+    expect(client.requests, isEmpty);
+  });
+
+  test('overlapping WebIM reads ignore distinct cache busters', () async {
+    identity();
+    client.responses.add(_Response('{"direct_messages":[]}'));
+    final started = Completer<void>(), release = Completer<void>();
+    const path = '/webim/2/direct_messages/conversation.json';
+    client.connecting = (_, uri) async {
+      if (uri.path == path) {
+        started.complete();
+        await release.future;
+      }
+    };
+    final first = transport.get(path, {'uid': '2'}, '1');
+    await started.future;
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    final second = transport.get(path, {'uid': '2'}, '1');
+    await Future<void>.delayed(Duration.zero);
+    release.complete();
+    expect(await first, await second);
+    expect(client.requests, hasLength(2));
+  });
   test('allows WebIM direct conversation reads', () async {
     const path = '/webim/2/direct_messages/conversation.json';
     identity();

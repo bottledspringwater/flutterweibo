@@ -20,6 +20,19 @@ import '../settings/photo_exif_settings.dart';
 /// The WebIM API has its own cookie scope and identity. Desktop login alone
 /// does not authorize it. No credential, URL, body, or local path is logged.
 class WebImTransport {
+  static const _authErrorCodes = {
+    10006,
+    21301,
+    21302,
+    21314,
+    21315,
+    21316,
+    21317,
+    21319,
+    21327,
+    21332,
+    21336
+  };
   WebImTransport({
     required this.session,
     required String? Function() owner,
@@ -217,8 +230,14 @@ class WebImTransport {
         ? await _sharedRead(context, identityUri)
         : await _request(context, identityUri);
     final profile = result['profile'];
-    if (profile is! Map || '${profile['id']}' != uid) {
+    if (profile is! Map) {
       _cachedIdentity = null;
+      session.reportAuthenticationRejection(generation);
+      throw const FeedException(Copy.logInToContinue, needsSession: true);
+    }
+    if ('${profile['id']}' != uid) {
+      _cachedIdentity = null;
+      session.reportAuthenticationRejection(generation);
       throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
           needsSession: true);
     }
@@ -264,8 +283,20 @@ class WebImTransport {
       _current(uid, generation);
       scoped = await readScoped();
       _current(uid, generation);
+      if (!scoped.any((c) => c.name == 'SUB') &&
+          session.canOpenContent &&
+          session.loginFingerprint != null) {
+        await session.reassertKnownCookies();
+        _current(uid, generation);
+        await session.restore();
+        _current(uid, generation);
+        scoped = await readScoped();
+        _current(uid, generation);
+      }
     }
     if (!scoped.any((c) => c.name == 'SUB')) {
+      _cachedIdentity = null;
+      session.reportAuthenticationRejection(generation);
       throw const FeedException(Copy.logInToContinue, needsSession: true);
     }
     for (final cookie in scoped) {
@@ -301,7 +332,10 @@ class WebImTransport {
 
   final _reads = <(String, int, String, Uri), Future<Map<String, dynamic>>>{};
   Future<Map<String, dynamic>> _sharedRead(_Context context, Uri uri) async {
-    final key = (context.uid, context.generation, context.jar.fingerprint, uri);
+    final sharedUri =
+        uri.replace(queryParameters: Map.of(uri.queryParameters)..remove('t'));
+    final key =
+        (context.uid, context.generation, context.jar.fingerprint, sharedUri);
     final existing = _reads[key];
     if (existing != null) {
       RequestStats.app.merged++;
@@ -384,9 +418,16 @@ class WebImTransport {
       // There is intentionally no automatic retry at any stage.
       final response = await request.close().timeout(_timeout);
       httpStatus = response.statusCode;
-      if (const {403, 418, 429, 432}.contains(httpStatus)) {
+      final authRejected = httpStatus == 401 ||
+          (!write && httpStatus == 403) ||
+          (httpStatus >= 300 && httpStatus < 400);
+      if (const {418, 429, 432}.contains(httpStatus) ||
+          (write && httpStatus == 403)) {
         gate.noteRateLimit(serverDelay(response));
         _cachedIdentity = null;
+      } else if (authRejected) {
+        _cachedIdentity = null;
+        session.reportAuthenticationRejection(context.generation);
       }
       await _guard(context, uri);
       final bytes = BytesBuilder(copy: false);
@@ -399,7 +440,7 @@ class WebImTransport {
       await _guard(context, uri);
       if (response.statusCode != 200) {
         final status = response.statusCode;
-        final rateLimited = const {403, 418, 429, 432}.contains(status);
+        final rateLimited = write && status == 403;
         if (const {418, 429, 432}.contains(status)) {
           throw FeedException(
             Copy.weiboRateLimitedTryAgainLater,
@@ -419,11 +460,18 @@ class WebImTransport {
             source: 'webim',
           );
         }
+        if (!rateLimited && !authRejected) {
+          throw FeedException(Copy.unableToLoadConversations,
+              kind: FeedErrorKind.invalidResponse,
+              httpStatus: status,
+              endpoint: safePath,
+              source: 'webim');
+        }
         throw FeedException(
           Copy.aWebpageWasReturnedOpenTheLogin,
           needsSession: true,
           rateLimited: rateLimited,
-          kind: status == 403
+          kind: rateLimited
               ? FeedErrorKind.wafChallenge
               : FeedErrorKind.sessionExpired,
           httpStatus: status,
@@ -457,6 +505,17 @@ class WebImTransport {
       if (decoded['error'] != null || decoded['error_code'] != null) {
         final code = DiagnosticLog.numericCode(decoded['error_code']) ??
             DiagnosticLog.numericCode(decoded['errno']);
+        if (code != null && _authErrorCodes.contains(code)) {
+          _cachedIdentity = null;
+          session.reportAuthenticationRejection(context.generation);
+          throw FeedException(Copy.logInToContinue,
+              needsSession: true,
+              kind: FeedErrorKind.sessionExpired,
+              httpStatus: httpStatus,
+              weiboCode: code,
+              endpoint: safePath,
+              source: 'webim');
+        }
         throw FeedException(
           Copy.unableToLoadConversations,
           kind: FeedErrorKind.invalidResponse,

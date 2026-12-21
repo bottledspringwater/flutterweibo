@@ -39,14 +39,16 @@ class RequestStats {
 Duration? retryDelay(String? value) {
   if (value == null) return null;
   final raw = value.trim();
+  const maximum = Duration(hours: 2);
   final seconds = int.tryParse(raw);
-  if (seconds != null)
-    return seconds > 0 && seconds <= 315360000
-        ? Duration(seconds: seconds)
-        : null;
+  if (seconds != null) {
+    if (seconds <= 0) return null;
+    return seconds > maximum.inSeconds ? maximum : Duration(seconds: seconds);
+  }
   try {
     final delay = HttpDate.parse(raw).difference(clock.now());
-    return delay.isNegative ? null : delay;
+    if (delay.isNegative) return null;
+    return delay > maximum ? maximum : delay;
   } catch (_) {
     return null;
   }
@@ -62,7 +64,13 @@ Duration? serverDelay(HttpClientResponse response) {
 
 /// Separate the account's budget from site-specific cookies and cached bodies.
 class RequestScope {
-  RequestScope(this.fingerprint, {this.directory});
+  RequestScope(this.fingerprint,
+      {this.directory, this.scopePrefix = 'account'});
+  final String scopePrefix;
+  String _sessionOwner(String key) =>
+      scopePrefix == 'account' ? 'session-$key' : '$scopePrefix-session-$key';
+  String _accountOwner(String uid) =>
+      scopePrefix == 'account' ? 'account-$uid' : '$scopePrefix-account-$uid';
   final String? Function() fingerprint;
   final Future<Directory> Function()? directory;
   final _sessions = <String?, RequestScheduler>{};
@@ -72,7 +80,8 @@ class RequestScope {
     return _sessions.putIfAbsent(
         key,
         () => RequestScheduler(
-            directory: directory, owner: key == null ? null : 'session-$key'));
+            directory: directory,
+            owner: key == null ? null : _sessionOwner(key)));
   }
 
   void verified(String uid) {
@@ -82,11 +91,13 @@ class RequestScope {
     final previous = _users[uid];
     if (previous != null && previous != gate) gate.inherit(previous);
     _users[uid] = gate;
-    gate.addOwner('account-$uid');
+    gate.addOwner(_accountOwner(uid));
   }
 
-  static RequestScope persistent(String? Function() fingerprint) =>
-      RequestScope(fingerprint, directory: getApplicationSupportDirectory);
+  static RequestScope persistent(String? Function() fingerprint,
+          {String scopePrefix = 'account'}) =>
+      RequestScope(fingerprint,
+          scopePrefix: scopePrefix, directory: getApplicationSupportDirectory);
 }
 
 /// Retain a queued read as long as any coalesced caller still wants it.
@@ -224,6 +235,31 @@ class RequestScheduler {
         queue.removeFirst().completeError(_denied());
       }
     }
+  }
+
+  Future<void> clearRateLimit() {
+    _until = null;
+    _strikes = 0;
+    final owners = _owners.toList();
+    final dirFn = directory;
+    _persisted = _persisted.then((_) async {
+      if (dirFn == null) return;
+      for (final hash in owners) {
+        try {
+          final dir = await _folder(hash);
+          if (!await dir.exists()) continue;
+          await for (final entry in dir.list(followLinks: false)) {
+            if (entry is File &&
+                int.tryParse(entry.uri.pathSegments.last) != null) {
+              await entry.delete();
+            }
+          }
+        } on Object {
+          // Storage may be unavailable or another reader may have removed the pause.
+        }
+      }
+    });
+    return _persisted;
   }
 
   void noteSuccess() {

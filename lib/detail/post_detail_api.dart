@@ -425,7 +425,12 @@ class PostDetailApi {
         canReadDesktopMedia?.call() == true &&
         // Only media completeness justifies the extra cross-site request.
         _mayHaveMoreMedia(mobile)) {
-      final desktop = await _desktopPost(id);
+      WeiboPost? desktop;
+      try {
+        desktop = await _desktopPost(id);
+      } on FeedException catch (error) {
+        if (error.effectiveKind == FeedErrorKind.accountChanged) rethrow;
+      }
       if (desktop != null) {
         post = reconcilePostMedia(post, desktop);
         liked ??= desktop.liked;
@@ -504,6 +509,12 @@ class PostDetailApi {
       if ('${row['idstr'] ?? row['id'] ?? ''}' == id)
         return WeiboPost.fromJson(row);
     } catch (error) {
+      if (error is FeedException &&
+          error.needsSession &&
+          !error.rateLimited &&
+          error.effectiveKind != FeedErrorKind.accountChanged &&
+          error.effectiveKind != FeedErrorKind.rateLimited &&
+          error.effectiveKind != FeedErrorKind.wafChallenge) return null;
       if (stopsFetch(error)) rethrow;
       // Keep the mobile response usable when desktop media is unavailable.
     }

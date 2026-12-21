@@ -33,6 +33,36 @@ Map<String, dynamic> _row({List<Object>? pics}) => {
     };
 
 void main() {
+  for (final limited in [false, true]) {
+    test('mobile detail survives desktop enrichment failure (limited=$limited)',
+        () async {
+      var desktop = 0;
+      final api = PostDetailApi(
+          canReadDesktopMedia: () => true,
+          getJson: (uri) async {
+            if (uri.host == 'weibo.com') {
+              desktop++;
+              throw FeedException('desktop',
+                  needsSession: !limited, rateLimited: limited);
+            }
+            return {
+              'ok': 1,
+              'data': {
+                ..._row(pics: ['p0']),
+                'liked': true,
+                'favorited': true
+              }
+            };
+          });
+      expect((await api.fetchPost('77')).post.id, '77');
+      expect(desktop, 1);
+      if (!limited) {
+        expect((await api.fetchLikeStatus('77')).liked, isTrue);
+        expect(await api.fetchFavoriteStatus('77'), isTrue);
+      }
+    });
+  }
+
   setUp(() => PostDetailCache.shared.clear());
 
   test('ordinary unfavorited post never hits desktop statuses/show', () async {

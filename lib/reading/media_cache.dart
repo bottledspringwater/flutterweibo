@@ -272,12 +272,18 @@ class MediaCache {
     try {
       temporary = await store.temporaryMedia(uid, job, generation);
       check();
-      response = await (isPrivateAttachment(uri)
-              ? (_attachmentFetch?.call(uri, uid) ??
-                  Future<MediaResponse>.error(const HttpException(
-                      'Private attachment login unavailable')))
-              : _fetch(uri))
-          .timeout(const Duration(seconds: 30));
+      final fetchFuture = isPrivateAttachment(uri)
+          ? (_attachmentFetch?.call(uri, uid) ??
+              Future<MediaResponse>.error(
+                  const HttpException('Private attachment login unavailable')))
+          : _fetch(uri);
+      response =
+          await fetchFuture.timeout(const Duration(seconds: 30), onTimeout: () {
+        unawaited(
+            fetchFuture.then((r) => r.close?.call(), onError: (Object _) {}));
+        throw TimeoutException(
+            'Media fetch timed out', const Duration(seconds: 30));
+      });
       check();
       if (video &&
           !attachment &&

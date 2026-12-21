@@ -127,6 +127,50 @@ void main() {
   // These transport tests exercise production pacing under a controlled clock.
   WidgetsFlutterBinding.ensureInitialized();
 
+  for (final location in [
+    null,
+    'https://passport.weibo.com/',
+    'https://login.sina.com.cn/',
+    'https://visitor.passport.weibo.cn/',
+    'https://weibo.com/login',
+    'https://weibo.com/newlogin'
+  ]) {
+    test('search auth rejection does not pause requests ($location)', () async {
+      await _withTransport(
+          (_, __) => _Response('', location == null ? 403 : 302, location),
+          (transport, session) async {
+        await session.restore();
+        var rejected = 0;
+        session.onAuthenticationRejected = () => rejected++;
+        await expectLater(
+            transport.getSearchHtml(_search),
+            throwsA(isA<FeedException>()
+                .having((e) => e.kind, 'kind', FeedErrorKind.sessionExpired)
+                .having((e) => e.rateLimited, 'pause', false)));
+        expect(rejected, 1);
+        expect(transport.isRateLimited, isFalse);
+      });
+    });
+  }
+
+  test('article retries anonymously after authenticated 403', () async {
+    final cookies = <bool>[];
+    await _withTransport((uri, headers) {
+      cookies.add(headers.value('cookie') != null);
+      return cookies.last
+          ? _Response('', 403)
+          : _Response('{"code":100000,"data":{"content":"public"}}');
+    }, (transport, session) async {
+      await session.restore();
+      var rejected = 0;
+      session.onAuthenticationRejected = () => rejected++;
+      expect(await transport.getArticleHtml(_article), contains('public'));
+      expect(cookies, [true, true, false]);
+      expect(rejected, 2);
+      expect(transport.isRateLimited, isFalse);
+    });
+  });
+
   test('two concurrent callers reserve distinct start times after a request',
       () {
     fakeAsync((time) {

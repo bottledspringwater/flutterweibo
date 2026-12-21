@@ -24,6 +24,8 @@ class ChatAttachmentLoader {
   final Future<List<Cookie>> Function(Uri) _cookiesFor;
   (String, int, String?)? _identity;
   Future<void>? _verification;
+  (String, int, String?)? _webImIdentity;
+  Future<void>? _webImVerification;
   HttpClient? _client;
 
   HttpClient _ensureClient() {
@@ -82,7 +84,20 @@ class ChatAttachmentLoader {
       if (uri.host != 'attachment.api.weibo.com') {
         if (verifyWebIm == null)
           throw const HttpException('Attachment account unavailable');
-        await verifyWebIm!(uid);
+        if (_webImIdentity != key || _webImVerification == null) {
+          _webImIdentity = key;
+          _webImVerification = Future.sync(() => verifyWebIm!(uid));
+        }
+        final verification = _webImVerification;
+        try {
+          await verification;
+        } catch (_) {
+          if (_webImIdentity == key &&
+              identical(verification, _webImVerification)) {
+            _webImVerification = null;
+          }
+          rethrow;
+        }
         ensureCurrent();
       }
       // Ask the native jar for this exact URL: host-only desktop cookies must
@@ -92,6 +107,8 @@ class ChatAttachmentLoader {
       if (!cookies.any((c) => c.name == 'SUB') &&
           session.canOpenContent &&
           session.loginFingerprint != null) {
+        await session.reassertKnownCookies();
+        ensureCurrent();
         await session.restore();
         ensureCurrent();
         cookies = _usableCookies(await _cookiesFor(uri));

@@ -58,7 +58,8 @@ class NotificationUnreadReader {
     if (_closed) throw StateError('Notification reader closed');
     final cookies = await backup.read();
     final session = WebSession(
-        requestScope: RequestScope.persistent(() => identity.fingerprint)
+        requestScope: RequestScope.persistent(() => identity.fingerprint,
+            scopePrefix: 'mobile')
           ..verified(identity.uid),
         store: _FrozenCookies(cookies, identity.userAgent));
     try {

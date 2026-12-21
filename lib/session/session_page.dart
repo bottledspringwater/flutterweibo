@@ -19,9 +19,11 @@ class SessionPage extends StatefulWidget {
       {super.key,
       required this.session,
       this.expectedUid,
+      this.autoReturn = false,
       this.desktopFallback});
   final WebSession session;
   final String? expectedUid;
+  final bool autoReturn;
   final WebSession? desktopFallback;
   @override
   State<SessionPage> createState() => _SessionPageState();
@@ -312,7 +314,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
 
   void _returnAfterLogin() {
     if (!_canCheck) return;
-    if (widget.session.site == WeiboSite.mobile) {
+    if (widget.session.site == WeiboSite.mobile || widget.autoReturn) {
       _returnWithSession();
     } else {
       setState(() {});

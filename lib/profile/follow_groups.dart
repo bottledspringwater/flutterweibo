@@ -254,7 +254,11 @@ class FollowGroups extends ChangeNotifier {
           result = await api.desktopFollowGroups();
           if (result.isNotEmpty) await _verifyDesktop(opened, api);
         } catch (error) {
-          if (stopsFetch(error)) rethrow;
+          if (error is FeedException &&
+              (error.rateLimited ||
+                  error.effectiveKind == FeedErrorKind.rateLimited ||
+                  error.effectiveKind == FeedErrorKind.accountChanged ||
+                  error.displayMessage == Copy.yourAccountHasChanged)) rethrow;
           result = [];
         }
       }
@@ -360,7 +364,8 @@ class FollowGroups extends ChangeNotifier {
       final result = await api.fetch(group.board, cursor, uid: opened.$1);
       if (group.board.usesDesktop) await _verifyDesktop(opened, api);
       return result;
-    } catch (_) {
+    } catch (error) {
+      if (error is FeedException && stopsFetch(error)) rethrow;
       throw const FeedException(Copy.unableToLoadTryAgain);
     }
   }

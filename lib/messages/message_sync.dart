@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,6 +20,8 @@ mixin MessageSync<T extends StatefulWidget> on State<T> {
   StreamSubscription<List<ConnectivityResult>>? _messageConnectivity;
   Listenable? _messageSession;
   VoidCallback? _messageSessionListener;
+  static const _resumeCooldown = Duration(seconds: 15);
+  DateTime? _lastResumeSync;
   DateTime? _lastConnectivitySync;
   int _periodicTicks = 0;
   int _consecutiveFailures = 0;
@@ -68,6 +71,11 @@ mixin MessageSync<T extends StatefulWidget> on State<T> {
     _messageLifecycle = AppLifecycleListener(
         onResume: () {
           startTimer();
+          final now = clock.now();
+          if (!messageViewVisible ||
+              (_lastResumeSync != null &&
+                  now.difference(_lastResumeSync!) < _resumeCooldown)) return;
+          _lastResumeSync = now;
           whileVisible();
         },
         onHide: stopTimer,

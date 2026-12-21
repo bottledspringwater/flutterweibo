@@ -95,7 +95,8 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     super.initState();
     widget.settings.addListener(_settingsChanged);
     unawaited(_refresh());
-    _lifecycle = AppLifecycleListener(onResume: () => unawaited(_refresh()));
+    _lifecycle = AppLifecycleListener(
+        onResume: () => unawaited(_refresh(forceOfficial: false)));
   }
 
   @override
@@ -107,13 +108,13 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     super.dispose();
   }
 
-  Future<void> _refresh() async {
+  Future<void> _refresh({bool forceOfficial = true}) async {
     unawaited(_refreshDiagnostics());
     if (NotificationPlatform.supportsBatteryOptimizationSettings) {
       unawaited(_refreshBatteryStatus());
     }
     final official = widget.official;
-    if (official != null) unawaited(official.refresh(force: true));
+    if (official != null) unawaited(official.refresh(force: forceOfficial));
     try {
       final request = _historyRequest;
       await widget.settings.refresh();

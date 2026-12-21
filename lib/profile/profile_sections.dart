@@ -142,31 +142,20 @@ class ProfileSectionsApi {
           cursor: cursor, tagFallbackContainer: true);
     }
 
+    late final ProfileSectionPage desktopPage;
     try {
-      final desktopPage =
+      desktopPage =
           await _fetchDesktop(uid, section, name, content, cursor: cursor);
-      if (cursor == null &&
-          (name == 'home' || name == 'select') &&
-          desktopPage.posts.isEmpty &&
-          desktopPage.images.isEmpty &&
-          desktopPage.links.isEmpty &&
-          fallback != null &&
-          fallback.isNotEmpty) {
-        try {
-          return await _fetchMobileContainer(
-            uid,
-            fallback,
-            _SectionContent(album: content.album),
-            tagFallbackContainer: true,
-          );
-        } catch (mobileError) {
-          if (stopsFetch(mobileError) || _isAccountChanged(mobileError))
-            rethrow;
-        }
-      }
-      return desktopPage;
     } catch (desktopError) {
-      if (stopsFetch(desktopError)) rethrow;
+      final expired = desktopError is FeedException &&
+          desktopError.needsSession &&
+          !desktopError.rateLimited &&
+          desktopError.effectiveKind == FeedErrorKind.sessionExpired;
+      if (stopsFetch(desktopError) &&
+          !(expired &&
+              cursor == null &&
+              fallback != null &&
+              fallback.isNotEmpty)) rethrow;
       if (cursor == null &&
           !_isAccountChanged(desktopError) &&
           fallback != null &&
@@ -190,6 +179,26 @@ class ProfileSectionsApi {
       }
       rethrow;
     }
+    if (cursor == null &&
+        (name == 'home' || name == 'select') &&
+        desktopPage.posts.isEmpty &&
+        desktopPage.images.isEmpty &&
+        desktopPage.links.isEmpty &&
+        fallback != null &&
+        fallback.isNotEmpty) {
+      try {
+        return await _fetchMobileContainer(
+          uid,
+          fallback,
+          _SectionContent(album: content.album),
+          tagFallbackContainer: true,
+        );
+      } catch (mobileError) {
+        if (stopsFetch(mobileError) || _isAccountChanged(mobileError))
+          rethrow;
+      }
+    }
+    return desktopPage;
   }
 
   Future<ProfileSectionPage> _fetchDesktop(

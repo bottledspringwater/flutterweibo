@@ -42,8 +42,14 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     expect(state.messageSyncTimerActive, isTrue);
     expect(syncs, 2, reason: 'resume triggers one immediate sync');
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(syncs, 2, reason: 'rapid resumes share one sync');
     await tester.pump(MessageSync.messageSyncInterval);
     expect(syncs, 3);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(syncs, 4, reason: 'resume after the cooldown syncs again');
 
     await tester.pumpWidget(const SizedBox());
     expect(state.messageSyncTimerActive, isFalse);

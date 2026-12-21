@@ -38,6 +38,8 @@ const ssoDomains = {
   'visitor.passport.weibo.cn',
   'weibo.com',
   'passport.weibo.com',
+  'api.weibo.com',
+  'chat.weibo.com',
   'sina.com.cn',
   'login.sina.com.cn',
 };

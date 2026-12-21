@@ -10,6 +10,7 @@ import '../feed/post_snapshot.dart';
 import '../l10n/copy.dart';
 import 'dart:async';
 import 'dart:convert';
+import '../session/request_scheduler.dart';
 import 'message_sync.dart';
 import 'unread_counts.dart';
 import '../diagnostics/diagnostic_log.dart';
@@ -476,7 +477,7 @@ class MessagesApi {
   void _ensureCurrent((String?, Object?) identity) {
     if (_identity != identity) {
       throw const FeedException(Copy.yourAccountHasChangedRefreshNotifications,
-          needsSession: true);
+          needsSession: true, kind: FeedErrorKind.accountChanged);
     }
   }
 
@@ -1252,10 +1253,20 @@ class MessagesApi {
         target: _target(kind, category),
         source: desktop ? DiagnosticSource.desktop : DiagnosticSource.mobile);
     try {
-      final reading = _readSource(kind, page,
-          desktop: desktop, category: category, cursor: cursor, span: span);
+      var demandActive = true;
+      final reading = ReadDemand.whileCurrent(
+          () => demandActive,
+          () => _readSource(kind, page,
+              desktop: desktop,
+              category: category,
+              cursor: cursor,
+              span: span));
       final result = kind == MessageKind.comments || kind == MessageKind.reposts
-          ? await reading.timeout(commentSourceTimeout)
+          ? await reading.timeout(commentSourceTimeout, onTimeout: () {
+              demandActive = false;
+              throw TimeoutException(
+                  'Message source timed out', commentSourceTimeout);
+            })
           : await reading;
       _finishResult(span, result);
       return result;

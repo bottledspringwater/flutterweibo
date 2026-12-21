@@ -17,6 +17,78 @@ import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 
 void main() {
+  for (final silent in [true, false]) {
+    testWidgets('WebIM restores DM details with silent renewal $silent',
+        (tester) async {
+      var reads = 0, renewals = 0, verified = false;
+      final renewal = Completer<bool>();
+      final api = ChatApi(
+          uid: '1',
+          sendText: (_, __) async {},
+          getJson: (uri) async => {
+                'ok': 1,
+                'data': {
+                  'msgs': uri.queryParameters.containsKey('max_id')
+                      ? []
+                      : [
+                          {'id': '501', 'sender_id': '2', 'text': 'Hello'}
+                        ]
+                }
+              });
+      final remote = ChatRemoteApi(
+          uid: '1',
+          post: (_, __) async => {},
+          get: (_, __) async {
+            reads++;
+            if (!verified)
+              throw const FeedException('expired', needsSession: true);
+            return {'direct_messages': []};
+          });
+      await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates
+          ],
+          home: ChatThread(
+              api: api,
+              remote: remote,
+              chat: const (
+                id: '2',
+                group: false,
+                request: false,
+                title: 'Alice',
+                preview: '',
+                unread: 0,
+                avatar: null,
+                ext: null
+              ),
+              onRenewWebIm: () {
+                renewals++;
+                return renewal.future;
+              },
+              onOpenSession: () async => fail('mobile login must stay intact'),
+              onReverifyWebIm: () async {
+                verified = true;
+              })));
+      await tester.pumpAndSettle();
+      final banner = find.byKey(const Key('chat-webim-session-banner'));
+      expect(banner, findsNothing);
+      expect(renewals, 1);
+      verified = silent;
+      renewal.complete(silent);
+      await tester.pumpAndSettle();
+      if (!silent) {
+        expect(banner, findsOneWidget);
+        await tester.tap(find.byKey(const Key('chat-webim-reverify')));
+        await tester.pumpAndSettle();
+      }
+      expect(banner, findsNothing);
+      expect(verified, isTrue);
+      expect(reads, 2);
+      expect(renewals, 1);
+    });
+  }
+
   testWidgets('first top pull refreshes alongside an already visible search',
       (tester) async {
     var reads = 0;

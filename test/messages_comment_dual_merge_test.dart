@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutterweibo/session/request_scheduler.dart';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -63,6 +65,27 @@ Map<String, dynamic> _positions(MessagePage page) =>
         as Map<String, dynamic>;
 
 void main() {
+  test('timed out comment reads relinquish queued demand', () async {
+    final demand = ReadDemand();
+    final pending = Completer<Map<String, dynamic>>();
+    final api = MessagesApi(
+        commentSourceTimeout: const Duration(milliseconds: 10),
+        getJson: (_) async => _mobile([_comment('10')]),
+        getDesktopJson: (_) {
+          demand.join();
+          demand.check();
+          return pending.future;
+        });
+    final result = await api.fetch(MessageKind.comments, 1,
+        commentCategory: CommentCategory.sent);
+    expect(result.source, 'mobile');
+    expect(
+        demand.check,
+        throwsA(isA<FeedException>()
+            .having((e) => e.kind, 'kind', FeedErrorKind.accountChanged)));
+    pending.complete({'ok': 0});
+  });
+
   for (final (kind, comment, mention, mobilePath, desktopPath) in [
     (
       MessageKind.comments,
