@@ -1204,13 +1204,13 @@ void main() {
                         'idstr': '101',
                         'created_at': 'Mon Dec 07 13:11:00 +0800 2026',
                         'text': '问问Gemini',
-                        'user': {'idstr': '11', 'screen_name': '拉面摊子Mk3'},
+                        'user': {'idstr': '11', 'screen_name': '测试用户'},
                         ...entry.value,
                       },
                       {
                         'idstr': '102',
                         'created_at': 'Mon Dec 07 15:17:00 +0800 2026',
-                        'text': '回复@拉面摊子Mk3:只有gemini看懂了 能连通谷歌地图还是太op了',
+                        'text': '回复@测试用户:只有gemini看懂了 能连通谷歌地图还是太op了',
                         'user': {'idstr': '10', 'screen_name': '北极煎饼摊'},
                       },
                     ],
@@ -1231,7 +1231,7 @@ void main() {
         final parent = result.entries.single;
         expect(parent.images, hasLength(3), reason: entry.key);
         expect(parent.replies, hasLength(2), reason: entry.key);
-        expect(parent.replies[0].author, '拉面摊子Mk3', reason: entry.key);
+        expect(parent.replies[0].author, '测试用户', reason: entry.key);
         expect(parent.replies[0].images, isEmpty, reason: entry.key);
         expect(parent.replies[1].author, '北极煎饼摊', reason: entry.key);
         expect(parent.replies[1].images, isEmpty, reason: entry.key);
@@ -1442,19 +1442,19 @@ void main() {
                   'idstr': '501',
                   'created_at': 'Mon Dec 07 13:11:00 +0800 2026',
                   'text': '问问Gemini',
-                  'user': {'idstr': '11', 'screen_name': '拉面摊子Mk3'},
+                  'user': {'idstr': '11', 'screen_name': '测试用户'},
                 },
                 {
                   'idstr': '502',
                   'created_at': 'Mon Dec 07 15:17:00 +0800 2026',
-                  'text': '回复@拉面摊子Mk3:只有gemini看懂了',
+                  'text': '回复@测试用户:只有gemini看懂了',
                   'user': {'idstr': '10', 'screen_name': '北极煎饼摊'},
                 },
                 {
                   'idstr': '503',
                   'created_at': 'Mon Dec 07 15:18:00 +0800 2026',
                   'text': '回复@北极煎饼摊:听说gemini搜索也很猛',
-                  'user': {'idstr': '11', 'screen_name': '拉面摊子Mk3'},
+                  'user': {'idstr': '11', 'screen_name': '测试用户'},
                 },
               ],
             };
@@ -1479,7 +1479,7 @@ void main() {
                     'idstr': '501',
                     'created_at': 'Mon Dec 07 13:11:00 +0800 2026',
                     'text': '问问Gemini',
-                    'user': {'idstr': '11', 'screen_name': '拉面摊子Mk3'},
+                    'user': {'idstr': '11', 'screen_name': '测试用户'},
                     'url_struct': [
                       {
                         'url_title': '评论配图',
@@ -1495,7 +1495,7 @@ void main() {
                   {
                     'idstr': '502',
                     'created_at': 'Mon Dec 07 15:17:00 +0800 2026',
-                    'text': '回复@拉面摊子Mk3:只有gemini看懂了',
+                    'text': '回复@测试用户:只有gemini看懂了',
                     'user': {'idstr': '10', 'screen_name': '北极煎饼摊'},
                   },
                 ],

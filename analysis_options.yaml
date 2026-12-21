@@ -1,8 +1,6 @@
 analyzer:
   exclude:
-    # Vendored dependency and an unused, separately generated starter app.
     - third_party/**
-    - weibo_client/**
     - build/**
     - android/**
     - ios/**

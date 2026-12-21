@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-// Synthetic blue frame / 440 Hz tone, generated locally; see stream_media/README.md.
+// Synthetic blue frame / 440 Hz tone (CC0-1.0), generated locally.
 // Embedded only in tests, never in normal application assets.
 Future<
     ({

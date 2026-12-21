@@ -205,7 +205,7 @@ void main() {
                 'idstr': '500',
                 'text': '微店那个提示的铃声太响了我PTSD了',
                 'comments_count': 2,
-                'user': {'idstr': '42', 'screen_name': '拉面摊子Mk3'},
+                'user': {'idstr': '42', 'screen_name': '测试用户'},
               },
             };
           case '/ajax/statuses/buildComments':
@@ -235,7 +235,7 @@ void main() {
         api: api,
         post: const WeiboPost(
           id: '500',
-          author: '拉面摊子Mk3',
+          author: '测试用户',
           authorUid: '42',
           text: '微店那个提示的铃声太响了我PTSD了',
           comments: 2,
