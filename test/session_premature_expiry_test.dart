@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' as io;
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +22,15 @@ class _Port implements CookiePort {
   Future<void> setCookie(String origin, Cookie cookie) async {
     writes.add(origin);
     (jars[origin] ??= []).add(cookie);
+  }
+}
+
+class _ReadFailingStore extends RestorableStore {
+  bool failReads = false;
+  @override
+  Future<List<Cookie>> read(InAppWebViewController? controller) async {
+    if (failReads) throw StateError('native read failed');
+    return super.read(controller);
   }
 }
 
@@ -386,5 +396,19 @@ void main() {
     expect(await vault.readStored(), isEmpty);
     await vault.restoreToNative(loaded.ssoCookies);
     expect(await vault.readStored(), hasLength(4));
+  });
+
+  test('native read failure after a response cookie write keeps it in memory',
+      () async {
+    final failing = _ReadFailingStore();
+    final session = WebSession(store: failing, backup: MemoryBackup());
+    addTearDown(session.dispose);
+    await session.restore();
+    expect(session.persistenceFailed, isFalse);
+    failing.failReads = true;
+    await session.acceptResponseCookies(
+        [io.Cookie('SUB', 'fresh')..domain = '.weibo.cn'], session.generation);
+    expect(session.snapshot.cookieHeader, 'SUB=fresh');
+    expect(session.persistenceFailed, isTrue);
   });
 }

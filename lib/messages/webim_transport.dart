@@ -421,8 +421,7 @@ class WebImTransport {
       final authRejected = httpStatus == 401 ||
           (!write && httpStatus == 403) ||
           (httpStatus >= 300 && httpStatus < 400);
-      if (const {418, 429, 432}.contains(httpStatus) ||
-          (write && httpStatus == 403)) {
+      if (const {418, 429, 432}.contains(httpStatus)) {
         gate.noteRateLimit(serverDelay(response));
         _cachedIdentity = null;
       } else if (authRejected) {
@@ -440,7 +439,33 @@ class WebImTransport {
       await _guard(context, uri);
       if (response.statusCode != 200) {
         final status = response.statusCode;
-        final rateLimited = write && status == 403;
+        final writeForbidden = write && status == 403;
+        if (writeForbidden) {
+          int? code;
+          try {
+            final decoded = jsonDecode(utf8.decode(bytes.takeBytes()));
+            if (decoded is Map<String, dynamic>) {
+              code = DiagnosticLog.numericCode(decoded['error_code']) ??
+                  DiagnosticLog.numericCode(decoded['errno']) ??
+                  DiagnosticLog.numericCode(decoded['ok']);
+            }
+          } on FormatException {
+            // Treat unreadable 403 responses as challenges.
+          }
+          _cachedIdentity = null;
+          if (code != null && _authErrorCodes.contains(code)) {
+            session.reportAuthenticationRejection(context.generation);
+            throw FeedException(Copy.aWebpageWasReturnedOpenTheLogin,
+                needsSession: true,
+                rateLimited: false,
+                kind: FeedErrorKind.sessionExpired,
+                httpStatus: status,
+                weiboCode: code,
+                endpoint: safePath,
+                source: 'webim');
+          }
+          gate.noteRateLimit(serverDelay(response));
+        }
         if (const {418, 429, 432}.contains(status)) {
           throw FeedException(
             Copy.weiboRateLimitedTryAgainLater,
@@ -460,7 +485,7 @@ class WebImTransport {
             source: 'webim',
           );
         }
-        if (!rateLimited && !authRejected) {
+        if (!writeForbidden && !authRejected) {
           throw FeedException(Copy.unableToLoadConversations,
               kind: FeedErrorKind.invalidResponse,
               httpStatus: status,
@@ -470,8 +495,8 @@ class WebImTransport {
         throw FeedException(
           Copy.aWebpageWasReturnedOpenTheLogin,
           needsSession: true,
-          rateLimited: rateLimited,
-          kind: rateLimited
+          rateLimited: writeForbidden,
+          kind: writeForbidden
               ? FeedErrorKind.wafChallenge
               : FeedErrorKind.sessionExpired,
           httpStatus: status,

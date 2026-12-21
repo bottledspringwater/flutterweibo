@@ -64,6 +64,7 @@ class FeedException implements Exception {
     this.displayMessage, {
     this.needsSession = false,
     this.rateLimited = false,
+    this.localPauseUntilMs,
     this.kind,
     this.httpStatus,
     this.weiboCode,
@@ -78,6 +79,7 @@ class FeedException implements Exception {
       resolveCopy(displayMessage, lookupAppLocalizations(const Locale('zh')));
   final bool needsSession;
   final bool rateLimited;
+  final int? localPauseUntilMs;
   final FeedErrorKind? kind;
   final int? httpStatus;
   final int? weiboCode;
@@ -127,6 +129,7 @@ class FeedException implements Exception {
       displayMessage,
       needsSession: needsSession,
       rateLimited: rateLimited,
+      localPauseUntilMs: localPauseUntilMs,
       kind: kind,
       httpStatus: httpStatus,
       weiboCode: weiboCode,

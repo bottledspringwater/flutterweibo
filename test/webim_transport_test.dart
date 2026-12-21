@@ -144,6 +144,32 @@ void main() {
   });
   void identity([String uid = '1']) =>
       client.responses.add(_Response('{"profile":{"id":"$uid"}}'));
+  for (final (body, auth) in [
+    ('{"error_code":21332}', true),
+    ('{}', false),
+    ('<html>challenge</html>', false),
+  ]) {
+    test('WebIM write 403 classifies $body before pausing', () async {
+      var rejected = 0;
+      session.onAuthenticationRejected = () => rejected++;
+      identity();
+      client.responses.add(_Response(body, statusCode: 403));
+      final kind =
+          auth ? FeedErrorKind.sessionExpired : FeedErrorKind.wafChallenge;
+      await expectLater(
+          transport.post(send, {'uid': '9', 'text': 'x'}, '1'),
+          throwsA(isA<FeedException>()
+              .having((e) => e.displayMessage, 'message',
+                  Copy.deliveryCouldNotBeConfirmedRefreshThe)
+              .having((e) => e.httpStatus, 'status', 403)
+              .having((e) => e.needsSession, 'needsSession', true)
+              .having((e) => e.weiboCode, 'code', auth ? 21332 : null)
+              .having((e) => e.rateLimited, 'limited', !auth)
+              .having((e) => e.kind, 'kind', kind)));
+      expect(rejected, auth ? 1 : 0);
+      expect(session.requests.isRateLimited, !auth);
+    });
+  }
   for (final status in [400, 404, 408, 410, 412, 413, 422]) {
     test('WebIM $status keeps the login intact', () async {
       var rejected = 0;
@@ -657,18 +683,48 @@ void main() {
     ];
     final payload = List.filled(1400, 0x33);
     final rawJpeg = Uint8List.fromList([
-      0xFF, 0xD8,
+      0xFF,
+      0xD8,
       ...app1Gps,
-      0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 0, 0,
+      0xFF,
+      0xDA,
+      0x00,
+      0x08,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
       ...payload,
-      0xFF, 0xD9,
-      0, 0, 0, 16, ...ascii.encode('ftypmp42'), 0, 0, 0, 0,
+      0xFF,
+      0xD9,
+      0,
+      0,
+      0,
+      16,
+      ...ascii.encode('ftypmp42'),
+      0,
+      0,
+      0,
+      0,
     ]);
     final expectedStripped = Uint8List.fromList([
-      0xFF, 0xD8,
-      0xFF, 0xDA, 0x00, 0x08, 1, 1, 0, 0, 0, 0,
+      0xFF,
+      0xD8,
+      0xFF,
+      0xDA,
+      0x00,
+      0x08,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
       ...payload,
-      0xFF, 0xD9,
+      0xFF,
+      0xD9,
     ]);
 
     // Also test detection via magic bytes when extension is .bin.
@@ -693,8 +749,10 @@ void main() {
     expect(chunk0, contains('name="chunks"\r\n\r\n2'));
     expect(chunk0, isNot(contains('GPS_SECRET')));
     expect(chunk1, isNot(contains('ftyp')));
-    expect('$chunk0$chunk1', contains(latin1.decode(expectedStripped.sublist(0, 1024))));
-    expect('$chunk0$chunk1', contains(latin1.decode(expectedStripped.sublist(1024))));
+    expect('$chunk0$chunk1',
+        contains(latin1.decode(expectedStripped.sublist(0, 1024))));
+    expect('$chunk0$chunk1',
+        contains(latin1.decode(expectedStripped.sublist(1024))));
   });
 
   test(
@@ -707,7 +765,16 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
 
     final heicByMagic = await io.File('${dir.path}/shot.dat').writeAsBytes([
-      0, 0, 0, 20, ...ascii.encode('ftypheic'), 0, 0, 0, 0, ...ascii.encode('mif1'),
+      0,
+      0,
+      0,
+      20,
+      ...ascii.encode('ftypheic'),
+      0,
+      0,
+      0,
+      0,
+      ...ascii.encode('mif1'),
     ]);
     final tiffByMagic = await io.File('${dir.path}/scan.bin')
         .writeAsBytes([0x49, 0x49, 0x2A, 0x00, 8, 0, 0, 0]);

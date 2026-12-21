@@ -10,6 +10,7 @@ import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/detail/sub_comment_sheet.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/l10n/copy.dart';
 import 'package:flutterweibo/sharing/post_share_poster.dart';
 import 'package:flutterweibo/supertopics/supertopic_link.dart';
 import 'package:flutterweibo/text/topic_links.dart';
@@ -92,37 +93,76 @@ void main() {
   });
 
   group('detail probes', () {
-    test('hot comments rethrow session and WAF errors from desktop', () async {
-      for (final error in const [
-        FeedException('login', needsSession: true),
-        FeedException('slow down', rateLimited: true),
-        FeedException('challenge', kind: FeedErrorKind.wafChallenge),
-      ]) {
-        final api = PostDetailApi(getJson: (uri) async {
-          if (uri.host == 'weibo.com') throw error;
-          throw StateError('mobile fallback must not run');
-        });
+    const fatal = [
+      FeedException('slow down', rateLimited: true),
+      FeedException('limited', kind: FeedErrorKind.rateLimited),
+      FeedException('changed', kind: FeedErrorKind.accountChanged),
+      FeedException(Copy.yourAccountHasChanged),
+    ];
+    const fallback = [
+      FeedException('login', needsSession: true),
+      FeedException('expired', kind: FeedErrorKind.sessionExpired),
+      FeedException('challenge', kind: FeedErrorKind.wafChallenge),
+    ];
+
+    final probes = <String, Future<Object?> Function(PostDetailApi)>{
+      'hot comments': (api) => api.fetchEntries('123', DetailTab.comments,
+          order: DetailOrder.hot, authorUid: '1'),
+      'replies': (api) => api.fetchReplies('9', authorUid: '1'),
+    };
+
+    for (final probe in probes.entries) {
+      test('${probe.key} rethrow rate limits and account changes', () async {
+        for (final error in fatal) {
+          final api = PostDetailApi(
+            canReadDesktopMedia: () => true,
+            getJson: (uri) async {
+              if (uri.host == 'weibo.com') throw error;
+              throw StateError('mobile fallback must not run');
+            },
+          );
+          await expectLater(probe.value(api), throwsA(same(error)));
+        }
+      });
+
+      test('${probe.key} fall back to mobile on session and WAF errors',
+          () async {
+        for (final error in fallback) {
+          var mobileCalls = 0;
+          final api = PostDetailApi(
+            canReadDesktopMedia: () => true,
+            getJson: (uri) async {
+              if (uri.host == 'weibo.com') throw error;
+              mobileCalls++;
+              throw StateError('mobile reached');
+            },
+          );
+          await expectLater(probe.value(api), throwsStateError);
+          expect(mobileCalls, 1, reason: '${probe.key}: ${error.message}');
+        }
+      });
+    }
+
+    test('folded comments abort without fallback on rate-limit, session or WAF',
+        () async {
+      for (final error in [...fatal, ...fallback]) {
+        final api = PostDetailApi(
+          canReadDesktopMedia: () => true,
+          getJson: (uri) async {
+            if (uri.host == 'weibo.com') throw error;
+            throw StateError('mobile fallback must not run');
+          },
+        );
         await expectLater(
-          api.fetchEntries('123', DetailTab.comments,
-              order: DetailOrder.hot, authorUid: '1'),
+          api.fetchFoldedComments('123',
+              authorUid: '1',
+              order: DetailOrder.hot,
+              existingIds: const {},
+              desktopTried: false,
+              probeSpacing: Duration.zero),
           throwsA(same(error)),
         );
       }
-    });
-
-    test('replies rethrow WAF challenges instead of falling back', () async {
-      const error = FeedException('challenge', kind: FeedErrorKind.wafChallenge);
-      final api = PostDetailApi(
-        canReadDesktopMedia: () => true,
-        getJson: (uri) async {
-          if (uri.host == 'weibo.com') throw error;
-          throw StateError('mobile fallback must not run');
-        },
-      );
-      await expectLater(
-        api.fetchReplies('9', authorUid: '1'),
-        throwsA(same(error)),
-      );
     });
   });
 
@@ -166,7 +206,8 @@ void main() {
       expect(store.entriesFor('2'), hasLength(2));
     });
 
-    test('stale async fetcher and microtask do not revert owner or write across accounts',
+    test(
+        'stale async fetcher and microtask do not revert owner or write across accounts',
         () async {
       final store = EditHistoryStore.instance;
       store.resetForOwner('alice');
@@ -327,7 +368,10 @@ void main() {
               },
             };
           }
-          return {'ok': 1, 'data': {'data': [], 'max': 0}};
+          return {
+            'ok': 1,
+            'data': {'data': [], 'max': 0}
+          };
         },
       );
 
@@ -416,7 +460,10 @@ void main() {
               ],
             };
           }
-          return {'ok': 1, 'data': {'data': [], 'max': 0}};
+          return {
+            'ok': 1,
+            'data': {'data': [], 'max': 0}
+          };
         },
       );
 
@@ -425,8 +472,7 @@ void main() {
       expect(comment.superTopicLinks, {'测试超话': superTopicId});
       expect(comment.copyWith(liked: true).superTopicLinks,
           {'测试超话': superTopicId});
-      expect(comment.withFolded(true).superTopicLinks,
-          {'测试超话': superTopicId});
+      expect(comment.withFolded(true).superTopicLinks, {'测试超话': superTopicId});
 
       final replies = await api.fetchReplies('301');
       final reply = replies.entries.single;
@@ -493,7 +539,8 @@ void main() {
   group('poster limits', () {
     test('decode and preload bounds stay within safe limits', () {
       expect(posterMaxDecodeHeight, lessThanOrEqualTo(8192));
-      expect(posterMaxCroppedDecodeHeight, lessThanOrEqualTo(posterMaxDecodeHeight));
+      expect(posterMaxCroppedDecodeHeight,
+          lessThanOrEqualTo(posterMaxDecodeHeight));
       expect(posterPreloadConcurrency, inInclusiveRange(1, 4));
     });
   });

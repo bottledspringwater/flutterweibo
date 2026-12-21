@@ -38,6 +38,18 @@ class BackgroundBackoffState {
         epoch: epoch ?? this.epoch);
   }
 
+  /// Inherit a scheduler pause without counting a new server rejection.
+  BackgroundBackoffState deferUntil(int untilMs, int nowMs, {String? epoch}) {
+    final limit = nowMs + maxDelay.inMilliseconds;
+    final target = untilMs > limit ? limit : untilMs;
+    final nextRetry = target > retryAtMs ? target : retryAtMs;
+    return BackgroundBackoffState(
+        failures: failures,
+        retryAtMs: nextRetry,
+        epoch: epoch ?? this.epoch,
+        rateLimited: rateLimited || nextRetry > nowMs);
+  }
+
   BackgroundBackoffState rateLimitFailed(int nowMs, {String? epoch}) {
     final delay = const Duration(minutes: 30) * (1 << failures.clamp(0, 4));
     return BackgroundBackoffState(

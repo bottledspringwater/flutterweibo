@@ -502,7 +502,24 @@ class WebSession extends ChangeNotifier {
           for (final c in cookies)
             if (site.acceptsDomain(c.domain)) c.name,
         };
-        var latest = _withKnownMetadata(await _store.read(null));
+        var latest = <Cookie>[];
+        var readFailed = false;
+        try {
+          latest = _withKnownMetadata(await _store.read(null));
+        } catch (_) {
+          // The response was already accepted; keep it in memory and report
+          // that the native store could not be verified or persisted.
+          readFailed = true;
+        }
+        if (readFailed) {
+          if (!current()) return;
+          _cookies = _withKnownMetadata(List<Cookie>.of(_knownCookies));
+          persistenceFailed = true;
+          if (hadSub && loginFingerprint != priorFingerprint) {
+            notifyListeners();
+          }
+          return;
+        }
         final missingPrior = [
           for (final c in priorUsable)
             if (!touchedNames.contains(c.name) &&

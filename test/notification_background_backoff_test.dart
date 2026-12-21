@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/diagnostics/diagnostic_log.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
@@ -8,6 +9,8 @@ import 'package:flutterweibo/messages/notifications/notification_background_runn
 import 'package:flutterweibo/messages/notifications/notification_store.dart';
 import 'package:flutterweibo/messages/notifications/notification_types.dart';
 import 'package:flutterweibo/messages/unread_counts.dart';
+import 'package:flutterweibo/session/web_session.dart';
+import 'package:flutterweibo/session/weibo_transport.dart';
 
 class _Delivery implements NotificationDelivery {
   @override
@@ -118,6 +121,66 @@ void main() {
     expect(skipped.terminalReason, BackgroundCheckReason.rateLimited);
     expect(skipped.nextBackoffState.rateLimited, isTrue);
     expect(stops, 0);
+  });
+
+  test('local pause expires without adding failures', () async {
+    final until = nowMs + 60000;
+    await runner((_) async => throw FeedException('paused',
+        rateLimited: true, localPauseUntilMs: until)).run();
+    expect(backoff.state.retryAtMs, until);
+    expect(backoff.state.failures, 0);
+    expect(backoff.state.rateLimited, isTrue);
+    nowMs = until - 1;
+    final skipped = runner(null);
+    await skipped.run();
+    expect(skipped.terminalReason, BackgroundCheckReason.rateLimited);
+    expect(reads, 0);
+    nowMs = until;
+    final resumed = runner(null);
+    await resumed.run();
+    expect(resumed.terminalState, BackgroundCheckState.checked);
+    expect(reads, 1);
+    expect(backoff.state.isIdle, isTrue);
+  });
+
+  test('local pauses clamp at two hours and preserve longer waits', () {
+    final state = BackgroundBackoffState.none.failed(nowMs, epoch: 'owner');
+    final shorter = state.deferUntil(nowMs + 60000, nowMs);
+    expect(shorter.retryAtMs, state.retryAtMs);
+    expect(shorter.failures, 1);
+    expect(shorter.epoch, 'owner');
+    final capped = shorter.deferUntil(
+        nowMs + const Duration(days: 1).inMilliseconds, nowMs);
+    expect(capped.retryAtMs, nowMs + const Duration(hours: 2).inMilliseconds);
+    expect(capped.failures, 1);
+  });
+
+  test('scheduler and background GET share a pause', () async {
+    final clock = Clock(() => DateTime.fromMillisecondsSinceEpoch(nowMs));
+    await withClock(clock, () async {
+      final session = WebSession();
+      final transport = WeiboTransport(session);
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+      session.requests.noteRateLimit();
+      final until = nowMs + 60000;
+      final paused = throwsA(isA<FeedException>().having(
+          (e) => e.withContext(source: 'test').localPauseUntilMs,
+          'deadline',
+          until));
+      expect(session.requests.check, paused);
+      final uri = Uri.https('m.weibo.cn', '/api/config');
+      await expectLater(
+          transport.getJson(uri, background: true, bypassCache: true), paused);
+      await runner((_) async {
+        await transport.getJson(uri, background: true);
+        return const UnreadCounts();
+      }).run();
+      expect(backoff.state.retryAtMs, until);
+      expect(backoff.state.failures, 0);
+      nowMs = until;
+      expect(session.requests.rateLimitedUntil, isNull);
+    });
   });
 
   test('consecutive network failures back off and success resets', () async {

@@ -156,6 +156,7 @@ class RequestScheduler {
   int _active = 0, _strikes = 0, _revision = 0;
   DateTime? _until, _last;
   bool get isRateLimited => _until?.isAfter(clock.now()) == true;
+  DateTime? get rateLimitedUntil => isRateLimited ? _until : null;
   Future<void> _persisted = Future.value();
   Future<void> get persisted => _persisted;
   void addOwner(String key) {
@@ -268,8 +269,10 @@ class RequestScheduler {
 
   FeedException _denied() {
     RequestStats.app.denied++;
-    return const FeedException(Copy.weiboRateLimitedTryAgainLater,
-        rateLimited: true, kind: FeedErrorKind.rateLimited);
+    return FeedException(Copy.weiboRateLimitedTryAgainLater,
+        localPauseUntilMs: rateLimitedUntil?.millisecondsSinceEpoch,
+        rateLimited: true,
+        kind: FeedErrorKind.rateLimited);
   }
 
   void check() {

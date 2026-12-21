@@ -2,6 +2,7 @@ import 'package:flutterweibo/session/request_scheduler.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
+import 'dart:typed_data';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -54,6 +55,10 @@ class _TestRequest implements io.HttpClientRequest {
 
   final Future<io.HttpClientResponse> Function(_TestRequest) _onClose;
   final body = StringBuffer();
+  @override
+  int contentLength = -1;
+  @override
+  void add(List<int> data) => body.write(String.fromCharCodes(data));
   final rawHeaders = _TestHeaders();
   @override
   io.HttpHeaders get headers => rawHeaders;
@@ -127,6 +132,56 @@ class _TestHttpClient implements io.HttpClient {
 }
 
 void main() {
+  for (final (photo, body, auth, code) in [
+    (false, '{"ok":-100}', true, -100),
+    (false, '{"ok":0,"error_code":"21332"}', true, 21332),
+    (false, '', false, null),
+    (false, '<html>challenge</html>', false, null),
+    (true, '{"errno":-100}', true, -100),
+    (true, '<html>https://passport.weibo.com/login</html>', true, null),
+    (true, '<html>challenge</html>', false, null),
+  ]) {
+    final channel = photo ? 'photo' : 'form';
+    test('desktop $channel 403 classifies "$body"', () async {
+      final client =
+          _TestHttpClient((_, __, ___) async => _TestResponse(403, body));
+      await io.HttpOverrides.runZoned(() async {
+        final session = WebSession(
+            site: WeiboSite.desktop,
+            store: _TestCookieStore(WeiboSite.desktop));
+        final transport = WeiboTransport(session);
+        addTearDown(session.dispose);
+        addTearDown(transport.close);
+        var rejected = 0;
+        session.onAuthenticationRejected = () => rejected++;
+        final result = photo
+            ? transport.uploadDesktopPostPhoto(io.File('unused.jpg'),
+                uid: '1',
+                preparedBytes: Uint8List.fromList([0xff, 0xd8, 0xff]),
+                preparedFormat: 'jpg')
+            : transport.postForm(Uri.https('weibo.com', '/ajax/message/remind'),
+                {'type': 'cmt', 'value': '0'});
+        final message = photo
+            ? Copy.composerPhotoUploadFailed
+            : Copy.unableToConfirmTheResultRefreshBefore;
+        final kind =
+            auth ? FeedErrorKind.sessionExpired : FeedErrorKind.rateLimited;
+        await expectLater(
+            result,
+            throwsA(isA<FeedException>()
+                .having((e) => e.displayMessage, 'message', message)
+                .having((e) => e.httpStatus, 'status', 403)
+                .having((e) => e.weiboCode, 'code', code)
+                .having((e) => e.needsSession, 'needsSession', auth || !photo)
+                .having((e) => e.rateLimited, 'limited', !auth)
+                .having((e) => e.kind, 'kind', kind)));
+        expect(rejected, auth ? 1 : 0);
+        expect(transport.isRateLimited, !auth);
+        expect(client.calls, hasLength(1));
+      }, createHttpClient: (_) => client);
+    });
+  }
+
   test('desktop UID config 403 rejects auth without a pause', () async {
     final client =
         _TestHttpClient((_, __, ___) async => _TestResponse(403, ''));
@@ -376,8 +431,7 @@ void main() {
 
     await io.HttpOverrides.runZoned(() async {
       final desktopSession = WebSession(
-          site: WeiboSite.desktop,
-          store: _TestCookieStore(WeiboSite.desktop));
+          site: WeiboSite.desktop, store: _TestCookieStore(WeiboSite.desktop));
       final desktopA = WeiboTransport(desktopSession);
       final desktopB = WeiboTransport(desktopSession);
       final mobileSession = WebSession(
@@ -443,7 +497,8 @@ void main() {
     }, createHttpClient: (_) => client);
   });
 
-  test('coordinator invalidates identity cache on ok:-100 and limits concurrency to 2',
+  test(
+      'coordinator invalidates identity cache on ok:-100 and limits concurrency to 2',
       () async {
     var configCalls = 0;
     var active = 0;
@@ -465,7 +520,8 @@ void main() {
         gates.add(gate);
         await gate.future;
         active--;
-        return _TestResponse(200, '{"ok":1,"data":{"id":"${uri.queryParameters['id']}"}}');
+        return _TestResponse(
+            200, '{"ok":1,"data":{"id":"${uri.queryParameters['id']}"}}');
       }
       throw StateError('Unexpected $uri');
     });
@@ -527,8 +583,8 @@ void main() {
 
   test('/ajax/message/remind uses form encoding on both postForm and postJson',
       () async {
-    final client = _TestHttpClient(
-        (_, __, ___) async => _TestResponse(200, '{"ok":1,"data":{"result":true}}'));
+    final client = _TestHttpClient((_, __, ___) async =>
+        _TestResponse(200, '{"ok":1,"data":{"result":true}}'));
     await io.HttpOverrides.runZoned(() async {
       final session = WebSession(
           site: WeiboSite.desktop, store: _TestCookieStore(WeiboSite.desktop));
@@ -556,7 +612,8 @@ void main() {
         {'type': 'attitude', 'value': '0'});
   });
 
-  test('rate-limit responses mark rateLimited, avoid 418 needsSession, and guard getSearchHtml',
+  test(
+      'rate-limit responses mark rateLimited, avoid 418 needsSession, and guard getSearchHtml',
       () async {
     for (final status in [418, 429, 432]) {
       expect(
@@ -593,13 +650,15 @@ void main() {
       );
       expect(transport.isRateLimited, isTrue);
       expect(
-        client.calls.single.$3.rawHeaders.values[io.HttpHeaders.acceptLanguageHeader],
+        client.calls.single.$3.rawHeaders
+            .values[io.HttpHeaders.acceptLanguageHeader],
         WeiboSite.acceptLanguage,
       );
     }, createHttpClient: (_) => client);
   });
 
-  test('single 418 rate-limit does not double-count and background fails fast while foreground takes priority',
+  test(
+      'single 418 rate-limit does not double-count and background fails fast while foreground takes priority',
       () async {
     final started = <String>[];
     final firstGate = Completer<void>();
@@ -634,10 +693,10 @@ void main() {
       addTearDown(transport.close);
 
       // Fill both concurrent slots, then enqueue a background request and a foreground request.
-      final f1 =
-          transport.getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '1'}));
-      final f2 =
-          transport.getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '2'}));
+      final f1 = transport
+          .getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '1'}));
+      final f2 = transport
+          .getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '2'}));
       for (var i = 0; i < 6 && statusCalls < 2; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 5));
       }
@@ -647,8 +706,8 @@ void main() {
         Uri.https('m.weibo.cn', '/api/remind/unread', {'n': '1'}),
         background: true,
       );
-      final fgQueued =
-          transport.getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '3'}));
+      final fgQueued = transport
+          .getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': '3'}));
       await Future<void>.delayed(const Duration(milliseconds: 10));
 
       firstGate.complete();
@@ -666,7 +725,8 @@ void main() {
       // Trigger one HTTP 418 rate limit and measure cooldown without blocking.
       await expectLater(
         transport.getJson(Uri.https('m.weibo.cn', '/feed/friends')),
-        throwsA(isA<FeedException>().having((e) => e.rateLimited, 'rateLimited', isTrue)),
+        throwsA(isA<FeedException>()
+            .having((e) => e.rateLimited, 'rateLimited', isTrue)),
       );
       expect(rateLimitHits, 1);
       expect(transport.isRateLimited, isTrue);
@@ -678,7 +738,8 @@ void main() {
           Uri.https('m.weibo.cn', '/api/remind/unread', {'n': '2'}),
           background: true,
         ),
-        throwsA(isA<FeedException>().having((e) => e.rateLimited, 'rateLimited', isTrue)),
+        throwsA(isA<FeedException>()
+            .having((e) => e.rateLimited, 'rateLimited', isTrue)),
       );
       expect(client.calls.length, callsBeforeBg);
     }, createHttpClient: (_) => client);
@@ -751,7 +812,8 @@ void main() {
     final retrySuccessClient = _TestHttpClient((method, uri, req) async {
       getCalls++;
       if (getCalls == 1) {
-        throw const io.HttpException('Connection closed before full header was received');
+        throw const io.HttpException(
+            'Connection closed before full header was received');
       }
       return _TestResponse(200, '{"ok":1,"data":{"items":[]}}');
     });
@@ -763,7 +825,8 @@ void main() {
       addTearDown(session.dispose);
       addTearDown(transport.close);
 
-      final result = await transport.getJson(Uri.https('m.weibo.cn', '/feed/friends'));
+      final result =
+          await transport.getJson(Uri.https('m.weibo.cn', '/feed/friends'));
       expect(result['ok'], 1);
       expect(getCalls, 2);
     }, createHttpClient: (_) => retrySuccessClient);

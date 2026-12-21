@@ -554,7 +554,7 @@ class PostDetailApi {
           return _cursorEntries(json, json['data'], cursor,
               extra: const {'flow': '0'}, source: 'desktop');
         } catch (error) {
-          if (_isFatalProbeError(error)) rethrow;
+          if (_isFatalDesktopFallbackError(error)) rethrow;
           // Start the mobile list from its first page if desktop is unavailable.
         }
       }
@@ -650,13 +650,19 @@ class PostDetailApi {
         extra: {'flow': flow}, source: 'desktop');
   }
 
-  static bool _isFatalProbeError(Object error) =>
+  static bool _isFatalDesktopFallbackError(Object error) =>
       error is FeedException &&
       (error.rateLimited ||
-          error.needsSession ||
           error.effectiveKind == FeedErrorKind.rateLimited ||
-          error.effectiveKind == FeedErrorKind.wafChallenge ||
-          error.effectiveKind == FeedErrorKind.sessionExpired);
+          error.effectiveKind == FeedErrorKind.accountChanged ||
+          error.displayMessage == Copy.yourAccountHasChanged);
+
+  static bool _isFatalProbeError(Object error) =>
+      _isFatalDesktopFallbackError(error) ||
+      (error is FeedException &&
+          (error.needsSession ||
+              error.effectiveKind == FeedErrorKind.wafChallenge ||
+              error.effectiveKind == FeedErrorKind.sessionExpired));
 
   /// User-initiated one-shot probe for folded comments, capped at 1 desktop +
   /// 1 mobile request with spacing and immediate abort on rate-limit/WAF/auth.
@@ -804,10 +810,10 @@ class PostDetailApi {
             sortByTimeDesc: byTime,
             subComment: true);
       } on FeedException catch (error) {
-        if (_isFatalProbeError(error)) rethrow;
+        if (_isFatalDesktopFallbackError(error)) rethrow;
         // Fall back to mobile replies if desktop buildComments rejects.
       } catch (error) {
-        if (_isFatalProbeError(error)) rethrow;
+        if (_isFatalDesktopFallbackError(error)) rethrow;
         // Fall back to mobile replies.
       }
     }
