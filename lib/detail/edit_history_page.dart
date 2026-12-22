@@ -572,24 +572,6 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
                             const SizedBox(height: 10),
                             Wrap(spacing: 6, runSpacing: 6, children: images),
                           ],
-                          const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.history_rounded,
-                                size: 14,
-                                color: colors.primary,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                strings.editHistoryTapToRestore,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: colors.primary,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ],
-                          ),
                         ],
                       ),
                     ),
@@ -647,7 +629,6 @@ class _RestoredPostVersionPageState extends State<_RestoredPostVersionPage> {
     final colors = theme.colorScheme;
     final entry = widget.entries[_index];
     final versionLabel = _versionLabel(strings, _index, widget.entries.length);
-    final timeLabel = _entryTimeLabel(context, entry);
     final restoredPost = entry.toPost(widget.basePost);
 
     return Scaffold(
@@ -668,115 +649,76 @@ class _RestoredPostVersionPageState extends State<_RestoredPostVersionPage> {
       ),
       body: Column(
         children: [
-          Container(
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: colors.surfaceContainerLow,
-              border: Border(
-                bottom: BorderSide(
-                  color: colors.outlineVariant.withValues(alpha: .45),
-                  width: .5,
+          if (widget.entries.length > 1)
+            Container(
+              width: double.infinity,
+              decoration: BoxDecoration(
+                color: colors.surfaceContainerLow,
+                border: Border(
+                  bottom: BorderSide(
+                    color: colors.outlineVariant.withValues(alpha: .45),
+                    width: .5,
+                  ),
                 ),
               ),
-            ),
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
                   children: [
-                    Icon(
-                      Icons.history_rounded,
-                      size: 16,
-                      color: colors.primary,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        strings.editHistoryRestoredBanner(versionLabel),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelMedium?.copyWith(
-                          color: colors.onSurface,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    if (timeLabel.isNotEmpty) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        timeLabel,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                    for (var i = 0; i < widget.entries.length; i++) ...[
+                      if (i > 0) const SizedBox(width: 8),
+                      AppPressable(
+                        borderRadius: BorderRadius.circular(appCapsuleRadius),
+                        haptic: false,
+                        enableFeedback: false,
+                        onPressed: i == _index
+                            ? null
+                            : () {
+                                unawaited(AppHaptics.selection(context));
+                                setState(() => _index = i);
+                              },
+                        child: AnimatedContainer(
+                          duration: appReduceMotion(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: i == _index
+                                ? colors.primary.withValues(alpha: .16)
+                                : colors.surfaceContainerHighest
+                                    .withValues(alpha: .55),
+                            borderRadius:
+                                BorderRadius.circular(appCapsuleRadius),
+                            border: Border.all(
+                              color: i == _index
+                                  ? colors.primary.withValues(alpha: .55)
+                                  : colors.outlineVariant
+                                      .withValues(alpha: .4),
+                              width: .8,
+                            ),
+                          ),
+                          child: Text(
+                            _versionLabel(strings, i, widget.entries.length),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: i == _index
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                              fontWeight: i == _index
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                            ),
+                          ),
                         ),
                       ),
                     ],
                   ],
                 ),
-                if (widget.entries.length > 1) ...[
-                  const SizedBox(height: 8),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: [
-                        for (var i = 0; i < widget.entries.length; i++) ...[
-                          if (i > 0) const SizedBox(width: 8),
-                          AppPressable(
-                            borderRadius:
-                                BorderRadius.circular(appCapsuleRadius),
-                            haptic: false,
-                            enableFeedback: false,
-                            onPressed: i == _index
-                                ? null
-                                : () {
-                                    unawaited(AppHaptics.selection(context));
-                                    setState(() => _index = i);
-                                  },
-                            child: AnimatedContainer(
-                              duration: appReduceMotion(context)
-                                  ? Duration.zero
-                                  : const Duration(milliseconds: 160),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 11,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: i == _index
-                                    ? colors.primary.withValues(alpha: .16)
-                                    : colors.surfaceContainerHighest
-                                        .withValues(alpha: .55),
-                                borderRadius:
-                                    BorderRadius.circular(appCapsuleRadius),
-                                border: Border.all(
-                                  color: i == _index
-                                      ? colors.primary.withValues(alpha: .55)
-                                      : colors.outlineVariant
-                                          .withValues(alpha: .4),
-                                  width: .8,
-                                ),
-                              ),
-                              child: Text(
-                                _versionLabel(
-                                    strings, i, widget.entries.length),
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: i == _index
-                                      ? colors.primary
-                                      : colors.onSurfaceVariant,
-                                  fontWeight: i == _index
-                                      ? FontWeight.w600
-                                      : FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
-          ),
           Expanded(
             child: SingleChildScrollView(
               padding: EdgeInsets.only(

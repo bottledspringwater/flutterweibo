@@ -738,6 +738,16 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
     FloatingVideoManager.instance.setCollapsed(false);
     MediaSystemControl.isInPictureInPicture.addListener(_changed);
     VideoPlaybackSettings.floatingPosition.addListener(_changed);
+    _scheduleHideIfVideo();
+  }
+
+  void _scheduleHideIfVideo() {
+    final session = FloatingVideoManager.instance.session;
+    if (session != null && !session.audioOnly) {
+      _scheduleHide();
+    } else {
+      _hideTimer?.cancel();
+    }
   }
 
   @override
@@ -802,7 +812,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
         FloatingVideoManager.instance.setCollapsed(false);
         _dragOffset = null;
         _showControls = true;
-        _hideTimer?.cancel();
+        _scheduleHideIfVideo();
       }
     });
   }
@@ -826,6 +836,7 @@ class _FloatingVideoHostState extends State<FloatingVideoHost> {
       _collapsed = false;
       _showControls = true;
     });
+    _scheduleHideIfVideo();
   }
 
   void _onVideoTap() {

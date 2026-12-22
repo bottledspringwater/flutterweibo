@@ -260,6 +260,7 @@ mixin VideoOrientation on VideoPlaybackCore {
       _suppressedPromptOrientation = null;
     });
     _applyChromeFullscreen(true);
+    syncControlsAutoHide(reset: true);
     unawaited(MediaSystemControl.setVideoFullscreenOrientation(
       owner: keepScreenOnOwner,
       mode: _fullscreenModeFor(side),
@@ -286,6 +287,7 @@ mixin VideoOrientation on VideoPlaybackCore {
       if (physicallySideways) _suppressedPromptOrientation = latest.orientation;
     });
     _applyChromeFullscreen(false);
+    syncControlsAutoHide(reset: true);
     unawaited(MediaSystemControl.setVideoFullscreenOrientation(
       owner: keepScreenOnOwner,
       mode: pin

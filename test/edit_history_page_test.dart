@@ -679,20 +679,27 @@ void main() {
         expect(find.text('当前版本'), findsOneWidget);
         expect(find.text('第 1 次编辑'), findsOneWidget);
         expect(find.text('原始版本'), findsOneWidget);
-        expect(find.text('点击还原查看'), findsNWidgets(3));
+        expect(find.text('点击还原查看'), findsNothing);
 
         // Tap the original version card to open the full restored post view.
         await tester.tap(find.text('原始版本'));
         await tester.pumpAndSettle();
 
-        // Restored PostCard should render the author, original text, banner,
+        // Restored PostCard should render the author, original text, AppBar title,
         // and hide the blue "已编辑" badge inside the restored snapshot.
         final restoredCard = tester.widget<PostCard>(find.byType(PostCard));
         expect(restoredCard.detailLayout, isTrue);
         expect(restoredCard.showMetrics, isFalse);
         expect(restoredCard.showEditBadge, isFalse);
         expect(restoredCard.post.text, '最早发布的原始版本正文');
-        expect(find.text('正在还原查看 · 原始版本'), findsOneWidget);
+        expect(find.textContaining('正在还原查看'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('原始版本'),
+          ),
+          findsOneWidget,
+        );
         expect(find.text('地下偶像相关揭示板'), findsOneWidget);
         expect(find.text('已编辑'), findsNothing);
 
@@ -702,7 +709,13 @@ void main() {
 
         final switchedCard = tester.widget<PostCard>(find.byType(PostCard));
         expect(switchedCard.post.text, '第一次编辑的中间版本');
-        expect(find.text('正在还原查看 · 第 1 次编辑'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('第 1 次编辑'),
+          ),
+          findsOneWidget,
+        );
       },
     );
   });

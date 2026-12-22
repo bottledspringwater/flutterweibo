@@ -472,7 +472,9 @@ class _ChatThreadState extends State<ChatThread>
                                 ])))),
                   if (controller.replyTarget case final target?)
                     _replyPreview(target, strings),
-                  if (controller.sendError case final message?)
+                  if (controller.sendError case final message?
+                      when message != controller.readError ||
+                          controller.awayFromLatest)
                     Padding(
                         padding: const EdgeInsets.all(8),
                         child: UiText(message)),

@@ -1188,7 +1188,6 @@ class _SearchPageState extends State<SearchPage> {
             key: ValueKey('search-uid-lookup-$uid'),
             icon: Icons.person_search_rounded,
             title: strings.searchLookupByUidTitle(uid),
-            subtitle: strings.searchLookupByUidSubtitle,
             onTap: () => _user(uid),
           ),
         ],

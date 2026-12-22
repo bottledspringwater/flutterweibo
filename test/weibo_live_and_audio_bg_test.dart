@@ -1,8 +1,10 @@
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/floating_video_overlay.dart';
+import 'package:flutterweibo/feed/live_stream_badge.dart';
 import 'package:flutterweibo/feed/media_system_control.dart';
 import 'package:flutterweibo/feed/video_playback_settings.dart';
 import 'package:flutterweibo/feed/video_viewer.dart';
@@ -10,7 +12,10 @@ import 'package:flutterweibo/feed/weibo_live_api.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/main.dart'
     show runWithCancelableLoading, showUnplayableLinkDialog;
+import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:video_player/video_player.dart'
+    show VideoPlayer, VideoPlayerController;
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
 import 'video_viewer_test.dart' show TestVideoPlatform;
@@ -559,5 +564,206 @@ void main() {
     VideoPlaybackSettings.resetForTest(muteVideo: true);
     expect(VideoPlaybackSettings.recordQuickVideoMute(), isFalse);
     VideoPlaybackSettings.resetForTest();
+  });
+
+  testWidgets(
+      'Live stream starts unmuted even when muteVideo is true and never triggers video mute habit prompt',
+      (tester) async {
+    const liveVideo = PostVideo(
+      title: '测试直播间',
+      pageUrl: 'https://weibo.com/l/wblive/p/show/1022:999999',
+      streamUrl: 'https://plwb20.live.weibo.com/test.m3u8',
+      isLive: true,
+      liveId: '1022:999999',
+    );
+    VideoPlaybackSettings.resetForTest(muteVideo: true);
+    expect(VideoPlaybackSettings.muteLiveStream.value, isFalse);
+
+    await tester.pumpWidget(buildApp(const VideoViewer(video: liveVideo)));
+    await tester.pumpAndSettle();
+
+    expect(nativeVideo.volumes.last, 1.0);
+    expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+    expect(
+      mediaCalls
+          .lastWhere((c) => c.method == 'setAudioMixWithOthers')
+          .arguments,
+      isFalse,
+    );
+    expect(
+        mediaCalls.where((c) => c.method == 'updateNowPlaying'), isNotEmpty);
+
+    await tester.tap(find.byIcon(Icons.volume_up_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.volume_off_rounded), findsOneWidget);
+
+    await tester
+        .pumpWidget(buildApp(const SizedBox.shrink(), navKey: GlobalKey()));
+    await tester.pump();
+    await tester.pumpWidget(
+      buildApp(const VideoViewer(key: ValueKey('live-2'), video: liveVideo)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.volume_up_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('已连续静音播放？可开启“视频默认静音播放”'), findsNothing);
+    expect(VideoPlaybackSettings.showedMuteVideoHint, isFalse);
+  });
+
+  testWidgets(
+      'muteLiveStream mutes live streams independently and can be toggled in live more options',
+      (tester) async {
+    const vod = PostVideo(
+      title: '普通视频',
+      streamUrl: 'https://f.video.weibocdn.com/sample.mp4',
+    );
+    const liveVideo = PostVideo(
+      title: '测试直播间',
+      pageUrl: 'https://weibo.com/l/wblive/p/show/1022:999999',
+      streamUrl: 'https://plwb20.live.weibo.com/test.m3u8',
+      isLive: true,
+      liveId: '1022:999999',
+    );
+    VideoPlaybackSettings.resetForTest(muteVideo: false, muteLiveStream: true);
+
+    await tester.pumpWidget(buildApp(const VideoViewer(video: vod)));
+    await tester.pumpAndSettle();
+    expect(nativeVideo.volumes.last, 1.0);
+    expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+
+    await tester.pumpWidget(
+      buildApp(const VideoViewer(key: ValueKey('live-muted'), video: liveVideo)),
+    );
+    await tester.pumpAndSettle();
+    expect(nativeVideo.volumes.last, 0.0);
+    expect(find.byIcon(Icons.volume_off_rounded), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    expect(find.text('直播默认静音：已开启'), findsOneWidget);
+    await tester.tap(find.text('直播默认静音：已开启'));
+    await tester.pumpAndSettle();
+
+    expect(VideoPlaybackSettings.muteLiveStream.value, isFalse);
+    expect(find.text('已关闭直播默认静音（默认打开声音）'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.more_horiz));
+    await tester.pumpAndSettle();
+    expect(find.text('直播默认静音：已关闭'), findsOneWidget);
+  });
+
+  testWidgets(
+      'live replay follows muteVideo while active broadcast follows muteLiveStream',
+      (tester) async {
+    final replayVideo = const WeiboLiveRoom(
+      liveId: '1022:1',
+      state: WeiboLiveState.replay,
+      streamUrl: 'https://vod.weibo.com/replay.m3u8',
+    ).toPostVideo();
+    final liveBroadcast = const WeiboLiveRoom(
+      liveId: '1022:2',
+      state: WeiboLiveState.live,
+      streamUrl: 'https://plwb20.live.weibo.com/live.m3u8',
+    ).toPostVideo();
+    VideoPlaybackSettings.resetForTest(muteVideo: true, muteLiveStream: false);
+
+    await tester.pumpWidget(buildApp(VideoViewer(video: replayVideo)));
+    await tester.pumpAndSettle();
+    expect(nativeVideo.volumes.last, 0.0);
+    expect(find.byIcon(Icons.volume_off_rounded), findsOneWidget);
+
+    await tester.pumpWidget(
+      buildApp(VideoViewer(key: const ValueKey('live-on'), video: liveBroadcast)),
+    );
+    await tester.pumpAndSettle();
+    expect(nativeVideo.volumes.last, 1.0);
+    expect(find.byIcon(Icons.volume_up_rounded), findsOneWidget);
+  });
+
+  testWidgets(
+      'live stream playback auto-hides top and bottom chrome after 5s and reveals on tap',
+      (tester) async {
+    const liveVideo = PostVideo(
+      title: '自动隐藏直播间',
+      pageUrl: 'https://weibo.com/l/wblive/p/show/1022:999999',
+      streamUrl: 'https://plwb20.live.weibo.com/test.m3u8',
+      isLive: true,
+      liveId: '1022:999999',
+    );
+    await tester.pumpWidget(buildApp(const VideoViewer(video: liveVideo)));
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.more_horiz).hitTestable(), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('video-live-badge')).hitTestable(),
+        findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byIcon(Icons.more_horiz).hitTestable(), findsNothing);
+    expect(
+        find.byKey(const ValueKey('video-live-badge')).hitTestable(),
+        findsNothing);
+    expect(find.byType(GlassCircleButton).hitTestable(), findsNothing);
+    expect(
+      tester
+          .widget<VideoPlayer>(find.byType(VideoPlayer))
+          .controller
+          .value
+          .isPlaying,
+      isTrue,
+    );
+
+    await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
+    await tester.pump(kDoubleTapTimeout);
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.more_horiz).hitTestable(), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('video-live-badge')).hitTestable(),
+        findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byIcon(Icons.more_horiz).hitTestable(), findsNothing);
+    expect(
+        find.byKey(const ValueKey('video-live-badge')).hitTestable(),
+        findsNothing);
+  });
+
+  testWidgets(
+      'floating live video window auto-hides controls after 3s on minimize and shows compact LIVE badge',
+      (tester) async {
+    const liveVideo = PostVideo(
+      title: '小窗直播间',
+      pageUrl: 'https://weibo.com/l/wblive/p/show/1022:888888',
+      streamUrl: 'https://plwb20.live.weibo.com/floating.m3u8',
+      isLive: true,
+      liveId: '1022:888888',
+    );
+    await tester.pumpWidget(buildApp(const Scaffold()));
+    final controller = VideoPlayerController.networkUrl(
+      Uri.parse(liveVideo.streamUrl!),
+    );
+    await controller.initialize();
+    await controller.play();
+    FloatingVideoManager.instance.minimize(FloatingVideoSession(
+      video: liveVideo,
+      controller: controller,
+      audioOnly: false,
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+    expect(find.byType(LiveStreamBadge), findsNothing);
+
+    await tester.pump(const Duration(seconds: 3, milliseconds: 100));
+    expect(find.byIcon(Icons.close_rounded), findsNothing);
+    expect(find.byType(LiveStreamBadge), findsOneWidget);
+
+    FloatingVideoManager.instance.close();
+    await tester.pumpAndSettle();
   });
 }

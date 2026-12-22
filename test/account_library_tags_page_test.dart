@@ -35,9 +35,10 @@ Map<String, dynamic> posts(String text, {bool more = false}) => {
     };
 
 void main() {
-  testWidgets('standalone favorites filter opens the picker and shows the tag',
+  testWidgets(
+      'standalone favorites uses top tab dropdown without duplicate filter bar',
       (tester) async {
-    await mount(tester, (uri) async {
+    Future<Map<String, dynamic>> get(Uri uri) async {
       if (uri.path == '/ajax/statuses/config') return {'ok': 1, 'data': 42};
       if (uri.path == '/ajax/favorites/tags') {
         return {
@@ -49,19 +50,61 @@ void main() {
         };
       }
       return posts('内容');
-    });
+    }
+
+    await mount(tester, get);
     await tester.pumpAndSettle();
-    final filter = find.byKey(const ValueKey<String>('account-library-tag-filter'));
-    expect(filter, findsOneWidget);
-    expect(find.descendant(of: filter, matching: find.text('全部收藏')),
-        findsOneWidget);
-    await tester.tap(filter);
+    expect(
+      find.byKey(const ValueKey<String>('account-library-tag-filter')),
+      findsNothing,
+    );
+    await tester.tap(find.text('收藏'));
     await tester.pumpAndSettle();
     expect(find.text('收藏标签'), findsOneWidget);
     await tester.tap(find.text('资料'));
     await tester.pumpAndSettle();
-    expect(find.descendant(of: filter, matching: find.text('收藏标签 · 资料')),
-        findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('library-tab-AccountLibraryTab.favorites')),
+        matching: find.text('资料'),
+      ),
+      findsOneWidget,
+    );
+
+    // Embedded profile mode retains its inline filter pill.
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: Scaffold(
+        body: AccountLibraryPage(
+          uid: '42',
+          embeddedTab: AccountLibraryTab.favorites,
+          api: AccountLibraryApi(getJson: get),
+          detailApi: PostDetailApi(getJson: get),
+          onLogin: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final embeddedFilter =
+        find.byKey(const ValueKey<String>('account-library-tag-filter'));
+    expect(embeddedFilter, findsOneWidget);
+    expect(
+      find.descendant(of: embeddedFilter, matching: find.text('收藏')),
+      findsOneWidget,
+    );
+    await tester.tap(embeddedFilter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('资料'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: embeddedFilter, matching: find.text('资料')),
+      findsOneWidget,
+    );
   });
 
   testWidgets(

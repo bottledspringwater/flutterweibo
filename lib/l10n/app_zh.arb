@@ -1433,15 +1433,6 @@
       }
     }
   },
-  "editHistoryTapToRestore": "点击还原查看",
-  "editHistoryRestoredBanner": "正在还原查看 · {version}",
-  "@editHistoryRestoredBanner": {
-    "placeholders": {
-      "version": {
-        "type": "String"
-      }
-    }
-  },
   "longPressToComposeHint": "请长按底栏加号发微博",
   "meTabPosts": "微博",
   "meTabComments": "评论",
@@ -1566,7 +1557,7 @@
   "followGroupsSearchFollowingHint": "搜索已关注的人",
   "followGroupsManage": "管理分组",
   "followGroupsSpecialFollow": "特别关注",
-  "followGroupsNoCustomYet": "还没有自定义分组，点击下方新建",
+  "followGroupsNoCustomYet": "暂无自定义分组",
   "settingsVideoBackgroundExit": "视频退到后台时",
   "settingsVideoPageExit": "返回上一页时视频",
   "videoExitBehaviorOff": "停止播放",
@@ -1838,7 +1829,7 @@
   "feedGapLoadFailedTapRetry": "补齐失败，轻点重试",
   "detailFoldedLoadFailedRetry": "加载失败，轻点重试",
   "returnToReadingUpdated": "原位置内容已更新",
-  "pollMoreOptionsCount": "共 {count} 个选项，点开查看全部",
+  "pollMoreOptionsCount": "共 {count} 个选项",
   "@pollMoreOptionsCount": {
     "placeholders": {
       "count": {
@@ -1867,10 +1858,14 @@
       }
     }
   },
-  "searchLookupByUidSubtitle": "直接按微博数字 UID 跳转或切到用户搜索",
   "searchClearActiveFilters": "重置筛选",
   "viewEditHistory": "查看编辑记录",
   "editHistoryAddedMedia": "新增",
   "editHistoryRemovedMedia": "已移除",
-  "postAuthorBadge": "作者"
+  "postAuthorBadge": "作者",
+  "settingsMuteLiveStream": "直播默认静音播放",
+  "liveMenuDefaultMuteEnabled": "直播默认静音：已开启",
+  "liveMenuDefaultMuteDisabled": "直播默认静音：已关闭",
+  "liveDefaultMuteEnabledToast": "已开启直播默认静音播放",
+  "liveDefaultMuteDisabledToast": "已关闭直播默认静音（默认打开声音）"
 }

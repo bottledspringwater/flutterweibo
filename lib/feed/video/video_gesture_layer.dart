@@ -33,6 +33,8 @@ mixin VideoGestureLayer on VideoPlaybackCore {
   double _dragLevel = 0.5;
   Timer? _hudTimer;
   Timer? _boostLockedHudTimer;
+  @override
+  bool get isGestureActive => _boosting || _dragEdge != null;
   bool get _canLockBoost => _boosting && baseSpeed != 2.0;
   _VideoEdge? _edge(double x, double width) {
     if (x < width * .35) return _VideoEdge.left;
@@ -85,6 +87,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
     });
     unawaited(AppHaptics.medium(context));
     unawaited(applyVideoChange(() => player.setPlaybackSpeed(2)));
+    syncControlsAutoHide();
   }
 
   void _updateBoostLock(LongPressMoveUpdateDetails details) {
@@ -121,6 +124,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
       _boostLockedHudTimer = Timer(_boostLockedHudDuration, () {
         if (mounted) update(() => _boostLockedHud = false);
       });
+      syncControlsAutoHide(reset: true);
       return;
     }
     update(() {
@@ -130,6 +134,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
     if (playerController case final player?) {
       unawaited(applyVideoChange(() => player.setPlaybackSpeed(baseSpeed)));
     }
+    syncControlsAutoHide(reset: true);
   }
 
   void _seek(_VideoEdge? edge) {
@@ -150,6 +155,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
       _levelHud = null;
     });
     _hideHudAfter(const Duration(milliseconds: 800));
+    syncControlsAutoHide(reset: true);
     unawaited(AppHaptics.light(context));
     unawaited(
         applyVideoChange(() => player.seekTo(Duration(microseconds: micros))));
@@ -162,6 +168,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
     }
     _dragEdge = edge;
     if (edge == null) return;
+    syncControlsAutoHide();
     _dragLevel = edge == _VideoEdge.left ? _brightness : _volume;
     // Refresh from real hardware so the first drag aligns with actual OS level.
     if (edge == _VideoEdge.left) {
@@ -223,6 +230,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
   void finishLevelDrag() {
     if (_dragEdge == null) return;
     _dragEdge = null;
+    syncControlsAutoHide(reset: true);
     if (_levelHud != null) _hideHudAfter(const Duration(milliseconds: 600));
   }
 

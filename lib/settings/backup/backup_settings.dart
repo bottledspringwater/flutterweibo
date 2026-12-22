@@ -118,6 +118,7 @@ class BackupSettings {
         detailActionBarSide: DetailActionBarSettings.side.value,
         autoPlayVideo: VideoPlaybackSettings.autoPlayVideo.value,
         muteVideo: VideoPlaybackSettings.muteVideo.value,
+        muteLiveStream: VideoPlaybackSettings.muteLiveStream.value,
         loopVideo: VideoPlaybackSettings.loopVideo.value,
         muteLivePhoto: VideoPlaybackSettings.muteLivePhoto.value,
         videoGestures: VideoPlaybackSettings.gesturesEnabled.value,
@@ -230,6 +231,12 @@ class BackupSettings {
       await write(
         () => VideoPlaybackSettings.setMuteVideo(value.muteVideo ?? false),
         () => VideoPlaybackSettings.setMuteVideo(old.muteVideo!),
+      );
+      await write(
+        () => VideoPlaybackSettings.setMuteLiveStream(
+            value.muteLiveStream ?? false),
+        () => VideoPlaybackSettings.setMuteLiveStream(
+            old.muteLiveStream ?? false),
       );
       await write(
         () => VideoPlaybackSettings.setLoopVideo(value.loopVideo ?? false),

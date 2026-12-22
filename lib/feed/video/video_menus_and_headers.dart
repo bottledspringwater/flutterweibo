@@ -127,14 +127,35 @@ Future<VideoExitBehavior?> pickVideoExitBehavior(
     );
 
 List<MediaShareExtraAction> buildVideoPlaybackMenuActions(
-  BuildContext context,
-) {
+  BuildContext context, {
+  bool isLive = false,
+}) {
   final strings = AppLocalizations.of(context) ??
       lookupAppLocalizations(Localizations.localeOf(context));
+  final liveMuted = VideoPlaybackSettings.muteLiveStream.value;
   final bgBehavior = VideoPlaybackSettings.backgroundExitBehavior.value;
   final pageBehavior = VideoPlaybackSettings.pageExitBehavior.value;
   final gestures = VideoPlaybackSettings.gesturesEnabled.value;
   return [
+    if (isLive)
+      MediaShareExtraAction(
+        label: liveMuted
+            ? strings.liveMenuDefaultMuteEnabled
+            : strings.liveMenuDefaultMuteDisabled,
+        icon: liveMuted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+        onSelected: () async {
+          final next = !VideoPlaybackSettings.muteLiveStream.value;
+          await VideoPlaybackSettings.setMuteLiveStream(next);
+          if (context.mounted) {
+            showAppToast(
+              context,
+              next
+                  ? strings.liveDefaultMuteEnabledToast
+                  : strings.liveDefaultMuteDisabledToast,
+            );
+          }
+        },
+      ),
     MediaShareExtraAction(
       label: strings.videoMenuBackgroundExit(
         videoExitBehaviorLabel(strings, bgBehavior),
@@ -213,10 +234,11 @@ Future<void> showVideoMoreOptionsSheet(
   BuildContext context, {
   VoidCallback? onOpenOriginal,
   String? originalLabel,
+  bool isLive = false,
 }) async {
   final strings = AppLocalizations.of(context) ??
       lookupAppLocalizations(Localizations.localeOf(context));
-  final extras = buildVideoPlaybackMenuActions(context);
+  final extras = buildVideoPlaybackMenuActions(context, isLive: isLive);
   final choice = await showAppActionSheet<Object>(
     context,
     title: strings.moreOptions,
@@ -273,6 +295,7 @@ List<Widget> videoViewerActions(
           context,
           onOpenOriginal: original,
           originalLabel: strings.liveOpenWebRoom,
+          isLive: true,
         )),
       ),
     ];
