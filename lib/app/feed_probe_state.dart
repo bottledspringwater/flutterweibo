@@ -1,0 +1,247 @@
+import 'dart:async';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart' as secure;
+import 'package:material_ui/material_ui.dart';
+
+import '../detail/original_post_draft.dart';
+import '../detail/post_detail_api.dart';
+import '../diagnostics/diagnostic_log.dart';
+import '../feed/account_library_api.dart';
+import '../feed/desktop_feed_api.dart';
+import '../feed/feed_data.dart';
+import '../feed/weibo_api.dart';
+import '../messages/message_cache.dart';
+import '../messages/messages_api.dart';
+import '../messages/webim_transport.dart';
+import '../navigation/client_shell.dart';
+import '../performance/background_work.dart';
+import '../profile/profile_api.dart';
+import '../profile/profile_cache.dart';
+import '../profile/subscription_store.dart';
+import '../search/search_history_store.dart';
+import '../session/account_session.dart';
+import '../session/guest_cookie_bootstrap.dart';
+import '../session/login_sessions.dart';
+import '../session/saved_accounts_store.dart';
+import '../session/sso_session_renewer.dart';
+import '../session/web_session.dart';
+import '../session/weibo_site.dart';
+import '../session/weibo_transport.dart';
+import 'feed_probe_page.dart';
+
+const draftStorage = secure.FlutterSecureStorage(
+  aOptions: secure.AndroidOptions(
+      resetOnError: false, storageNamespace: 'weibo_drafts'),
+  iOptions: secure.IOSOptions(
+      accountName: 'weibo_drafts',
+      accessibility: secure.KeychainAccessibility.first_unlock_this_device),
+);
+
+/// Session services and identity shared by the coordinators for one feed page.
+abstract class FeedProbeState extends State<FeedProbePage>
+    with WidgetsBindingObserver {
+  WebSession get mobileSession => widget.session;
+  late final desktopSession =
+      widget.desktopSession ?? WebSession(site: WeiboSite.desktop);
+  late final loginSessions = LoginSessions([mobileSession, desktopSession]);
+  late final ssoVault =
+      widget.ssoVault ?? widget.ssoRenewer?.ssoVault ?? SsoCookieVault();
+  SilentSsoRenewer? ownedSsoRenewer;
+  late final ssoRenewer = widget.ssoRenewer ??
+      (ownedSsoRenewer = SilentSsoRenewer(
+          mobileSession: mobileSession,
+          desktopSession: desktopSession,
+          ssoVault: ssoVault));
+  late final savedAccounts = widget.savedAccounts ?? SavedAccountsStore();
+  late final draftsBox = widget.draftsBox ?? DraftsBoxStore(draftStorage);
+  late final draftSessionChanges =
+      Listenable.merge([mobileSession, accountSession]);
+  String? get draftOwner =>
+      changingSession ? null : accountSession.verifiedUid ?? messageUid;
+  ({
+    String uid,
+    int generation,
+    String fingerprint,
+    Future<bool> verified
+  })? desktopAccountCheck;
+
+  late final guestCookies = GuestCookieBootstrap(mobileSession);
+  late final transport =
+      WeiboTransport(mobileSession, diagnostics: DiagnosticLog.app);
+  late final desktopTransport =
+      WeiboTransport(desktopSession, diagnostics: DiagnosticLog.app);
+  late final desktopApi = DesktopFeedApi(getJson: desktopTransport.getJson);
+  final subscriptionStores = <String, SubscriptionStore>{};
+  late final libraryApi = AccountLibraryApi(
+      getJson: desktopTransport.getJson,
+      postForm: desktopTransport.postForm,
+      generation: () => desktopSession.generation);
+  late final webIm =
+      WebImTransport(session: desktopSession, owner: () => messageUid);
+  late final detailApi = PostDetailApi(
+      getJson: getSessionJson,
+      canReadDesktopMedia: () =>
+          accountSession.isLoggedIn &&
+          desktopSession.loginFingerprint != null &&
+          !desktopTransport.isRateLimited);
+  late final weiboApi = WeiboApi(getJson: getSessionJson);
+  ({int generation, String? serverUid, bool needsSession})? lastAccountConfig;
+  late final accountSession = AccountSession(
+      session: mobileSession,
+      silentRenew: (expectedUid) => ssoRenewer.renewMobile(expectedUid),
+      knownUid: () => offlineMessageUid != null &&
+              (mobileSession.loginFingerprint == null ||
+                  mobileSession.loginFingerprint == offlineMessageFingerprint)
+          ? offlineMessageUid
+          : null,
+      getJson: (uri) async {
+        final generation = mobileSession.generation;
+        try {
+          final json = await transport.getJson(uri,
+              restoreSession: false, bypassCache: true);
+          if (mobileSession.generation == generation) {
+            final ok = json['ok'];
+            final data = asMap(json['data']);
+            final login = data['login'];
+            final serverUid = (ok == 1 || ok == true) &&
+                    (login == true || login == 1 || login == '1')
+                ? '${data['uid'] ?? ''}'
+                : null;
+            lastAccountConfig = (
+              generation: generation,
+              serverUid: RegExp(r'^[1-9]\d*$').hasMatch(serverUid ?? '')
+                  ? serverUid
+                  : null,
+              needsSession: ok == -100 || ok == '-100',
+            );
+          }
+          return json;
+        } on FeedException catch (error) {
+          if (mobileSession.generation == generation &&
+              error.needsSession &&
+              !error.rateLimited) {
+            lastAccountConfig = (
+              generation: generation,
+              serverUid: null,
+              needsSession: true,
+            );
+          }
+          rethrow;
+        }
+      },
+      diagnostics: DiagnosticLog.app,
+      fetchProfile: _loadAccountProfile);
+
+  Future<UserProfile> _loadAccountProfile(String uid) async {
+    final reading = widget.reading;
+    final cache = reading == null ? null : ProfileCache(reading, uid, uid);
+    try {
+      return await ProfileApi(getJson: getSessionJson).fetch(uid);
+    } catch (_) {
+      final cached = await cache?.loadProfile();
+      if (cached != null) return cached;
+      rethrow;
+    }
+  }
+
+  late final messagesApi = MessagesApi(
+      getJson: getSessionJson,
+      getDesktopJson: desktopTransport.getJson,
+      expectedUid: () => accountSession.uid,
+      sessionGeneration: () =>
+          (mobileSession.generation, desktopSession.generation),
+      diagnostics: DiagnosticLog.app);
+  // Each transport uses the session and request allowlist for its own host.
+  Future<Map<String, dynamic>> getSessionJson(Uri uri) =>
+      uri.host == 'weibo.com'
+          ? desktopTransport.getJson(uri)
+          : transport.getJson(uri);
+
+  String? displayedUid;
+  late final messageCache = MessageCache(reading: widget.reading);
+  static const _messageIdentity = 'message_cache_owner';
+  String? offlineMessageUid, offlineMessageFingerprint;
+  Future<void> messageIdentityWrites = Future.value();
+
+  String? get messageUid => changingSession
+      ? null
+      : accountSession.isLoggedIn
+          ? accountSession.uid
+          : (accountSession.status == AccountStatus.unavailable ||
+                      accountSession.status == AccountStatus.expired ||
+                      accountSession.status == AccountStatus.restoring) &&
+                  offlineMessageFingerprint != null &&
+                  offlineMessageFingerprint == mobileSession.loginFingerprint
+              ? offlineMessageUid
+              : null;
+
+  Future<void> saveMessageOwner(String? uid, {bool ignoreFailure = true}) {
+    final fingerprint = uid == null ? null : mobileSession.loginFingerprint;
+    offlineMessageUid = uid;
+    offlineMessageFingerprint = fingerprint;
+    final operation = messageIdentityWrites.then((_) async {
+      if (uid == null || fingerprint == null) {
+        await draftStorage.delete(key: _messageIdentity);
+      } else {
+        await draftStorage.write(
+            key: _messageIdentity, value: '$uid:$fingerprint');
+      }
+    });
+    messageIdentityWrites = operation.catchError((Object _) {});
+    return ignoreFailure ? messageIdentityWrites : operation;
+  }
+
+  (String, int, int)? verifiedTimelineSession;
+
+  int defaultHomeFeed = 1;
+  bool landingReady = false;
+  int homeNavigationRequest = 0;
+  int shellNavigationId = 0;
+  ShellNavigationRequest? shellNavigationRequest;
+  final notificationSyncRevisions = <MessageKind, int>{};
+  int homeFeedSessionRevision = 0;
+  int? activeFeed;
+  bool coldStartFeedPending = true;
+  int? skippedColdStartFeed;
+  int restoreAttempt = 0;
+  bool changingSession = false;
+
+  int sessionGeneration = 0;
+  int observedDesktopGeneration = 0;
+  String? sessionFingerprint;
+  String? desktopCredentialsFingerprint;
+  bool restoring = true;
+  Future<void>? restoreFuture;
+  bool startupServicesPending = true;
+  final startupTimers = <Timer>[];
+  final resumeWork = ForegroundResumeWork();
+  bool foregroundRecheck = false;
+  bool welcomeOpen = false;
+  bool welcomeChecked = false;
+  bool pendingWelcomeOnStartup = false;
+  bool pendingWelcomeCheck = false;
+  bool deferredLandingServices = false;
+
+  Future<void> readMessageOwner(int attempt) async {
+    try {
+      await messageIdentityWrites;
+      final saved = await draftStorage.read(key: _messageIdentity);
+      final owner =
+          RegExp(r'^([1-9]\d*):([a-f0-9]{64})$').firstMatch(saved ?? '');
+      if (mounted &&
+          attempt == restoreAttempt &&
+          !changingSession &&
+          offlineMessageUid == null &&
+          owner != null) {
+        setState(() {
+          offlineMessageUid = owner.group(1);
+          offlineMessageFingerprint = owner.group(2);
+        });
+      }
+    } catch (_) {
+      // Offline access requires an owner previously verified on this device.
+    }
+  }
+
+  final searchHistory = SearchHistoryStore();
+}

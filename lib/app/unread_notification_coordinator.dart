@@ -1,0 +1,504 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../diagnostics/diagnostic_log.dart';
+import '../feed/feed_data.dart';
+import '../feed/feed_refresh_settings.dart';
+import '../l10n/ui_text.dart';
+import '../messages/chat_api.dart';
+import '../messages/messages_api.dart';
+import '../messages/notifications/notification_types.dart';
+import '../messages/unread_counts.dart';
+import '../messages/unread_freshness.dart';
+import '../performance/background_work.dart';
+import '../profile/new_followers_seen_store.dart';
+import '../session/account_session.dart';
+import '../ui/app_ui.dart';
+import 'board_catalog_cache.dart';
+import 'feed_probe_state.dart';
+import 'home_feeds_coordinator.dart';
+import 'official_settings_coordinator.dart';
+
+mixin UnreadNotificationCoordinator
+    on
+        FeedProbeState,
+        BoardCatalogCoordinator,
+        HomeFeedsCoordinator,
+        OfficialSettingsCoordinator {
+  Future<void> openNotificationTarget(NotificationKind kind);
+
+  bool _openingNotification = false;
+  void notificationTapChanged() {
+    unawaited(_openQueuedNotification().catchError((Object _) {
+      DiagnosticLog.app.record(
+          DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
+          target: DiagnosticTarget.foreground);
+    }));
+  }
+
+  Future<void> _openQueuedNotification() async {
+    final runtime = widget.notifications,
+        uid = accountSession.uid,
+        fingerprint = mobileSession.loginFingerprint;
+    if (runtime == null ||
+        _openingNotification ||
+        !mounted ||
+        !landingReady ||
+        restoring ||
+        changingSession ||
+        welcomeOpen ||
+        !accountSession.isLoggedIn ||
+        uid == null ||
+        fingerprint == null) return;
+    _openingNotification = true;
+    try {
+      await runtime.dispatchTap(
+          verifiedUid: uid,
+          verifiedFingerprint: fingerprint,
+          current: () =>
+              mounted &&
+              accountSession.isLoggedIn &&
+              accountSession.uid == uid &&
+              mobileSession.loginFingerprint == fingerprint,
+          open: (kind) {
+            final route = openNotificationTarget(kind);
+            unawaited(route.catchError((Object _) {
+              DiagnosticLog.app.record(
+                  DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
+                  target: DiagnosticTarget.foreground);
+            }));
+          });
+    } finally {
+      _openingNotification = false;
+      if (mounted && runtime.pendingTap.value != null) notificationTapChanged();
+    }
+  }
+
+  void bindNotificationIdentity() {
+    final runtime = widget.notifications;
+    if (runtime == null || changingSession) return;
+    final uid = accountSession.uid,
+        fingerprint = mobileSession.loginFingerprint;
+    if (accountSession.isLoggedIn && uid != null && fingerprint != null) {
+      final identity = NotificationIdentity(
+          uid: uid,
+          fingerprint: fingerprint,
+          userAgent: mobileSession.snapshot.userAgent);
+      unawaited(runtime.bindVerifiedOwner(identity).then((_) {
+        if (mounted) notificationTapChanged();
+      }).catchError((Object _) {
+        DiagnosticLog.app.record(
+            DiagnosticEvent.notificationCheck, DiagnosticOutcome.unavailable,
+            target: DiagnosticTarget.identity);
+      }));
+    } else if (accountSession.status == AccountStatus.guest ||
+        accountSession.status == AccountStatus.expired) {
+      unawaited(runtime.suspend().catchError((Object _) {}));
+    }
+  }
+
+  UnreadCounts unread = const UnreadCounts();
+
+  final followerSeenStore = NewFollowersSeenStore();
+  NewFollowersSeenSession? followerSeen;
+  final newFollowersUnread = ValueNotifier<int?>(null);
+  Timer? unreadTimer;
+  var freshUnread = UnreadFreshness();
+  int _unreadLifecycleRevision = 0;
+  int currentUnreadRevision = 0;
+  // Rapid category switches coalesce their reminder-clear POST and unread
+  // re-read into a single batch after a short quiet period.
+  Timer? _reminderClearTimer;
+  UnreadCounts? _pendingReminderMask;
+  static const _reminderClearDebounce = Duration(milliseconds: 2500);
+
+  void cancelReminderClear() {
+    _reminderClearTimer?.cancel();
+    _reminderClearTimer = null;
+    _pendingReminderMask = null;
+  }
+
+  UnreadCounts _mergeReminderMask(UnreadCounts? a, UnreadCounts b) {
+    if (a == null) return b;
+    int bit(int? x, int? y) => (x ?? 0) != 0 || (y ?? 0) != 0 ? 1 : 0;
+    return UnreadCounts(
+        comments: bit(a.comments, b.comments),
+        likes: bit(a.likes, b.likes),
+        mentions: bit(a.mentions, b.mentions),
+        mentionPosts: bit(a.mentionPosts, b.mentionPosts),
+        mentionComments: bit(a.mentionComments, b.mentionComments));
+  }
+
+  int chatReadRevision = 0;
+  int chatSyncRevision = 0;
+  int unreadFailures = 0;
+  DateTime? unreadRetryAfter;
+  bool markingNotificationsRead = false;
+  (String, int)? _readingUnread;
+
+  UnreadCounts get visibleUnread =>
+      unread.withFollowers(followerSeen?.visibleCount);
+
+  NewFollowersSeenSession followerSeenFor(String uid, int generation) {
+    final existing = followerSeen;
+    if (existing != null && existing.isCurrent()) return existing;
+    late final NewFollowersSeenSession seen;
+    seen = NewFollowersSeenSession(followerSeenStore, uid,
+        isCurrent: () =>
+            mounted &&
+            !changingSession &&
+            identical(followerSeen, seen) &&
+            accountSession.isLoggedIn &&
+            accountSession.uid == uid &&
+            mobileSession.generation == generation);
+    return followerSeen = seen;
+  }
+
+  void resumeUnread() {
+    unreadTimer?.cancel();
+    unawaited(refreshUnread(automatic: true));
+    unreadTimer = Timer.periodic(const Duration(seconds: 60),
+        (_) => refreshUnread(automatic: true, polling: true));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final runtime = widget.notifications;
+    if (runtime != null) {
+      final active = state == AppLifecycleState.resumed;
+      final recent = active ? Duration.zero : freshUnread.handoff;
+      final grace = state == AppLifecycleState.inactive &&
+              useBackgroundWork &&
+              recent < const Duration(seconds: 5)
+          ? const Duration(seconds: 5)
+          : recent;
+      unawaited(runtime
+          .setForeground(active, grace: grace)
+          .catchError((Object _) {}));
+    }
+    if (state != AppLifecycleState.resumed) {
+      _unreadLifecycleRevision++;
+      resumeWork.cancel();
+      unreadTimer?.cancel();
+      return;
+    }
+    unawaited(SystemLongPressTimeout.load());
+    if (changingSession) return;
+    final attempt = restoreAttempt;
+    bool current() =>
+        mounted &&
+        attempt == restoreAttempt &&
+        !changingSession &&
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    resumeWork.start(
+      recheck: () async {
+        if (!current() || restoring) return;
+        foregroundRecheck = true;
+        try {
+          await accountSession.recheck(DiagnosticTarget.foreground);
+        } finally {
+          foregroundRecheck = false;
+        }
+      },
+      unread: () {
+        if (current() &&
+            !startupServicesPending &&
+            !welcomeOpen &&
+            accountSession.isLoggedIn) {
+          resumeUnread();
+        }
+      },
+      notificationSettings: () {
+        if (current() && !startupServicesPending) {
+          unawaited(officialNotificationSettings.refresh());
+        }
+      },
+      discoverBoards: () {
+        if (current() && !restoring && !welcomeOpen) {
+          unawaited(discoverBoards());
+          if (FeedRefreshSettings.autoRefreshOnResume.value) {
+            unawaited(ensureLoaded(allowStaleRefresh: true));
+          }
+        }
+      },
+    );
+  }
+
+  void onChatConversationRead(
+      String uid, int generation, ChatConversation chat, int cleared) {
+    if (!mounted ||
+        changingSession ||
+        !accountSession.isLoggedIn ||
+        accountSession.verifiedUid != uid ||
+        mobileSession.generation != generation) return;
+    setState(() {
+      currentUnreadRevision++;
+      unread = chat.group
+          ? unread.withGroups(math.max(0, (unread.groups ?? 0) - cleared))
+          : unread.withDirect(math.max(0, (unread.direct ?? 0) - cleared));
+    });
+    unawaited(refreshUnread());
+  }
+
+  void onNotificationCategorySynced(MessageKind kind, Enum category) {
+    if (!mounted ||
+        changingSession ||
+        !accountSession.isLoggedIn ||
+        markingNotificationsRead) return;
+    final uid = accountSession.uid;
+    final mobile = mobileSession.generation;
+    final desktop = desktopSession.generation;
+    final fingerprint = mobileSession.loginFingerprint;
+    if (uid == null) return;
+
+    final update = switch ((kind, category)) {
+      (MessageKind.comments, CommentCategory.received)
+          when (unread.comments ?? 0) > 0 =>
+        (
+          cleared: unread.withCommentsRead(),
+          mask: const UnreadCounts(
+              comments: 1,
+              likes: 0,
+              mentions: 0,
+              mentionPosts: 0,
+              mentionComments: 0)
+        ),
+      (MessageKind.likes, _) when (unread.likes ?? 0) > 0 => (
+          cleared: unread.withLikesRead(),
+          mask: const UnreadCounts(
+              comments: 0,
+              likes: 1,
+              mentions: 0,
+              mentionPosts: 0,
+              mentionComments: 0)
+        ),
+      (MessageKind.reposts, MentionCategory.posts)
+          when !unread.completeMentions ||
+              (unread.mentionPosts ?? unread.mentions ?? 0) > 0 =>
+        (
+          cleared: unread.withMentionPostsRead(),
+          mask: const UnreadCounts(
+              comments: 0,
+              likes: 0,
+              mentions: 1,
+              mentionPosts: 1,
+              mentionComments: 0)
+        ),
+      (MessageKind.reposts, MentionCategory.comments)
+          when !unread.completeMentions ||
+              (unread.mentionComments ?? unread.mentions ?? 0) > 0 =>
+        (
+          cleared: unread.withMentionCommentsRead(),
+          mask: const UnreadCounts(
+              comments: 0,
+              likes: 0,
+              mentions: 1,
+              mentionPosts: 0,
+              mentionComments: 1)
+        ),
+      _ => null,
+    };
+    if (update == null) return;
+    final revision = ++currentUnreadRevision;
+    setState(() => unread = update.cleared);
+
+    bool current() =>
+        mounted &&
+        !changingSession &&
+        !markingNotificationsRead &&
+        accountSession.isLoggedIn &&
+        accountSession.verifiedUid == uid &&
+        mobileSession.generation == mobile &&
+        mobileSession.loginFingerprint == fingerprint;
+    void observe(UnreadCounts counts) {
+      if (widget.notifications case final runtime? when fingerprint != null) {
+        unawaited(runtime
+            .observeForeground(counts,
+                uid: uid,
+                fingerprint: fingerprint,
+                isCurrent: () =>
+                    revision == currentUnreadRevision &&
+                    canReadNotificationBaseline(uid, fingerprint, mobile))
+            .catchError((Object _) {}));
+      }
+    }
+
+    Future<void> flush(UnreadCounts mask) async {
+      if (desktopSession.isReadyForRequests &&
+          desktopSession.hasCookies &&
+          desktopSession.generation == desktop &&
+          !desktopTransport.isRateLimited) {
+        try {
+          await messagesApi.clearNotificationReminders(
+              (uri, fields) => desktopTransport.postForm(uri, {
+                    for (final e in fields.entries) e.key: '${e.value}'
+                  }, beforeSend: () {
+                    if (!current() || desktopSession.generation != desktop) {
+                      throw const FeedException(Copy.yourAccountHasChanged);
+                    }
+                  }),
+              current: mask);
+        } catch (_) {}
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      if (!current() ||
+          revision != currentUnreadRevision ||
+          transport.isRateLimited) return;
+      try {
+        final refreshed = await UnreadCounts.fetch(
+            (uri) => transport.getJson(uri, background: true), uid);
+        if (!current() || revision != currentUnreadRevision) return;
+        final seen = followerSeenFor(uid, mobile);
+        await seen.ready;
+        if (!current() ||
+            revision != currentUnreadRevision ||
+            !seen.isCurrent()) return;
+        observe(_applyUnreadCounts(refreshed, seen));
+      } catch (_) {}
+    }
+
+    // The badge clears immediately; network work is debounced and merged.
+    observe(update.cleared);
+    _pendingReminderMask =
+        _mergeReminderMask(_pendingReminderMask, update.mask);
+    _reminderClearTimer?.cancel();
+    _reminderClearTimer = Timer(_reminderClearDebounce, () {
+      _reminderClearTimer = null;
+      final mask = _pendingReminderMask;
+      _pendingReminderMask = null;
+      if (mask == null || !current() || revision != currentUnreadRevision)
+        return;
+      unawaited(flush(mask));
+    });
+  }
+
+  UnreadCounts _applyUnreadCounts(
+      UnreadCounts result, NewFollowersSeenSession seen) {
+    final uid = accountSession.uid;
+    if (uid != null)
+      freshUnread.observe(
+          uid, mobileSession.generation, currentUnreadRevision, result);
+    final merged = result.groups == null && unread.groups != null
+        ? result.withGroups(unread.groups)
+        : result;
+    setState(() {
+      seen.observeCount(merged.followers);
+      unread = merged;
+    });
+    newFollowersUnread.value = seen.visibleCount;
+    return merged;
+  }
+
+  Future<void> refreshUnread(
+      {bool automatic = false, bool polling = false}) async {
+    final uid = accountSession.uid;
+    final generation = mobileSession.generation;
+    final fingerprint = mobileSession.loginFingerprint;
+    final lifecycleRevision = _unreadLifecycleRevision;
+    final unreadRevision = currentUnreadRevision;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    final now = DateTime.now();
+    if (!mounted ||
+        _readingUnread == (uid, generation) ||
+        markingNotificationsRead ||
+        changingSession ||
+        transport.isRateLimited ||
+        (unreadRetryAfter != null && now.isBefore(unreadRetryAfter!)) ||
+        (lifecycle != null && lifecycle != AppLifecycleState.resumed) ||
+        !accountSession.isLoggedIn ||
+        uid == null) return;
+    if (automatic &&
+        freshUnread.recent(uid, generation, unreadRevision, polling: polling) !=
+            null) return;
+    final request = (uid, generation);
+    final seen = followerSeenFor(uid, generation);
+    _readingUnread = request;
+    try {
+      final runtime = widget.notifications;
+      final epoch = await runtime?.store
+          .read()
+          .then<String?>((prefs) => prefs.epoch, onError: (Object _) => null);
+      if (!seen.isCurrent() ||
+          unreadRevision != currentUnreadRevision ||
+          lifecycleRevision != _unreadLifecycleRevision) return;
+      final result = await UnreadCounts.fetch(
+          (uri) => transport.getJson(uri, background: true), uid);
+      if (!seen.isCurrent()) return;
+      unreadFailures = 0;
+      unreadRetryAfter = null;
+      await seen.ready;
+      if (seen.isCurrent() && unreadRevision == currentUnreadRevision) {
+        final merged = _applyUnreadCounts(result, seen);
+        if (runtime != null && fingerprint != null && epoch != null)
+          unawaited(runtime
+              .observeForeground(merged,
+                  uid: uid,
+                  fingerprint: fingerprint,
+                  expectedEpoch: epoch,
+                  isCurrent: () =>
+                      unreadRevision == currentUnreadRevision &&
+                      lifecycleRevision == _unreadLifecycleRevision &&
+                      canReadNotificationBaseline(uid, fingerprint, generation))
+              .catchError((Object _) {}));
+      }
+    } catch (_) {
+      if (seen.isCurrent()) {
+        unreadFailures++;
+        final backoffMinutes = 1 << (unreadFailures - 1).clamp(0, 3);
+        unreadRetryAfter =
+            DateTime.now().add(Duration(minutes: backoffMinutes));
+      }
+    } finally {
+      if (_readingUnread == request) _readingUnread = null;
+    }
+  }
+
+  bool canReadNotificationBaseline(
+      String uid, String fingerprint, int generation) {
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    return mounted &&
+        !changingSession &&
+        (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
+        accountSession.isLoggedIn &&
+        accountSession.verifiedUid == uid &&
+        mobileSession.generation == generation &&
+        mobileSession.loginFingerprint == fingerprint;
+  }
+
+  Future<({UnreadCounts counts, bool Function() isCurrent})?>
+      loadNotificationBaseline(NotificationIdentity identity) async {
+    final generation = mobileSession.generation;
+    final unreadRevision = currentUnreadRevision;
+    bool current() =>
+        !markingNotificationsRead &&
+        unreadRevision == currentUnreadRevision &&
+        canReadNotificationBaseline(
+            identity.uid, identity.fingerprint, generation);
+    if (!current()) return null;
+    var counts = freshUnread.recent(identity.uid, generation, unreadRevision) ??
+        await UnreadCounts.fetch(getSessionJson, identity.uid);
+    if (counts.groups == null && current()) {
+      final runtime = widget.notifications;
+      final prefs = await runtime?.store.read().then<NotificationPreferences?>(
+          (v) => v,
+          onError: (Object _) => null);
+      if (prefs != null &&
+          prefs.kinds.contains(NotificationKind.groups) &&
+          current()) {
+        try {
+          final msglist = await getSessionJson(
+              Uri.https('m.weibo.cn', '/message/msglist', {'page': '1'}));
+          final groupTotal = ChatApi.parseGroupUnreadTotal(msglist);
+          if (groupTotal != null) {
+            counts = counts.withGroups(groupTotal);
+          }
+        } catch (_) {
+          // Best-effort baseline for group unread counts.
+        }
+      }
+    }
+    return (counts: counts, isCurrent: current);
+  }
+}
