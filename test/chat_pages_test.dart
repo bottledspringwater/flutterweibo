@@ -15,6 +15,7 @@ import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/l10n/copy.dart';
 
 void main() {
   for (final (silent, manual) in [
@@ -1483,5 +1484,52 @@ void main() {
         expect(tester.widget<Text>(ownGroupTime).data, '12-01 08:05');
       });
     });
+  });
+
+  testWidgets('does not duplicate identical readError and sendError in ChatThread',
+      (tester) async {
+    Object sendFailure = const FeedException(Copy.weiboRateLimitedTryAgainLater);
+    final api = ChatApi(
+      uid: '1',
+      getJson: (_) async =>
+          throw const FeedException(Copy.weiboRateLimitedTryAgainLater),
+      sendText: (_, __) async => throw sendFailure,
+    );
+    const chat = (
+      id: '2',
+      group: false,
+      request: false,
+      title: 'Alice',
+      preview: '',
+      unread: 0,
+      avatar: null,
+      ext: null,
+    );
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: const [Locale('zh'), Locale('en')],
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: ChatThread(api: api, chat: chat),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text('请求过于频繁或触发微博验证，请稍后再试'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), '测试');
+    await tester.pump();
+    await tester.tap(find.byTooltip('发送消息'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('请求过于频繁或触发微博验证，请稍后再试'), findsOneWidget);
+
+    sendFailure = const FeedException('发送失败原因不同');
+    await tester.tap(find.byTooltip('发送消息'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('请求过于频繁或触发微博验证，请稍后再试'), findsOneWidget);
+    expect(find.text('发送失败原因不同'), findsOneWidget);
   });
 }

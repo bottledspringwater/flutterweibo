@@ -149,10 +149,12 @@ mixin VideoStreamLoading on VideoPlaybackCore {
           playerController = null;
           playbackError = Copy.unableToPlayThisVideoTryAgain;
         });
+        viewerChrome.showControls();
       } else {
         playerController = null;
       }
       syncKeepScreenOn(force: false);
+      syncControlsAutoHide();
       if (!handedOffToFloating && !FloatingVideoManager.instance.isActive) {
         unawaited(MediaSystemControl.setAutoPip(
           enabled: false,
@@ -164,6 +166,7 @@ mixin VideoStreamLoading on VideoPlaybackCore {
       return;
     }
     if (!value.isInitialized) return;
+    syncControlsAutoHide();
     if (!isLive) {
       lastPosition = value.position;
     }
@@ -367,6 +370,7 @@ mixin VideoStreamLoading on VideoPlaybackCore {
       }
       syncKeepScreenOn();
       syncAutoPip();
+      syncControlsAutoHide(reset: true);
       if (created.value.isPlaying) {
         syncNowPlaying(force: true);
       }
@@ -443,6 +447,8 @@ mixin VideoStreamLoading on VideoPlaybackCore {
       }
       if (isCurrentAttempt(attempt)) {
         update(() => playbackError = Copy.unableToPlayThisVideoTryAgain);
+        viewerChrome.showControls();
+        syncControlsAutoHide();
         syncKeepScreenOn(force: false);
         if (!handedOffToFloating && !FloatingVideoManager.instance.isActive) {
           unawaited(MediaSystemControl.setAutoPip(
@@ -457,6 +463,7 @@ mixin VideoStreamLoading on VideoPlaybackCore {
   }
 
   void stop() {
+    cancelControlsAutoHide();
     teardownFullscreenAndSensor();
     syncKeepScreenOn(force: false);
     playbackAttempt++;

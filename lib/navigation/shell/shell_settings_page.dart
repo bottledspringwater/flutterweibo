@@ -106,6 +106,7 @@ extension ShellSettingsPage on ClientShellController {
           final videoFlags = [
             VideoPlaybackSettings.autoPlayVideo,
             VideoPlaybackSettings.muteVideo,
+            VideoPlaybackSettings.muteLiveStream,
             VideoPlaybackSettings.loopVideo,
             VideoPlaybackSettings.muteLivePhoto,
             VideoPlaybackSettings.gesturesEnabled,
@@ -345,7 +346,7 @@ extension ShellSettingsPage on ClientShellController {
                           timelineImageOptions(imageSettings)
                         ),
                       (
-                        '${strings.settingsVideoPlaybackPreferences} video playback live photo 视频 播放 实况',
+                        '${strings.settingsVideoPlaybackPreferences} video playback live photo live stream 视频 播放 实况 直播',
                         ListenableBuilder(
                             listenable: Listenable.merge(videoFlags),
                             builder: (_, __) => preferencesRow(

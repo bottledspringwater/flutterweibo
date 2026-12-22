@@ -457,7 +457,11 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
                   body: const SizedBox.shrink(),
                   avatar: const CircleAvatar(child: Icon(Icons.person_outline)),
                   title: const UiText(Copy.messageRequests),
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: Icon(
+                    Icons.chevron_right,
+                    size: 20,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                   onTap: _openRequests,
                 ),
               for (final chat in conversations.skip(2)) _conversationTile(chat),

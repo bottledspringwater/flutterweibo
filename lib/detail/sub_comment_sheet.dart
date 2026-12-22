@@ -1396,26 +1396,24 @@ class _SubCommentSheetState extends State<SubCommentSheet> {
                                 height: 8,
                                 color: colors.surfaceContainerHighest
                                     .withValues(alpha: 0.45)),
-                            Padding(
+                            if (count > 2)
+                              Padding(
                                 padding: const EdgeInsetsDirectional.fromSTEB(
                                     16, 4, 8, 4),
-                                child: Row(children: [
-                                  Expanded(
-                                      child: Text(
-                                          strings.repliesCountHeader(count),
-                                          style: theme.textTheme.labelLarge)),
-                                  if (count > 2)
-                                    ReplyOrderToggle(
-                                        order: _pendingOrder ?? _cache.order,
-                                        onChanged: (order) {
-                                          if (order ==
-                                              (_pendingOrder ?? _cache.order))
-                                            return;
-                                          _locating = false;
-                                          _locateExhausted = false;
-                                          unawaited(_load(order: order));
-                                        }),
-                                ])),
+                                child: Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: ReplyOrderToggle(
+                                      order: _pendingOrder ?? _cache.order,
+                                      onChanged: (order) {
+                                        if (order ==
+                                            (_pendingOrder ?? _cache.order))
+                                          return;
+                                        _locating = false;
+                                        _locateExhausted = false;
+                                        unawaited(_load(order: order));
+                                      }),
+                                ),
+                              ),
                             if (_pendingOrder != null)
                               const LinearProgressIndicator(minHeight: 2),
                           ])),

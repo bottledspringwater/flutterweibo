@@ -4014,14 +4014,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get editHistoryTapToRestore => '点击还原查看';
-
-  @override
-  String editHistoryRestoredBanner(String version) {
-    return '正在还原查看 · $version';
-  }
-
-  @override
   String get longPressToComposeHint => '请长按底栏加号发微博';
 
   @override
@@ -4404,7 +4396,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get followGroupsSpecialFollow => '特别关注';
 
   @override
-  String get followGroupsNoCustomYet => '还没有自定义分组，点击下方新建';
+  String get followGroupsNoCustomYet => '暂无自定义分组';
 
   @override
   String get settingsVideoBackgroundExit => '视频退到后台时';
@@ -5017,7 +5009,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String pollMoreOptionsCount(int count) {
-    return '共 $count 个选项，点开查看全部';
+    return '共 $count 个选项';
   }
 
   @override
@@ -5046,9 +5038,6 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get searchLookupByUidSubtitle => '直接按微博数字 UID 跳转或切到用户搜索';
-
-  @override
   String get searchClearActiveFilters => '重置筛选';
 
   @override
@@ -5062,4 +5051,19 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get postAuthorBadge => '作者';
+
+  @override
+  String get settingsMuteLiveStream => '直播默认静音播放';
+
+  @override
+  String get liveMenuDefaultMuteEnabled => '直播默认静音：已开启';
+
+  @override
+  String get liveMenuDefaultMuteDisabled => '直播默认静音：已关闭';
+
+  @override
+  String get liveDefaultMuteEnabledToast => '已开启直播默认静音播放';
+
+  @override
+  String get liveDefaultMuteDisabledToast => '已关闭直播默认静音（默认打开声音）';
 }

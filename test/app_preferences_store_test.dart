@@ -151,8 +151,10 @@ void main() {
     await DetailActionBarSettings.setSide(DetailActionBarSide.left);
     await TabSwipeSettings.setEnabled(true);
     await TopTabDoubleTapSettings.setEnabled(false);
+    expect(VideoPlaybackSettings.muteLiveStream.value, isFalse);
     await VideoPlaybackSettings.setAutoPlayVideo(false);
     await VideoPlaybackSettings.setMuteVideo(true);
+    await VideoPlaybackSettings.setMuteLiveStream(true);
     await VideoPlaybackSettings.setMuteLivePhoto(true);
     await VideoPlaybackSettings.setLoopVideo(true);
     await VideoPlaybackSettings.setGesturesEnabled(false);
@@ -288,6 +290,7 @@ void main() {
     expect(TopTabDoubleTapSettings.enabled.value, isFalse);
     expect(VideoPlaybackSettings.autoPlayVideo.value, isFalse);
     expect(VideoPlaybackSettings.muteVideo.value, isTrue);
+    expect(VideoPlaybackSettings.muteLiveStream.value, isTrue);
     expect(VideoPlaybackSettings.muteLivePhoto.value, isTrue);
     expect(VideoPlaybackSettings.loopVideo.value, isTrue);
     expect(VideoPlaybackSettings.gesturesEnabled.value, isFalse);

@@ -516,17 +516,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage> {
               selected: _tab,
               pageProgress: _progress,
               onSelected: _selectTab,
-              pageBuilder: (context, tab) {
-                if (tab == AccountLibraryTab.likes) return _list(context, tab);
-                return _buildFavoritesBody(
-                  context,
-                  strings,
-                  _selected == '0'
-                      ? strings.allFavorites
-                      : '${strings.favoriteTags} · $label',
-                  showManageButton: false,
-                );
-              },
+              pageBuilder: (context, tab) => _list(context, tab),
             )));
   }
 

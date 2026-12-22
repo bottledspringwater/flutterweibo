@@ -11,6 +11,7 @@ import 'package:video_player_platform_interface/video_player_platform_interface.
 
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/floating_video_overlay.dart';
+import 'package:flutterweibo/feed/image_viewer.dart';
 import 'package:flutterweibo/feed/media_system_control.dart';
 import 'package:flutterweibo/feed/post_videos.dart';
 import 'package:flutterweibo/feed/video_playback_settings.dart';
@@ -1031,6 +1032,68 @@ void main() {
       expect(find.text('1.0x'), findsOneWidget);
       expect(find.text('已锁定 2.0x 倍速'), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+    testWidgets(
+        'auto-hides controls after 5s, resets on interaction, and stays visible when paused',
+        (tester) async {
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1.0x').hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('1.0x').hitTestable(), findsOneWidget);
+
+      // Control interaction resets the 5s auto-hide countdown.
+      await tester.tap(find.byIcon(Icons.volume_up_rounded));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('1.0x').hitTestable(), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 2, milliseconds: 200));
+      expect(find.text('1.0x').hitTestable(), findsNothing);
+      expect(find.byIcon(Icons.more_horiz).hitTestable(), findsNothing);
+
+      // Tapping reveals controls; pausing cancels auto-hide indefinitely.
+      await tester.tapAt(tester.getCenter(find.byType(VideoPlayer)));
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('暂停').hitTestable(), findsOneWidget);
+
+      await tester.tap(find.byTooltip('暂停'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 6));
+      expect(find.byTooltip('播放').hitTestable(), findsOneWidget);
+      expect(find.text('1.0x').hitTestable(), findsOneWidget);
+
+      // Resuming re-arms the 5s auto-hide timer.
+      await tester.tap(find.byTooltip('播放'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5, milliseconds: 200));
+      expect(find.text('1.0x').hitTestable(), findsNothing);
+    });
+
+    testWidgets(
+        'mixed gallery video auto-hides playback chrome and cancels timer when swiping away',
+        (tester) async {
+      await tester.pumpWidget(
+        buildApp(
+          const ImageViewer.mixed(
+            media: [
+              PostMediaVideo(video),
+              PostMediaVideo(PostVideo(
+                  title: '视频2',
+                  streamUrl: 'https://f.video.weibocdn.com/second.mp4')),
+            ],
+            initialIndex: 0,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1.0x').hitTestable(), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 5, milliseconds: 200));
+      expect(find.text('1.0x').hitTestable(), findsNothing);
+      expect(find.text('1 / 2').hitTestable(), findsNothing);
     });
   });
 }

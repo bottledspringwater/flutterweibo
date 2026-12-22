@@ -42,6 +42,23 @@ class MediaViewerController extends ChangeNotifier {
   final _surfacePointers = <int>{};
   final _controlPointers = <int>{};
   bool _multiplePointers = false;
+  int _interactionRevision = 0;
+
+  int get interactionRevision => _interactionRevision;
+  bool get hasActiveControlPointers => _controlPointers.isNotEmpty;
+
+  void recordControlPointerDown(int pointer) {
+    _controlPointers.add(pointer);
+    _interactionRevision++;
+    notifyListeners();
+  }
+
+  void recordControlPointerEnd(int pointer) {
+    _controlPointers.remove(pointer);
+    _interactionRevision++;
+    notifyListeners();
+  }
+
   void _pointerDown(PointerDownEvent event) {
     if (_surfacePointers.isEmpty) _multiplePointers = false;
     _surfacePointers.add(event.pointer);
@@ -89,6 +106,18 @@ class MediaViewerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void showControls() {
+    if (closing || controlsVisible) return;
+    controlsVisible = true;
+    notifyListeners();
+  }
+
+  void hideControls() {
+    if (closing || dragOffset > 0 || !controlsVisible) return;
+    controlsVisible = false;
+    notifyListeners();
+  }
+
   void dragTo(double value) {
     if (closing) return;
     _stopReturn?.call();
@@ -118,10 +147,10 @@ class MediaViewerControlRegion extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: (event) => controller._controlPointers.add(event.pointer),
-      onPointerUp: (event) => controller._controlPointers.remove(event.pointer),
+      onPointerDown: (event) => controller.recordControlPointerDown(event.pointer),
+      onPointerUp: (event) => controller.recordControlPointerEnd(event.pointer),
       onPointerCancel: (event) =>
-          controller._controlPointers.remove(event.pointer),
+          controller.recordControlPointerEnd(event.pointer),
       child: child);
 }
 
@@ -353,26 +382,35 @@ class _MediaViewerScaffoldState extends State<MediaViewerScaffold>
                                 const Size.fromHeight(kToolbarHeight),
                             child: _MediaViewerChrome(
                               visible: c.showsControls,
-                              child: AppBar(
-                                backgroundColor: Colors.transparent,
-                                foregroundColor: Colors.white,
-                                systemOverlayStyle: SystemUiOverlayStyle.light
-                                    .copyWith(
-                                        statusBarColor: Colors.transparent),
-                                automaticallyImplyLeading: false,
-                                leading: GlassCircleButton.maybeLeadingOf(
-                                    context,
-                                    darkOverlay: true),
-                                title: widget.title,
-                                actionsPadding:
-                                    const EdgeInsetsDirectional.only(end: 8),
-                                actions: [
-                                  if (widget.actions.isNotEmpty)
-                                    GlassActionGroup(
-                                      actions: widget.actions,
-                                      darkOverlay: true,
-                                    ),
-                                ],
+                              child: Listener(
+                                behavior: HitTestBehavior.translucent,
+                                onPointerDown: (event) =>
+                                    c.recordControlPointerDown(event.pointer),
+                                onPointerUp: (event) =>
+                                    c.recordControlPointerEnd(event.pointer),
+                                onPointerCancel: (event) =>
+                                    c.recordControlPointerEnd(event.pointer),
+                                child: AppBar(
+                                  backgroundColor: Colors.transparent,
+                                  foregroundColor: Colors.white,
+                                  systemOverlayStyle: SystemUiOverlayStyle.light
+                                      .copyWith(
+                                          statusBarColor: Colors.transparent),
+                                  automaticallyImplyLeading: false,
+                                  leading: GlassCircleButton.maybeLeadingOf(
+                                      context,
+                                      darkOverlay: true),
+                                  title: widget.title,
+                                  actionsPadding:
+                                      const EdgeInsetsDirectional.only(end: 8),
+                                  actions: [
+                                    if (widget.actions.isNotEmpty)
+                                      GlassActionGroup(
+                                        actions: widget.actions,
+                                        darkOverlay: true,
+                                      ),
+                                  ],
+                                ),
                               ),
                             )),
                         body: Stack(fit: StackFit.expand, children: [
@@ -418,7 +456,16 @@ class MediaViewerPlaybackControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: controller,
-        child: SafeArea(top: false, child: child),
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (event) =>
+              controller.recordControlPointerDown(event.pointer),
+          onPointerUp: (event) =>
+              controller.recordControlPointerEnd(event.pointer),
+          onPointerCancel: (event) =>
+              controller.recordControlPointerEnd(event.pointer),
+          child: SafeArea(top: false, child: child),
+        ),
         builder: (context, child) => _MediaViewerChrome(
           visible: controller.showsControls,
           child: child!,

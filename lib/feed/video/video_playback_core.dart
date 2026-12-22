@@ -54,6 +54,9 @@ abstract class VideoPlaybackCore extends ChangeNotifier
   Future<void> applyMute(VideoPlayerController player, bool muted);
   Future<void> toggle({bool allowBackground = false});
   void clearGestureState();
+  bool get isGestureActive => false;
+  void syncControlsAutoHide({bool reset = false});
+  void cancelControlsAutoHide();
   void evaluateCurrentSensorForPrompt();
   void teardownFullscreenAndSensor({MediaViewerController? chrome});
 
@@ -81,8 +84,8 @@ abstract class VideoPlaybackCore extends ChangeNotifier
   String? mediaOwner;
   int? mediaGeneration;
   late double baseSpeed = widget.initialSession?.speed ?? 1;
-  late bool muted =
-      widget.initialSession?.muted ?? VideoPlaybackSettings.muteVideo.value;
+  late bool muted = widget.initialSession?.muted ??
+      VideoPlaybackSettings.initialMutedFor(isLive: currentVideo.isLive);
   DateTime lastNowPlayingSync = DateTime.fromMillisecondsSinceEpoch(0);
   bool lastSyncedPlaying = false;
   DateTime? playbackStartedAt;

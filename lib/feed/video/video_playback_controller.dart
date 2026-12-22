@@ -24,10 +24,60 @@ class VideoPlaybackController extends VideoPlaybackCore
   VideoPlaybackController(super.readConfig, super.readContext);
 
   bool _started = false;
+  static const controlsAutoHideDelay = Duration(seconds: 5);
   static const _speeds = [.75, 1.0, 1.25, 1.5, 2.0];
   bool _wasInPip = false;
   bool _speedSheetOpen = false;
+  Timer? _controlsHideTimer;
+  int _lastChromeInteraction = 0;
+  bool _lastChromeVisible = true;
   StreamSubscription<MediaRemoteCommand>? _remoteSub;
+
+  bool get _controlsEligibleForAutoHide {
+    final value = playerController?.value;
+    final accessible = mounted &&
+        (MediaQuery.maybeAccessibleNavigationOf(context) ?? false);
+    return mounted &&
+        !accessible &&
+        canPlay &&
+        foreground &&
+        isRouteCurrent &&
+        isRouteTicking &&
+        !webFallbackOpen &&
+        !handedOffToFloating &&
+        !_speedSheetOpen &&
+        !isGestureActive &&
+        viewerChrome.showsControls &&
+        !viewerChrome.hasActiveControlPointers &&
+        playbackError == null &&
+        value != null &&
+        value.isInitialized &&
+        !value.hasError &&
+        value.isPlaying &&
+        !value.isBuffering;
+  }
+
+  @override
+  void cancelControlsAutoHide() {
+    _controlsHideTimer?.cancel();
+    _controlsHideTimer = null;
+  }
+
+  @override
+  void syncControlsAutoHide({bool reset = false}) {
+    if (!_controlsEligibleForAutoHide) {
+      cancelControlsAutoHide();
+      return;
+    }
+    if (!reset && _controlsHideTimer != null) return;
+    cancelControlsAutoHide();
+    _controlsHideTimer = Timer(controlsAutoHideDelay, () {
+      _controlsHideTimer = null;
+      if (_controlsEligibleForAutoHide) {
+        viewerChrome.hideControls();
+      }
+    });
+  }
   bool get _effectiveBackgroundAudio =>
       !muted &&
       VideoPlaybackSettings.backgroundExitBehavior.value ==
@@ -40,6 +90,7 @@ class VideoPlaybackController extends VideoPlaybackCore
     final player = playerController;
     if (player == null || !canPlay || _speedSheetOpen || isLive) return;
     _speedSheetOpen = true;
+    syncControlsAutoHide();
     try {
       final selected = await showAppActionSheet<double>(
         context,
@@ -68,12 +119,13 @@ class VideoPlaybackController extends VideoPlaybackCore
       syncNowPlaying(force: true);
     } finally {
       _speedSheetOpen = false;
+      if (mounted) syncControlsAutoHide(reset: true);
     }
   }
 
   @override
   void checkUnmutedWatchStreak() {
-    if (clearedQuickMuteStreak || muted) return;
+    if (isLive || clearedQuickMuteStreak || muted) return;
     final startedAt = playbackStartedAt;
     if (startedAt == null) return;
     if (clock.now().difference(startedAt) > const Duration(seconds: 3)) {
@@ -88,6 +140,7 @@ class VideoPlaybackController extends VideoPlaybackCore
     update(() => muted = !muted);
     unawaited(AppHaptics.selection(context));
     await applyMute(player, muted);
+    syncControlsAutoHide(reset: true);
   }
 
   @override
@@ -105,34 +158,36 @@ class VideoPlaybackController extends VideoPlaybackCore
       if (_effectiveAutoPip) {
         syncAutoPip();
       }
-      final startedAt = playbackStartedAt;
-      if (startedAt != null &&
-          clock.now().difference(startedAt) <= const Duration(seconds: 3)) {
-        if (VideoPlaybackSettings.recordQuickVideoMute() && mounted) {
-          showAppToast(
-            context,
-            strings.videoMuteHabitPrompt,
-            actionLabel: strings.composeGuardEnable,
-            persist: false,
-            onAction: () {
-              unawaited(VideoPlaybackSettings.setMuteVideo(true));
-              if (mounted) {
-                showAppToast(
-                  context,
-                  strings.settingsEnabled,
-                  tone: AppToastTone.success,
-                );
-              }
-            },
-          );
+      if (!isLive) {
+        final startedAt = playbackStartedAt;
+        if (startedAt != null &&
+            clock.now().difference(startedAt) <= const Duration(seconds: 3)) {
+          if (VideoPlaybackSettings.recordQuickVideoMute() && mounted) {
+            showAppToast(
+              context,
+              strings.videoMuteHabitPrompt,
+              actionLabel: strings.composeGuardEnable,
+              persist: false,
+              onAction: () {
+                unawaited(VideoPlaybackSettings.setMuteVideo(true));
+                if (mounted) {
+                  showAppToast(
+                    context,
+                    strings.settingsEnabled,
+                    tone: AppToastTone.success,
+                  );
+                }
+              },
+            );
+          }
+        } else {
+          VideoPlaybackSettings.resetQuickMuteStreak();
         }
-      } else {
-        VideoPlaybackSettings.resetQuickMuteStreak();
       }
     } else {
       await applyVideoChange(() => player.setVolume(1.0));
       if (!current()) return;
-      VideoPlaybackSettings.resetQuickMuteStreak();
+      if (!isLive) VideoPlaybackSettings.resetQuickMuteStreak();
       syncNowPlaying(force: true);
     }
   }
@@ -150,6 +205,7 @@ class VideoPlaybackController extends VideoPlaybackCore
         context,
         next ? strings.videoLoopEnabledToast : strings.videoLoopDisabledToast,
       );
+      syncControlsAutoHide(reset: true);
     }
   }
 
@@ -217,13 +273,22 @@ class VideoPlaybackController extends VideoPlaybackCore
   }
 
   void _chromeChanged() {
+    final interacted = viewerChrome.interactionRevision != _lastChromeInteraction;
+    _lastChromeInteraction = viewerChrome.interactionRevision;
+    final visible = viewerChrome.showsControls;
+    final becameVisible = visible && !_lastChromeVisible;
+    _lastChromeVisible = visible;
     syncOrientationSensor();
-    if (viewerChrome.closing) teardownFullscreenAndSensor();
+    if (viewerChrome.closing) {
+      cancelControlsAutoHide();
+      teardownFullscreenAndSensor();
+    }
     if (!viewerChrome.closing) {
       if (viewerChrome.isMultitouchSequence) {
         endBoost();
         finishLevelDrag();
       }
+      syncControlsAutoHide(reset: interacted || becameVisible);
       return;
     }
     playbackAttempt++;
@@ -435,6 +500,8 @@ class VideoPlaybackController extends VideoPlaybackCore
   }
 
   void attach() {
+    _lastChromeInteraction = viewerChrome.interactionRevision;
+    _lastChromeVisible = viewerChrome.showsControls;
     MediaSystemControl.ensureInitialized();
     WidgetsBinding.instance.addObserver(this);
     viewerChrome.addListener(_chromeChanged);
@@ -472,6 +539,7 @@ class VideoPlaybackController extends VideoPlaybackCore
       } else if (wasTicking != routeTicking || wasCurrent != routeCurrent) {
         syncKeepScreenOn();
       }
+      syncControlsAutoHide();
       return;
     }
     _started = true;
@@ -518,6 +586,8 @@ class VideoPlaybackController extends VideoPlaybackCore
     syncKeepScreenOn();
     syncAutoPip();
     syncNowPlaying(force: true);
+    viewerChrome.showControls();
+    syncControlsAutoHide(reset: true);
     notifyListeners();
     evaluateCurrentSensorForPrompt();
   }
@@ -536,6 +606,10 @@ class VideoPlaybackController extends VideoPlaybackCore
     }
     if (oldWidget.video != widget.video) {
       resetCandidates();
+      if (widget.initialSession == null) {
+        muted =
+            VideoPlaybackSettings.initialMutedFor(isLive: currentVideo.isLive);
+      }
     }
     if (oldWidget.active && !widget.active) {
       stop();
@@ -563,6 +637,7 @@ class VideoPlaybackController extends VideoPlaybackCore
         playerController?.pause();
       }
     }
+    syncControlsAutoHide();
   }
 
   @override
@@ -611,10 +686,12 @@ class VideoPlaybackController extends VideoPlaybackCore
       }
     }
     syncKeepScreenOn();
+    syncControlsAutoHide(reset: true);
   }
 
   @override
   void dispose() {
+    cancelControlsAutoHide();
     stopObservingOrientation();
     teardownFullscreenAndSensor();
     syncKeepScreenOn(force: false);

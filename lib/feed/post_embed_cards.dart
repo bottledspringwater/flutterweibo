@@ -318,7 +318,8 @@ class PostPollCard extends StatelessWidget {
               child: Text(
                 strings.pollMoreOptionsCount(poll.options.length),
                 style: theme.textTheme.labelMedium?.copyWith(
-                  color: colors.primary,
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
                   fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),

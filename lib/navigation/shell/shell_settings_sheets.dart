@@ -91,7 +91,6 @@ extension ShellSettingsSheets on ClientShellController {
             icon: Icons.touch_app_outlined,
             title: title,
             value: choices[doubleTapTopOnly],
-            showChevron: true,
             haptic: false,
             onTap: () async {
               final next = await chooseSetting(
@@ -154,7 +153,6 @@ extension ShellSettingsSheets on ClientShellController {
             icon: Icons.dock_outlined,
             title: title,
             value: choices[side],
-            showChevron: true,
             haptic: false,
             onTap: () async {
               final next = await chooseSetting(context, title, choices, side);
@@ -556,6 +554,15 @@ extension ShellSettingsSheets on ClientShellController {
           VideoPlaybackSettings.muteVideo,
           VideoPlaybackSettings.setMuteVideo,
           icon: Icons.volume_off_outlined,
+        )
+      ),
+      (
+        '${strings.settingsMuteLiveStream} live stream mute silent sound audio 直播 静音 默认 声音 播放',
+        deviceSwitch(
+          strings.settingsMuteLiveStream,
+          VideoPlaybackSettings.muteLiveStream,
+          VideoPlaybackSettings.setMuteLiveStream,
+          icon: Icons.live_tv_rounded,
         )
       ),
       (

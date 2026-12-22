@@ -1052,7 +1052,7 @@ class _MembersListState extends State<_MembersList> {
                             _mutating ? null : () => _openMemberActions(member),
                         icon: const Icon(Icons.more_horiz),
                       )
-                    : const Icon(Icons.chevron_right),
+                    : null,
                 onTap: () => _openProfile(member),
               );
             },

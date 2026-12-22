@@ -4366,14 +4366,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get editHistoryTapToRestore => 'Tap to restore';
-
-  @override
-  String editHistoryRestoredBanner(String version) {
-    return 'Restored view - $version';
-  }
-
-  @override
   String get longPressToComposeHint => 'Long-press + to compose a new post';
 
   @override
@@ -4781,8 +4773,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get followGroupsSpecialFollow => 'Special Follow';
 
   @override
-  String get followGroupsNoCustomYet =>
-      'No custom groups yet. Create one below.';
+  String get followGroupsNoCustomYet => 'No custom groups yet';
 
   @override
   String get settingsVideoBackgroundExit => 'Video when backgrounded';
@@ -5439,7 +5430,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String pollMoreOptionsCount(int count) {
-    return '$count options - tap to view all';
+    return '$count options';
   }
 
   @override
@@ -5475,10 +5466,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get searchLookupByUidSubtitle =>
-      'Jump directly by numeric Weibo user ID';
-
-  @override
   String get searchClearActiveFilters => 'Clear filters';
 
   @override
@@ -5492,4 +5479,21 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get postAuthorBadge => 'Author';
+
+  @override
+  String get settingsMuteLiveStream => 'Mute live streams by default';
+
+  @override
+  String get liveMenuDefaultMuteEnabled => 'Mute live streams by default: On';
+
+  @override
+  String get liveMenuDefaultMuteDisabled => 'Mute live streams by default: Off';
+
+  @override
+  String get liveDefaultMuteEnabledToast =>
+      'Live streams will start muted by default';
+
+  @override
+  String get liveDefaultMuteDisabledToast =>
+      'Live streams will start with sound on';
 }

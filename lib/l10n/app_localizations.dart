@@ -7671,18 +7671,6 @@ abstract class AppLocalizations {
   /// **'Edit #{number}'**
   String editHistoryVersion(int number);
 
-  /// No description provided for @editHistoryTapToRestore.
-  ///
-  /// In en, this message translates to:
-  /// **'Tap to restore'**
-  String get editHistoryTapToRestore;
-
-  /// No description provided for @editHistoryRestoredBanner.
-  ///
-  /// In en, this message translates to:
-  /// **'Restored view - {version}'**
-  String editHistoryRestoredBanner(String version);
-
   /// No description provided for @longPressToComposeHint.
   ///
   /// In en, this message translates to:
@@ -8430,7 +8418,7 @@ abstract class AppLocalizations {
   /// No description provided for @followGroupsNoCustomYet.
   ///
   /// In en, this message translates to:
-  /// **'No custom groups yet. Create one below.'**
+  /// **'No custom groups yet'**
   String get followGroupsNoCustomYet;
 
   /// No description provided for @settingsVideoBackgroundExit.
@@ -9582,7 +9570,7 @@ abstract class AppLocalizations {
   /// No description provided for @pollMoreOptionsCount.
   ///
   /// In en, this message translates to:
-  /// **'{count} options - tap to view all'**
+  /// **'{count} options'**
   String pollMoreOptionsCount(int count);
 
   /// No description provided for @detailJumpToTargetComment.
@@ -9627,12 +9615,6 @@ abstract class AppLocalizations {
   /// **'Open profile for user ID {uid}'**
   String searchLookupByUidTitle(String uid);
 
-  /// No description provided for @searchLookupByUidSubtitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Jump directly by numeric Weibo user ID'**
-  String get searchLookupByUidSubtitle;
-
   /// No description provided for @searchClearActiveFilters.
   ///
   /// In en, this message translates to:
@@ -9662,6 +9644,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Author'**
   String get postAuthorBadge;
+
+  /// No description provided for @settingsMuteLiveStream.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute live streams by default'**
+  String get settingsMuteLiveStream;
+
+  /// No description provided for @liveMenuDefaultMuteEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute live streams by default: On'**
+  String get liveMenuDefaultMuteEnabled;
+
+  /// No description provided for @liveMenuDefaultMuteDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute live streams by default: Off'**
+  String get liveMenuDefaultMuteDisabled;
+
+  /// No description provided for @liveDefaultMuteEnabledToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Live streams will start muted by default'**
+  String get liveDefaultMuteEnabledToast;
+
+  /// No description provided for @liveDefaultMuteDisabledToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Live streams will start with sound on'**
+  String get liveDefaultMuteDisabledToast;
 }
 
 class _AppLocalizationsDelegate

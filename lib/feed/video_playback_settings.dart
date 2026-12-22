@@ -40,6 +40,7 @@ abstract final class VideoPlaybackSettings {
 
   static const _autoPlayVideoKey = 'weibo.media.auto_play_video';
   static const _muteVideoKey = 'weibo.media.mute_video';
+  static const _muteLiveStreamKey = 'weibo.media.mute_live_stream';
   static const _muteLivePhotoKey = 'weibo.media.mute_live_photo';
   static const _loopVideoKey = 'weibo.media.loop_video';
   static const _gesturesEnabledKey = 'weibo.media.gestures_enabled';
@@ -52,6 +53,7 @@ abstract final class VideoPlaybackSettings {
 
   static final _autoPlayVideo = ValueNotifier<bool>(true);
   static final _muteVideo = ValueNotifier<bool>(false);
+  static final _muteLiveStream = ValueNotifier<bool>(false);
   static final _muteLivePhoto = ValueNotifier<bool>(false);
   static final _loopVideo = ValueNotifier<bool>(false);
   static final _gesturesEnabled = ValueNotifier<bool>(true);
@@ -69,7 +71,11 @@ abstract final class VideoPlaybackSettings {
 
   static ValueListenable<bool> get autoPlayVideo => _autoPlayVideo;
   static ValueListenable<bool> get muteVideo => _muteVideo;
+  static ValueListenable<bool> get muteLiveStream => _muteLiveStream;
   static ValueListenable<bool> get muteLivePhoto => _muteLivePhoto;
+
+  static bool initialMutedFor({required bool isLive}) =>
+      isLive ? _muteLiveStream.value : _muteVideo.value;
   static ValueListenable<bool> get loopVideo => _loopVideo;
   static ValueListenable<bool> get gesturesEnabled => _gesturesEnabled;
   static ValueListenable<VideoExitBehavior> get backgroundExitBehavior =>
@@ -154,6 +160,7 @@ abstract final class VideoPlaybackSettings {
       readBool(_backgroundPlaybackKey, fallback: false),
       readBool(_autoPipKey, fallback: false),
       readBool(_autoPlayVideoKey, fallback: true),
+      readBool(_muteLiveStreamKey, fallback: false),
     ]);
     final layoutRaw = await Future.wait([
       readRaw(_backgroundExitBehaviorKey),
@@ -165,6 +172,7 @@ abstract final class VideoPlaybackSettings {
     _loopVideo.value = boolValues[2];
     _gesturesEnabled.value = boolValues[3];
     _autoPlayVideo.value = boolValues[6];
+    _muteLiveStream.value = boolValues[7];
 
     final legacyBg = boolValues[4];
     final legacyPip = boolValues[5];
@@ -190,6 +198,12 @@ abstract final class VideoPlaybackSettings {
     await AppPreferencesStore.instance
         .write(_muteVideoKey, '$value', legacy: _storage);
     _muteVideo.value = value;
+  }
+
+  static Future<void> setMuteLiveStream(bool value) async {
+    await AppPreferencesStore.instance
+        .write(_muteLiveStreamKey, '$value', legacy: _storage);
+    _muteLiveStream.value = value;
   }
 
   static Future<void> setMuteLivePhoto(bool value) async {
@@ -266,6 +280,7 @@ abstract final class VideoPlaybackSettings {
   static void resetForTest({
     bool autoPlayVideo = true,
     bool muteVideo = false,
+    bool muteLiveStream = false,
     bool muteLivePhoto = false,
     bool loopVideo = false,
     bool gesturesEnabled = true,
@@ -278,6 +293,7 @@ abstract final class VideoPlaybackSettings {
   }) {
     _autoPlayVideo.value = autoPlayVideo;
     _muteVideo.value = muteVideo;
+    _muteLiveStream.value = muteLiveStream;
     _muteLivePhoto.value = muteLivePhoto;
     _loopVideo.value = loopVideo;
     _gesturesEnabled.value = gesturesEnabled;
