@@ -90,11 +90,29 @@ class HomeBoardsApi {
     ];
   }
 
-  Future<bool> desktopUidMatches(String uid) async {
+  Future<Map<String, dynamic>> _desktopIdentity() async {
     final identity = await getJson(
         Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
     requireSuccess(identity);
+    return identity;
+  }
+
+  Future<bool> desktopUidMatches(String uid) async {
+    final identity = await _desktopIdentity();
     return '${identity['data']}' == uid;
+  }
+
+  Future<void> _requireDesktopUid(String uid) async {
+    final identity = await _desktopIdentity();
+    final actual = '${identity['data'] ?? ''}'.trim();
+    if (actual.isEmpty || actual == 'null' || actual == '0') {
+      throw const FeedException(Copy.pleaseLogInAgainOrCompleteVerification,
+          needsSession: true);
+    }
+    if (actual != uid) {
+      throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
+          needsSession: true);
+    }
   }
 
   Future<List<FollowGroup>> desktopFollowGroups() async =>
@@ -183,6 +201,46 @@ class HomeBoardsApi {
     return FollowedTopicFeed(getJson).fetch(uid, null);
   }
 
+  Future<FeedPage> fetchMobileFallback(HomeBoard board, FeedCursor? cursor,
+      {required String uid}) async {
+    if (board.source != HomeSource.desktopGroup) {
+      return _fetchGroup(board, cursor, uid: uid);
+    }
+    var gid = cursor?.parameters['gid'] ?? '';
+    if (gid.isEmpty &&
+        board.key.startsWith('desktop-group:') &&
+        isGroupId(board.target) &&
+        board.target != board.label) {
+      gid = board.target;
+    }
+    if (gid.isEmpty) {
+      final candidates = switch (board.key) {
+        'original' => const ['原创'],
+        'videos' => const ['关注视频', '视频'],
+        _ => [board.label, if (board.target.isNotEmpty) board.target],
+      };
+      try {
+        final config = await mobileConfig();
+        final row = _rows(config['groups'])
+            .where((row) => _valid(row, 'name') && candidates.contains(row['name']))
+            .firstOrNull;
+        if (row != null) gid = '${row['gid']}';
+      } on FeedException catch (error) {
+        if (error.needsSession || error.rateLimited) rethrow;
+      }
+      if (gid.isEmpty) {
+        gid = switch (board.key) {
+          'original' => '11001$uid',
+          'videos' => '11002$uid',
+          _ => throw const FeedException(
+              Copy.thisFollowingFeedIsCurrentlyUnavailable),
+        };
+      }
+    }
+    return _requestGroupFeed('m.weibo.cn', '/feed/group',
+        {...?cursor?.parameters, 'gid': gid}, cursor);
+  }
+
   Future<FeedPage> _fetchGroup(HomeBoard board, FeedCursor? cursor,
       {String? uid}) async {
     final params = <String, String>{...?cursor?.parameters};
@@ -211,17 +269,19 @@ class HomeBoardsApi {
       case HomeSource.secret:
         path = '/feed/private';
       case HomeSource.desktopGroup:
+        if (cursor != null &&
+            cursor.parameters.containsKey('gid') &&
+            !cursor.parameters.containsKey('list_id')) {
+          host = 'm.weibo.cn';
+          path = '/feed/group';
+          break;
+        }
         host = 'weibo.com';
         if (uid == null) {
           throw const FeedException(Copy.logInToViewFollowingGroups,
               needsSession: true);
         }
-        if (cursor == null) {
-          if (!await desktopUidMatches(uid)) {
-            throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
-                needsSession: true);
-          }
-        }
+        if (cursor == null) await _requireDesktopUid(uid);
         final builtIn = board.key == 'original' || board.key == 'videos';
         var id = builtIn
             ? '${board.key == 'original' ? '11001' : '11002'}$uid'
@@ -267,6 +327,11 @@ class HomeBoardsApi {
       case HomeSource.subscriptions:
         throw const FeedException(Copy.thisHomeFeedIsNoLongerAvailable);
     }
+    return _requestGroupFeed(host, path, params, cursor);
+  }
+
+  Future<FeedPage> _requestGroupFeed(String host, String path,
+      Map<String, String> params, FeedCursor? cursor) async {
     final json = await getJson(Uri.https(host, path, params));
     requireSuccess(json);
     final data = json['data'] is Map ? asMap(json['data']) : json;

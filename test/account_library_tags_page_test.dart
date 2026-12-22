@@ -35,6 +35,35 @@ Map<String, dynamic> posts(String text, {bool more = false}) => {
     };
 
 void main() {
+  testWidgets('standalone favorites filter opens the picker and shows the tag',
+      (tester) async {
+    await mount(tester, (uri) async {
+      if (uri.path == '/ajax/statuses/config') return {'ok': 1, 'data': 42};
+      if (uri.path == '/ajax/favorites/tags') {
+        return {
+          'ok': 1,
+          'tags': [
+            {'id': 5, 'tag': '资料', 'count': 8}
+          ],
+          'total_number': 1,
+        };
+      }
+      return posts('内容');
+    });
+    await tester.pumpAndSettle();
+    final filter = find.byKey(const ValueKey<String>('account-library-tag-filter'));
+    expect(filter, findsOneWidget);
+    expect(find.descendant(of: filter, matching: find.text('全部收藏')),
+        findsOneWidget);
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    expect(find.text('收藏标签'), findsOneWidget);
+    await tester.tap(find.text('资料'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: filter, matching: find.text('收藏标签 · 资料')),
+        findsOneWidget);
+  });
+
   testWidgets(
       'an explicit API replacement refreshes same-account private state',
       (tester) async {
@@ -69,7 +98,7 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(find.text('收藏标签'), findsOneWidget);
-    await tester.tap(find.text('全部收藏'));
+    await tester.tap(find.byKey(const ValueKey('favorite-tag-0')));
     await tester.pumpAndSettle();
     final rect = tester.getRect(
         find.byKey(const ValueKey('library-tab-AccountLibraryTab.favorites')));
@@ -185,7 +214,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Bookmark'));
     await tester.pumpAndSettle();
-    expect(find.text('All bookmarks'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('favorite-tag-0')),
+            matching: find.text('All bookmarks')),
+        findsOneWidget);
     expect(find.text('Untagged'), findsOneWidget);
     expect(find.text("Couldn't load tags"), findsOneWidget);
     failed = false;
@@ -273,7 +306,7 @@ void main() {
         0);
     await tester.tap(find.text('资料'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('全部收藏'));
+    await tester.tap(find.byKey(const ValueKey('favorite-tag-0')));
     await tester.pumpAndSettle();
     expect(
         tester
@@ -393,7 +426,7 @@ void main() {
     removed = true;
     await tester.tap(find.byTooltip('刷新'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('全部收藏'));
+    await tester.tap(find.byKey(const ValueKey('favorite-tag-0')));
     await tester.pumpAndSettle();
     expect(find.text('收藏'), findsOneWidget);
     expect(find.text('全部内容 1'), findsOneWidget);

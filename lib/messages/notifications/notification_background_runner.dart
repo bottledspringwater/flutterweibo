@@ -59,7 +59,7 @@ class NotificationBackgroundRunner {
   final BackgroundBackoffStore? backoff;
 
   /// Called when nothing can be checked until the user opens the app again
-  /// (session expired, signed out, or notifications disabled). The app's
+  /// (signed out or notifications disabled). The app's
   /// scheduler re-registers the periodic job from `reconcile`.
   final Future<void> Function()? stopSchedule;
   final bool ignoreQuietHours, ignoreForeground, ignoreBackoff;
@@ -90,7 +90,6 @@ class NotificationBackgroundRunner {
   String? get checkedEpoch => _epoch;
 
   static bool stopsSchedule(BackgroundCheckReason reason) =>
-      reason == BackgroundCheckReason.sessionExpired ||
       reason == BackgroundCheckReason.signedOut ||
       reason == BackgroundCheckReason.disabled;
 
@@ -348,7 +347,7 @@ class NotificationBackgroundRunner {
         _reason = expired
             ? BackgroundCheckReason.sessionExpired
             : BackgroundCheckReason.network;
-        _networkFailed = !expired;
+        _networkFailed = true;
         span.finish(expired
             ? DiagnosticOutcome.needsSession
             : DiagnosticOutcome.failed);

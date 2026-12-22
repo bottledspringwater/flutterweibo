@@ -17,6 +17,27 @@ class _LocalClient implements HttpClient {
 }
 
 void main() {
+  test('desktop live HTTP 429 is rethrown without fallback', () async {
+    var desktopCalls = 0;
+    var fallbackClientCalls = 0;
+    const error = FeedException('HTTP 429',
+        rateLimited: true, kind: FeedErrorKind.rateLimited);
+    final api = WeiboLiveApi(
+      getDesktopJson: (uri) async {
+        desktopCalls++;
+        expect(uri.path, endsWith('/show_pc_live.json'));
+        throw error;
+      },
+      clientFactory: () {
+        fallbackClientCalls++;
+        throw StateError('Unexpected public fallback');
+      },
+    );
+    await expectLater(api.fetchRoom('123'), throwsA(same(error)));
+    expect(desktopCalls, 1);
+    expect(fallbackClientCalls, 0);
+  });
+
   for (final status in [429, 418, 432, 200, 204]) {
     test('public live request status $status respects fallback policy',
         () async {

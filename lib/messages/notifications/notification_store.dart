@@ -228,10 +228,13 @@ class NotificationStore {
   Future<List<int>> bind(NotificationIdentity? identity) async =>
       _withBusyRetry(() async => (await _db).transaction((tx) async {
             final old = await _read(tx);
-            final same = old.identity?.uid == identity?.uid &&
-                old.identity?.fingerprint == identity?.fingerprint;
-            if (same) {
-              if (identity != null) {
+            final oldIdentity = old.identity;
+            if (oldIdentity == null && identity == null) return <int>[];
+            if (oldIdentity != null &&
+                identity != null &&
+                oldIdentity.uid == identity.uid) {
+              if (oldIdentity.fingerprint != identity.fingerprint ||
+                  oldIdentity.userAgent != identity.userAgent) {
                 await _write(tx, old.copy(identity: identity));
               }
               return <int>[];
@@ -247,6 +250,11 @@ class NotificationStore {
                 invalidate: true);
             return old.ids;
           }));
+
+  Future<bool> hasBaseline() => _withBusyRetry(() async =>
+      (await (await _db).query('counters', columns: ['kind'], limit: 1))
+          .isNotEmpty);
+
   Future<List<int>> setEnabled(bool enabled) async =>
       _withBusyRetry(() async => (await _db).transaction((tx) async {
             final old = await _read(tx);

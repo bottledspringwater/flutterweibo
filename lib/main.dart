@@ -2024,6 +2024,54 @@ class _FeedProbePageState extends State<FeedProbePage>
     }
   }
 
+  Future<void> _reverifyDesktopForBoard(String uid, int index) async {
+    final mobile = _session.generation;
+    bool current() =>
+        mounted &&
+        !_changingSession &&
+        _account.verifiedUid == uid &&
+        _session.generation == mobile;
+    if (_reverifyingDesktop || !current()) return;
+    _reverifyingDesktop = true;
+    try {
+      _ssoRenewer.resetCooldown();
+      final renewed = await _renewDesktopSession(uid);
+      var verified = renewed && current();
+      if (!verified && current() && _desktopSession.loginFingerprint != null) {
+        try {
+          verified = await _verifyDesktopOwner(uid);
+        } catch (_) {
+          verified = false;
+        }
+      }
+      if (!verified && current()) {
+        await _ssoVault.restoreToNative();
+        if (!current()) return;
+        final route = MaterialPageRoute<bool>(
+            builder: (_) => SessionPage(
+                session: _desktopSession, expectedUid: uid, autoReturn: true));
+        final completed = await Navigator.of(context).push(route);
+        await route.completed;
+        if (completed != true || !current()) return;
+        await _ssoVault.captureFromNative();
+        if (!current()) return;
+        await _desktopSession.restore();
+        if (current() &&
+            !_desktopSession.restoreFailed &&
+            _desktopSession.loginFingerprint != null) {
+          await _desktopVerified(uid);
+          verified = true;
+        }
+      }
+      if (verified && current()) {
+        unawaited(_boardFeed(index).refresh());
+        unawaited(_discoverBoards(force: true));
+      }
+    } finally {
+      _reverifyingDesktop = false;
+    }
+  }
+
   Future<void> _clearLoginPauses() async {
     await Future.wait([
       _session.requests.clearRateLimit(),
@@ -2484,11 +2532,15 @@ class _FeedProbePageState extends State<FeedProbePage>
             final owner = (_account.uid, _session.generation);
             final (uid, mobile) = owner;
             var desktop = _desktopSession.generation;
+            var enforceDesktopGeneration = board.usesDesktop &&
+                (cursor == null ||
+                    cursor.parameters.containsKey('list_id') ||
+                    !cursor.parameters.containsKey('gid'));
             void checkOwner() {
               if (!mounted ||
                   _changingSession ||
                   owner != (_account.uid, _session.generation) ||
-                  (board.usesDesktop &&
+                  (enforceDesktopGeneration &&
                       desktop != _desktopSession.generation)) {
                 throw const FeedException(Copy.yourAccountHasChanged,
                     needsSession: true, kind: FeedErrorKind.accountChanged);
@@ -2512,13 +2564,44 @@ class _FeedProbePageState extends State<FeedProbePage>
             }
 
             try {
-              return await fetch();
-            } on FeedException catch (error) {
-              if (!board.usesDesktop ||
-                  uid == null ||
-                  !await _renewDesktopRead(error, uid, mobile)) rethrow;
-              desktop = _desktopSession.generation;
-              return fetch();
+              try {
+                return await fetch();
+              } on FeedException catch (error) {
+                if (!enforceDesktopGeneration ||
+                    uid == null ||
+                    !await _renewDesktopRead(error, uid, mobile)) rethrow;
+                desktop = _desktopSession.generation;
+                return await fetch();
+              }
+            } catch (error) {
+              final changed = error is FeedException &&
+                  (error.effectiveKind == FeedErrorKind.accountChanged ||
+                      error.displayMessage == Copy.yourAccountHasChanged ||
+                      error.displayMessage ==
+                          Copy.yourDesktopLoginBelongsToADifferent);
+              if (board.usesDesktop &&
+                  board.key != 'super-topic' &&
+                  cursor == null &&
+                  !changed &&
+                  mounted &&
+                  !_changingSession &&
+                  _account.isLoggedIn &&
+                  uid != null &&
+                  _account.uid == uid &&
+                  _session.generation == mobile &&
+                  _session.hasCookies &&
+                  !_transport.isRateLimited) {
+                enforceDesktopGeneration = false;
+                try {
+                  final page =
+                      await api.fetchMobileFallback(board, null, uid: uid);
+                  checkOwner();
+                  return page;
+                } catch (_) {
+                  // Preserve the desktop error if mobile fallback also fails.
+                }
+              }
+              rethrow;
             }
           });
       if (persistent) {
@@ -2677,6 +2760,7 @@ class _FeedProbePageState extends State<FeedProbePage>
   bool _boardHasSession(int index) {
     final board = _boards[index]!;
     if (board.needsLogin && !_account.isLoggedIn) return false;
+    if (_account.isLoggedIn && _session.hasCookies) return true;
     return (index == 2 || index == 3 || board.usesDesktop
             ? _desktopSession
             : _session)
@@ -4986,7 +5070,18 @@ class _FeedProbePageState extends State<FeedProbePage>
                 canStartGuestSession: _boardAllowsGuest(index),
                 hasSession: index != subscriptionsHomeBoardId &&
                     _boardHasSession(index),
-                onOpenSession: _openSession,
+                onOpenSession: () {
+                  final uid = _account.verifiedUid;
+                  if (_account.isLoggedIn &&
+                      uid != null &&
+                      (index == 2 ||
+                          index == 3 ||
+                          (_boards[index]?.usesDesktop ?? false))) {
+                    unawaited(_reverifyDesktopForBoard(uid, index));
+                    return;
+                  }
+                  unawaited(_openSession());
+                },
               );
             });
           },

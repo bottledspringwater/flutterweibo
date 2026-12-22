@@ -818,4 +818,55 @@ void main() {
       contains('BMO statement line 1'),
     );
   });
+
+  group('WebImTransport.readCookiesWithRetry', () {
+    test('retries after a timed-out native cookie read and succeeds', () async {
+      var calls = 0;
+      final cookies = await WebImTransport.readCookiesWithRetry(
+        () async {
+          calls++;
+          if (calls == 1) {
+            return Completer<List<Cookie>>().future;
+          }
+          return [Cookie(name: 'SUB', value: 'ok', domain: '.weibo.com')];
+        },
+        attemptTimeout: const Duration(milliseconds: 20),
+        maxAttempts: 3,
+      );
+      expect(calls, 2);
+      expect(cookies.single.value, 'ok');
+    });
+
+    test('serializes concurrent cookie reads without overlap', () async {
+      var inFlight = 0, maxInFlight = 0;
+      Future<List<Cookie>> read(String val) => WebImTransport.readCookiesWithRetry(
+            () async {
+              inFlight++;
+              if (inFlight > maxInFlight) maxInFlight = inFlight;
+              await Future<void>.delayed(const Duration(milliseconds: 10));
+              inFlight--;
+              return [Cookie(name: 'SUB', value: val, domain: '.weibo.com')];
+            },
+          );
+      final results = await Future.wait([read('a'), read('b'), read('c')]);
+      expect(maxInFlight, 1);
+      expect(results.map((list) => list.single.value), ['a', 'b', 'c']);
+    });
+
+    test('fails closed with TimeoutException when all attempts hang', () async {
+      var calls = 0;
+      await expectLater(
+        WebImTransport.readCookiesWithRetry(
+          () {
+            calls++;
+            return Completer<List<Cookie>>().future;
+          },
+          attemptTimeout: const Duration(milliseconds: 15),
+          maxAttempts: 2,
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(calls, 2);
+    });
+  });
 }

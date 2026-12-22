@@ -523,7 +523,25 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
                           padding: EdgeInsets.all(12),
                           child: CircularProgressIndicator())),
                 if (online.isNotEmpty) ...[
-                  ListTile(title: Text(strings.chatOnlineResults)),
+                  Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                      16,
+                      12,
+                      16,
+                      4,
+                    ),
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        strings.chatOnlineResults,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                      ),
+                    ),
+                  ),
                   for (final chat in online) _conversationTile(chat),
                 ],
                 if (_onlineFailed)
@@ -3010,16 +3028,21 @@ class _ChatThreadState extends State<ChatThread> with MessageSync<ChatThread> {
                     ),
                   ),
                   if (_pickedFile case final file?)
-                    ListTile(
-                        key: const Key('chat-file-preview'),
-                        leading: const Icon(Icons.attach_file),
-                        title: SafeEmojiText(file.name,
-                            maxLines: 2, overflow: TextOverflow.ellipsis),
-                        trailing: IconButton(
-                            tooltip: strings.chatRemoveFile,
-                            onPressed:
-                                _sending || _picking ? null : _removeFile,
-                            icon: const Icon(Icons.close))),
+                    AppRow(
+                      key: const Key('chat-file-preview'),
+                      showChevron: false,
+                      icon: Icons.attach_file,
+                      titleWidget: SafeEmojiText(
+                        file.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: IconButton(
+                        tooltip: strings.chatRemoveFile,
+                        onPressed: _sending || _picking ? null : _removeFile,
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
                   if (_photo case final photo?)
                     Align(
                         alignment: AlignmentDirectional.centerStart,

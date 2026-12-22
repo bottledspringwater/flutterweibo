@@ -44,6 +44,9 @@ class NotificationKeepAliveController(
     fun onActivityVisibilityChanged(visible: Boolean) {
         activityVisible = visible
         setAppForeground(visible)
+        if (visible && prefs.getBoolean(NotificationKeepAliveService.PREF_ENABLED, false)) {
+            startServiceIfNeeded()
+        }
     }
 
     private fun setAppForeground(foreground: Boolean) {
@@ -100,6 +103,10 @@ class NotificationKeepAliveController(
             return true
         }
 
+        return startServiceIfNeeded()
+    }
+
+    private fun startServiceIfNeeded(): Boolean {
         NotificationKeepAliveService.stopRequested = false
         val active = NotificationKeepAliveService.activeInstance
         if (active != null) {

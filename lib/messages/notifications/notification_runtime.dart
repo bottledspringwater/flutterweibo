@@ -149,6 +149,15 @@ class NotificationRuntime {
         if (_disposed) return;
         await settings.refresh().timeout(const Duration(seconds: 3));
         await reconcile().timeout(const Duration(seconds: 3));
+        if (!_disposed && identity != null) {
+          final current = await store.read();
+          if (!_disposed &&
+              current.enabled &&
+              current.identity?.uid == identity.uid &&
+              !await store.hasBaseline()) {
+            unawaited(_seedForegroundBaseline(expectedEpoch: current.epoch));
+          }
+        }
       } catch (_) {
         DiagnosticLog.app.record(
             DiagnosticEvent.notificationCheck, DiagnosticOutcome.unavailable,

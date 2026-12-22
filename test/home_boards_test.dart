@@ -2,6 +2,7 @@ import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_controller.dart';
 import 'package:flutterweibo/feed/home_boards.dart';
+import 'package:flutterweibo/l10n/copy.dart';
 
 void main() {
   test('catalog includes the local subscriptions board beside existing feeds',
@@ -89,6 +90,94 @@ void main() {
     ]);
     expect(requests.last.queryParameters, {'gid': '20123', 'max_id': 'next'});
   });
+
+  for (final board in [
+    homeBoards[7]!,
+    const HomeBoard('desktop-group:20123', '摄影', HomeSource.desktopGroup, '20123'),
+  ]) {
+    test('${board.key} keeps mobile pagination after fallback', () async {
+      final requests = <Uri>[];
+      final api = HomeBoardsApi((uri) async {
+        requests.add(uri);
+        if (uri.path == '/api/config/list') {
+          return {
+            'ok': 1,
+            'data': {
+              'groups': [
+                {'gid': '20345', 'name': '原创'},
+              ],
+            },
+          };
+        }
+        return {
+          'ok': 1,
+          'data': {
+            'statuses': [
+              {'idstr': '123', 'text': '微博正文'},
+            ],
+            'max_id': 'next',
+          },
+        };
+      });
+      final first = await api.fetchMobileFallback(board, null, uid: '123');
+      final second = await api.fetch(board, first.next, uid: '123');
+      final original = board.key == 'original';
+      final gid = original ? '20345' : '20123';
+      expect(requests.every((uri) => uri.host == 'm.weibo.cn'), isTrue);
+      expect(requests.map((uri) => uri.path), [
+        if (original) '/api/config/list',
+        '/feed/group',
+        '/feed/group',
+      ]);
+      expect(requests[requests.length - 2].queryParameters, {'gid': gid});
+      expect(requests.last.queryParameters, {'gid': gid, 'max_id': 'next'});
+      expect(second.next, isNull);
+    });
+  }
+
+  for (final (index, gid) in [(7, '11001123'), (8, '11002123')]) {
+    test('missing mobile group defaults to $gid', () async {
+      final requests = <Uri>[];
+      final api = HomeBoardsApi((uri) async {
+        requests.add(uri);
+        return {'ok': 1, 'data': {'groups': [], 'statuses': []}};
+      });
+      await api.fetchMobileFallback(homeBoards[index]!, null, uid: '123');
+      expect(requests.map((uri) => uri.path), ['/api/config/list', '/feed/group']);
+      expect(requests.last.queryParameters, {'gid': gid});
+    });
+  }
+
+  test('mobile session errors stop group fallback', () async {
+    final requests = <Uri>[];
+    const failure = FeedException(Copy.pleaseLogInAgainOrCompleteVerification,
+        needsSession: true);
+    final api = HomeBoardsApi((uri) async {
+      requests.add(uri);
+      throw failure;
+    });
+    await expectLater(api.fetchMobileFallback(homeBoards[7]!, null, uid: '123'),
+        throwsA(same(failure)));
+    expect(requests.single.path, '/api/config/list');
+  });
+
+  for (final data in ['', null, 'null', 0, '0', '456']) {
+    test('desktop identity ${data.runtimeType} "$data" requires verification',
+        () async {
+      final api = HomeBoardsApi((uri) async {
+        expect(uri.path, '/ajax/statuses/config');
+        return {'ok': 1, 'data': data};
+      });
+      final message = data == '456'
+          ? Copy.yourDesktopLoginBelongsToADifferent
+          : Copy.pleaseLogInAgainOrCompleteVerification;
+      await expectLater(
+          api.fetch(homeBoards[7]!, null, uid: '123'),
+          throwsA(isA<FeedException>()
+              .having((error) => error.needsSession, 'needsSession', isTrue)
+              .having((error) => error.displayMessage, 'message', message)));
+    });
+  }
 
   for (final groupResult in ['missing', 'empty', 'failed']) {
     test('super-topic recovers from a $groupResult desktop group feed',

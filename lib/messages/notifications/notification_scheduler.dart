@@ -88,11 +88,14 @@ class SystemNotificationScheduler implements NotificationScheduler {
     // iOS has no OS constraints for this refresh job; Wi-Fi is checked by
     // the worker. Preserve an existing request's earliestBeginDate.
     if (pending && (ios || _configuration == configuration)) return;
+    final policy = pending && _configuration == null
+        ? ExistingPeriodicWorkPolicy.keep
+        : ExistingPeriodicWorkPolicy.update;
     await Workmanager().registerPeriodicTask(
         notificationWorkName, notificationWorkName,
         frequency: const Duration(minutes: 15),
         initialDelay: const Duration(minutes: 5),
-        existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+        existingWorkPolicy: policy,
         constraints: Constraints(
             networkType:
                 prefs.wifiOnly ? NetworkType.unmetered : NetworkType.connected,

@@ -304,6 +304,7 @@ WeiboPost reconcilePostMedia(WeiboPost post, WeiboPost? fallback) {
   final snapshot = {
     ...postToSnapshot(post),
     ..._mediaToSnapshot(media),
+    if (fallback.editCount > post.editCount) 'editCount': fallback.editCount,
     if (post.favorited == null && fallback.favorited != null) ...{
       'favorited': fallback.favorited,
       if (fallback.favoritedObservedAt != null)

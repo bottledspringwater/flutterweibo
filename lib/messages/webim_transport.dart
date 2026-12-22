@@ -129,8 +129,40 @@ class WebImTransport {
     ..._unreadWritePaths,
   };
 
+  static Future<void> _nativeCookieQueue = Future.value();
+  static const _cookieAttemptTimeout = Duration(seconds: 4);
+  static const _cookieMaxAttempts = 3;
+
+  static Future<List<web.Cookie>> readCookiesWithRetry(
+    Future<List<web.Cookie>> Function() read, {
+    Duration attemptTimeout = _cookieAttemptTimeout,
+    int maxAttempts = _cookieMaxAttempts,
+  }) {
+    assert(maxAttempts >= 1);
+    Future<List<web.Cookie>> run() async {
+      Object? lastError;
+      StackTrace? lastStack;
+      for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        try {
+          return await read().timeout(attemptTimeout);
+        } on TimeoutException catch (e, s) {
+          lastError = e;
+          lastStack = s;
+        }
+      }
+      Error.throwWithStackTrace(
+          lastError ?? TimeoutException('Cookie read timed out'),
+          lastStack ?? StackTrace.current);
+    }
+
+    final next = _nativeCookieQueue.catchError((Object _) {}).then((_) => run());
+    _nativeCookieQueue = next.then((_) {}, onError: (Object _) {});
+    return next;
+  }
+
   static Future<List<web.Cookie>> _nativeCookies(Uri uri) =>
-      web.CookieManager.instance().getCookies(url: web.WebUri(uri.toString()));
+      readCookiesWithRetry(() => web.CookieManager.instance()
+          .getCookies(url: web.WebUri(uri.toString())));
 
   /// Revalidates the WebIM identity before a separately guarded private read.
   Future<void> verifyAccount(String uid) async {
