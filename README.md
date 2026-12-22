@@ -4,17 +4,17 @@
 
 > **免责声明**：本项目仅用于开源学习与个人日常浏览，与微博官方无关；应用无任何自建中转服务器，所有账号会话、草稿、浏览历史与缓存均仅保存在本机，请遵守相关平台服务条款与法律法规。
 
-## 下载安装（当前最新：v1.35）
+## 下载安装（当前最新：v1.36）
 
 点击下方文件直接下载，或前往 [GitHub Releases](https://github.com/bottledspringwater/flutterweibo/releases/latest) 查看全部版本（Android 已安装用户也可直接在「设置 → 关于与开源许可」内检查更新并校验 SHA-256 覆盖安装）：
 
 | 文件名 | 适用设备 | 说明 |
 | --- | --- | --- |
-| [flutterweibo-1.35-release-arm64-v8a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.35/flutterweibo-1.35-release-arm64-v8a.apk) | 绝大多数安卓手机（推荐） | 64 位 Android 首选（73.2 MB） |
-| [flutterweibo-1.35-release-universal.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.35/flutterweibo-1.35-release-universal.apk) | 安卓全架构通用 | 不确定架构或分包无法安装时选用（208.3 MB） |
-| [flutterweibo-1.35-release-armeabi-v7a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.35/flutterweibo-1.35-release-armeabi-v7a.apk) | 老旧 32 位安卓设备 | 仅旧款 32 位设备需要（77.4 MB） |
-| [flutterweibo-1.35-release-x86_64.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.35/flutterweibo-1.35-release-x86_64.apk) | 安卓模拟器 / x86 平板 | 用于 x86_64 环境（80.2 MB） |
-| [flutterweibo-1.35-release-unsigned.ipa](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.35/flutterweibo-1.35-release-unsigned.ipa) | iOS（iPhone / iPad） | 未签名包（22.3 MB），需通过 AltStore / SideStore / Sideloadly / TrollStore 自签安装 |
+| [flutterweibo-1.36-release-arm64-v8a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.36/flutterweibo-1.36-release-arm64-v8a.apk) | 绝大多数安卓手机（推荐） | 64 位 Android 首选（73.2 MB） |
+| [flutterweibo-1.36-release-universal.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.36/flutterweibo-1.36-release-universal.apk) | 安卓全架构通用 | 不确定架构或分包无法安装时选用（208.4 MB） |
+| [flutterweibo-1.36-release-armeabi-v7a.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.36/flutterweibo-1.36-release-armeabi-v7a.apk) | 老旧 32 位安卓设备 | 仅旧款 32 位设备需要（77.5 MB） |
+| [flutterweibo-1.36-release-x86_64.apk](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.36/flutterweibo-1.36-release-x86_64.apk) | 安卓模拟器 / x86 平板 | 用于 x86_64 环境（80.3 MB） |
+| [flutterweibo-1.36-release-unsigned.ipa](https://github.com/bottledspringwater/flutterweibo/releases/download/v1.36/flutterweibo-1.36-release-unsigned.ipa) | iOS（iPhone / iPad） | 未签名包（22.3 MB），需通过 AltStore / SideStore / Sideloadly / TrollStore 自签安装 |
 
 - **Android 官方签名 SHA-256 指纹**：`6F:FC:43:72:CE:67:C7:37:27:26:BF:89:75:AB:C3:F1:B6:12:D5:FB:45:84:9A:E3:D0:4D:9B:9F:30:7C:73:E9`（后续版本沿用同一签名，可直接覆盖升级）。
 - **iOS 安装说明**：未签名 IPA 需使用上述自签工具签名安装，或使用 Xcode 本地签名运行。

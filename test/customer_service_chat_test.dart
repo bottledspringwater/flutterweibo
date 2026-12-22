@@ -53,9 +53,9 @@ Widget _app(ChatApi api, {MessageCache? cache, Key? key}) => MaterialApp(
       home: ChatThread(key: key, api: api, chat: _service, cache: cache),
     );
 Future<void> _drainCache(WidgetTester tester) async {
-  for (var i = 0; i < 12; i++) {
+  for (var i = 0; i < 30; i++) {
     await tester
-        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
     await tester.pump();
   }
 }
@@ -353,9 +353,9 @@ void main() {
     final dir = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('service-delayed-')))!;
     final gate = Completer<Directory>();
-    addTearDown(() async {
+    addTearDown(() {
       if (!gate.isCompleted) gate.complete(dir);
-      await dir.delete(recursive: true);
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
     });
     final stable = MessageCache(directory: () async => dir);
     await tester.runAsync(() => stable.thread('1', _service).write([_cached]));
@@ -381,7 +381,7 @@ void main() {
     expect(find.text('已保存的客服消息'), findsOneWidget);
     expect(find.text('手动更新的消息'), findsOneWidget);
     final saved =
-        await tester.runAsync(() => delayed.thread('1', _service).read());
+        await tester.runAsync(() => stable.thread('1', _service).read());
     expect(saved!.map((m) => m.id), containsAll(['9', '10']));
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -390,7 +390,9 @@ void main() {
     var reads = 0;
     final dir = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('service-search-')))!;
-    addTearDown(() => dir.delete(recursive: true));
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
     final cache = MessageCache(directory: () async => dir);
     await tester.runAsync(() => cache.thread('1', _service).write([_cached]));
     final api = ChatApi(
@@ -428,7 +430,9 @@ void main() {
     await _drainCache(tester);
     expect(reads, 1);
     expect(find.text('更早的客服消息'), findsOneWidget);
-    await tester.runAsync(() => cache.thread('1', _service).read());
+    final saved = await tester.runAsync(
+        () => MessageCache(directory: () async => dir).thread('1', _service).read());
+    expect(saved!.map((m) => m.id), containsAll(['8', '9']));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -475,7 +479,9 @@ void main() {
     var reads = 0;
     final dir = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('service-cache-')))!;
-    addTearDown(() => dir.delete(recursive: true));
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
     final cache = MessageCache(directory: () async => dir);
     await tester.runAsync(() => cache.thread('1', _service).write([_cached]));
     final api = ChatApi(
@@ -660,7 +666,9 @@ void main() {
     var reads = 0;
     final dir = (await tester
         .runAsync(() => Directory.systemTemp.createTemp('service-older-')))!;
-    addTearDown(() => dir.delete(recursive: true));
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
     final cache = MessageCache(directory: () async => dir);
     await tester.runAsync(() => cache.thread('1', _service).write([_cached]));
     final api = ChatApi(
@@ -688,7 +696,9 @@ void main() {
     await _drainCache(tester);
     expect(reads, 1);
     expect(find.text('更早的客服消息'), findsOneWidget);
-    await tester.runAsync(() => cache.thread('1', _service).read());
+    final saved = await tester.runAsync(
+        () => MessageCache(directory: () async => dir).thread('1', _service).read());
+    expect(saved!.map((m) => m.id), containsAll(['8', '9']));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
