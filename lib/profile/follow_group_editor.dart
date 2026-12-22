@@ -406,14 +406,14 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
                       ),
                     ),
                   for (final group in _groups)
-                    CheckboxListTile(
+                    AppCheckboxRow(
                       key: ValueKey('follow-group-check-${group.listId}'),
                       value: _selectedIds.contains(group.listId),
                       onChanged: _saving
                           ? null
                           : (checked) {
                               setState(() {
-                                if (checked == true) {
+                                if (checked) {
                                   _selectedIds.add(group.listId);
                                 } else {
                                   _selectedIds.remove(group.listId);
@@ -421,7 +421,7 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
                               });
                             },
                       controlAffinity: ListTileControlAffinity.leading,
-                      title: Row(
+                      titleWidget: Row(
                         children: [
                           Flexible(
                             child: SafeEmojiText(

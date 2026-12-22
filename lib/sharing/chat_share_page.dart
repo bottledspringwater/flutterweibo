@@ -7,6 +7,7 @@ import '../l10n/ui_text.dart';
 import '../messages/chat_api.dart';
 import '../reading/cached_image.dart';
 import '../ui/app_haptics.dart';
+import '../ui/app_section.dart';
 
 /// A separate explicit send step; selecting a recipient never transmits content.
 class ChatSharePage extends StatefulWidget {
@@ -72,11 +73,11 @@ class _ChatSharePageState extends State<ChatSharePage> {
           body: SafeArea(
               top: false,
               child: ListView(padding: const EdgeInsets.all(16), children: [
-                ListTile(
-                    contentPadding: EdgeInsets.zero,
+                AppRow(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    showChevron: false,
                     leading: CachedAvatar(url: widget.chat.avatar),
-                    title:
-                        SafeEmojiText(strings.shareSendTo(widget.chat.title))),
+                    title: strings.shareSendTo(widget.chat.title)),
                 const SizedBox(height: 12),
                 SafeEmojiText(widget.text),
                 if (_error != null)

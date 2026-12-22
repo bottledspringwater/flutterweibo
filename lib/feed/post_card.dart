@@ -934,13 +934,53 @@ class _PostCardState extends State<PostCard> {
         (post.editCount > 0 ||
             EditHistoryStore.instance.hasLocalHistory(post.id));
     final metadata = [
-      if (post.rawTime.isNotEmpty)
+      if (post.rawTime.isNotEmpty) ...[
         ui(context, formatWeiboTime(post.rawTime, parsed: post.createdAt)),
+        if (!widget.detailLayout && edited) strings.postEdited,
+      ],
       if (post.source.isNotEmpty) post.source,
       if (post.region.isNotEmpty && IpLocationSettings.enabled.value)
         post.region,
-      if (!widget.detailLayout && edited) strings.postEdited,
+      if (post.rawTime.isEmpty && !widget.detailLayout && edited)
+        strings.postEdited,
     ].join(' · ');
+
+    Widget retweetHeader(WeiboPost retweet) {
+      final retweetEdited = widget.showEditBadge &&
+          (retweet.editCount > 0 ||
+              EditHistoryStore.instance.hasLocalHistory(retweet.id));
+      final author = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _authorTap(context, retweet),
+        child: UserName(
+          name: '@${retweet.author}',
+          identity: retweet.identity,
+          style: TextStyle(
+              color: theme.colorScheme.primary,
+              fontWeight: FontWeight.w600,
+              fontSize: 13),
+        ),
+      );
+      if (!retweetEdited) return author;
+      return Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 2,
+        children: [
+          author,
+          SafeEmojiText(
+            [
+              if (retweet.rawTime.isNotEmpty)
+                ui(context,
+                    formatWeiboTime(retweet.rawTime, parsed: retweet.createdAt)),
+              strings.postEdited,
+            ].join(' · '),
+            style: TextStyle(fontSize: 11, color: muted),
+          ),
+        ],
+      );
+    }
+
     void openEditHistory() {
       Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => EditHistoryPage(
@@ -1111,20 +1151,7 @@ class _PostCardState extends State<PostCard> {
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: [
-                                            GestureDetector(
-                                                behavior:
-                                                    HitTestBehavior.opaque,
-                                                onTap: _authorTap(
-                                                    context, retweet),
-                                                child: UserName(
-                                                    name: '@${retweet.author}',
-                                                    identity: retweet.identity,
-                                                    style: TextStyle(
-                                                        color: theme.colorScheme
-                                                            .primary,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                        fontSize: 13))),
+                                            retweetHeader(retweet),
                                             const SizedBox(height: 6),
                                             _postText(
                                               retweet,

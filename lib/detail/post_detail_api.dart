@@ -326,7 +326,14 @@ class PostDetailApi {
         json['error_code'] != null) {
       return false;
     }
+    final data = json['data'];
+    if (data is List && data.isNotEmpty) return false;
+    final nested = data is Map ? data['data'] : null;
+    if (nested is List && nested.isNotEmpty) return false;
+    final hasExplicitEmptyList = (data is List && data.isEmpty) ||
+        (nested is List && nested.isEmpty);
     final msg = plainText('${json['msg'] ?? json['message'] ?? ''}').trim();
+    if (msg.isEmpty) return hasExplicitEmptyList;
     const emptyPrefixes = [
       '这里还没有内容',
       '还没有人转发',
@@ -336,11 +343,9 @@ class PostDetailApi {
     if (!emptyPrefixes.any(msg.startsWith)) {
       return false;
     }
-    final data = json['data'];
     if (data == null) return true;
     if (data is List) return data.isEmpty;
     if (data is Map) {
-      final nested = data['data'];
       if (nested == null && data.isEmpty) return true;
       if (nested is List) return nested.isEmpty;
     }

@@ -147,15 +147,21 @@ class _ComposerEntityPickerState extends State<ComposerEntityPicker> {
                           .composerInsertTyped(widget.entity.token(name))),
                     ),
                   for (final suggestion in _suggestions)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: SafeEmojiText(widget.entity.token(suggestion)),
+                    AppRow(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      showChevron: false,
+                      titleWidget: SafeEmojiText(
+                        widget.entity.token(suggestion),
+                      ),
                       onTap: () => _choose(suggestion),
                     ),
                   if (_failed)
-                    const ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: UiText(Copy.searchFailedCheckYourConnectionAndTry),
+                    const AppRow(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      showChevron: false,
+                      titleWidget: UiText(
+                        Copy.searchFailedCheckYourConnectionAndTry,
+                      ),
                     ),
                 ],
               ),

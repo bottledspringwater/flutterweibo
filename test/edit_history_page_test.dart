@@ -8,10 +8,12 @@ import 'package:flutterweibo/detail/post_detail_page.dart';
 import 'package:flutterweibo/emoji/emoji_text.dart';
 import 'package:flutterweibo/emoji/safe_emoji_text.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/grouped_repost_card.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/feed/post_embed_cards.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/l10n/ui_text.dart';
 
 void main() {
   setUp(() {
@@ -64,6 +66,102 @@ void main() {
     expect(computeEditTextDiff('原文', '原文').single.op, equal);
     final large = computeEditTextDiff('前${'甲' * 700}后', '前${'乙' * 700}后');
     expect(large.map((s) => s.op), [equal, del, add, equal]);
+  });
+
+  test('edit flags apply only when the count is missing', () {
+    int count(Map<String, dynamic> fields) => WeiboPost.fromJson({
+          'idstr': '9100',
+          'text_raw': '正文',
+          'user': {'idstr': '10', 'screen_name': '作者'},
+          ...fields,
+        }).editCount;
+
+    const config = {'edited': true};
+    expect(count({'edit_config': config}), 1);
+    expect(count({'edited': true}), 1);
+    expect(count({'edit_count': 0, 'edit_config': config}), 0);
+  });
+
+  test('media reconciliation keeps the larger fallback edit count', () {
+    const post = WeiboPost(id: '9002', author: '作者', text: '');
+    expect(reconcilePostMedia(post, edited).editCount, 1);
+  });
+
+  const rawTime = 'Sat Dec 05 15:10:00 +0800 2026';
+  String timestamp(WidgetTester tester) =>
+      ui(tester.element(find.byType(Scaffold)), formatWeiboTime(rawTime));
+
+  testWidgets('timeline edit label follows time and opens the post',
+      (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(app(Scaffold(
+      body: PostCard(
+        post: const WeiboPost(
+          id: '9101',
+          author: '作者',
+          text: '正文',
+          rawTime: rawTime,
+          source: 'iPhone',
+          region: '上海',
+          editCount: 1,
+        ),
+        onOpen: () => opened++,
+      ),
+    )));
+    final expected = '${timestamp(tester)} · 已编辑 · iPhone · 上海';
+    final metadata = find.byWidgetPredicate(
+        (w) => w is SafeEmojiText && w.data == expected);
+    expect(metadata, findsOneWidget);
+    await tester.tap(metadata);
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+    expect(find.byType(EditHistoryPage), findsNothing);
+  });
+
+  testWidgets('edited quotes show the label with or without time',
+      (tester) async {
+    for (final time in ['', rawTime]) {
+      await tester.pumpWidget(app(Scaffold(
+        body: PostCard(
+          post: WeiboPost(
+            id: '9102',
+            author: '转发者',
+            text: '转发',
+            retweet: WeiboPost(
+              id: '9103',
+              author: '作者',
+              text: '正文',
+              rawTime: time,
+              editCount: 1,
+            ),
+          ),
+        ),
+      )));
+      final expected = time.isEmpty ? '已编辑' : '${timestamp(tester)} · 已编辑';
+      expect(find.byWidgetPredicate(
+          (w) => w is SafeEmojiText && w.data == expected), findsOneWidget);
+    }
+  });
+
+  testWidgets('grouped reposts show edits beside the reposter time',
+      (tester) async {
+    await tester.pumpWidget(app(Scaffold(
+      body: GroupedRepostCard(
+        posts: const [
+          WeiboPost(
+            id: '9104',
+            author: '转发者',
+            text: '转发',
+            rawTime: rawTime,
+            editCount: 1,
+            retweet: WeiboPost(id: '9105', author: '作者', text: '正文'),
+          ),
+        ],
+        buildPost: (post) => PostCard(post: post),
+        readingKey: (id) => ValueKey(id),
+      ),
+    )));
+    expect(find.text('${timestamp(tester)} · 已编辑'), findsOneWidget);
   });
 
   testWidgets('feed metadata opens post, detail badge opens history',

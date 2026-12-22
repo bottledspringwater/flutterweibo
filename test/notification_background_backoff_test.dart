@@ -76,7 +76,7 @@ void main() {
     expect(state.failures, 6);
   });
 
-  test('disabled, signed-out and expired sessions cancel the periodic job',
+  test('disabled and signed-out stop the job, expiry backs off',
       () async {
     await store.setEnabled(false);
     await runner(null).run();
@@ -86,12 +86,14 @@ void main() {
         throw const FeedException('session', needsSession: true)).run();
     expect((await store.backgroundChecks()).first.reason,
         BackgroundCheckReason.sessionExpired);
-    expect(stops, 2);
+    expect(stops, 1);
+    expect(backoff.state.failures, 1);
+    expect(backoff.state.rateLimited, isFalse);
     await store.bind(null);
     await runner(null).run();
     expect((await store.backgroundChecks()).first.reason,
         BackgroundCheckReason.signedOut);
-    expect(stops, 3);
+    expect(stops, 2);
   });
 
   test('healthy, foreground and network-failed checks keep the job', () async {

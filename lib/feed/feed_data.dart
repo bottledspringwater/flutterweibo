@@ -913,7 +913,12 @@ class WeiboPost {
 
 int _parseEditCount(Map<String, dynamic> json) {
   final count = integer(json['edit_count']);
-  return count != null && count > 0 ? count : 0;
+  if (count != null) return count > 0 ? count : 0;
+  if (weiboFlag(asMap(json['edit_config'])['edited']) == true ||
+      weiboFlag(json['edited']) == true) {
+    return 1;
+  }
+  return 0;
 }
 
 class PostVideo {

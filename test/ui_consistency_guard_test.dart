@@ -9,7 +9,7 @@ final _nonCode = RegExp(
 );
 final _calls = RegExp(
   r'\bScaffoldMessenger\s*\.\s*of\s*\(|\.\s*showSnackBar\s*\('
-  r'|\b(?:showDialog|showGeneralDialog|showModalBottomSheet|SwitchListTile(?:\s*\.\s*adaptive)?)\s*(?:<[^;()]+>)?\s*\('
+  r'|\b(?:showDialog|showGeneralDialog|showModalBottomSheet|ListTile|CheckboxListTile|SwitchListTile(?:\s*\.\s*adaptive)?)\s*(?:<[^;()]+>)?\s*\('
   r'|\bHapticFeedback\s*\.\s*\w+\s*\(|\bCircularProgressIndicator\s*\.\s*adaptive\s*\(',
 );
 final _route = RegExp(r'\bMaterialPageRoute\s*(?:<[^;()]+>)?\s*\(');
@@ -52,6 +52,8 @@ void main() {
       'showDialog<void>(context: context)',
       'showGeneralDialog (context: context)',
       'showModalBottomSheet<String> (context: context)',
+      'ListTile(title: Text("x"))',
+      'CheckboxListTile(value: true, onChanged: null)',
       'SwitchListTile.adaptive(value: true)',
       'HapticFeedback.selectionClick()',
       'CircularProgressIndicator.adaptive()',

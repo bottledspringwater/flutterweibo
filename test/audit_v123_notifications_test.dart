@@ -180,10 +180,11 @@ void main() {
   NotificationBackgroundRunner runner(
           {Future<UnreadCounts> Function(NotificationIdentity)? load,
           Duration deadline = const Duration(seconds: 20),
+          _Delivery? delivery,
           bool realClock = false}) =>
       NotificationBackgroundRunner(
           store: store,
-          delivery: _Delivery(),
+          delivery: delivery ?? _Delivery(),
           diagnostics: DiagnosticLog(),
           backoff: backoff,
           deadline: deadline,
@@ -308,13 +309,50 @@ void main() {
       expect((await backoff.read()).isIdle, isTrue);
     });
 
-    test('real expiry still stops the schedule', () async {
+    test('SUB rotation preserves the baseline until account switch or logout',
+        () async {
+      await runner().run();
+      final before = await store.read();
+      const rotated = NotificationIdentity(
+          uid: '1', fingerprint: 'rotated', userAgent: 'agent');
+      expect(await store.bind(rotated), isEmpty);
+      final current = await store.read();
+      expect(current.identity?.fingerprint, rotated.fingerprint);
+      expect(current.epoch, before.epoch);
+      expect(current.ids, before.ids);
+      final retired = await store.pendingCancellations();
+      expect(before.ids.where(retired.contains), isEmpty);
+      expect(await store.hasBaseline(), isTrue);
+
+      final delivery = _Delivery();
+      await runner(
+              delivery: delivery,
+              load: (_) async => const UnreadCounts(comments: 2))
+          .run();
+      expect(delivery.shown, hasLength(1));
+
+      expect(await store.bind(_other), before.ids);
+      expect(await store.pendingCancellations(), containsAll(before.ids));
+      expect(await store.hasBaseline(), isFalse);
+      await runner().run();
+      expect(await store.hasBaseline(), isTrue);
+      final other = await store.read();
+      expect(await store.bind(null), other.ids);
+      expect(await store.pendingCancellations(), containsAll(other.ids));
+      expect(await store.hasBaseline(), isFalse);
+    });
+
+    test('expiry keeps the schedule and backs off, sign-out stops it', () async {
       await runner(
               load: (_) async =>
                   throw const FeedException(Copy.unableToLoad, needsSession: true))
           .run();
       expect((await store.backgroundChecks()).first.reason,
           BackgroundCheckReason.sessionExpired);
+      expect(stops, 0);
+      expect((await backoff.read()).failures, 1);
+      await store.bind(null);
+      await runner().run();
       expect(stops, 1);
     });
 

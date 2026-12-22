@@ -328,6 +328,36 @@ void main() {
     expect(calls, [null, '1']);
   });
 
+  test('reposts accept an empty list with a blank message', () async {
+    final api = PostDetailApi(
+      getJson: (_) async => {'ok': 0, 'msg': '', 'data': []},
+    );
+    final result = await api.fetchEntries('123', DetailTab.reposts);
+    expect(result.entries, isEmpty);
+    expect(result.hasMore, isFalse);
+  });
+
+  test('likes accept a nested empty list without a message', () async {
+    final api = PostDetailApi(
+      getJson: (_) async => {
+        'ok': 0,
+        'data': {'data': [], 'total_number': 0},
+      },
+    );
+    final result = await api.fetchEntries('123', DetailTab.likes);
+    expect(result.entries, isEmpty);
+    expect(result.hasMore, isFalse);
+  });
+
+  test('reposts reject a bare ok zero response', () async {
+    final api = PostDetailApi(getJson: (_) async => {'ok': 0});
+    await expectLater(
+      api.fetchEntries('123', DetailTab.reposts),
+      throwsA(isA<FeedException>().having(
+          (e) => e.effectiveKind, 'kind', FeedErrorKind.invalidResponse)),
+    );
+  });
+
   test('mobile empty comment message with trailing callout returns empty list',
       () async {
     final api = PostDetailApi(

@@ -233,13 +233,15 @@ class AppCheckboxRow extends StatelessWidget {
     this.secondary,
     this.controlAffinity = ListTileControlAffinity.platform,
     super.key,
-    required this.title,
+    this.title,
+    this.titleWidget,
     this.subtitle,
     required this.value,
     required this.onChanged,
-  });
+  }) : assert(title != null || titleWidget != null);
 
-  final String title;
+  final String? title;
+  final Widget? titleWidget;
   final String? subtitle;
   final bool value;
   final ValueChanged<bool>? onChanged;
@@ -249,7 +251,7 @@ class AppCheckboxRow extends StatelessWidget {
         contentPadding: contentPadding,
         secondary: secondary,
         controlAffinity: controlAffinity,
-        title: SafeEmojiText(title),
+        title: titleWidget ?? SafeEmojiText(title!),
         subtitle: subtitle == null ? null : SafeEmojiText(subtitle!),
         value: value,
         onChanged: onChanged == null

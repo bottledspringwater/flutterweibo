@@ -8,6 +8,7 @@ import 'package:flutterweibo/messages/notifications/notification_types.dart';
 
 class _Work extends WorkmanagerPlatform {
   int registrations = 0, cancellations = 0;
+  final existingPolicies = <ExistingPeriodicWorkPolicy?>[];
   final registeredConstraints = <Constraints?>[];
 
   @override
@@ -34,12 +35,37 @@ class _Work extends WorkmanagerPlatform {
       String? tag,
       ForegroundServiceConfig? foregroundServiceConfig}) async {
     registrations++;
+    existingPolicies.add(existingWorkPolicy);
     registeredConstraints.add(constraints);
   }
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('Android keeps pending work on cold start and updates Wi-Fi changes',
+      () async {
+    Workmanager();
+    final previous = WorkmanagerPlatform.instance;
+    final work = _Work();
+    WorkmanagerPlatform.instance = work;
+    addTearDown(() => WorkmanagerPlatform.instance = previous);
+    const prefs = NotificationPreferences(
+        epoch: 'a',
+        idBase: 8,
+        enabled: true,
+        identity:
+            NotificationIdentity(uid: '1', fingerprint: 'fp', userAgent: 'a'));
+    await SystemNotificationScheduler().reconcile(prefs.copy(wifiOnly: false));
+    final cold = SystemNotificationScheduler();
+    await cold.reconcile(prefs.copy(wifiOnly: false));
+    await cold.reconcile(prefs.copy(wifiOnly: true));
+    expect(work.existingPolicies, [
+      ExistingPeriodicWorkPolicy.update,
+      ExistingPeriodicWorkPolicy.keep,
+      ExistingPeriodicWorkPolicy.update,
+    ]);
+  });
+
   test('Android keeps network constraints without requiring battery not low',
       () async {
     Workmanager();

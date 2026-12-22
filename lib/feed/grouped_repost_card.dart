@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../detail/edit_history.dart';
 import '../identity/user_name.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
@@ -40,8 +41,33 @@ class GroupedRepostCard extends StatefulWidget {
 class _GroupedRepostCardState extends State<GroupedRepostCard> {
   bool _expanded = false;
 
+  @override
+  void initState() {
+    super.initState();
+    EditHistoryStore.instance.addListener(_editHistoryChanged);
+  }
+
+  void _editHistoryChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    EditHistoryStore.instance.removeListener(_editHistoryChanged);
+    super.dispose();
+  }
+
   Widget _reposter(BuildContext context, WeiboPost post) {
     final theme = Theme.of(context);
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(const Locale('zh'));
+    final edited = post.editCount > 0 ||
+        EditHistoryStore.instance.hasLocalHistory(post.id);
+    final reposterMeta = [
+      if (post.rawTime.isNotEmpty)
+        ui(context, formatWeiboTime(post.rawTime, parsed: post.createdAt)),
+      if (edited) strings.postEdited,
+    ].join(' · ');
     final open = widget.onOpen;
     final openAuthor = profileTap(context,
         uid: post.authorUid,
@@ -87,13 +113,9 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
                             ),
                           ),
                         )),
-                        if (post.rawTime.isNotEmpty)
+                        if (reposterMeta.isNotEmpty)
                           Flexible(
-                            child: Text(
-                                ui(
-                                    context,
-                                    formatWeiboTime(post.rawTime,
-                                        parsed: post.createdAt)),
+                            child: Text(reposterMeta,
                                 textAlign: TextAlign.end,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,

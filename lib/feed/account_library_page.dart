@@ -436,6 +436,36 @@ class _AccountLibraryPageState extends State<AccountLibraryPage> {
     super.dispose();
   }
 
+  Widget _buildFavoritesBody(
+    BuildContext context,
+    AppLocalizations strings,
+    String filterLabel, {
+    required bool showManageButton,
+  }) =>
+      Column(children: [
+        Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 4),
+          child: Row(children: [
+            Flexible(
+              child: AppPillButton(
+                key: const ValueKey<String>('account-library-tag-filter'),
+                label: SafeEmojiText(filterLabel,
+                    maxLines: 1, overflow: TextOverflow.ellipsis),
+                icon: Icons.arrow_drop_down,
+                selected: _selected != '0' ? true : null,
+                compact: true,
+                onPressed: () => unawaited(_favoritesTap()),
+              ),
+            ),
+            if (showManageButton && widget.api.postForm != null) ...[
+              const SizedBox(width: 8),
+              Flexible(child: _manageTagsButton(strings)),
+            ],
+          ]),
+        ),
+        Expanded(child: _list(context, AccountLibraryTab.favorites)),
+      ]);
+
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
@@ -445,29 +475,8 @@ class _AccountLibraryPageState extends State<AccountLibraryPage> {
       _ => _selectedName,
     };
     if (widget.embeddedTab case final tab?) {
-      final list = _list(context, tab);
-      if (tab != AccountLibraryTab.favorites) return list;
-      return Column(children: [
-        Padding(
-          padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 4),
-          child: Row(children: [
-            Flexible(
-              child: AppPillButton(
-                key: const ValueKey('account-library-tag-filter'),
-                label: SafeEmojiText(label,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                icon: Icons.arrow_drop_down,
-                onPressed: () => unawaited(_favoritesTap()),
-              ),
-            ),
-            if (widget.api.postForm != null) ...[
-              const SizedBox(width: 8),
-              Flexible(child: _manageTagsButton(strings)),
-            ],
-          ]),
-        ),
-        Expanded(child: list),
-      ]);
+      if (tab != AccountLibraryTab.favorites) return _list(context, tab);
+      return _buildFavoritesBody(context, strings, label, showManageButton: true);
     }
     return StatusBarScrollToTop(
         controller: () => _range(_tab).scroll,
@@ -507,7 +516,17 @@ class _AccountLibraryPageState extends State<AccountLibraryPage> {
               selected: _tab,
               pageProgress: _progress,
               onSelected: _selectTab,
-              pageBuilder: _list,
+              pageBuilder: (context, tab) {
+                if (tab == AccountLibraryTab.likes) return _list(context, tab);
+                return _buildFavoritesBody(
+                  context,
+                  strings,
+                  _selected == '0'
+                      ? strings.allFavorites
+                      : '${strings.favoriteTags} · $label',
+                  showManageButton: false,
+                );
+              },
             )));
   }
 
