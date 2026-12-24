@@ -1181,6 +1181,141 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.byTooltip('[哇]'), findsOneWidget);
   });
+
+  test('enclosed CJK and alphanumeric emoji classify as colorEmoji runs', () {
+    for (final (sample, prefix, emoji, suffix) in const [
+      ('并且🈷直男1。', '并且', '🈷', '直男1。'),
+      ('测试🅰区100', '测试', '🅰', '区100'),
+      ('测试🅱区', '测试', '🅱', '区'),
+      ('测试🅾型', '测试', '🅾', '型'),
+      ('测试🅿位', '测试', '🅿', '位'),
+      ('测试🈂点', '测试', '🈂', '点'),
+      ('测试🈚效', '测试', '🈚', '效'),
+      ('测试🈲止', '测试', '🈲', '止'),
+      ('测试㊗️贺', '测试', '㊗️', '贺'),
+      ('测试㊙️密', '测试', '㊙️', '密'),
+    ]) {
+      expect(hasUnicodeEmoji(sample), isTrue, reason: sample);
+      expect(
+        splitUnicodeTextRuns(sample),
+        [
+          (text: prefix, kind: UnicodeTextRunKind.ordinary),
+          (text: emoji, kind: UnicodeTextRunKind.colorEmoji),
+          (text: suffix, kind: UnicodeTextRunKind.ordinary),
+        ],
+        reason: sample,
+      );
+    }
+  });
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+        'enclosed emoji sets platform-appropriate locale and leaves plain CJK untouched on $platform',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData(platform: platform),
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: const Scaffold(body: EmojiText('并且🈷直男1。')),
+      ));
+      final text = tester.widget<Text>(find.descendant(
+        of: find.byType(EmojiText),
+        matching: find.byType(Text),
+      ));
+      final spans = (text.textSpan! as TextSpan).children!.cast<TextSpan>();
+      expect(spans.map((s) => s.text), ['并且', '🈷', '直男1。']);
+      final isApple = platform == TargetPlatform.iOS;
+      expect(
+        spans[1].style?.fontFamily,
+        isApple ? 'Apple Color Emoji' : appEmojiFontFamily,
+      );
+      expect(
+        spans[1].style?.locale,
+        isApple ? isNull : EmojiSafeFontStyles.androidEmojiLocale,
+      );
+      expect(spans[0].style, isNull);
+      expect(spans[2].style, isNull);
+    });
+  }
+
+  test('bundled NotoColorEmojiNew covers shadowed enclosed blocks safely',
+      () async {
+    final data = await rootBundle.load('assets/fonts/NotoColorEmojiNew.ttf');
+    final cmap = _readFontCmap(data);
+    for (final required in const [
+      0x1F170, // 🅰
+      0x1F171, // 🅱
+      0x1F17E, // 🅾
+      0x1F17F, // 🅿
+      0x1F202, // 🈂
+      0x1F21A, // 🈚
+      0x1F232, // 🈲
+      0x1F233, // 🈳
+      0x1F234, // 🈴
+      0x1F235, // 🈵
+      0x1F236, // 🈶
+      0x1F237, // 🈷
+      0x1F238, // 🈸
+      0x1F239, // 🈹
+      0x1F23A, // 🈺
+      0x1F250, // 🉐
+      0x1F251, // 🉑
+      0x1FA75, // 🩵
+    ]) {
+      expect(cmap.contains(required), isTrue,
+          reason: 'Expected U+${required.toRadixString(16)} in font');
+    }
+    for (final forbidden in [
+      0x0020, // space
+      0x0023, // #
+      0x002A, // *
+      ...List.generate(10, (i) => 0x0030 + i), // 0..9
+      0x00A9, // ©
+      0x00AE, // ®
+      0x2122, // ™
+    ]) {
+      expect(cmap.contains(forbidden), isFalse,
+          reason: 'Must not map U+${forbidden.toRadixString(16)} globally');
+    }
+  });
+}
+
+Set<int> _readFontCmap(ByteData bytes) {
+  final numTables = bytes.getUint16(4);
+  int? cmapOffset;
+  for (var i = 0; i < numTables; i++) {
+    final recordOffset = 12 + i * 16;
+    final tag = String.fromCharCodes([
+      bytes.getUint8(recordOffset),
+      bytes.getUint8(recordOffset + 1),
+      bytes.getUint8(recordOffset + 2),
+      bytes.getUint8(recordOffset + 3),
+    ]);
+    if (tag == 'cmap') {
+      cmapOffset = bytes.getUint32(recordOffset + 8);
+      break;
+    }
+  }
+  expect(cmapOffset, isNotNull);
+  final numSubtables = bytes.getUint16(cmapOffset! + 2);
+  final codepoints = <int>{};
+  for (var i = 0; i < numSubtables; i++) {
+    final subOffset = cmapOffset + bytes.getUint32(cmapOffset + 4 + i * 8 + 4);
+    final format = bytes.getUint16(subOffset);
+    if (format == 12) {
+      final numGroups = bytes.getUint32(subOffset + 12);
+      for (var g = 0; g < numGroups; g++) {
+        final groupOffset = subOffset + 16 + g * 12;
+        final start = bytes.getUint32(groupOffset);
+        final end = bytes.getUint32(groupOffset + 4);
+        for (var cp = start; cp <= end; cp++) {
+          codepoints.add(cp);
+        }
+      }
+    }
+  }
+  return codepoints;
 }
 
 void _expectUnicodeRun(

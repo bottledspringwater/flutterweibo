@@ -83,7 +83,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
   late final _snapshot =
       widget.cache?.conversations(widget.api.uid, widget._requests);
   final _items = <(bool, String), ChatConversation>{};
-  final _search = TextEditingController();
+  final _search = EmojiSafeTextEditingController();
   String _query = '';
   int _page = 1;
   bool _loading = false, _more = true;

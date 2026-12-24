@@ -1,7 +1,7 @@
 name: flutterweibo
 description: An open-source third-party Weibo client built with Flutter for Android and iOS.
 publish_to: none
-version: 1.37.0+40
+version: 1.38.0+41
 environment:
   sdk: '>=3.5.0 <4.0.0'
 dependencies:
@@ -42,6 +42,7 @@ flutter:
   generate: true
   uses-material-design: true
   assets:
+    - assets/licenses/flutterweibo/
     - assets/licenses/ffmpeg/
     - assets/login_diagnostics.js
     - assets/login_status.js

@@ -1883,12 +1883,34 @@
   "translationUnavailable": "System translation is unavailable. Copy the text or choose online translation.",
   "videoBrightness": "Brightness",
   "videoPlaybackSpeed": "Playback speed",
-  "videoSeekBackward": "-10s",
-  "videoSeekForward": "+10s",
+  "videoSeekBackwardSeconds": "-{seconds}s",
+  "@videoSeekBackwardSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "videoSeekForwardSeconds": "+{seconds}s",
+  "@videoSeekForwardSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
   "videoSpeedBoost": "Playing at 2.0x",
   "videoSpeedBoostSlideUpToLock": "Slide up to lock 2.0x",
   "videoSpeedBoostReleaseToLock": "Release to lock 2.0x",
   "videoSpeedBoostLocked": "Locked at 2.0x",
+  "videoSpeedRestore": "Restore {speed}",
+  "@videoSpeedRestore": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
   "videoSpeedValue": "{speed}x",
   "videoVolume": "Volume",
   "writeWeibo": "Write a post",

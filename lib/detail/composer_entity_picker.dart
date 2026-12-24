@@ -62,7 +62,7 @@ class ComposerEntityPicker extends StatefulWidget {
 }
 
 class _ComposerEntityPickerState extends State<ComposerEntityPicker> {
-  final _search = TextEditingController();
+  final _search = EmojiSafeTextEditingController();
   Timer? _debounce;
   int _revision = 0;
   String? _name;

@@ -16,7 +16,7 @@ class ChatGroupComposer extends StatefulWidget {
 }
 
 class _ChatGroupComposerState extends State<ChatGroupComposer> {
-  final _search = TextEditingController();
+  final _search = EmojiSafeTextEditingController();
   final _name = EmojiSafeTextEditingController();
   final _selected = <String>{};
   List<ChatGroupMember> _friends = [];
