@@ -544,7 +544,7 @@ class _AddGroupMembersSheet extends StatefulWidget {
 }
 
 class _AddGroupMembersSheetState extends State<_AddGroupMembersSheet> {
-  final _search = TextEditingController();
+  final _search = EmojiSafeTextEditingController();
   final _loaded = <String, FollowGroupMember>{};
   final _selectedUids = <String>{};
   final _committedUids = <String>{};

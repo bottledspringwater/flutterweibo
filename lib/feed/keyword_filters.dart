@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../l10n/app_localizations.dart';
 import '../detail/post_actions.dart';
 import '../detail/text_translation.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../profile/blocked_users_page.dart';
 import '../profile/weibo_official_filters.dart';
 import '../profile/weibo_official_filters_view.dart';
@@ -629,7 +630,7 @@ class _KeywordDialog extends StatefulWidget {
 }
 
 class _KeywordDialogState extends State<_KeywordDialog> {
-  late final _controller = TextEditingController(text: widget.previous);
+  late final _controller = EmojiSafeTextEditingController(text: widget.previous);
   @override
   void dispose() {
     _controller.dispose();

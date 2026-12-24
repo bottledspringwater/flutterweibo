@@ -17,6 +17,12 @@ void registerStreamMuxerLicenses() {
   if (_licensesRegistered) return;
   _licensesRegistered = true;
   LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(
+        const ['FlutterWeibo'],
+        await rootBundle.loadString('assets/licenses/flutterweibo/LICENSE'));
+    yield LicenseEntryWithLineBreaks(
+        const ['Noto Color Emoji'],
+        await rootBundle.loadString('assets/licenses/noto_emoji/NOTICE.txt'));
     for (final path in const <String>[
       'assets/licenses/ffmpeg/android__FFmpeg__COPYING.GPLv3',
       'assets/licenses/ffmpeg/android__FFmpeg__COPYING.LGPLv3',

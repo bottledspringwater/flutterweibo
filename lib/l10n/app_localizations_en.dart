@@ -4141,10 +4141,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get videoPlaybackSpeed => 'Playback speed';
 
   @override
-  String get videoSeekBackward => '-10s';
+  String videoSeekBackwardSeconds(int seconds) {
+    return '-${seconds}s';
+  }
 
   @override
-  String get videoSeekForward => '+10s';
+  String videoSeekForwardSeconds(int seconds) {
+    return '+${seconds}s';
+  }
 
   @override
   String get videoSpeedBoost => 'Playing at 2.0x';
@@ -4157,6 +4161,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get videoSpeedBoostLocked => 'Locked at 2.0x';
+
+  @override
+  String videoSpeedRestore(String speed) {
+    return 'Restore $speed';
+  }
 
   @override
   String videoSpeedValue(String speed) {

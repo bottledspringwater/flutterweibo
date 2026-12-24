@@ -10,6 +10,7 @@ import '../navigation/tab_page_controller.dart';
 import '../widgets/auto_pagination.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_snapshot.dart';
 import '../feed/post_card.dart';
@@ -81,7 +82,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
           top: widget.topContentInset, bottom: widget.bottomContentInset)
       : null;
 
-  final _search = TextEditingController();
+  final _search = EmojiSafeTextEditingController();
   final _searchFocus = FocusNode();
   final _following = <String, SubscriptionUser>{},
       _results = <String, SubscriptionUser>{};

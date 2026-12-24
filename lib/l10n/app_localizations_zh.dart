@@ -3800,10 +3800,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get videoPlaybackSpeed => '播放速度';
 
   @override
-  String get videoSeekBackward => '−10 秒';
+  String videoSeekBackwardSeconds(int seconds) {
+    return '−$seconds 秒';
+  }
 
   @override
-  String get videoSeekForward => '+10 秒';
+  String videoSeekForwardSeconds(int seconds) {
+    return '+$seconds 秒';
+  }
 
   @override
   String get videoSpeedBoost => '2.0x 倍速播放中';
@@ -3816,6 +3820,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get videoSpeedBoostLocked => '已锁定 2.0x 倍速';
+
+  @override
+  String videoSpeedRestore(String speed) {
+    return '恢复 $speed';
+  }
 
   @override
   String videoSpeedValue(String speed) {

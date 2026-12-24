@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_card.dart';
 import '../l10n/app_localizations.dart';
@@ -51,7 +52,7 @@ class ReadingHistoryPage extends StatefulWidget {
 }
 
 class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
-  final _search = TextEditingController();
+  final _search = EmojiSafeTextEditingController();
   late Future<List<WeiboPost>> _history = _readHistory();
   ReadingQuery _query = ReadingQuery();
   Set<String>? _selected;

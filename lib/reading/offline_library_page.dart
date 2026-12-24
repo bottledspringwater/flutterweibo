@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/post_detail_page.dart';
+import '../emoji/safe_emoji_text.dart';
 import '../feed/post_card.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
@@ -32,7 +33,7 @@ class OfflineLibraryPage extends StatefulWidget {
 enum _ReadingTab { offline, history }
 
 class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
-  final _search = TextEditingController();
+  final _search = EmojiSafeTextEditingController();
   var _tab = _ReadingTab.offline;
   final _tabPageProgress = ValueNotifier<double?>(null);
   final _historyActions = ValueNotifier<List<Widget>>(const []);

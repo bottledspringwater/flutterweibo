@@ -29,10 +29,14 @@ class EmojiSafeFontStyles {
 
   TextStyle? ordinary(TextStyle? style) => style;
 
+  static const androidEmojiLocale =
+      Locale.fromSubtags(languageCode: 'und', scriptCode: 'Zsye');
+
   TextStyle colorEmoji(TextStyle? style) =>
       (style ?? const TextStyle()).copyWith(
         fontFamily: _isApple ? 'Apple Color Emoji' : appEmojiFontFamily,
         fontFamilyFallback: _isApple ? const [] : const ['Noto Color Emoji'],
+        locale: _isApple ? style?.locale : androidEmojiLocale,
         letterSpacing: 0,
       );
 

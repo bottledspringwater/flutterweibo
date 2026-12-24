@@ -20,44 +20,95 @@ mixin VideoGestureLayer on VideoPlaybackCore {
     }
   }
 
+  static const _boostHoldDuration = Duration(milliseconds: 320);
+  static const _doubleTapWindow = Duration(milliseconds: 220);
+  static const _multiTapSeekWindow = Duration(milliseconds: 650);
   static const _boostLockDistance = 56.0;
   static const _boostLockReleaseDistance = 36.0;
   static const _boostLockedHudDuration = Duration(milliseconds: 1400);
   double _brightness = 0.5;
   double _volume = 0.5;
+  double _preLockSpeed = 1.0;
   bool _brightnessAdjusted = false;
   bool _boosting = false;
   bool _boostLockArmed = false;
+  bool _boostLocked = false;
   bool _boostLockedHud = false;
-  _VideoEdge? _dragEdge, _levelHud, _seekHud;
+  bool _controlsWereVisibleBeforeBoost = false;
+  bool _resumePauseAfterBoost = false;
+  int _boostSessionId = 0;
+  _VideoEdge? _dragEdge, _levelHud, _seekHud, _pendingTapEdge;
+  bool _hasPendingTap = false;
+  bool _seekStreakActive = false;
+  int _seekAccumulatedSeconds = 0;
+  Duration? _seekTargetPosition;
+  bool _seekInFlight = false;
+  Duration? _queuedSeekTarget;
+  VideoPlayerController? _queuedSeekPlayer;
   double _dragLevel = 0.5;
   Timer? _hudTimer;
+  Timer? _pendingTapTimer;
   Timer? _boostLockedHudTimer;
   @override
   bool get isGestureActive => _boosting || _dragEdge != null;
+  bool get isBoostLocked => _boostLocked;
   bool get _canLockBoost => _boosting && baseSpeed != 2.0;
   _VideoEdge? _edge(double x, double width) {
-    if (x < width * .35) return _VideoEdge.left;
-    if (x >= width * .65) return _VideoEdge.right;
+    if (x < width * .32) return _VideoEdge.left;
+    if (x >= width * .68) return _VideoEdge.right;
     return null;
   }
 
   @override
   void clearGestureState() {
     _hudTimer?.cancel();
+    _pendingTapTimer?.cancel();
+    _pendingTapTimer = null;
+    _hasPendingTap = false;
+    _pendingTapEdge = null;
     _boostLockedHudTimer?.cancel();
     _boostLockedHudTimer = null;
+    _boostSessionId++;
     _boosting = false;
     _boostLockArmed = false;
+    _boostLocked = false;
     _boostLockedHud = false;
+    _controlsWereVisibleBeforeBoost = false;
+    _resumePauseAfterBoost = false;
+    _seekStreakActive = false;
+    _seekAccumulatedSeconds = 0;
+    _seekTargetPosition = null;
+    _queuedSeekTarget = null;
+    _queuedSeekPlayer = null;
     _dragEdge = _levelHud = _seekHud = null;
   }
 
   void _hideHudAfter(Duration delay) {
     _hudTimer?.cancel();
     _hudTimer = Timer(delay, () {
-      if (mounted) update(() => _levelHud = _seekHud = null);
+      if (!mounted) return;
+      update(() {
+        _levelHud = null;
+        _seekHud = null;
+        _seekStreakActive = false;
+        _seekAccumulatedSeconds = 0;
+        _seekTargetPosition = null;
+      });
     });
+  }
+
+  void _cancelPendingTap() {
+    _pendingTapTimer?.cancel();
+    _pendingTapTimer = null;
+    _hasPendingTap = false;
+    _pendingTapEdge = null;
+  }
+
+  void _resetSeekStreak() {
+    _seekStreakActive = false;
+    _seekAccumulatedSeconds = 0;
+    _seekTargetPosition = null;
+    _seekHud = null;
   }
 
   Future<void> syncHardwareLevels() async {
@@ -78,15 +129,42 @@ mixin VideoGestureLayer on VideoPlaybackCore {
     if (!gesturesEnabled || isLive) return;
     final player = playerController;
     if (player == null || !canPlay || viewerChrome.isMultitouchSequence) return;
+    _cancelPendingTap();
     _boostLockedHudTimer?.cancel();
     _boostLockedHudTimer = null;
+    final sessionId = ++_boostSessionId;
+    final wasPaused = !player.value.isPlaying;
+    final controlsWereVisible = viewerChrome.controlsVisible;
     update(() {
       _boosting = true;
       _boostLockArmed = false;
       _boostLockedHud = false;
+      _resumePauseAfterBoost = wasPaused;
+      _controlsWereVisibleBeforeBoost = controlsWereVisible;
+      _resetSeekStreak();
     });
+    if (controlsWereVisible) {
+      viewerChrome.hideControls();
+    }
     unawaited(AppHaptics.medium(context));
     unawaited(applyVideoChange(() => player.setPlaybackSpeed(2)));
+    if (wasPaused) {
+      unawaited(() async {
+        await toggle();
+        if (mounted &&
+            _boostSessionId != sessionId &&
+            !_boosting &&
+            !_boostLocked &&
+            playerController == player &&
+            player.value.isPlaying) {
+          await applyVideoChange(() => player.pause());
+          if (mounted) {
+            syncKeepScreenOn();
+            syncNowPlaying(force: true);
+          }
+        }
+      }());
+    }
     syncControlsAutoHide();
   }
 
@@ -111,15 +189,23 @@ mixin VideoGestureLayer on VideoPlaybackCore {
 
   void endBoost({bool allowLock = false}) {
     if (!_boosting) return;
+    final restoreControls = _controlsWereVisibleBeforeBoost;
+    _controlsWereVisibleBeforeBoost = false;
     if (allowLock && _boostLockArmed && baseSpeed != 2.0) {
       _boostLockedHudTimer?.cancel();
+      _resumePauseAfterBoost = false;
       update(() {
+        _preLockSpeed = baseSpeed;
         _boosting = false;
         _boostLockArmed = false;
         baseSpeed = 2.0;
+        _boostLocked = true;
         _boostLockedHud = true;
       });
       unawaited(AppHaptics.light(context));
+      if (restoreControls) {
+        viewerChrome.showControls();
+      }
       syncNowPlaying(force: true);
       _boostLockedHudTimer = Timer(_boostLockedHudDuration, () {
         if (mounted) update(() => _boostLockedHud = false);
@@ -127,41 +213,156 @@ mixin VideoGestureLayer on VideoPlaybackCore {
       syncControlsAutoHide(reset: true);
       return;
     }
+    _boostSessionId++;
+    final shouldPause = _resumePauseAfterBoost;
+    _resumePauseAfterBoost = false;
     update(() {
       _boosting = false;
       _boostLockArmed = false;
     });
     if (playerController case final player?) {
       unawaited(applyVideoChange(() => player.setPlaybackSpeed(baseSpeed)));
+      if (shouldPause) {
+        unawaited(applyVideoChange(() => player.pause()).then((_) {
+          if (mounted) {
+            syncKeepScreenOn();
+            syncAutoPip();
+            syncNowPlaying(force: true);
+          }
+        }));
+      }
+    }
+    if (restoreControls || shouldPause) {
+      viewerChrome.showControls();
     }
     syncControlsAutoHide(reset: true);
   }
 
-  void _seek(_VideoEdge? edge) {
-    if (edge == null || isLive) {
-      unawaited(toggle());
+  Future<void> restorePreLockSpeed() async {
+    if (!_boostLocked) return;
+    final targetSpeed = _preLockSpeed == 2.0 ? 1.0 : _preLockSpeed;
+    _boostLockedHudTimer?.cancel();
+    _boostLockedHudTimer = null;
+    update(() {
+      baseSpeed = targetSpeed;
+      _boostLocked = false;
+      _boostLockedHud = false;
+    });
+    unawaited(AppHaptics.selection(context));
+    if (playerController case final player? when !_boosting) {
+      await applyVideoChange(() => player.setPlaybackSpeed(baseSpeed));
+    }
+    if (mounted) {
+      syncNowPlaying(force: true);
+      syncControlsAutoHide(reset: true);
+    }
+  }
+
+  void _dispatchSeek(VideoPlayerController player, Duration target) {
+    if (_seekInFlight) {
+      _queuedSeekTarget = target;
+      _queuedSeekPlayer = player;
       return;
     }
-    if (!gesturesEnabled) return;
+    _seekInFlight = true;
+    unawaited(() async {
+      try {
+        await applyVideoChange(() => player.seekTo(target));
+        while (mounted && _queuedSeekTarget != null) {
+          final nextTarget = _queuedSeekTarget!;
+          final nextPlayer = _queuedSeekPlayer;
+          _queuedSeekTarget = null;
+          _queuedSeekPlayer = null;
+          if (nextPlayer == null || nextPlayer != playerController) break;
+          await applyVideoChange(() => nextPlayer.seekTo(nextTarget));
+        }
+      } finally {
+        _seekInFlight = false;
+        _queuedSeekTarget = null;
+        _queuedSeekPlayer = null;
+      }
+    }());
+  }
+
+  void _triggerSeekStep(
+    _VideoEdge edge, {
+    required bool isStreakContinuation,
+  }) {
     final player = playerController;
     if (player == null || !canPlay || viewerChrome.isMultitouchSequence) return;
     final value = player.value;
     final delta = Duration(seconds: edge == _VideoEdge.left ? -10 : 10);
-    final micros = (value.position + delta)
+    final basePosition = _seekTargetPosition ?? value.position;
+    final micros = (basePosition + delta)
         .inMicroseconds
         .clamp(0, value.duration.inMicroseconds);
+    final target = Duration(microseconds: micros);
+    final nextSeconds = isStreakContinuation ? _seekAccumulatedSeconds + 10 : 10;
     update(() {
+      _seekStreakActive = true;
       _seekHud = edge;
+      _seekAccumulatedSeconds = nextSeconds;
+      _seekTargetPosition = target;
       _levelHud = null;
     });
-    _hideHudAfter(const Duration(milliseconds: 800));
+    _hideHudAfter(_multiTapSeekWindow);
     syncControlsAutoHide(reset: true);
-    unawaited(AppHaptics.light(context));
     unawaited(
-        applyVideoChange(() => player.seekTo(Duration(microseconds: micros))));
+      isStreakContinuation
+          ? AppHaptics.selection(context)
+          : AppHaptics.light(context),
+    );
+    _dispatchSeek(player, target);
+  }
+
+  void _handleSurfaceTapUp(TapUpDetails details, double width) {
+    if (_boosting || _dragEdge != null || viewerChrome.isMultitouchSequence) {
+      _cancelPendingTap();
+      return;
+    }
+    final edge = _edge(details.localPosition.dx, width);
+    if (_seekStreakActive) {
+      if (edge != null &&
+          edge == _seekHud &&
+          !isLive &&
+          gesturesEnabled) {
+        _cancelPendingTap();
+        _triggerSeekStep(edge, isStreakContinuation: true);
+        return;
+      }
+      _hudTimer?.cancel();
+      update(_resetSeekStreak);
+    }
+    if (_hasPendingTap) {
+      final matchesSameZone = _pendingTapEdge == edge;
+      _cancelPendingTap();
+      if (matchesSameZone) {
+        if (edge == null || isLive) {
+          unawaited(AppHaptics.selection(context));
+          unawaited(toggle());
+          return;
+        }
+        if (gesturesEnabled) {
+          _triggerSeekStep(edge, isStreakContinuation: false);
+          return;
+        }
+      }
+    }
+    _pendingTapEdge = edge;
+    _hasPendingTap = true;
+    _pendingTapTimer?.cancel();
+    _pendingTapTimer = Timer(_doubleTapWindow, () {
+      _pendingTapTimer = null;
+      _hasPendingTap = false;
+      _pendingTapEdge = null;
+      if (mounted) {
+        viewerChrome.toggleControls();
+      }
+    });
   }
 
   void _startLevelDrag(_VideoEdge? edge) {
+    _cancelPendingTap();
     if (!gesturesEnabled) {
       _dragEdge = null;
       return;
@@ -248,50 +449,108 @@ mixin VideoGestureLayer on VideoPlaybackCore {
                   (!_boosting && _edge(start.dx, size.width) == null),
               child: AppLongPressDetector(
                 behavior: HitTestBehavior.opaque,
+                duration: _boostHoldDuration,
                 onLongPressStart: gesturesOn ? (_) => _boostSpeed() : null,
                 onLongPressMoveUpdate: gesturesOn ? _updateBoostLock : null,
                 onLongPressEnd:
                     gesturesOn ? (_) => endBoost(allowLock: true) : null,
                 onLongPressCancel: gesturesOn ? () => endBoost() : null,
-                child: GestureDetector(
-                  key: const ValueKey('video-gesture-surface'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: viewerChrome.toggleControls,
-                  onDoubleTapDown: gesturesOn
-                      ? (event) => _seekStart = event.localPosition.dx
-                      : null,
-                  onDoubleTap:
-                      gesturesOn ? () => _seek(_edge(_seekStart, width)) : null,
-                  dragStartBehavior: DragStartBehavior.down,
-                  onVerticalDragStart: gesturesOn
-                      ? (event) =>
-                          _startLevelDrag(_edge(event.localPosition.dx, width))
-                      : null,
-                  onVerticalDragUpdate: gesturesOn
-                      ? (event) => _changeLevel(event.primaryDelta ?? 0, height)
-                      : null,
-                  onVerticalDragEnd:
-                      gesturesOn ? (_) => finishLevelDrag() : null,
-                  onVerticalDragCancel: gesturesOn ? finishLevelDrag : null,
-                  child: Stack(fit: StackFit.expand, children: [
-                    canvas,
-                    IgnorePointer(child: _gestureHud()),
-                  ]),
-                ),
+                child: Stack(fit: StackFit.expand, children: [
+                  GestureDetector(
+                    key: const ValueKey('video-gesture-surface'),
+                    behavior: HitTestBehavior.opaque,
+                    onTapUp: (details) => _handleSurfaceTapUp(details, width),
+                    dragStartBehavior: DragStartBehavior.down,
+                    onVerticalDragStart: gesturesOn
+                        ? (event) =>
+                            _startLevelDrag(_edge(event.localPosition.dx, width))
+                        : null,
+                    onVerticalDragUpdate: gesturesOn
+                        ? (event) =>
+                            _changeLevel(event.primaryDelta ?? 0, height)
+                        : null,
+                    onVerticalDragEnd:
+                        gesturesOn ? (_) => finishLevelDrag() : null,
+                    onVerticalDragCancel: gesturesOn ? finishLevelDrag : null,
+                    child: canvas,
+                  ),
+                  if (!value.isPlaying && !value.isBuffering && !boosting)
+                    Center(
+                      child: MediaViewerControlRegion(
+                        controller: viewerChrome,
+                        child: centerPlayButton(context),
+                      ),
+                    ),
+                  IgnorePointer(child: _gestureHud()),
+                ]),
               ),
             ),
-            if (!value.isPlaying && !value.isBuffering)
-              Center(
-                child: MediaViewerControlRegion(
-                  controller: viewerChrome,
-                  child: centerPlayButton(context),
-                ),
-              ),
+            _interactiveBoostOverlay(),
           ]);
         },
       );
 
-  double _seekStart = 0;
+  Widget _interactiveBoostOverlay() => ListenableBuilder(
+        listenable: viewerChrome,
+        builder: (context, _) {
+          final showRestore = viewerChrome.showsControls &&
+              _boostLocked &&
+              !_boostLockedHud &&
+              !_boosting;
+          if (!(_boostLockedHud && !_boosting) && !showRestore) {
+            return const SizedBox.shrink();
+          }
+          final top = MediaQuery.paddingOf(context).top + kToolbarHeight + 12;
+          return Positioned(
+            top: top,
+            left: 12,
+            right: 12,
+            child: Center(
+              child: MediaViewerControlRegion(
+                controller: viewerChrome,
+                child: _boostLockedHud
+                    ? AppPressable(
+                        key: const ValueKey('video-boost-locked-hud'),
+                        borderRadius: BorderRadius.circular(24),
+                        onPressed: () => unawaited(restorePreLockSpeed()),
+                        child: _hudPill(Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.lock_rounded,
+                                color: Colors.white, size: 16),
+                            const SizedBox(width: 6),
+                            Text(
+                              strings.videoSpeedBoostLocked,
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ],
+                        )),
+                      )
+                    : AppPressable(
+                        key: const ValueKey('video-boost-restore-pill'),
+                        borderRadius: BorderRadius.circular(24),
+                        onPressed: () => unawaited(restorePreLockSpeed()),
+                        child: _hudPill(Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.replay_rounded,
+                                color: Colors.white, size: 16),
+                            const SizedBox(width: 6),
+                            Text(
+                              strings.videoSpeedRestore(
+                                  speedLabel(_preLockSpeed == 2.0 ? 1.0 : _preLockSpeed)),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ],
+                        )),
+                      ),
+              ),
+            ),
+          );
+        },
+      );
 
   Widget _boostLockHintPill() {
     final armed = _boostLockArmed;
@@ -369,40 +628,43 @@ mixin VideoGestureLayer on VideoPlaybackCore {
                 ],
               ),
             ),
-          )
-        else if (_boostLockedHud)
-          Positioned(
-            top: MediaQuery.paddingOf(context).top + kToolbarHeight + 12,
-            left: 12,
-            right: 12,
-            child: Center(
-              child: KeyedSubtree(
-                key: const ValueKey('video-boost-locked-hud'),
-                child: _hudPill(Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.lock_rounded,
-                        color: Colors.white, size: 16),
-                    const SizedBox(width: 6),
-                    Text(
-                      strings.videoSpeedBoostLocked,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white),
-                    ),
-                  ],
-                )),
-              ),
-            ),
           ),
         if (_seekHud case final edge?)
           Align(
             alignment: Alignment(edge == _VideoEdge.left ? -.65 : .65, 0),
-            child: _hudPill(Text(
-              edge == _VideoEdge.left
-                  ? strings.videoSeekBackward
-                  : strings.videoSeekForward,
-              style: const TextStyle(color: Colors.white),
-            )),
+            child: KeyedSubtree(
+              key: const ValueKey('video-seek-hud'),
+              child: _hudPill(Row(
+                mainAxisSize: MainAxisSize.min,
+                children: edge == _VideoEdge.left
+                    ? [
+                        const Icon(Icons.fast_rewind_rounded,
+                            color: Colors.white, size: 18),
+                        const SizedBox(width: 6),
+                        Text(
+                          strings.videoSeekBackwardSeconds(
+                              _seekAccumulatedSeconds),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ]
+                    : [
+                        Text(
+                          strings.videoSeekForwardSeconds(
+                              _seekAccumulatedSeconds),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const Icon(Icons.fast_forward_rounded,
+                            color: Colors.white, size: 18),
+                      ],
+              )),
+            ),
           ),
         if (_levelHud case final edge?)
           Align(
@@ -462,6 +724,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
   void clearBoostFeedback() {
     _boostLockedHudTimer?.cancel();
     _boostLockedHudTimer = null;
+    _boostLocked = false;
     _boostLockedHud = false;
   }
 

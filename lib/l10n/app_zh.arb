@@ -1356,8 +1356,30 @@
   "videoSpeedBoostSlideUpToLock": "上滑锁定倍速",
   "videoSpeedBoostReleaseToLock": "松手锁定 2.0x 倍速",
   "videoSpeedBoostLocked": "已锁定 2.0x 倍速",
-  "videoSeekForward": "+10 秒",
-  "videoSeekBackward": "−10 秒",
+  "videoSpeedRestore": "恢复 {speed}",
+  "@videoSpeedRestore": {
+    "placeholders": {
+      "speed": {
+        "type": "String"
+      }
+    }
+  },
+  "videoSeekForwardSeconds": "+{seconds} 秒",
+  "@videoSeekForwardSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "videoSeekBackwardSeconds": "−{seconds} 秒",
+  "@videoSeekBackwardSeconds": {
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
   "videoBrightness": "亮度",
   "videoVolume": "音量",
   "translateText": "翻译",

@@ -338,6 +338,71 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+      'grouped repost header aligns 13sp label and compact capsule symmetrically at 14px',
+      (tester) async {
+    const original = WeiboPost(id: '20', author: '原作者', text: '原帖正文');
+    const reposts = [
+      WeiboPost(id: '21', author: '甲', text: '甲的转发', retweet: original),
+      WeiboPost(id: '22', author: '乙', text: '乙的转发', retweet: original),
+    ];
+    await tester.pumpWidget(_app(Scaffold(
+      body: GroupedRepostCard(
+        posts: reposts,
+        buildPost: (post) => PostCard(post: post),
+        readingKey: ValueKey<String>.new,
+      ),
+    )));
+    await tester.pumpAndSettle();
+
+    final strings = lookupAppLocalizations(const Locale('zh'));
+    final header = find.text(strings.groupedRepostCount(2));
+    final expandText = find.text(strings.groupedRepostExpand);
+    final button = find.descendant(
+      of: find.byType(GroupedRepostCard),
+      matching: find.byType(TextButton),
+    );
+    expect(header, findsOneWidget);
+    expect(expandText, findsOneWidget);
+    expect(button, findsOneWidget);
+
+    final headerRichText = tester.widget<RichText>(
+      find.descendant(of: header, matching: find.byType(RichText)),
+    );
+    final buttonRichText = tester.widget<RichText>(
+      find.descendant(of: expandText, matching: find.byType(RichText)),
+    );
+    expect(headerRichText.text.style?.fontSize, 13);
+    expect(headerRichText.text.style?.fontWeight, FontWeight.w500);
+    expect(buttonRichText.text.style?.fontSize, 13);
+    expect(buttonRichText.text.style?.fontWeight, FontWeight.w500);
+
+    final cardRect = tester.getRect(
+      find.ancestor(of: header, matching: find.byType(Card)).first,
+    );
+    final headerRect = tester.getRect(header);
+    final expandTextRect = tester.getRect(expandText);
+    final expandMaterialRect = tester.getRect(
+      find.descendant(of: button, matching: find.byType(Material)).first,
+    );
+    expect((headerRect.center.dy - expandTextRect.center.dy).abs(),
+        lessThanOrEqualTo(1.0));
+    expect((headerRect.center.dy - expandMaterialRect.center.dy).abs(),
+        lessThanOrEqualTo(1.0));
+    expect(headerRect.left - cardRect.left, closeTo(14.0, 0.5));
+    expect(cardRect.right - expandMaterialRect.right, closeTo(14.0, 0.5));
+
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    expect(find.text(strings.groupedRepostCollapse), findsOneWidget);
+    final collapseMaterialRect = tester.getRect(
+      find.descendant(of: button, matching: find.byType(Material)).first,
+    );
+    expect(cardRect.right - collapseMaterialRect.right, closeTo(14.0, 0.5));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final networkFirst in [false, true]) {
     test('refresh wins over disk (network completes first: $networkFirst)',
         () async {

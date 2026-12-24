@@ -34,6 +34,7 @@ class _RecordingVideoPlatform extends TestVideoPlatform {
 
   final speeds = <double>[];
   final seeks = <Duration>[];
+  final _positions = <int, Duration>{};
   int pauseCount = 0;
   int playCount = 0;
   int disposeCount = 0;
@@ -51,9 +52,14 @@ class _RecordingVideoPlatform extends TestVideoPlatform {
 
   @override
   Future<void> seekTo(int playerId, Duration position) async {
+    _positions[playerId] = position;
     seeks.add(position);
     await super.seekTo(playerId, position);
   }
+
+  @override
+  Future<Duration> getPosition(int playerId) async =>
+      _positions[playerId] ?? Duration.zero;
 
   @override
   Future<void> play(int playerId) async {
@@ -1094,6 +1100,226 @@ void main() {
       await tester.pump(const Duration(seconds: 5, milliseconds: 200));
       expect(find.text('1.0x').hitTestable(), findsNothing);
       expect(find.text('1 / 2').hitTestable(), findsNothing);
+    });
+  });
+
+  group('Refined video long-press & multi-tap seek gestures', () {
+    testWidgets(
+        'accumulates +10s/+20s/+30s and -10s/-20s on continuous taps without flickering controls',
+        (tester) async {
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      final rect = tester.getRect(surface);
+      final right = Offset(rect.left + rect.width * .82, rect.center.dy);
+      final left = Offset(rect.left + rect.width * .18, rect.center.dy);
+
+      expect(find.text('1.0x').hitTestable(), findsOneWidget);
+
+      // Double-tap right -> +10s without hiding controls.
+      await tester.tapAt(right);
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.tapAt(right);
+      await tester.pump();
+      expect(nativeVideo.seeks.last, const Duration(seconds: 10));
+      expect(find.text('+10 秒'), findsOneWidget);
+      expect(find.byIcon(Icons.fast_forward_rounded), findsOneWidget);
+      expect(find.text('1.0x').hitTestable(), findsOneWidget);
+
+      // Single 3rd tap within 650ms immediately accumulates to +20s.
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tapAt(right);
+      await tester.pump();
+      expect(nativeVideo.seeks.last, const Duration(seconds: 20));
+      expect(find.text('+20 秒'), findsOneWidget);
+
+      // Single 4th tap accumulates to +30s.
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tapAt(right);
+      await tester.pump();
+      expect(nativeVideo.seeks.last, const Duration(seconds: 30));
+      expect(find.text('+30 秒'), findsOneWidget);
+
+      // Tapping left resets right streak cleanly instead of jumping on 1 tap.
+      final seeksAfterRightStreak = nativeVideo.seeks.length;
+      await tester.tapAt(left);
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(find.text('+30 秒'), findsNothing);
+      expect(nativeVideo.seeks.length, seeksAfterRightStreak);
+      await tester.tapAt(left);
+      await tester.pump();
+      final player =
+          tester.widget<VideoPlayer>(find.byType(VideoPlayer)).controller;
+      await player.seekTo(const Duration(seconds: 40));
+      // Expire right streak and test continuous left -10s -> -20s.
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.tapAt(left);
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.tapAt(left);
+      await tester.pump();
+      expect(nativeVideo.seeks.last, const Duration(seconds: 30));
+      expect(find.text('−10 秒'), findsOneWidget);
+      expect(find.byIcon(Icons.fast_rewind_rounded), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.tapAt(left);
+      await tester.pump();
+      expect(nativeVideo.seeks.last, const Duration(seconds: 20));
+      expect(find.text('−20 秒'), findsOneWidget);
+
+      // Idle 700ms clears streak HUD.
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.text('−20 秒'), findsNothing);
+    });
+
+    testWidgets(
+        'long-press at 320ms clears visible controls and restores visibility state on release',
+        (tester) async {
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      expect(find.text('1.0x').hitTestable(), findsOneWidget);
+
+      // Holding for 350ms activates 2.0x boost and hides controls.
+      final press1 = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('2.0x 倍速播放中'), findsOneWidget);
+      expect(find.text('1.0x').hitTestable(), findsNothing);
+
+      // Releasing restores previously visible controls.
+      await press1.up();
+      await tester.pumpAndSettle();
+      expect(find.text('2.0x 倍速播放中'), findsNothing);
+      expect(find.text('1.0x').hitTestable(), findsOneWidget);
+
+      // Wait 5.2s for auto-hide so controls are hidden, then long-press again.
+      await tester.pump(const Duration(seconds: 5, milliseconds: 200));
+      expect(find.text('1.0x').hitTestable(), findsNothing);
+
+      final press2 = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('2.0x 倍速播放中'), findsOneWidget);
+      await press2.up();
+      await tester.pumpAndSettle();
+      expect(find.text('1.0x').hitTestable(), findsNothing);
+    });
+
+    testWidgets(
+        'paused long-press previews at 2.0x, pauses on release, or keeps playing if locked',
+        (tester) async {
+      VideoPlaybackSettings.resetForTest(autoPlayVideo: false);
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      final player =
+          tester.widget<VideoPlayer>(find.byType(VideoPlayer)).controller;
+      final initialPauses = nativeVideo.pauseCount;
+      expect(nativeVideo.playCount, 0);
+      expect(player.value.isPlaying, isFalse);
+      expect(find.byKey(const ValueKey('video-center-play-button')),
+          findsOneWidget);
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      final preview = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('2.0x 倍速播放中'), findsOneWidget);
+      expect(nativeVideo.playCount, 1);
+      expect(player.value.isPlaying, isTrue);
+      expect(nativeVideo.speeds.last, 2.0);
+      expect(find.byKey(const ValueKey('video-center-play-button')),
+          findsNothing);
+
+      // Releasing without locking restores paused state.
+      await preview.up();
+      await tester.pumpAndSettle();
+      expect(nativeVideo.pauseCount, initialPauses + 1);
+      expect(player.value.isPlaying, isFalse);
+      expect(nativeVideo.speeds.last, 1.0);
+      expect(find.byKey(const ValueKey('video-center-play-button')),
+          findsOneWidget);
+
+      // Long-press, slide up to lock, and release continues playing at 2.0x.
+      final lockHold = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 350));
+      await lockHold.moveBy(const Offset(0, -70));
+      await tester.pump();
+      await lockHold.up();
+      await tester.pump();
+      expect(nativeVideo.playCount, 2);
+      expect(nativeVideo.pauseCount, initialPauses + 1);
+      expect(player.value.isPlaying, isTrue);
+      expect(nativeVideo.speeds.last, 2.0);
+      expect(find.text('已锁定 2.0x 倍速'), findsOneWidget);
+      expect(find.byKey(const ValueKey('video-center-play-button')),
+          findsNothing);
+    });
+
+    testWidgets(
+        'one-tap restore pill resets locked 2.0x back to pre-lock speed',
+        (tester) async {
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('1.0x'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('1.25x'));
+      await tester.pumpAndSettle();
+      expect(nativeVideo.speeds.last, 1.25);
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      final hold = await tester.startGesture(tester.getCenter(surface));
+      await tester.pump(const Duration(milliseconds: 350));
+      await hold.moveBy(const Offset(0, -70));
+      await tester.pump();
+      await hold.up();
+      await tester.pump();
+      expect(find.text('已锁定 2.0x 倍速'), findsOneWidget);
+
+      // After locked HUD fades, restore pill appears while controls are visible.
+      await tester.pump(const Duration(milliseconds: 1450));
+      expect(find.text('已锁定 2.0x 倍速'), findsNothing);
+      final restorePill = find.byKey(const ValueKey('video-boost-restore-pill'));
+      expect(restorePill, findsOneWidget);
+      expect(find.text('恢复 1.25x'), findsOneWidget);
+
+      await tester.tap(restorePill);
+      await tester.pumpAndSettle();
+      expect(nativeVideo.speeds.last, 1.25);
+      expect(restorePill, findsNothing);
+      expect(find.text('1.25x'), findsOneWidget);
+    });
+
+    testWidgets(
+        'center double-tap still pauses when gesturesEnabled is false while edge seek stays blocked',
+        (tester) async {
+      VideoPlaybackSettings.resetForTest(gesturesEnabled: false);
+      await tester.pumpWidget(buildApp(const VideoViewer(video: video)));
+      await tester.pumpAndSettle();
+
+      final surface = find.byKey(const ValueKey('video-gesture-surface'));
+      final rect = tester.getRect(surface);
+      final right = Offset(rect.left + rect.width * .82, rect.center.dy);
+
+      // Edge double-tap must not seek when gestures are disabled.
+      await tester.tapAt(right);
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.tapAt(right);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(nativeVideo.seeks, isEmpty);
+      expect(find.text('+10 秒'), findsNothing);
+
+      // Center double-tap still toggles play/pause.
+      final player =
+          tester.widget<VideoPlayer>(find.byType(VideoPlayer)).controller;
+      final pausesBefore = nativeVideo.pauseCount;
+      await tester.tapAt(rect.center);
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.tapAt(rect.center);
+      await tester.pump();
+      expect(nativeVideo.pauseCount, pausesBefore + 1);
+      expect(player.value.isPlaying, isFalse);
     });
   });
 }

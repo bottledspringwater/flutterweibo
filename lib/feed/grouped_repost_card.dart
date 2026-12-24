@@ -151,6 +151,15 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
 
     final strings = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final headerTextStyle =
+        (theme.textTheme.labelMedium ?? const TextStyle()).copyWith(
+      fontSize: 13,
+      fontWeight: FontWeight.w500,
+      letterSpacing: 0,
+      height: 1.25,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     final first = visiblePosts.firstOrNull ?? widget.posts.first;
     final original = first.retweet!;
     final open = widget.onOpen;
@@ -160,16 +169,32 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
       child: AppSection(children: [
         Padding(
-          padding: const EdgeInsetsDirectional.only(
-              start: appCardInnerHorizontal, end: 6),
+          padding:
+              const EdgeInsets.symmetric(horizontal: appCardInnerHorizontal),
           child: OverflowBar(
             alignment: MainAxisAlignment.spaceBetween,
             overflowAlignment: OverflowBarAlignment.end,
-            spacing: 6,
+            spacing: 8,
+            overflowSpacing: 4,
             children: [
-              Text(strings.groupedRepostCount(count),
-                  style: theme.textTheme.labelLarge),
+              Text(
+                strings.groupedRepostCount(count),
+                style:
+                    headerTextStyle.copyWith(color: colors.onSurfaceVariant),
+              ),
               TextButton(
+                style: TextButton.styleFrom(
+                  textStyle: headerTextStyle,
+                  foregroundColor: colors.primary,
+                  backgroundColor: colors.primary.withValues(
+                    alpha: theme.brightness == Brightness.dark ? .16 : .10,
+                  ),
+                  shape: const StadiumBorder(),
+                  minimumSize: const Size(48, 28),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 11, vertical: 5),
+                  visualDensity: VisualDensity.standard,
+                ),
                 onPressed: () {
                   unawaited(AppHaptics.tap(context));
                   setState(() => _expanded = !_expanded);

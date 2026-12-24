@@ -7251,17 +7251,17 @@ abstract class AppLocalizations {
   /// **'Playback speed'**
   String get videoPlaybackSpeed;
 
-  /// No description provided for @videoSeekBackward.
+  /// No description provided for @videoSeekBackwardSeconds.
   ///
   /// In en, this message translates to:
-  /// **'-10s'**
-  String get videoSeekBackward;
+  /// **'-{seconds}s'**
+  String videoSeekBackwardSeconds(int seconds);
 
-  /// No description provided for @videoSeekForward.
+  /// No description provided for @videoSeekForwardSeconds.
   ///
   /// In en, this message translates to:
-  /// **'+10s'**
-  String get videoSeekForward;
+  /// **'+{seconds}s'**
+  String videoSeekForwardSeconds(int seconds);
 
   /// No description provided for @videoSpeedBoost.
   ///
@@ -7286,6 +7286,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Locked at 2.0x'**
   String get videoSpeedBoostLocked;
+
+  /// No description provided for @videoSpeedRestore.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore {speed}'**
+  String videoSpeedRestore(String speed);
 
   /// No description provided for @videoSpeedValue.
   ///
