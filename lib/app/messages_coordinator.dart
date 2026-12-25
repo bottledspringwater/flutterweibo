@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -135,6 +136,47 @@ mixin MessagesCoordinator
       }
     }
 
+    Future<void> sendMedia(ChatConversation chat, File file, String text,
+        {String? name, String? replyMessageId}) async {
+      checkSession();
+      final photo = name == null;
+      final fid = await webIm.uploadFile(file, uid,
+          target: chat.id,
+          group: chat.group,
+          request: chat.request,
+          displayName: name,
+          asImage: photo);
+      checkSession();
+      final metadata = jsonEncode({
+        if (!photo) 'video_pic_fid': '',
+        if (chat.group) 'webchat': 1,
+        'clientid': '',
+        if (replyMessageId != null)
+          'source_msg_id': int.tryParse(replyMessageId) ?? replyMessageId,
+      });
+      final content = text.isEmpty ? (name ?? '分享图片') : text;
+      await webIm.post(
+          chat.group
+              ? '/webim/groupchat/send_message.json'
+              : '/webim/2/direct_messages/new.json',
+          {
+            if (chat.group) ...{
+              'id': chat.id,
+              'content': content,
+              'return_detail': '1',
+              'annotations': metadata,
+            } else ...{
+              'uid': chat.id,
+              'text': content,
+              'extensions': metadata,
+            },
+            'fids': fid,
+            'media_type': photo ? '1' : '5',
+          },
+          uid);
+      checkSession();
+    }
+
     return (
       generation: generation,
       remote: ChatRemoteApi(
@@ -158,34 +200,13 @@ mixin MessagesCoordinator
       ),
       api: ChatApi(
         uid: uid,
-        sendFile: (chat, file, name, text) async {
-          checkSession();
-          final fid = await webIm.uploadFile(file, uid,
-              target: chat.id, group: chat.group, displayName: name);
-          checkSession();
-          await webIm.post(
-              chat.group
-                  ? '/webim/groupchat/send_message.json'
-                  : '/webim/2/direct_messages/new.json',
-              {
-                if (chat.group) ...{
-                  'id': chat.id,
-                  'content': text.isEmpty ? name : text,
-                  'return_detail': '1',
-                  'annotations': jsonEncode(
-                      {'video_pic_fid': '', 'webchat': 1, 'clientid': ''}),
-                } else ...{
-                  'uid': chat.id,
-                  'text': text.isEmpty ? name : text,
-                  'extensions':
-                      jsonEncode({'clientid': '', 'video_pic_fid': ''}),
-                },
-                'fids': fid,
-                'media_type': '5',
-              },
-              uid);
-          checkSession();
-        },
+        sendFile: (chat, file, name, text) =>
+            sendMedia(chat, file, text, name: name),
+        sendFileWithReply: (chat, file, name, text, replyMessageId) =>
+            sendMedia(chat, file, text,
+                name: name, replyMessageId: replyMessageId),
+        sendPhotoWithReply: (chat, file, text, replyMessageId) =>
+            sendMedia(chat, file, text, replyMessageId: replyMessageId),
         isCurrent: () =>
             mounted &&
             mobileSession.generation == generation &&
@@ -224,9 +245,7 @@ mixin MessagesCoordinator
       await openSession();
       if (!mounted || !context.mounted || !accountSession.isLoggedIn) return;
     }
-    final services = _chatServices(context);
-    if (services == null || !context.mounted) return;
-    final ChatConversation chat = (
+    await _openChat(context, (
       id: uid,
       group: false,
       request: false,
@@ -235,7 +254,12 @@ mixin MessagesCoordinator
       unread: 0,
       avatar: avatar,
       ext: null,
-    );
+    ));
+  }
+
+  Future<void> _openChat(BuildContext context, ChatConversation chat) async {
+    final services = _chatServices(context);
+    if (services == null || !context.mounted) return;
     await Navigator.of(context).push<bool>(MaterialPageRoute(
         builder: (_) => ChatThread(
             onOpenSession: openSession,
@@ -248,7 +272,14 @@ mixin MessagesCoordinator
             remote: services.remote)));
   }
 
-  Future<void> shareToChat(BuildContext sourceContext, String text) async {
+  Future<void> shareToChat(BuildContext sourceContext, String text) =>
+      _shareToChat(sourceContext, text);
+
+  Future<void> sharePhotoToChat(BuildContext sourceContext, File photoFile) =>
+      _shareToChat(sourceContext, '', photo: photoFile);
+
+  Future<void> _shareToChat(BuildContext sourceContext, String text,
+      {File? photo}) async {
     final strings = AppLocalizations.of(sourceContext)!;
     final target = await Navigator.of(sourceContext)
         .push<({ChatConversation chat, ChatApi api})>(MaterialPageRoute(
@@ -262,8 +293,8 @@ mixin MessagesCoordinator
                         })))));
     if (!sourceContext.mounted || target == null) return;
     final sent = await Navigator.of(sourceContext).push<bool>(MaterialPageRoute(
-        builder: (_) =>
-            ChatSharePage(api: target.api, chat: target.chat, text: text)));
+        builder: (_) => ChatSharePage(
+            api: target.api, chat: target.chat, text: text, photo: photo)));
     if (sourceContext.mounted && sent == true)
       showAppToast(sourceContext, strings.shareSent,
           tone: AppToastTone.success);
@@ -385,10 +416,11 @@ mixin MessagesCoordinator
     });
   }
 
-  Future<void> openNotificationTarget(NotificationKind kind) async {
+  @override
+  Future<void> openNotificationTarget(NotificationTap tap) async {
     if (!mounted) return;
     Navigator.of(context).popUntil((route) => route.isFirst);
-    switch (kind) {
+    switch (tap.kind) {
       case NotificationKind.comments:
         openShellMessages(MessageKind.comments);
       case NotificationKind.likes:
@@ -398,6 +430,23 @@ mixin MessagesCoordinator
       case NotificationKind.direct:
       case NotificationKind.groups:
         openShellMessages(null);
+        final id = tap.chatId;
+        if (id != null && RegExp(r'^[1-9]\d*$').hasMatch(id)) {
+          final group = tap.kind == NotificationKind.groups;
+          unawaited(refreshUnread());
+          return _openChat(context, (
+            id: id,
+            group: group,
+            request: tap.isRequest,
+            title: tap.titleText?.isNotEmpty == true
+                ? tap.titleText!
+                : (group ? '群聊' : '微博用户'),
+            preview: '',
+            unread: 0,
+            avatar: null,
+            ext: null,
+          ));
+        }
       case NotificationKind.followers:
         setState(() {
           shellNavigationRequest =

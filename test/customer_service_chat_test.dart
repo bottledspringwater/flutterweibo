@@ -22,6 +22,7 @@ const _service = (
 const _cached = (
   id: '9',
   sender: '客服',
+  senderUid: null,
   text: '已保存的客服消息',
   mine: false,
   senderAvatar: null,

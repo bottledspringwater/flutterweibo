@@ -88,6 +88,7 @@ class NotificationSync {
   Future<NotificationSyncResult> run(
       {UnreadCounts? observed,
       Future<UnreadCounts> Function(NotificationIdentity)? load,
+      NotificationSnippetLoader? loadSnippet,
       bool background = true,
       NotificationPreferences? expected,
       bool supersedeLease = false,
@@ -135,7 +136,9 @@ class NotificationSync {
       final permitted = !background || await delivery.granted();
       if (!current()) return result(BackgroundCheckReason.sessionChanged);
       final persisted = await store.observe(lease, counts.notificationCounters,
-          notify: background && permitted, isActive: current);
+          chatSummaries: counts.chatPreviews,
+          notify: background && permitted,
+          isActive: current);
       if (!current()) return result(BackgroundCheckReason.sessionChanged);
       if (persisted) emit(const BackgroundCheckProgress(persisted: true));
       if (!persisted)
@@ -144,12 +147,42 @@ class NotificationSync {
             : BackgroundCheckReason.sessionChanged);
       if (!permitted) return result(BackgroundCheckReason.permissionOff);
       if (!background) return result(BackgroundCheckReason.none);
-      for (final notice in await store.pending(lease)) {
+      // The background runner forwards its delivery adapter unchanged.
+      if (delivery case NotificationSnippetSource(loadSnippet: final loader)) {
+        loadSnippet ??= loader;
+      }
+      for (var notice in await store.pending(lease)) {
         if (!current() ||
             !await store.active(lease, kind: notice.kind, background: true) ||
             !current()) continue;
         var submitted = false;
         try {
+          if (!lease.preferences.hideDetails &&
+              notice.senderTitle == null &&
+              (notice.kind == NotificationKind.comments ||
+                  notice.kind == NotificationKind.mentions) &&
+              loadSnippet != null) {
+            try {
+              final snippet =
+                  await loadSnippet(lease.preferences.identity!, notice.kind);
+              if (snippet != null) {
+                notice = NotificationNotice(
+                    epoch: notice.epoch,
+                    kind: notice.kind,
+                    id: notice.id,
+                    count: notice.count,
+                    version: notice.version,
+                    senderTitle: snippet.title,
+                    messagePreview: snippet.body);
+              }
+            } catch (_) {
+              // A preview is optional. Keep the original count on failure.
+            }
+            if (!current() ||
+                !await store.active(lease,
+                    kind: notice.kind, background: true) ||
+                !current()) continue;
+          }
           await delivery.show(notice);
           if (!current() ||
               !await store.active(lease, kind: notice.kind, background: true) ||

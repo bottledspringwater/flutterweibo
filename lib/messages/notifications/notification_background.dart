@@ -59,8 +59,11 @@ Future<AppLocalizations> notificationLocalizations(
       : Locale(selection));
 }
 
+const _defaultDeadline = Duration(seconds: 20);
+
 Future<NotificationBackgroundRunner> runSingleBackgroundNotificationCheck({
   required NotificationStore store,
+  Duration deadline = _defaultDeadline,
   NotificationDelivery? delivery,
   BackgroundBackoffStore? backoff,
   Future<void> Function()? stopSchedule,
@@ -73,6 +76,7 @@ Future<NotificationBackgroundRunner> runSingleBackgroundNotificationCheck({
   try {
     final check = await _runSingleCheck(
         store: store,
+        deadline: deadline,
         delivery: delivery,
         backoff: backoff,
         stopSchedule: stopSchedule,
@@ -89,6 +93,7 @@ Future<NotificationBackgroundRunner> runSingleBackgroundNotificationCheck({
 Future<({NotificationBackgroundRunner runner, bool completed})>
     _runSingleCheck({
   required NotificationStore store,
+  Duration deadline = _defaultDeadline,
   NotificationDelivery? delivery,
   BackgroundBackoffStore? backoff,
   Future<void> Function()? stopSchedule,
@@ -102,8 +107,10 @@ Future<({NotificationBackgroundRunner runner, bool completed})>
   try {
     final runner = NotificationBackgroundRunner(
         store: store,
+        deadline: deadline,
         delivery: delivery ??
             NotificationPlatform(
+                loadSnippet: reader.readSnippet,
                 localizations: () => notificationLocalizations(store)),
         load: (identity) async {
           final prefs = await store.read();
@@ -165,6 +172,7 @@ KeepAliveTickResult buildKeepAliveTickResult({
           NotificationBackgroundRunner.shouldStopSchedule(
               prefs, runner.checkedEpoch));
   return KeepAliveTickResult(
+      notificationsSubmitted: runner.notificationsSubmitted,
       nextDelayMs: AdaptivePollingPolicy.nextDelay(
               localNow: localNow,
               quietHoursEnabled: prefs.quietHours,
@@ -176,6 +184,18 @@ KeepAliveTickResult buildKeepAliveTickResult({
       rateLimitedUntilMs: backoff.rateLimited ? retryAt : 0);
 }
 
+@visibleForTesting
+({int previousEmpty, Duration deadline}) parseKeepAliveEntrypointArgs(
+    List<String> args) {
+  final empty = int.tryParse(args.elementAtOrNull(1) ?? '') ?? 1;
+  final ms = int.tryParse(args.elementAtOrNull(2) ?? '');
+  return (
+    previousEmpty: empty.clamp(0, 1000),
+    deadline:
+        ms != null && ms > 0 ? Duration(milliseconds: ms) : _defaultDeadline
+  );
+}
+
 @pragma('vm:entry-point')
 Future<void> notificationKeepAliveEntrypoint(
     [List<String> args = const []]) async {
@@ -184,11 +204,15 @@ Future<void> notificationKeepAliveEntrypoint(
   final store = NotificationStore();
   final KeepAliveTickResult outcome;
   try {
-    final runner = await runSingleBackgroundNotificationCheck(store: store);
+    final parsed = parseKeepAliveEntrypointArgs(args);
+    final runner = await runSingleBackgroundNotificationCheck(
+        store: store, deadline: parsed.deadline);
+    final nextEmpty =
+        runner.notificationsSubmitted > 0 ? 0 : parsed.previousEmpty + 1;
     outcome = buildKeepAliveTickResult(
         runner: runner,
         prefs: await store.read(),
-        consecutiveEmpty: runner.notificationsSubmitted > 0 ? 0 : 1,
+        consecutiveEmpty: nextEmpty,
         localNow: DateTime.now());
   } finally {
     try {

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
@@ -14,14 +15,20 @@ typedef SystemShare = Future<ShareResult> Function(ShareParams);
 
 class ShareScope extends InheritedWidget {
   const ShareScope(
-      {super.key, required super.child, this.onSendToChat, this.systemShare});
+      {super.key,
+      required super.child,
+      this.onSendToChat,
+      this.onSendPhotoToChat,
+      this.systemShare});
   final Future<void> Function(BuildContext, String)? onSendToChat;
+  final Future<void> Function(BuildContext, File)? onSendPhotoToChat;
   final SystemShare? systemShare;
   static ShareScope? of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<ShareScope>();
   @override
   bool updateShouldNotify(ShareScope oldWidget) =>
       onSendToChat != oldWidget.onSendToChat ||
+      onSendPhotoToChat != oldWidget.onSendPhotoToChat ||
       systemShare != oldWidget.systemShare;
 }
 

@@ -1,8 +1,53 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/unread_counts.dart';
 
 void main() {
+  test('direct messages include the independent request box', () async {
+    for (final (dm, box, expected) in [
+      (0, 2, 2),
+      (1, 2, 3),
+      (null, 2, 2),
+      (null, null, null)
+    ]) {
+      final counts = await UnreadCounts.fetch(
+          (_) async => {
+                'ok': 1,
+                'data': {'uid': '1', 'dm': dm, 'msgbox': box}
+              },
+          '1');
+      expect(counts.direct, expected);
+    }
+  });
+
+  test('inbox totals separate valid chats and only raise enabled counts', () {
+    final totals = ChatApi.parseInboxUnreadTotals({
+      'ok': 1,
+      'data': [
+        for (final (scheme, unread) in [
+          ('/message/chat?uid=1', 2),
+          ('https://m.weibo.cn/message/chat?uid=2', 3),
+          ('/message/chat?gid=4&uid=2', 7),
+          ('/message/chat?gid=0&uid=2', 9),
+          ('/message/chat?uid=02', 9),
+          ('/message/chat?uid=1', -1),
+          ('https://example.org/message/chat?uid=2', 9),
+          ('/other?gid=2', 9),
+        ])
+          {'scheme': scheme, 'unread': unread}
+      ]
+    });
+    expect(totals, (direct: 5, groups: 7));
+    const counts = UnreadCounts(direct: 6);
+    expect(counts.supplementInboxTotals(totals, includeDirect: true),
+        same(counts));
+    final merged = counts.supplementInboxTotals(totals,
+        includeDirect: true, includeGroups: true);
+    expect((merged.direct, merged.groups), (6, 7));
+    expect(ChatApi.parseInboxUnreadTotals({'ok': 1}), isNull);
+  });
+
   test('read updates preserve unrelated counters and split mentions', () {
     const counts = UnreadCounts(
         comments: 2,

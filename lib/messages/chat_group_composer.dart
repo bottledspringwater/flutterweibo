@@ -7,8 +7,32 @@ import '../reading/cached_image.dart';
 import 'chat_remote_api.dart';
 import '../ui/app_ui.dart';
 
+typedef ChatGroupComposeResult = ({
+  ChatGroupInfo? group,
+  ChatGroupMember? directMember
+});
+
 class ChatGroupComposer extends StatefulWidget {
-  const ChatGroupComposer({super.key, required this.api, this.group});
+  const ChatGroupComposer(
+      {super.key,
+      required this.api,
+      this.group,
+      this.allowSingleDirectChat = false});
+  final bool allowSingleDirectChat;
+
+  static Future<ChatGroupComposeResult?> openComposer(
+      BuildContext context, ChatRemoteApi api) async {
+    final result =
+        await Navigator.of(context).push<Object?>(MaterialPageRoute<Object?>(
+      builder: (_) => ChatGroupComposer(api: api, allowSingleDirectChat: true),
+    ));
+    return switch (result) {
+      ChatGroupMember member => (group: null, directMember: member),
+      ChatGroupInfo group => (group: group, directMember: null),
+      _ => null,
+    };
+  }
+
   final ChatRemoteApi api;
   final ChatGroupInfo? group;
   @override
@@ -59,11 +83,23 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
               .runes
               .fold<int>(0, (count, char) => count + (char <= 255 ? 1 : 2)) <=
           30;
+  bool get _newChat => widget.group == null && widget.allowSingleDirectChat;
+  bool get _direct => _newChat && _selected.length == 1;
+  bool get _canSubmit =>
+      !_loading &&
+      !_sending &&
+      _selected.isNotEmpty &&
+      (widget.group != null ||
+          _direct ||
+          (_selected.length >= 2 && _nameValid));
+
   Future<void> _submit() async {
-    if (_sending ||
-        _loading ||
-        _selected.length < (widget.group == null ? 2 : 1) ||
-        widget.group == null && !_nameValid) return;
+    if (!_canSubmit) return;
+    if (_direct) {
+      Navigator.pop(
+          context, _friends.firstWhere((m) => m.id == _selected.single));
+      return;
+    }
     setState(() {
       _sending = true;
       _error = null;
@@ -101,22 +137,20 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
 
   @override
   Widget build(BuildContext context) {
-    final strings = AppLocalizations.of(context)!;
-    final title = widget.group == null
-        ? strings.chatCreateGroup
-        : strings.chatInviteMembers;
+    final strings = AppLocalizations.of(context) ??
+        lookupAppLocalizations(Localizations.localeOf(context));
+    final title = _newChat && _selected.length < 2
+        ? strings.chatStartNew
+        : widget.group == null
+            ? strings.chatCreateGroup
+            : strings.chatInviteMembers;
     final friends = _friends
         .where((m) => m.name.toLowerCase().contains(_query) || m.id == _query);
     return Scaffold(
         appBar: AppBar(title: Text(title), actions: [
           IconButton(
-              tooltip: title,
-              onPressed: _sending ||
-                      _loading ||
-                      _selected.length < (widget.group == null ? 2 : 1) ||
-                      widget.group == null && !_nameValid
-                  ? null
-                  : _submit,
+              tooltip: _direct ? strings.chatStartConversation : title,
+              onPressed: _canSubmit ? _submit : null,
               icon: _sending
                   ? const SizedBox.square(
                       dimension: 20,
@@ -124,7 +158,7 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
                   : const Icon(Icons.check)),
         ]),
         body: Column(children: [
-          if (widget.group == null)
+          if (widget.group == null && (!_newChat || _selected.length >= 2))
             Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: TextField(
@@ -139,6 +173,7 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
                             ? strings.chatGroupNameInvalid
                             : null))),
           Padding(
+              key: const ValueKey('chat-composer-search'),
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: AppSearchField(
                   controller: _search,

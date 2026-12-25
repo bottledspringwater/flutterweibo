@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'chat_api.dart' show ChatUnreadSummary;
 import 'notifications/notification_types.dart';
 import '../l10n/copy.dart';
 import '../feed/feed_data.dart';
@@ -12,6 +15,7 @@ class UnreadCounts {
       this.followers,
       this.direct,
       this.groups,
+      this.chatPreviews = const [],
       this.completeMentions = true});
 
   final int? comments,
@@ -22,6 +26,9 @@ class UnreadCounts {
       followers,
       direct,
       groups;
+  final List<ChatUnreadSummary> chatPreviews;
+  UnreadCounts withChatPreviews(List<ChatUnreadSummary> previews) =>
+      _copy(chatPreviews: previews);
   final bool completeMentions;
   Map<NotificationKind, int?> get notificationCounters => {
         NotificationKind.comments: comments,
@@ -35,6 +42,19 @@ class UnreadCounts {
   UnreadCounts withFollowers(int? value) => _copy(followers: (value,));
   UnreadCounts withGroups(int? value) => _copy(groups: (value,));
   UnreadCounts withDirect(int? value) => _copy(direct: (value,));
+
+  UnreadCounts supplementInboxTotals(({int direct, int groups})? totals,
+      {bool includeGroups = false, bool includeDirect = false}) {
+    if (totals == null) return this;
+    var result = this;
+    if (includeGroups && (groups == null || totals.groups > groups!)) {
+      result = result.withGroups(math.max(groups ?? 0, totals.groups));
+    }
+    if (includeDirect && totals.direct > (direct ?? 0)) {
+      result = result.withDirect(math.max(direct ?? 0, totals.direct));
+    }
+    return result;
+  }
 
   UnreadCounts withCommentsRead() => _copy(comments: 0);
   UnreadCounts withLikesRead() => _copy(likes: 0);
@@ -55,10 +75,12 @@ class UnreadCounts {
           int? mentionPosts,
           int? mentionComments,
           bool? completeMentions,
+          List<ChatUnreadSummary>? chatPreviews,
           (int?,)? followers,
           (int?,)? direct,
           (int?,)? groups}) =>
       UnreadCounts(
+        chatPreviews: chatPreviews ?? this.chatPreviews,
         comments: comments ?? this.comments,
         likes: likes ?? this.likes,
         mentions: mentions ?? this.mentions,
@@ -118,6 +140,8 @@ class UnreadCounts {
       return value != null && value >= 0 ? value : null;
     }
 
+    final primaryDirect = count('dm') ?? count('dm_single');
+    final msgbox = count('msgbox');
     final posts = count('mention_status');
     final replies = count('mention_cmt');
     final mentions =
@@ -129,7 +153,7 @@ class UnreadCounts {
         mentionPosts: posts,
         mentionComments: replies,
         followers: count('follower'),
-        direct: count('dm') ?? count('dm_single') ?? count('msgbox'),
+        direct: primaryDirect == null ? msgbox : primaryDirect + (msgbox ?? 0),
         groups: count('group') ??
             count('dm_group') ??
             count('chat_group_total') ??

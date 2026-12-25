@@ -40,6 +40,17 @@ class _AcknowledgementFailsStore extends NotificationStore {
 }
 
 void main() {
+  test(
+      'keepalive arguments bound the empty streak and default invalid deadlines',
+      () {
+    const defaults = (previousEmpty: 1, deadline: Duration(seconds: 20));
+    expect(parseKeepAliveEntrypointArgs([]), defaults);
+    expect(parseKeepAliveEntrypointArgs(['tick', 'x', '0']), defaults);
+    expect(parseKeepAliveEntrypointArgs(['tick', '-5', '-1']).previousEmpty, 0);
+    expect(parseKeepAliveEntrypointArgs(['tick', '1234', '8500']),
+        (previousEmpty: 1000, deadline: Duration(milliseconds: 8500)));
+  });
+
   late Directory dir;
   late NotificationStore store;
   late _Delivery delivery;
@@ -99,6 +110,13 @@ void main() {
     expect(await check.run(), isTrue);
     expect(check.terminalState, BackgroundCheckState.checked);
     expect(check.notificationsSubmitted, 1);
+    final tick = buildKeepAliveTickResult(
+        runner: check,
+        prefs: await store.read(),
+        consecutiveEmpty: 0,
+        localNow: DateTime(2026, 12, 1, 12));
+    expect(tick.notificationsSubmitted, 1);
+    expect(tick.toMap()['notificationsSubmitted'], 1);
     final record = (await store.backgroundChecks()).single;
     expect(reads, 1);
     expect(record.state, BackgroundCheckState.checked);

@@ -5075,4 +5075,72 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get liveDefaultMuteDisabledToast => '已关闭直播默认静音（默认打开声音）';
+
+  @override
+  String get chatStartNew => '发起聊天';
+
+  @override
+  String get chatStartConversation => '开始聊天';
+
+  @override
+  String get chatPinConversation => '置顶聊天';
+
+  @override
+  String get chatUnpinConversation => '取消置顶';
+
+  @override
+  String get chatMuteConversation => '消息免打扰';
+
+  @override
+  String get chatUnmuteConversation => '取消免打扰';
+
+  @override
+  String get chatMarkConversationRead => '标为已读';
+
+  @override
+  String get chatDeleteConversation => '删除聊天';
+
+  @override
+  String get chatDeleteConversationConfirm => '将从聊天列表中移除该会话并清空历史消息，是否继续？';
+
+  @override
+  String get chatRemoveFromListConfirm => '将从当前设备聊天列表中隐藏该群聊（不会退出群聊），是否继续？';
+
+  @override
+  String get chatGroupDescription => '群简介';
+
+  @override
+  String get chatGroupEditDescription => '编辑群简介';
+
+  @override
+  String get chatGroupDescriptionEmpty => '未设置群简介';
+
+  @override
+  String get chatGroupTransferOwner => '转让群主';
+
+  @override
+  String chatGroupTransferOwnerConfirm(String name) {
+    return '确定将群主转让给 $name 吗？转让后你将失去群主身份';
+  }
+
+  @override
+  String get chatSelectText => '选择文本';
+
+  @override
+  String get chatMentionMember => '选择提醒的人';
+
+  @override
+  String get chatMentionAll => '全体成员';
+
+  @override
+  String get chatTakePhoto => '拍照';
+
+  @override
+  String get chatForwardImage => '转发图片';
+
+  @override
+  String get notificationHideDetails => '通知隐藏消息详情';
+
+  @override
+  String get notificationHideDetailsSubtitle => '锁屏与横幅仅显示未读数量，不展示发送者与正文预览';
 }

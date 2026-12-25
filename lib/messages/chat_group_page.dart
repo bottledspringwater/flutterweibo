@@ -3,12 +3,14 @@ import 'package:material_ui/material_ui.dart';
 import '../identity/user_name.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
+import '../profile/profile_navigation.dart';
 import '../reading/cached_image.dart';
 import '../ui/app_ui.dart';
+import 'chat/chat_conversation_prefs.dart';
 import 'chat_remote_api.dart';
 import 'chat_group_composer.dart';
 
-enum _MemberAction { remove, admin }
+enum _MemberAction { remove, admin, transferOwner }
 
 String _groupDisplayName(AppLocalizations strings, String name) =>
     switch (name.trim()) {
@@ -18,7 +20,14 @@ String _groupDisplayName(AppLocalizations strings, String name) =>
     };
 
 class ChatGroupPage extends StatefulWidget {
-  const ChatGroupPage({super.key, required this.api, required this.id});
+  const ChatGroupPage(
+      {super.key,
+      required this.api,
+      required this.id,
+      this.getJson,
+      this.conversationPrefs});
+  final Future<Map<String, dynamic>> Function(Uri)? getJson;
+  final ChatConversationPrefs? conversationPrefs;
   final ChatRemoteApi api;
   final String id;
   @override
@@ -26,13 +35,67 @@ class ChatGroupPage extends StatefulWidget {
 }
 
 class _ChatGroupPageState extends State<ChatGroupPage> {
+  late final ChatConversationPrefs _prefs =
+      widget.conversationPrefs ?? ChatConversationPrefs(widget.api.uid);
   ChatGroupInfo? _info;
   bool _busy = false;
   Object? _error;
   @override
   void initState() {
     super.initState();
+    _prefs.addListener(_prefsChanged);
+    _prefs.load();
     _load();
+  }
+
+  void _prefsChanged() => setState(() {});
+
+  @override
+  void dispose() {
+    _prefs.removeListener(_prefsChanged);
+    if (widget.conversationPrefs == null) _prefs.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggleMute(bool muted) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await _prefs.setMuted(group: true, id: widget.id, muted: muted);
+    } catch (_) {
+      if (mounted)
+        showAppToast(context, ui(context, Copy.unableToLoadPleaseTryAgainLater),
+            tone: AppToastTone.error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _editDescription() async {
+    final strings = AppLocalizations.of(context)!;
+    final info = _info;
+    if (info == null || !info.canManage || _busy) return;
+    final initial = info.description?.trim() ?? '';
+    var description = initial;
+    final accepted = await showAppConfirmDialog(
+      context,
+      title: strings.chatGroupEditDescription,
+      cancelLabel: strings.cancel,
+      confirmLabel: strings.postVisibilityApply,
+      content: TextFormField(
+        initialValue: initial,
+        autofocus: true,
+        minLines: 3,
+        maxLines: 5,
+        maxLength: 200,
+        decoration: InputDecoration(labelText: strings.chatGroupDescription),
+        onChanged: (value) => description = value.trim(),
+      ),
+    );
+    if (!mounted || !accepted || info != _info || description == initial)
+      return;
+    await _change(
+        () => widget.api.updateGroupDescription(widget.id, description));
   }
 
   Future<void> _load() async {
@@ -153,6 +216,13 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
             label: adminLabel,
             icon: Icons.admin_panel_settings_outlined,
           ),
+        if (info.role == ChatGroupRole.owner)
+          AppSheetAction(
+            value: _MemberAction.transferOwner,
+            label: strings.chatGroupTransferOwner,
+            icon: Icons.swap_horiz_rounded,
+            destructive: true,
+          ),
         AppSheetAction(
           value: _MemberAction.remove,
           label: strings.chatGroupRemoveMember,
@@ -162,20 +232,30 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
       ],
     );
     if (!mounted || action == null || _busy || _info != info) return;
-    final remove = action == _MemberAction.remove;
-    final label = remove ? strings.chatGroupRemoveMember : adminLabel;
+    final label = switch (action) {
+      _MemberAction.remove => strings.chatGroupRemoveMember,
+      _MemberAction.admin => adminLabel,
+      _MemberAction.transferOwner => strings.chatGroupTransferOwner,
+    };
+    final name = _groupDisplayName(strings, member.name);
     final accepted = await showAppConfirmDialog(
       context,
       title: label,
-      message: _groupDisplayName(strings, member.name),
+      message: action == _MemberAction.transferOwner
+          ? strings.chatGroupTransferOwnerConfirm(name)
+          : name,
       cancelLabel: strings.cancel,
       confirmLabel: label,
-      destructive: remove,
+      destructive: action != _MemberAction.admin,
     );
     if (!mounted || !accepted || _info != info) return;
-    await _change(() => remove
-        ? widget.api.removeMember(widget.id, member.id)
-        : widget.api.setAdmin(widget.id, member.id, !member.isAdmin));
+    await _change(() => switch (action) {
+          _MemberAction.remove => widget.api.removeMember(widget.id, member.id),
+          _MemberAction.admin =>
+            widget.api.setAdmin(widget.id, member.id, !member.isAdmin),
+          _MemberAction.transferOwner =>
+            widget.api.transferGroupOwner(widget.id, member.id),
+        });
   }
 
   @override
@@ -193,11 +273,24 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
                       url: info.avatar,
                       child: const Icon(Icons.group_outlined)),
                   title: _groupDisplayName(strings, info.name),
-                  subtitle: info.description),
+                  subtitle: info.canManage ? null : info.description),
               if (info.canManage)
                 AppRow(
                     title: strings.chatGroupRename,
                     onTap: _busy ? null : _rename),
+              if (info.canManage)
+                AppRow(
+                  title: strings.chatGroupEditDescription,
+                  subtitle: info.description?.trim().isNotEmpty == true
+                      ? info.description!
+                      : strings.chatGroupDescriptionEmpty,
+                  onTap: _busy ? null : _editDescription,
+                ),
+              AppSwitchRow(
+                title: strings.chatMuteConversation,
+                value: _prefs.isMutedByKey(group: true, id: widget.id),
+                onChanged: _busy ? null : _toggleMute,
+              ),
               if (info.canInvite)
                 AppRow(
                     title: strings.chatInviteMembers,
@@ -212,6 +305,11 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
                         url: member.avatar,
                         child: const Icon(Icons.person_outline)),
                     titleWidget: UserName(name: member.name),
+                    onTap: profileTap(context,
+                        uid: member.id,
+                        name: member.name,
+                        avatar: member.avatar,
+                        getJson: widget.getJson),
                     subtitle: member.id == info.owner
                         ? strings.chatGroupOwner
                         : member.isAdmin

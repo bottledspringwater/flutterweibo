@@ -135,39 +135,94 @@ bool isInlineChatReferenceLink(String url, String title) {
   return target != null && _isInlineReferenceLink(target, title);
 }
 
-List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
-  final links = <String, ChatLink>{};
-  final suppressedShortUrls = <String>{};
-  final inlineUrls = <String>{};
-
-  void add(Object? value, Object? label) {
-    if (links.length >= 20) return;
-    final url = _normalizedWebUrl(value);
-    if (url == null ||
-        suppressedShortUrls.contains(url) ||
-        inlineUrls.contains(url)) return;
-    final title = label is String ? plainText(label).trim() : '';
-    if (_isInlineReferenceLink(url, title)) {
-      inlineUrls.add(url);
-      links.remove(url);
-      return;
-    }
-    final previous = links[url];
-    if (previous == null ||
-        (title.isNotEmpty &&
-            !_genericChatLinkLabels.contains(title) &&
-            _genericChatLinkLabels.contains(previous.title))) {
-      links[url] = (url: url, title: title);
+String? _shortenerCanonicalKey(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !_isShortenerUrl(url)) return null;
+  if (uri.host.toLowerCase() == 't.cn') {
+    try {
+      final seg = uri.pathSegments.where((s) => s.isNotEmpty).firstOrNull;
+      return seg == null ? null : 't.cn/$seg';
+    } on FormatException {
+      return null;
+    } on ArgumentError {
+      return null;
     }
   }
+  return 'sinaurl:${uri.path.toLowerCase()}${uri.hasQuery ? '?${uri.query}' : ''}';
+}
+
+String chatLinkDedupKey(String value) {
+  final url = _normalizedWebUrl(value) ?? value.trim();
+  final postId = sharedWeiboPostId(url);
+  if (postId != null) return 'post:$postId';
+  final profileId = sharedWeiboProfileId(url);
+  if (profileId != null) return 'profile:$profileId';
+  final uri = Uri.tryParse(url);
+  if (uri != null) {
+    final liveId = weiboLiveIdFromUri(uri);
+    if (liveId != null) return 'live:$liveId';
+    final shortKey = _shortenerCanonicalKey(url);
+    if (shortKey != null) return 'short:$shortKey';
+    if ((uri.scheme == 'http' || uri.scheme == 'https') && !uri.hasPort) {
+      return 'web://${uri.host.toLowerCase()}${uri.path}${uri.hasQuery ? '?${uri.query}' : ''}${uri.hasFragment ? '#${uri.fragment}' : ''}';
+    }
+  }
+  return url;
+}
+
+List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
+  final links = <String, ChatLink>{};
+  final suppressedShortKeys = <String>{};
+  final inlineKeys = <String>{};
 
   void suppressShort(Object? value) {
     if (value is! String) return;
-    final raw = webUrl(value.trim());
-    if (raw != null && _isShortenerUrl(raw)) {
-      suppressedShortUrls.add(raw);
-      links.remove(raw);
+    for (final candidate
+        in {webUrl(value.trim()), _normalizedWebUrl(value)}.nonNulls) {
+      final shortKey = _shortenerCanonicalKey(candidate);
+      if (shortKey != null) {
+        suppressedShortKeys.add(shortKey);
+        links.remove('short:$shortKey');
+      }
     }
+  }
+
+  void add(Object? value, Object? label) {
+    final url = _normalizedWebUrl(value);
+    if (url == null) return;
+    final shortKey = _shortenerCanonicalKey(url);
+    if (shortKey != null && suppressedShortKeys.contains(shortKey)) return;
+    final key = chatLinkDedupKey(url);
+    if (inlineKeys.contains(key)) return;
+    final title = label is String ? plainText(label).trim() : '';
+    if (_isInlineReferenceLink(url, title)) {
+      inlineKeys.add(key);
+      links.remove(key);
+      return;
+    }
+    final previous = links[key];
+    if (previous == null) {
+      if (links.length >= 20) return;
+      links[key] = (url: url, title: title);
+      return;
+    }
+    var nextUrl = previous.url;
+    if (previous.url.startsWith('http://') && url.startsWith('https://')) {
+      final old = Uri.tryParse(previous.url);
+      final next = Uri.tryParse(url);
+      if (old != null &&
+          next != null &&
+          old.host.toLowerCase() == next.host.toLowerCase() &&
+          old.path == next.path &&
+          old.query == next.query) nextUrl = url;
+    }
+    final nextTitle = title.isNotEmpty &&
+            (previous.title.isEmpty ||
+                (!_genericChatLinkLabels.contains(title) &&
+                    _genericChatLinkLabels.contains(previous.title)))
+        ? title
+        : previous.title;
+    links[key] = (url: nextUrl, title: nextTitle);
   }
 
   String? statusUrl(Map<String, dynamic> status) {
@@ -220,7 +275,11 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
         ? 'https://m.weibo.cn/u/$uidStr'
         : null;
 
-    final shortRaw = item['url_short'] ?? item['short_url'] ?? item['shortUrl'];
+    final shortRaw = item['url_short'] ??
+        item['short_url'] ??
+        item['shortUrl'] ??
+        item['url_ori'] ??
+        item['ori_url'];
     final short = _normalizedWebUrl(shortRaw);
     final targets = [
       item['url_long'] ?? item['long_url'] ?? item['longUrl'],
@@ -247,9 +306,10 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
         derivedUserUrl,
     ];
     if (inline.isNotEmpty) {
-      inlineUrls.addAll(inline);
       for (final url in inline) {
-        links.remove(url);
+        final key = chatLinkDedupKey(url);
+        inlineKeys.add(key);
+        links.remove(key);
       }
       suppressShort(shortRaw);
       suppressShort(inheritedShort);
@@ -264,22 +324,17 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
         canonical == null ? null : sharedWeiboPostId(canonical);
     final derivedPostId =
         derivedStatusUrl == null ? null : sharedWeiboPostId(derivedStatusUrl);
-    final duplicateStatusOnly = canonical != null &&
-        canonical == derivedStatusUrl &&
-        derivedPostId != null &&
-        links.keys.any((u) => sharedWeiboPostId(u) == derivedPostId);
-    if (canonical != null && !duplicateStatusOnly) {
+    if (canonical != null) {
       suppressShort(shortRaw);
+      suppressShort(inheritedShort);
       if (short != null && _isShortenerUrl(short) && short != canonical) {
-        suppressedShortUrls.add(short);
-        links.remove(short);
+        suppressShort(short);
       }
-      final label = derivedStatusUrl == canonical ||
-              (canonicalPostId != null && canonicalPostId == derivedPostId)
-          ? statusTitle(status, title)
-          : title;
-      add(canonical, label);
-    } else if (canonical == null) {
+      final useStatusLabel = status.isNotEmpty &&
+          (derivedStatusUrl == canonical ||
+              (canonicalPostId != null && canonicalPostId == derivedPostId));
+      add(canonical, useStatusLabel ? statusTitle(status, title) : title);
+    } else {
       final fallback = short ?? targets.firstOrNull;
       if (fallback != null) {
         add(fallback, title);
@@ -321,7 +376,13 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
     if (href != null && unwrapped != null && unwrapped != webUrl(href)) {
       suppressShort(href);
     }
-    add(unwrapped ?? href, anchor.text);
+    final dataUrl = anchor.attributes['data-url'];
+    final chosen = unwrapped ?? href;
+    final normalized = _normalizedWebUrl(chosen);
+    if (normalized != null && !_isShortenerUrl(normalized)) {
+      suppressShort(dataUrl);
+    }
+    add(chosen, anchor.text);
     // Visible URL text inside a link is a label, not a separate destination.
     anchor.remove();
   }
@@ -361,11 +422,7 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
     }
   }
   for (final url in _urlsIn(fragment.text ?? '')) {
-    final postId = sharedWeiboPostId(url);
-    if (postId == null ||
-        !links.keys.any((link) => sharedWeiboPostId(link) == postId)) {
-      add(url, null);
-    }
+    add(url, null);
   }
   return List.unmodifiable(links.values);
 }

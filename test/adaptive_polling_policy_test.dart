@@ -22,7 +22,7 @@ void main() {
     expect(
         List.generate(
             8, (empty) => AdaptivePollingPolicy.idleInterval(empty).inMinutes),
-        [2, 2, 3, 3, 5, 5, 10, 10]);
+        [2, 2, 3, 3, 5, 5, 5, 5]);
   });
 
   Duration delay(DateTime now,
@@ -40,7 +40,7 @@ void main() {
         const Duration(hours: 7, minutes: 1));
     expect(delay(DateTime(2026, 12, 14, 4)), const Duration(hours: 4));
     expect(delay(DateTime(2026, 12, 14, 4), quiet: false, empty: 6),
-        const Duration(minutes: 10));
+        const Duration(minutes: 5));
   });
 
   test('quiet hours use the candidate calendar day and the eight-hour cap', () {

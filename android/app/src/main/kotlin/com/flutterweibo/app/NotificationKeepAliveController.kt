@@ -3,7 +3,6 @@ package com.flutterweibo.app
 import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
-import android.util.Log
 import com.flutterweibo.app.NotificationKeepAliveService.CheckOutcome
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -20,6 +19,10 @@ class NotificationKeepAliveController(
 
     private val dispatcher: (String, (CheckOutcome) -> Unit) -> Unit = { trigger, complete ->
         activity.runOnUiThread {
+            if (!activityVisible) {
+                complete(NotificationKeepAliveService.retryOutcome(prefs))
+                return@runOnUiThread
+            }
             channel.invokeMethod("onKeepAliveTick", mapOf("trigger" to trigger), object : MethodChannel.Result {
                 override fun success(result: Any?) {
                     complete(CheckOutcome.fromResult(result) ?: NotificationKeepAliveService.retryOutcome(prefs))
@@ -38,11 +41,15 @@ class NotificationKeepAliveController(
 
     init {
         channel.setMethodCallHandler(this)
-        NotificationKeepAliveService.liveTickDispatcher = dispatcher
     }
 
     fun onActivityVisibilityChanged(visible: Boolean) {
         activityVisible = visible
+        if (visible) {
+            NotificationKeepAliveService.liveTickDispatcher = dispatcher
+        } else if (NotificationKeepAliveService.liveTickDispatcher === dispatcher) {
+            NotificationKeepAliveService.liveTickDispatcher = null
+        }
         setAppForeground(visible)
         if (visible && prefs.getBoolean(NotificationKeepAliveService.PREF_ENABLED, false)) {
             startServiceIfNeeded()
@@ -50,7 +57,7 @@ class NotificationKeepAliveController(
     }
 
     private fun setAppForeground(foreground: Boolean) {
-        NotificationKeepAliveService.setAppForeground(foreground)
+        NotificationKeepAliveService.setAppForeground(context, foreground)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -116,33 +123,19 @@ class NotificationKeepAliveController(
         if (NotificationKeepAliveService.startPending) return true
         if (!activityVisible) return false
 
-        NotificationKeepAliveService.startPending = true
-        return try {
-            val intent = Intent(context, NotificationKeepAliveService::class.java)
-                .setAction(NotificationKeepAliveService.ACTION_START_OR_UPDATE)
-            (context.startForegroundService(intent) != null).also { started ->
-                if (!started) NotificationKeepAliveService.startPending = false
-            }
-        } catch (e: IllegalStateException) {
-            // Includes ForegroundServiceStartNotAllowedException on Android 12+.
-            NotificationKeepAliveService.startPending = false
-            Log.w("NotificationKeepAlive", "Foreground start disallowed", e)
-            false
-        } catch (e: SecurityException) {
-            NotificationKeepAliveService.startPending = false
-            Log.w("NotificationKeepAlive", "Foreground start denied", e)
-            false
-        }
+        return NotificationKeepAliveService.tryStartFromBackground(
+            context, NotificationKeepAliveService.ACTION_START_OR_UPDATE,
+        )
     }
 
     private fun stopService() {
-        if (NotificationKeepAliveService.startPending) {
-            NotificationKeepAliveService.stopRequested = true
-            return
-        }
+        val pending = NotificationKeepAliveService.startPending
         val active = NotificationKeepAliveService.activeInstance
-        if (active != null) {
-            active.stopNow()
+        if (!pending && active != null) return active.stopNow()
+
+        NotificationKeepAliveService.disablePolling(context)
+        if (pending) {
+            NotificationKeepAliveService.stopRequested = true
         } else {
             context.stopService(Intent(context, NotificationKeepAliveService::class.java))
         }
@@ -162,9 +155,9 @@ class NotificationKeepAliveController(
         return mapOf(
             "enabled" to prefs.getBoolean(NotificationKeepAliveService.PREF_ENABLED, false),
             "isRunning" to NotificationKeepAliveService.isRunning,
-            "nextCheckAtWallMs" to NotificationKeepAliveService.nextCheckAtWallMs,
-            "lastCheckAtWallMs" to NotificationKeepAliveService.lastCheckAtWallMs,
-            "lastTrigger" to NotificationKeepAliveService.lastTrigger,
+            "nextCheckAtWallMs" to NotificationKeepAliveService.nextCheckAtWallMs(prefs),
+            "lastCheckAtWallMs" to NotificationKeepAliveService.lastCheckAtWallMs(prefs),
+            "lastTrigger" to NotificationKeepAliveService.lastTrigger(prefs),
             "ignoringBatteryOptimizations" to
                 (powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true),
             "hasAutoStartSettings" to hasAutoStartSettings,
@@ -172,6 +165,7 @@ class NotificationKeepAliveController(
     }
 
     fun detach() {
+        activityVisible = false
         channel.setMethodCallHandler(null)
         if (NotificationKeepAliveService.liveTickDispatcher === dispatcher) {
             NotificationKeepAliveService.liveTickDispatcher = null

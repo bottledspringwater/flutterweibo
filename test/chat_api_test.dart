@@ -6,6 +6,69 @@ import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_links.dart';
 
 void main() {
+  test('deduplicates protocol-relative and cleartext short links', () {
+    const post = 'weibo.com/1699432410/5101234567890125';
+    final links = parseChatLinks('<a href="//t.cn/A6video">网页链接</a>', {
+      'url_objects': [
+        {
+          'url_ori': 'http://t.cn/A6video',
+          'info': {
+            'url_short': 'http://t.cn/A6video',
+            'url_long': 'http://$post',
+          }
+        },
+      ],
+      'page_info': {'page_url': 'https://$post'},
+    });
+    expect(links.single.url, 'https://$post');
+  });
+
+  test('deduplicates base62, native and mobile post destinations', () {
+    const id = '5101234567890123';
+    final links = parseChatLinks('https://t.cn/A6dup', {
+      'url_objects': [
+        {
+          'url_ori': 'http://t.cn/A6dup',
+          'info': {
+            'url_long': 'https://weibo.com/12/P0w7ex6A3',
+            'title': '网页链接',
+          }
+        },
+      ],
+      'page_info': {'scheme': 'sinaweibo://detail?mblogid=$id'},
+      'attachment': {
+        'card_info': {
+          'url': 'https://m.weibo.cn/status/$id',
+          'status': {
+            'idstr': id,
+            'text': '通车',
+            'user': {'screen_name': '新华社'}
+          }
+        }
+      },
+    });
+    expect(links.single.title, '新华社: 通车');
+    expect(sharedWeiboPostId(links.single.url), id);
+  });
+
+  test('deduplicates legacy cached links and retains rich titles', () {
+    final message = chatMessageFromCache({
+      'id': '1',
+      'sender': '群友',
+      'text': '',
+      'mine': false,
+      'showAvatar': true,
+      'links': [
+        {'url': 'https://weibo.com/12/5101234567890123', 'title': '网页链接'},
+        {
+          'url': 'https://m.weibo.cn/detail/5101234567890123',
+          'title': '新华社: 通车'
+        },
+      ],
+    });
+    expect(message.links.single.title, '新华社: 通车');
+  });
+
   test('inline references never become cards across chat payload shapes', () {
     const topicSearch = 'https://m.weibo.cn/search?containerid=100103type%3D1';
     final links = parseChatLinks(

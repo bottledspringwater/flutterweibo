@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:flutter/widgets.dart';
+import 'package:flutterweibo/app/feed_probe_page.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as web;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/diagnostics/diagnostic_log.dart';
@@ -70,6 +72,23 @@ class _GatedBindStore extends NotificationStore {
     readsBeforeBind.add(!bound);
     return super.read();
   }
+}
+
+class _LifecycleState extends FeedProbePageState {
+  _LifecycleState(this.widget);
+  @override
+  final FeedProbePage widget;
+  @override
+  Widget build(BuildContext context) => const SizedBox();
+}
+
+class _LifecycleRuntime extends NotificationRuntime {
+  _LifecycleRuntime(NotificationStore store)
+      : super(store: store, delivery: _Delivery(), scheduler: _Scheduler());
+  late Future<void> transition;
+  @override
+  Future<void> setForeground(bool active, {Duration grace = Duration.zero}) =>
+      transition = super.setForeground(active, grace: grace);
 }
 
 class _ForegroundStore extends NotificationStore {
@@ -444,6 +463,28 @@ void main() {
   });
 
   group('P1 #37 foreground writes are serialized', () {
+    test('hidden and paused release foreground immediately after a fresh read',
+        () async {
+      final runtime = _LifecycleRuntime(store);
+      final session = WebSession();
+      final state = _LifecycleState(
+          FeedProbePage(session: session, notifications: runtime));
+      for (final lifecycle in [
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused
+      ]) {
+        await store.foreground(true);
+        state.freshUnread.observe('1', 1, 1, const UnreadCounts(direct: 1));
+        expect(state.freshUnread.handoff, greaterThan(Duration.zero));
+        state.didChangeAppLifecycleState(lifecycle);
+        await runtime.transition;
+        expect((await store.read()).foregroundUntil,
+            lessThanOrEqualTo(DateTime.now().millisecondsSinceEpoch));
+      }
+      session.dispose();
+      await runtime.dispose();
+    });
+
     test('superseded transitions are skipped and never commit out of order',
         () async {
       await store.close();

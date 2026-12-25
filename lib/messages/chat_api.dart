@@ -59,7 +59,17 @@ ChatReplyRef? parseChatReplyRef(Object? rowOrMap) {
 
 typedef ChatMessageReaction = ({String name, int count, bool selected});
 
+typedef ChatUnreadSummary = ({
+  String id,
+  bool group,
+  bool request,
+  String title,
+  String preview,
+  int unread,
+});
+
 typedef ChatMessage = ({
+  String? senderUid,
   String id,
   String sender,
   String text,
@@ -212,6 +222,7 @@ ChatReplyRef? _cachedReply(Object? value) {
 Map<String, dynamic> chatMessageToCache(ChatMessage message) => {
       'id': message.id,
       'sender': message.sender,
+      if (message.senderUid != null) 'senderUid': message.senderUid,
       'text': message.text,
       'mine': message.mine,
       'avatar': message.senderAvatar,
@@ -251,6 +262,10 @@ Map<String, dynamic> chatMessageToCache(ChatMessage message) => {
 ChatMessage chatMessageFromCache(Map<String, dynamic> row) => (
       id: row['id'] as String,
       sender: row['sender'] as String,
+      senderUid: row['senderUid'] is String &&
+              RegExp(r'^[1-9]\d*$').hasMatch(row['senderUid'] as String)
+          ? row['senderUid'] as String
+          : null,
       text: row['text'] as String,
       mine: row['mine'] as bool,
       senderAvatar: row['avatar'] as String?,
@@ -292,21 +307,71 @@ class ChatApi {
       required this.uid,
       this.sendPhoto,
       this.sendFile,
+      this.sendPhotoWithReply,
+      this.sendFileWithReply,
       this.isCurrent});
   final Future<Map<String, dynamic>> Function(Uri) getJson;
   final Future<void> Function(ChatConversation, String) sendText;
   final String uid;
   final Future<void> Function(ChatConversation, File, String)? sendPhoto;
   final Future<void> Function(ChatConversation, File, String, String)? sendFile;
+  final Future<void> Function(
+          ChatConversation, File, String, String replyMessageId)?
+      sendPhotoWithReply;
+  final Future<void> Function(
+          ChatConversation, File, String, String, String replyMessageId)?
+      sendFileWithReply;
   final bool Function()? isCurrent;
 
-  static int? parseGroupUnreadTotal(Map<String, dynamic> json) {
-    if (json['ok'] != 1 && json['ok'] != true) return null;
+  static int? parseGroupUnreadTotal(Map<String, dynamic> json) =>
+      parseInboxUnreadTotals(json)?.groups;
+
+  static ({int direct, int groups})? parseInboxUnreadTotals(
+      Map<String, dynamic> json,
+      {Set<String> mutedConversationKeys = const {}}) {
+    var direct = 0, groups = 0;
+    final valid = _visitUnread(json, mutedConversationKeys,
+        (row, query, id, group, unread) {
+      if (group) {
+        groups += unread;
+      } else {
+        direct += unread;
+      }
+    });
+    return valid ? (direct: direct, groups: groups) : null;
+  }
+
+  static List<ChatUnreadSummary> parseInboxUnreadSummaries(
+      Map<String, dynamic> json,
+      {Set<String> mutedConversationKeys = const {}}) {
+    final items = <ChatUnreadSummary>[];
+    _visitUnread(json, mutedConversationKeys, (row, query, id, group, unread) {
+      final user = asMap(row['user']);
+      final title = plainText('${row['title'] ?? user['screen_name'] ?? ''}');
+      items.add((
+        id: id,
+        group: group,
+        request: query['unfollowing'] == '1',
+        title: title.isEmpty ? (group ? '群聊' : '微博用户') : title,
+        preview: plainText('${row['text'] ?? ''}'),
+        unread: unread,
+      ));
+    });
+    return items;
+  }
+
+  static bool _visitUnread(
+      Map<String, dynamic> json,
+      Set<String> muted,
+      void Function(
+              Map<String, dynamic>, Map<String, String>, String, bool, int)
+          visit) {
+    if (json['ok'] != 1 && json['ok'] != true) return false;
     final data = json['data'];
     final envelope = asMap(data);
     final rows = data is List ? data : envelope['data'];
-    if (rows is! List) return null;
-    var total = 0;
+    if (rows is! List) return false;
+    final validId = RegExp(r'^[1-9]\d*$');
     for (final raw in rows) {
       final row = asMap(raw);
       final scheme = Uri.tryParse('${row['scheme'] ?? ''}');
@@ -322,11 +387,14 @@ class ChatApi {
         continue;
       }
       final gid = query['gid'];
-      if (gid == null || !RegExp(r'^[1-9]\d*$').hasMatch(gid)) continue;
+      final id = gid ?? query['uid'];
+      if (id == null || !validId.hasMatch(id)) continue;
       final unread = integer(row['unread']) ?? 0;
-      if (unread > 0) total += unread;
+      if (unread <= 0 || muted.contains('${gid != null ? 'group' : 'dm'}:$id'))
+        continue;
+      visit(row, query, id, gid != null, unread);
     }
-    return total;
+    return true;
   }
 
   Future<({List<ChatConversation> items, bool more})> conversations(int page,
@@ -437,6 +505,7 @@ class ChatApi {
       messages.add((
         id: id,
         mine: sender == uid,
+        senderUid: RegExp(r'^[1-9]\d*$').hasMatch(sender) ? sender : null,
         sender: plainText(
             '${row['sender_screen_name'] ?? member['screen_name'] ?? fromUser['screen_name'] ?? ''}'),
         deleted: deleted,

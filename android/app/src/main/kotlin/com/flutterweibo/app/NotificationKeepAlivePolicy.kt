@@ -7,6 +7,23 @@ object NotificationKeepAlivePolicy {
     const val EVENT_DEBOUNCE_MS = 60_000L
     const val FALLBACK_RETRY_DELAY_MS = 15 * 60_000L
 
+    const val SERVICE_CHECK_TIMEOUT_MS = 25_000L
+    const val BROADCAST_CHECK_TIMEOUT_MS = 8_500L
+    const val SERVICE_DART_DEADLINE_MS = 20_000L
+    const val BROADCAST_DART_DEADLINE_MS = 6_500L
+    const val MAX_CONSECUTIVE_EMPTY = 100
+
+    fun effectiveEmptyCount(storedEmpty: Int, trigger: String): Int = when (trigger) {
+        "user_present", "network_reconnect" -> 0
+        else -> storedEmpty.coerceIn(0, MAX_CONSECUTIVE_EMPTY)
+    }
+
+    fun nextConsecutiveEmpty(effectiveEmpty: Int, notificationsSubmitted: Int): Int =
+        if (notificationsSubmitted > 0) 0 else effectiveEmpty.coerceIn(0, MAX_CONSECUTIVE_EMPTY - 1) + 1
+
+    fun shouldPreserveScheduleAfterServiceStop(enabled: Boolean, stopRequested: Boolean): Boolean =
+        enabled && !stopRequested
+
     fun clampDelayMs(requestedMs: Long): Long =
         requestedMs.coerceIn(MIN_POLL_DELAY_MS, MAX_POLL_DELAY_MS)
 

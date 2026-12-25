@@ -8,12 +8,30 @@ import '../../session/app_mutation_bus.dart';
 import '../../ui/app_ui.dart';
 import '../chat_api.dart';
 import '../chat_links.dart';
+import '../chat_remote_api.dart';
 import '../message_cache.dart';
 import 'chat_shared_helpers.dart';
 import 'chat_thread_actions.dart';
 
 class ChatThreadController extends ChatThreadActions {
   ChatThreadController(super.config, super.effects);
+  ChatGroupInfo? _cachedGroupInfo;
+  Future<ChatGroupInfo?> loadGroupMembersForMention() async {
+    final remote = config.remote;
+    if (!mounted || !current || !config.chat.group || remote == null)
+      return null;
+    if (_cachedGroupInfo != null) return _cachedGroupInfo;
+    final thread = threadIdentity;
+    final info = await remote.groupInfo(config.chat.id);
+    if (!mounted ||
+        !current ||
+        threadIdentity != thread ||
+        config.remote != remote) return null;
+    return _cachedGroupInfo = info;
+  }
+
+  void invalidateGroupInfo() => _cachedGroupInfo = null;
+
   void cancelReply() => change(() => replyTarget = null);
   void replyTo(ChatReplyRef ref) => change(() => replyTarget = ref);
   void dismissWebImBanner() => change(() => webImBannerDismissed = true);
@@ -85,6 +103,7 @@ class ChatThreadController extends ChatThreadActions {
 
   void updateConfig(ChatThreadConfig next) {
     final oldWidget = config;
+    if (oldWidget.remote != next.remote) invalidateGroupInfo();
     config = next;
     if ((
           oldWidget.api,
@@ -94,6 +113,8 @@ class ChatThreadController extends ChatThreadActions {
         ) !=
         (config.api, config.chat.id, config.chat.group, config.chat.request)) {
       threadRevision++;
+      invalidateGroupInfo();
+      pendingAtAll = false;
       effects.onThreadChanged();
       connectedThread = null;
       _groupMessageEnrichments.clear();
@@ -219,6 +240,7 @@ class ChatThreadController extends ChatThreadActions {
             ? (
                 id: old.id,
                 sender: old.sender,
+                senderUid: old.senderUid ?? item.senderUid,
                 text: old.text,
                 mine: old.mine,
                 senderAvatar: old.senderAvatar,
@@ -233,8 +255,12 @@ class ChatThreadController extends ChatThreadActions {
                 attachment: null,
                 sentAt: old.sentAt ?? item.sentAt,
               )
-            : item.reply == null && old?.reply != null
-                ? _withEnrichments(item, reply: old!.reply)
+            : old != null &&
+                    ((item.reply == null && old.reply != null) ||
+                        (item.senderUid == null && old.senderUid != null))
+                ? _withEnrichments(item,
+                    reply: item.reply ?? old.reply,
+                    senderUid: item.senderUid ?? old.senderUid)
                 : item;
       }
       final added = incoming.keys.any((id) => !previous.containsKey(id));
@@ -368,10 +394,13 @@ class ChatThreadController extends ChatThreadActions {
       _groupMessageReactions[message.id] ?? message.reactions;
 
   ChatMessage _withEnrichments(ChatMessage message,
-          {List<ChatMessageReaction>? reactions, ChatReplyRef? reply}) =>
+          {String? senderUid,
+          List<ChatMessageReaction>? reactions,
+          ChatReplyRef? reply}) =>
       (
         id: message.id,
         sender: message.sender,
+        senderUid: senderUid ?? message.senderUid,
         text: message.text,
         mine: message.mine,
         senderAvatar: message.senderAvatar,
@@ -438,17 +467,23 @@ class ChatThreadController extends ChatThreadActions {
               maxId: maxBoundary, count: 40);
       if (!mounted || !current || threadIdentity != thread) return;
       final hasGroupDetails = fetched != null &&
-          (fetched.links.isNotEmpty || fetched.reactions.isNotEmpty);
+          (fetched.senderUids.isNotEmpty ||
+              fetched.links.isNotEmpty ||
+              fetched.reactions.isNotEmpty);
       if (replies.isEmpty && !hasGroupDetails && !webImNeedsSession) return;
       change(() {
         webImNeedsSession = false;
-        for (final message in messages) {
+        for (final (index, message) in messages.indexed) {
           if (message.deleted) continue;
           final id = message.id;
           if (replies[id] case final ref?) {
             messageReplies[id] = mergeReplyRef(messageReplies[id], ref);
           }
           if (fetched == null) continue;
+          if (fetched.senderUids[id] case final senderUid?
+              when message.senderUid == null) {
+            messages[index] = _withEnrichments(message, senderUid: senderUid);
+          }
           if (fetched.links[id] case final links? when message.links.isEmpty) {
             _groupMessageEnrichments[id] = links;
           }
@@ -525,6 +560,7 @@ class ChatThreadController extends ChatThreadActions {
                 (
                   id: item.id,
                   sender: item.sender,
+                  senderUid: item.senderUid,
                   text: '',
                   mine: item.mine,
                   senderAvatar: item.senderAvatar,

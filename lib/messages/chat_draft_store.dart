@@ -10,7 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../detail/original_post_draft.dart';
 import 'chat_api.dart';
 
-/// A single-photo chat draft, isolated from posts and other chat targets.
+/// Match the nine-photo composer limit so recovery never restores an unsendable batch.
 class ChatDraftStore {
   ChatDraftStore(this.storage, this.uid, ChatConversation chat)
       : scope = _scope(uid, chat) {
@@ -55,14 +55,14 @@ class ChatDraftStore {
 
   Future<OriginalPostDraft> load() => _serial(() async {
         final draft = await _store.load();
-        return draft.copyWith(photos: draft.photos.take(1).toList());
+        return draft.copyWith(photos: draft.photos.take(9).toList());
       });
 
   Future<void> save(OriginalPostDraft draft) {
     final snapshot = draft.copyWith(photos: List.of(draft.photos));
     return _serial(() async {
-      if (snapshot.photos.length > 1) {
-        throw ArgumentError('Only one chat photo');
+      if (snapshot.photos.length > 9) {
+        throw ArgumentError('At most nine chat photos');
       }
       final directory = await _directory();
       for (final photo in snapshot.photos) {
@@ -186,6 +186,21 @@ class ChatDraftStore {
         await storage.write(key: _fileKey, value: null);
         await _pruneAttachments(null);
       });
+  // Advance a partially delivered batch only if another page hasn't edited it.
+  Future<bool> advanceBatch(
+          OriginalPostDraft expected, OriginalPostDraft remaining) =>
+      _serial(() async {
+        final current = await _store.load();
+        if (current.text != expected.text ||
+            current.photos.map((p) => p.path).join('\n') !=
+                expected.photos.map((p) => p.path).join('\n') ||
+            await _readFile() != null) return false;
+        await _store.save(remaining);
+        await _store.prune(remaining
+            .copyWith(photos: [...remaining.photos, ..._queue.staged.values]));
+        return true;
+      });
+
   Future<void> clearAfterSend(OriginalPostDraft expected,
           {({File file, String name})? expectedFile}) =>
       _serial(() async {
@@ -227,7 +242,7 @@ class ChatDraftStore {
       }, queue: _pickerQueue);
 
   Future<List<XFile>> recoverPicker(ImagePicker picker) =>
-      _serial(() async => (await _store.recoverPicker(picker)).take(1).toList(),
+      _serial(() async => (await _store.recoverPicker(picker)).take(9).toList(),
           queue: _pickerQueue);
 }
 

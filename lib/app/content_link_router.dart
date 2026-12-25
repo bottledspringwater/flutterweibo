@@ -503,6 +503,9 @@ mixin ContentLinkRouter {
 
   Widget buildContentScopes(BuildContext context, Widget? child) {
     Widget content = ShareScope(
+      onSendPhotoToChat: (context, file) =>
+          feedPageKey.currentState?.sharePhotoToChat(context, file) ??
+          Future<void>.value(),
       onSendToChat: (context, text) =>
           feedPageKey.currentState?.shareToChat(context, text) ??
           Future<void>.value(),

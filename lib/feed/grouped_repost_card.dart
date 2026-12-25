@@ -123,8 +123,9 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
                                     color: theme.colorScheme.onSurfaceVariant)),
                           ),
                       ]),
-                      if (post.text.isNotEmpty)
+                      if (post.text.isNotEmpty || post.isLongText)
                         PostBodyText(
+                            showFullTextLink: true,
                             post: post,
                             onOpen: open == null ? null : () => open(post),
                             style: theme.textTheme.bodyMedium),

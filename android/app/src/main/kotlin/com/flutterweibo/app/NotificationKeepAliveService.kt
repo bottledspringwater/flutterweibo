@@ -29,9 +29,8 @@ import io.flutter.plugin.common.MethodChannel
 class NotificationKeepAliveService : Service() {
     companion object {
         private const val TAG = "NotificationKeepAlive"
-        private const val CHANNEL_ID = "weibo_background_keepalive"
+        private const val CHANNEL_ID = "weibo_background_keepalive_v2"
         private const val NOTIFICATION_ID = 41022
-        private const val CHECK_TIMEOUT_MS = 25_000L
         private const val WAKE_LOCK_TAG = "com.flutterweibo.app:keepalive_check"
         private const val HEADLESS_CHANNEL = "weibo/notification_keepalive_headless"
 
@@ -58,20 +57,114 @@ class NotificationKeepAliveService : Service() {
         private var appInForeground = false
 
         val isRunning: Boolean get() = activeInstance != null
-        var nextCheckAtWallMs: Long? = null
-            private set
-        var lastCheckAtWallMs: Long? = null
-            private set
-        var lastTrigger: String? = null
-            private set
+        val isAppInForeground: Boolean get() = appInForeground
+        private const val PREF_CONSECUTIVE_EMPTY = "consecutiveEmpty"
+        private const val PREF_NEXT = "nextCheckAtWallMs"
+        private const val PREF_LAST = "lastCheckAtWallMs"
+        private const val PREF_TRIGGER = "lastTrigger"
+        private var nextCheckAtElapsedMs: Long? = null
+        private var lastCheckElapsedMs = 0L
+        private var check: HeadlessCheckSession? = null
 
         fun preferences(context: Context): SharedPreferences =
             context.getSharedPreferences("weibo_keepalive", Context.MODE_PRIVATE)
 
-        fun setAppForeground(foreground: Boolean) {
+        fun nextCheckAtWallMs(prefs: SharedPreferences) = prefs.getLong(PREF_NEXT, 0L).takeIf { it > 0 }
+        fun lastCheckAtWallMs(prefs: SharedPreferences) = prefs.getLong(PREF_LAST, 0L).takeIf { it > 0 }
+        fun lastTrigger(prefs: SharedPreferences) = prefs.getString(PREF_TRIGGER, null)
+
+        fun setAppForeground(context: Context, foreground: Boolean) {
             if (appInForeground == foreground) return
             appInForeground = foreground
-            activeInstance?.onAppForegroundChanged(foreground)
+            if (foreground) {
+                cancelPollAlarm(context)
+                return
+            }
+            val prefs = preferences(context)
+            prefs.edit().putInt(PREF_CONSECUTIVE_EMPTY, 0).apply()
+            if (prefs.getBoolean(PREF_ENABLED, false)) {
+                schedulePollAlarm(context, NotificationKeepAlivePolicy.DEFAULT_POLL_DELAY_MS)
+            }
+        }
+
+        fun tryStartFromBackground(context: Context, action: String): Boolean {
+            val appContext = context.applicationContext
+            val intent = Intent(appContext, NotificationKeepAliveService::class.java).setAction(action)
+            val started = try {
+                appContext.startForegroundService(intent) != null
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Foreground service start failed", e)
+                false
+            }
+            if (started) startPending = true
+            return started
+        }
+
+        fun blockedUntilWallMs(prefs: SharedPreferences): Long =
+            maxOf(prefs.getLong(PREF_COOLDOWN, 0L), prefs.getLong(PREF_RATE_LIMIT, 0L))
+
+        fun pollBroadcastPendingIntent(context: Context): PendingIntent {
+            val appContext = context.applicationContext
+            return PendingIntent.getBroadcast(
+                appContext, NOTIFICATION_ID,
+                Intent(appContext, NotificationKeepAliveReceiver::class.java).setAction(ACTION_POLL_TICK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
+
+        private fun alarmManager(context: Context): AlarmManager {
+            val appContext = context.applicationContext
+            val manager = appContext.getSystemService(AlarmManager::class.java)!!
+            val legacy = PendingIntent.getService(
+                appContext, NOTIFICATION_ID,
+                Intent(appContext, NotificationKeepAliveService::class.java).setAction(ACTION_POLL_TICK),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            )
+            if (legacy != null) {
+                manager.cancel(legacy)
+                legacy.cancel()
+            }
+            return manager
+        }
+
+        fun schedulePollAlarm(context: Context, requestedMs: Long) {
+            val prefs = preferences(context)
+            val now = System.currentTimeMillis()
+            val delay = NotificationKeepAlivePolicy.clampDelayMs(maxOf(requestedMs, blockedUntilWallMs(prefs) - now))
+            val at = SystemClock.elapsedRealtime() + delay
+            alarmManager(context).setAndAllowWhileIdle(
+                AlarmManager.ELAPSED_REALTIME_WAKEUP, at, pollBroadcastPendingIntent(context),
+            )
+            nextCheckAtElapsedMs = at
+            prefs.edit().putLong(PREF_NEXT, now + delay).apply()
+        }
+
+        fun cancelPollAlarm(context: Context) {
+            alarmManager(context).cancel(pollBroadcastPendingIntent(context))
+            nextCheckAtElapsedMs = null
+            preferences(context).edit().remove(PREF_NEXT).apply()
+        }
+
+        fun disablePolling(context: Context) {
+            check?.finish(null)
+            cancelPollAlarm(context)
+        }
+
+        fun runHeadlessFromReceiver(context: Context, trigger: String, onDone: () -> Unit) {
+            startCheck(context.applicationContext, trigger, null, onDone)
+        }
+
+        private fun startCheck(
+            context: Context,
+            trigger: String,
+            owner: NotificationKeepAliveService?,
+            onDone: () -> Unit = {},
+        ) {
+            if (check != null) return onDone()
+            cancelPollAlarm(context)
+            val session = HeadlessCheckSession(context, trigger, owner, onDone)
+            check = session
+            session.start()
         }
 
         fun retryOutcome(prefs: SharedPreferences) = CheckOutcome(
@@ -87,12 +180,14 @@ class NotificationKeepAliveService : Service() {
         val stopService: Boolean,
         val cooldownUntilMs: Long,
         val rateLimitedUntilMs: Long,
+        val notificationsSubmitted: Int = 0,
     ) {
         companion object {
             fun fromResult(value: Any?): CheckOutcome? {
                 val values = value as? Map<*, *> ?: return null
                 return CheckOutcome(
                     nextDelayMs = (values["nextDelayMs"] as? Number)?.toLong() ?: return null,
+                    notificationsSubmitted = (values["notificationsSubmitted"] as? Number)?.toInt() ?: 0,
                     stopService = values["stopService"] as? Boolean ?: return null,
                     cooldownUntilMs = (values["cooldownUntilMs"] as? Number)?.toLong() ?: 0L,
                     rateLimitedUntilMs = (values["rateLimitedUntilMs"] as? Number)?.toLong() ?: 0L,
@@ -101,32 +196,11 @@ class NotificationKeepAliveService : Service() {
         }
     }
 
-    private class PendingCheck {
-        var watchdog: Runnable? = null
-        var wakeLock: PowerManager.WakeLock? = null
-        var engine: FlutterEngine? = null
-        var channel: MethodChannel? = null
-        var nativeHttp: NativeHttpBridge? = null
-    }
-
     private val prefs by lazy { preferences(this) }
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val alarmManager by lazy { getSystemService(AlarmManager::class.java)!! }
     private val notificationManager by lazy { getSystemService(NotificationManager::class.java)!! }
     private val connectivityManager by lazy { getSystemService(ConnectivityManager::class.java) }
-    private val pollPendingIntent by lazy {
-        PendingIntent.getService(
-            this,
-            NOTIFICATION_ID,
-            Intent(this, NotificationKeepAliveService::class.java).setAction(ACTION_POLL_TICK),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
-
     private var isForeground = false
-    private var check: PendingCheck? = null
-    private var lastCheckElapsedMs = 0L
-    private var nextCheckAtElapsedMs: Long? = null
     private var userPresentRegistered = false
     private var networkCallbackRegistered = false
     private var sawLostNetwork = false
@@ -196,25 +270,20 @@ class NotificationKeepAliveService : Service() {
 
         val alreadyForeground = isForeground
         if (!alreadyForeground && !promoteToForeground()) {
-            stopNow()
+            stopPreservingSchedule()
             return START_NOT_STICKY
         }
         activeInstance = this
 
         when (action) {
-            ACTION_POLL_TICK -> {
-                val scheduledAt = nextCheckAtElapsedMs
-                if (scheduledAt == null || SystemClock.elapsedRealtime() >= scheduledAt) {
-                    clearScheduleStatus()
-                    maybeTriggerCheck("alarm")
-                }
-            }
+            ACTION_POLL_TICK -> onPollTickAlarm()
             ACTION_SET_FOREGROUND -> setAppForeground(
+                applicationContext,
                 intent.getBooleanExtra(EXTRA_APP_IN_FOREGROUND, appInForeground),
             )
             ACTION_START_OR_UPDATE, null -> {
                 intent?.let {
-                    setAppForeground(it.getBooleanExtra(EXTRA_APP_IN_FOREGROUND, appInForeground))
+                    setAppForeground(applicationContext, it.getBooleanExtra(EXTRA_APP_IN_FOREGROUND, appInForeground))
                 }
                 if (alreadyForeground) update() else ensureSchedule()
             }
@@ -229,46 +298,25 @@ class NotificationKeepAliveService : Service() {
 
     private fun ensureSchedule() {
         if (appInForeground) {
-            cancelAlarm()
-        } else if (nextCheckAtWallMs == null && check == null) {
-            scheduleAlarm(NotificationKeepAlivePolicy.DEFAULT_POLL_DELAY_MS)
+            cancelPollAlarm(applicationContext)
+        } else if (nextCheckAtElapsedMs == null && check == null) {
+            schedulePollAlarm(applicationContext, NotificationKeepAlivePolicy.DEFAULT_POLL_DELAY_MS)
         }
     }
 
-    private fun onAppForegroundChanged(foreground: Boolean) {
-        if (foreground) {
-            cancelAlarm()
-        } else {
-            scheduleAlarm(NotificationKeepAlivePolicy.DEFAULT_POLL_DELAY_MS)
+    fun onPollTickAlarm() {
+        if (appInForeground || activeInstance !== this) return
+        val scheduledAt = nextCheckAtElapsedMs
+        if (scheduledAt != null && SystemClock.elapsedRealtime() + 2_000L < scheduledAt) {
+            // A premature tick must still re-arm the one-shot wakeup alarm.
+            schedulePollAlarm(applicationContext, scheduledAt - SystemClock.elapsedRealtime())
+            return
         }
-    }
-
-    private fun scheduleAlarm(requestedMs: Long) {
-        val nowWallMs = System.currentTimeMillis()
-        val delayMs = NotificationKeepAlivePolicy.clampDelayMs(
-            maxOf(requestedMs, blockedUntilWallMs() - nowWallMs),
-        )
-        val triggerAtElapsedMs = SystemClock.elapsedRealtime() + delayMs
-        alarmManager.setAndAllowWhileIdle(
-            AlarmManager.ELAPSED_REALTIME_WAKEUP,
-            triggerAtElapsedMs,
-            pollPendingIntent,
-        )
-        nextCheckAtElapsedMs = triggerAtElapsedMs
-        nextCheckAtWallMs = nowWallMs + delayMs
-    }
-
-    private fun blockedUntilWallMs(): Long =
-        maxOf(prefs.getLong(PREF_COOLDOWN, 0L), prefs.getLong(PREF_RATE_LIMIT, 0L))
-
-    private fun cancelAlarm() {
-        alarmManager.cancel(pollPendingIntent)
-        clearScheduleStatus()
-    }
-
-    private fun clearScheduleStatus() {
-        nextCheckAtElapsedMs = null
-        nextCheckAtWallMs = null
+        if (blockedUntilWallMs(prefs) > System.currentTimeMillis()) {
+            schedulePollAlarm(applicationContext, NotificationKeepAlivePolicy.MIN_POLL_DELAY_MS)
+            return
+        }
+        maybeTriggerCheck("alarm")
     }
 
     private fun maybeTriggerEventCheck(trigger: String) {
@@ -288,120 +336,145 @@ class NotificationKeepAliveService : Service() {
 
     private fun maybeTriggerCheck(trigger: String) {
         if (activeInstance !== this || appInForeground || check != null) return
-        if (trigger == "alarm" && blockedUntilWallMs() > System.currentTimeMillis()) {
-            scheduleAlarm(NotificationKeepAlivePolicy.MIN_POLL_DELAY_MS)
-            return
-        }
-
-        cancelAlarm()
-        lastTrigger = trigger
-        val pending = PendingCheck()
-        check = pending
-        val complete: (CheckOutcome) -> Unit = { outcome ->
-            // Let a headless report reply before destroying its engine.
-            mainHandler.post { onCheckComplete(pending, outcome) }
-        }
-        val watchdog = Runnable {
-            Log.w(TAG, "Notification check timed out")
-            onCheckComplete(pending, retryOutcome(prefs))
-        }
-        pending.watchdog = watchdog
-        mainHandler.postDelayed(watchdog, CHECK_TIMEOUT_MS)
-
-        try {
-            val powerManager = getSystemService(PowerManager::class.java)
-            pending.wakeLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
-            pending.wakeLock?.acquire(CHECK_TIMEOUT_MS)
-            val dispatcher = liveTickDispatcher
-            if (dispatcher != null) {
-                dispatcher(trigger, complete)
-            } else {
-                runHeadless(pending, trigger, complete)
-            }
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "Couldn't start notification check", e)
-            onCheckComplete(pending, retryOutcome(prefs))
-        }
+        startCheck(applicationContext, trigger, this)
     }
 
-    private fun runHeadless(
-        pending: PendingCheck,
-        trigger: String,
-        complete: (CheckOutcome) -> Unit,
+    // All check admission, completion and cancellation runs on the main looper.
+    // A receiver session owns its own handler and survives service teardown.
+    private class HeadlessCheckSession(
+        private val context: Context,
+        private val trigger: String,
+        val owner: NotificationKeepAliveService?,
+        private val onDone: () -> Unit,
     ) {
-        val loader = FlutterInjector.instance().flutterLoader()
-        loader.startInitialization(applicationContext)
-        loader.ensureInitializationComplete(applicationContext, null)
-        val engine = FlutterEngine(applicationContext)
-        pending.engine = engine
-        // The headless check calls Weibo too; give it the same native transport.
-        pending.nativeHttp = NativeHttpBridge(applicationContext, engine.dartExecutor.binaryMessenger)
-        val channel = MethodChannel(engine.dartExecutor.binaryMessenger, HEADLESS_CHANNEL)
-        pending.channel = channel
-        channel.setMethodCallHandler { call, result ->
-            if (call.method != "reportOutcome") {
-                result.notImplemented()
-                return@setMethodCallHandler
-            }
-            val outcome = CheckOutcome.fromResult(call.arguments)
-            if (outcome == null) {
-                result.error("bad_arguments", "Expected a keep-alive check outcome", null)
-            } else {
-                result.success(null)
-            }
-            complete(outcome ?: retryOutcome(prefs))
-        }
-        val entrypoint = DartExecutor.DartEntrypoint(
-            loader.findAppBundlePath(),
-            "package:flutterweibo/messages/notifications/notification_background.dart",
-            "notificationKeepAliveEntrypoint",
+        private val prefs = preferences(context)
+        private val handler = Handler(Looper.getMainLooper())
+        private val effectiveEmpty = NotificationKeepAlivePolicy.effectiveEmptyCount(
+            prefs.getInt(PREF_CONSECUTIVE_EMPTY, 0), trigger,
         )
-        engine.dartExecutor.executeDartEntrypoint(entrypoint, listOf(trigger))
-    }
+        private val timeoutMs = if (owner == null) NotificationKeepAlivePolicy.BROADCAST_CHECK_TIMEOUT_MS
+            else NotificationKeepAlivePolicy.SERVICE_CHECK_TIMEOUT_MS
+        private val dartDeadlineMs = if (owner == null) NotificationKeepAlivePolicy.BROADCAST_DART_DEADLINE_MS
+            else NotificationKeepAlivePolicy.SERVICE_DART_DEADLINE_MS
+        private var wakeLock: PowerManager.WakeLock? = null
+        private var engine: FlutterEngine? = null
+        private var channel: MethodChannel? = null
+        private var nativeHttp: NativeHttpBridge? = null
 
-    private fun onCheckComplete(pending: PendingCheck, outcome: CheckOutcome) {
-        if (check !== pending) return
-        releaseCheck(pending)
-        lastCheckAtWallMs = System.currentTimeMillis()
-        lastCheckElapsedMs = SystemClock.elapsedRealtime()
-        val editor = prefs.edit()
-            .putLong(PREF_COOLDOWN, outcome.cooldownUntilMs)
-            .putLong(PREF_RATE_LIMIT, outcome.rateLimitedUntilMs)
-        if (outcome.stopService) editor.putBoolean(PREF_ENABLED, false)
-        editor.apply()
-        if (outcome.stopService) {
-            stopNow()
-        } else if (activeInstance === this && !appInForeground) {
-            scheduleAlarm(outcome.nextDelayMs)
+        fun start() {
+            handler.postDelayed({ finish(retryOutcome(prefs)) }, timeoutMs)
+            try {
+                prefs.edit().putString(PREF_TRIGGER, trigger).apply()
+                val power = context.getSystemService(PowerManager::class.java)
+                wakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+                wakeLock?.acquire(timeoutMs)
+                val dispatcher = liveTickDispatcher
+                if (owner != null && dispatcher != null) dispatcher(trigger, ::complete) else runHeadless()
+            } catch (e: Throwable) {
+                Log.w(TAG, "Couldn't start notification check", e)
+                finish(retryOutcome(prefs))
+            }
+        }
+
+        private fun complete(outcome: CheckOutcome) {
+            // Reply to Dart before tearing down its messenger.
+            handler.post { finish(outcome) }
+        }
+
+        private fun runHeadless() {
+            val loader = FlutterInjector.instance().flutterLoader()
+            loader.startInitialization(context)
+            loader.ensureInitializationComplete(context, null)
+            val engine = FlutterEngine(context)
+            this.engine = engine
+            // The headless check calls Weibo too; give it the same native transport.
+            nativeHttp = NativeHttpBridge(context, engine.dartExecutor.binaryMessenger)
+            val channel = MethodChannel(engine.dartExecutor.binaryMessenger, HEADLESS_CHANNEL)
+            this.channel = channel
+            channel.setMethodCallHandler { call, result ->
+                if (call.method != "reportOutcome") {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+                val outcome = CheckOutcome.fromResult(call.arguments)
+                if (outcome == null) {
+                    result.error("bad_arguments", "Expected a keep-alive check outcome", null)
+                } else {
+                    result.success(null)
+                }
+                complete(outcome ?: retryOutcome(prefs))
+            }
+            val entrypoint = DartExecutor.DartEntrypoint(
+                loader.findAppBundlePath(),
+                "package:flutterweibo/messages/notifications/notification_background.dart",
+                "notificationKeepAliveEntrypoint",
+            )
+            engine.dartExecutor.executeDartEntrypoint(
+                entrypoint,
+                listOf(trigger, effectiveEmpty.toString(), dartDeadlineMs.toString()),
+            )
+        }
+
+        fun finish(outcome: CheckOutcome?) {
+            if (check !== this) return
+            check = null
+            try {
+                handler.removeCallbacksAndMessages(null)
+                runCatching { channel?.setMethodCallHandler(null) }
+                runCatching { nativeHttp?.dispose() }
+                runCatching { engine?.destroy() }.onFailure { Log.w(TAG, "Engine cleanup failed", it) }
+                if (outcome != null) recordOutcome(outcome)
+            } finally {
+                runCatching { wakeLock?.let { if (it.isHeld) it.release() } }
+                onDone()
+            }
+        }
+
+        private fun recordOutcome(outcome: CheckOutcome) {
+            lastCheckElapsedMs = SystemClock.elapsedRealtime()
+            val editor = prefs.edit()
+                .putLong(PREF_LAST, System.currentTimeMillis())
+                .putLong(PREF_COOLDOWN, outcome.cooldownUntilMs)
+                .putLong(PREF_RATE_LIMIT, outcome.rateLimitedUntilMs)
+                .putInt(PREF_CONSECUTIVE_EMPTY, NotificationKeepAlivePolicy.nextConsecutiveEmpty(
+                    effectiveEmpty, outcome.notificationsSubmitted,
+                ))
+            if (outcome.stopService) editor.putBoolean(PREF_ENABLED, false)
+            editor.apply()
+            if (!prefs.getBoolean(PREF_ENABLED, false)) {
+                activeInstance?.stopNow() ?: cancelPollAlarm(context)
+            } else if (!appInForeground) {
+                schedulePollAlarm(context, outcome.nextDelayMs)
+            }
         }
     }
 
-    private fun releaseCheck(pending: PendingCheck) {
-        check = null
-        pending.watchdog?.let(mainHandler::removeCallbacks)
-        try {
-            pending.channel?.setMethodCallHandler(null)
-            pending.nativeHttp?.dispose()
-            pending.nativeHttp = null
-            pending.engine?.destroy()
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "Couldn't close headless Flutter engine", e)
-        } finally {
-            runCatching { pending.wakeLock?.let { if (it.isHeld) it.release() } }
-        }
-    }
-
-    internal fun stopNow() {
+    private fun releaseOwnedCheck() {
         if (activeInstance === this) activeInstance = null
-        cancelAlarm()
-        check?.let(::releaseCheck)
+        check?.takeIf { it.owner === this }?.finish(null)
+    }
+
+    private fun stopInstance() {
+        releaseOwnedCheck()
         isForeground = false
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
+    internal fun stopNow() {
+        disablePolling(applicationContext)
+        stopInstance()
+    }
+
+    private fun stopPreservingSchedule() {
+        stopInstance()
+        if (prefs.getBoolean(PREF_ENABLED, false) && !appInForeground) {
+            schedulePollAlarm(applicationContext, NotificationKeepAlivePolicy.DEFAULT_POLL_DELAY_MS)
+        }
+    }
+
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopNow()
+        stopPreservingSchedule()
     }
 
     override fun onDestroy() {
@@ -409,11 +482,15 @@ class NotificationKeepAliveService : Service() {
         if (networkCallbackRegistered) {
             runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
         }
-        if (activeInstance === this) {
-            activeInstance = null
-            cancelAlarm()
+        releaseOwnedCheck()
+        val preserve = NotificationKeepAlivePolicy.shouldPreserveScheduleAfterServiceStop(
+            prefs.getBoolean(PREF_ENABLED, false), stopRequested,
+        )
+        if (!preserve) {
+            cancelPollAlarm(applicationContext)
+        } else if (!appInForeground && nextCheckAtElapsedMs == null) {
+            schedulePollAlarm(applicationContext, NotificationKeepAlivePolicy.DEFAULT_POLL_DELAY_MS)
         }
-        check?.let(::releaseCheck)
         mainHandler.removeCallbacksAndMessages(null)
         if (isForeground) stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
@@ -433,12 +510,8 @@ class NotificationKeepAliveService : Service() {
         }
         isForeground = true
         true
-    } catch (e: IllegalStateException) {
-        // Includes ForegroundServiceStartNotAllowedException on Android 12+.
-        Log.w(TAG, "Foreground promotion disallowed", e)
-        false
-    } catch (e: SecurityException) {
-        Log.w(TAG, "Foreground promotion denied", e)
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "Foreground promotion failed", e)
         false
     }
 
@@ -448,6 +521,7 @@ class NotificationKeepAliveService : Service() {
         }
 
     private fun ensureChannel() {
+        runCatching { notificationManager.deleteNotificationChannel("weibo_background_keepalive") }
         val zh = isChineseLocale()
         val channelName = if (zh) "后台通知检查" else "Background notification checks"
         val channelDescription = if (zh) {
@@ -461,7 +535,7 @@ class NotificationKeepAliveService : Service() {
                 NotificationChannel(
                     CHANNEL_ID,
                     channelName,
-                    NotificationManager.IMPORTANCE_MIN,
+                    NotificationManager.IMPORTANCE_LOW,
                 ).apply {
                     description = channelDescription
                     setShowBadge(false)

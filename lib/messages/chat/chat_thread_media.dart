@@ -169,17 +169,39 @@ class ChatThreadMedia {
     final embed = PostEmbedScope.of(context);
     final showText = showMessageText(message, links);
     final trimmed = message.text.trim();
-    return [
-      for (final link in links)
-        _sharedLink(link, embed,
-            inlineText: !showText && trimmed == link.title.trim()
-                ? message.text
-                : null),
-    ];
+    final claimedBySource = <String, String>{};
+    final emittedSyncKeys = <String>{};
+    for (final link in links) {
+      final normalized = unwrapWeiboRedirectUrl(link.url) ?? link.url;
+      final syncKey = chatLinkDedupKey(normalized);
+      final uri = Uri.tryParse(normalized);
+      final willExpand = sharedWeiboPostId(normalized) == null &&
+          embed?.resolveShortLink != null &&
+          uri != null &&
+          _isExpandableShortLink(uri);
+      if (!willExpand) {
+        claimedBySource.putIfAbsent(syncKey, () => 'sync:$syncKey');
+      }
+    }
+    final cards = <Widget>[];
+    for (var i = 0; i < links.length; i++) {
+      final link = links[i];
+      final normalized = unwrapWeiboRedirectUrl(link.url) ?? link.url;
+      final syncKey = chatLinkDedupKey(normalized);
+      if (!emittedSyncKeys.add(syncKey)) continue;
+      cards.add(_sharedLink(link, embed,
+          sourceTag: 'async:$i:$syncKey',
+          claimedBySource: claimedBySource,
+          inlineText:
+              !showText && trimmed == link.title.trim() ? message.text : null));
+    }
+    return cards;
   }
 
   Widget _sharedLink(ChatLink link, PostEmbedScope? embed,
-      {String? inlineText}) {
+      {required String sourceTag,
+      required Map<String, String> claimedBySource,
+      String? inlineText}) {
     final normalized = unwrapWeiboRedirectUrl(link.url) ?? link.url;
     final id = sharedWeiboPostId(normalized);
     if (id != null) {
@@ -205,6 +227,10 @@ class ChatThreadMedia {
                 ? const SizedBox.shrink()
                 : EmojiText(inlineText);
           }
+          final resolvedKey = chatLinkDedupKey(resolvedUrl);
+          final owner =
+              claimedBySource.putIfAbsent(resolvedKey, () => sourceTag);
+          if (owner != sourceTag) return const SizedBox.shrink();
           final resolvedLink = (url: resolvedUrl, title: link.title);
           final resolvedPostId = sharedWeiboPostId(resolvedUrl);
           if (resolvedPostId != null) {
@@ -222,6 +248,9 @@ class ChatThreadMedia {
     await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => PostDetailPage(initial: post, api: _detail)));
   }
+
+  Future<void> openInlineUri(Uri uri) =>
+      _openLink((url: uri.toString(), title: ''));
 
   Future<void> _openLink(ChatLink link) async {
     if (!controller.current) return;
@@ -411,8 +440,17 @@ class ChatThreadMedia {
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: GestureDetector(
           key: ValueKey('chat-image-${image.fullUrl}'),
-          onTap: () => Navigator.of(context).push<void>(MediaViewerRoute<void>(
-              builder: (_) => ImageViewer(images: [image], initialIndex: 0))),
+          onTap: () {
+            final gallery = [
+              for (final m in controller.messages)
+                if (!m.deleted && m.image != null) m.image!
+            ];
+            final idx = gallery.indexOf(image);
+            Navigator.of(context).push<void>(MediaViewerRoute<void>(
+                builder: (_) => ImageViewer(
+                    images: gallery.isEmpty ? [image] : gallery,
+                    initialIndex: idx < 0 ? 0 : idx)));
+          },
           child: ClipRRect(
               borderRadius: BorderRadius.circular(appInputRadius),
               child: SizedBox(

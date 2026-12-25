@@ -1889,5 +1889,34 @@
   "liveMenuDefaultMuteEnabled": "直播默认静音：已开启",
   "liveMenuDefaultMuteDisabled": "直播默认静音：已关闭",
   "liveDefaultMuteEnabledToast": "已开启直播默认静音播放",
-  "liveDefaultMuteDisabledToast": "已关闭直播默认静音（默认打开声音）"
+  "liveDefaultMuteDisabledToast": "已关闭直播默认静音（默认打开声音）",
+  "chatStartNew": "发起聊天",
+  "chatStartConversation": "开始聊天",
+  "chatPinConversation": "置顶聊天",
+  "chatUnpinConversation": "取消置顶",
+  "chatMuteConversation": "消息免打扰",
+  "chatUnmuteConversation": "取消免打扰",
+  "chatMarkConversationRead": "标为已读",
+  "chatDeleteConversation": "删除聊天",
+  "chatDeleteConversationConfirm": "将从聊天列表中移除该会话并清空历史消息，是否继续？",
+  "chatRemoveFromListConfirm": "将从当前设备聊天列表中隐藏该群聊（不会退出群聊），是否继续？",
+  "chatGroupDescription": "群简介",
+  "chatGroupEditDescription": "编辑群简介",
+  "chatGroupDescriptionEmpty": "未设置群简介",
+  "chatGroupTransferOwner": "转让群主",
+  "chatGroupTransferOwnerConfirm": "确定将群主转让给 {name} 吗？转让后你将失去群主身份",
+  "@chatGroupTransferOwnerConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chatSelectText": "选择文本",
+  "chatMentionMember": "选择提醒的人",
+  "chatMentionAll": "全体成员",
+  "chatTakePhoto": "拍照",
+  "chatForwardImage": "转发图片",
+  "notificationHideDetails": "通知隐藏消息详情",
+  "notificationHideDetailsSubtitle": "锁屏与横幅仅显示未读数量，不展示发送者与正文预览"
 }

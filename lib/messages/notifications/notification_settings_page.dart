@@ -413,6 +413,14 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                               }),
                     ),
                   AppSwitchRow(
+                    title: s.notificationHideDetails,
+                    subtitle: s.notificationHideDetailsSubtitle,
+                    value: prefs.hideDetails,
+                    onChanged: _busy
+                        ? null
+                        : (v) => _run(() => widget.settings.setHideDetails(v)),
+                  ),
+                  AppSwitchRow(
                     title: s.notificationQuietHours,
                     value: prefs.quietHours,
                     onChanged: _busy

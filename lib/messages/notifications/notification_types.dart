@@ -28,6 +28,7 @@ class NotificationPreferences {
       this.enabled = false,
       this.wifiOnly = false,
       this.keepAlive = false,
+      this.hideDetails = false,
       this.quietHours = true,
       this.kinds = const {...NotificationKind.values},
       this.identity,
@@ -36,7 +37,7 @@ class NotificationPreferences {
   final String epoch;
   final String language;
   final int idBase, foregroundUntil;
-  final bool enabled, wifiOnly, keepAlive, quietHours;
+  final bool enabled, wifiOnly, keepAlive, quietHours, hideDetails;
   final Set<NotificationKind> kinds;
   final NotificationIdentity? identity;
   List<int> get ids =>
@@ -47,6 +48,7 @@ class NotificationPreferences {
         'enabled': enabled,
         'wifi': wifiOnly,
         'keepAlive': keepAlive,
+        'hideDetails': hideDetails,
         'quietHours': quietHours,
         'kinds': kinds.map((k) => k.name).toList(),
         'identity': identity?.toJson(),
@@ -59,6 +61,7 @@ class NotificationPreferences {
           idBase: row['base'] as int,
           enabled: row['enabled'] == true,
           wifiOnly: row['wifi'] == true,
+          hideDetails: row['hideDetails'] == true,
           keepAlive: row['keepAlive'] == true,
           quietHours: row['quietHours'] != false,
           kinds: {
@@ -74,6 +77,7 @@ class NotificationPreferences {
           bool? enabled,
           bool? wifiOnly,
           bool? keepAlive,
+          bool? hideDetails,
           bool? quietHours,
           Set<NotificationKind>? kinds,
           NotificationIdentity? identity,
@@ -85,6 +89,7 @@ class NotificationPreferences {
           idBase: idBase ?? this.idBase,
           enabled: enabled ?? this.enabled,
           wifiOnly: wifiOnly ?? this.wifiOnly,
+          hideDetails: hideDetails ?? this.hideDetails,
           keepAlive: keepAlive ?? this.keepAlive,
           quietHours: quietHours ?? this.quietHours,
           kinds: kinds ?? this.kinds,
@@ -94,14 +99,24 @@ class NotificationPreferences {
 }
 
 class NotificationTap {
-  const NotificationTap(this.epoch, this.kind, {this.version = 0});
+  const NotificationTap(this.epoch, this.kind,
+      {this.version = 0, this.chatId, this.isRequest = false, this.titleText});
+  final String? chatId, titleText;
+  final bool isRequest;
   final String epoch;
   final NotificationKind kind;
   final int version;
-  String encode() =>
-      jsonEncode({'epoch': epoch, 'kind': kind.name, 'v': version});
+  String encode() => jsonEncode({
+        'epoch': epoch,
+        'kind': kind.name,
+        'v': version,
+        if (chatId != null) 'chatId': chatId,
+        if (isRequest) 'req': true,
+        if (titleText != null)
+          'title': String.fromCharCodes(titleText!.runes.take(40)),
+      });
   static NotificationTap? parse(String? value) {
-    if (value == null || value.length > 256) return null;
+    if (value == null || value.length > 1024) return null;
     try {
       final json = jsonDecode(value);
       if (json is! Map ||
@@ -113,9 +128,21 @@ class NotificationTap {
       final kind = NotificationKind.values
           .where((k) => k.name == json['kind'])
           .firstOrNull;
-      return kind == null
-          ? null
-          : NotificationTap(json['epoch'], kind, version: json['v']);
+      final id = json['chatId'], title = json['title'], req = json['req'];
+      if (kind == null ||
+          (id != null &&
+              (id is! String ||
+                  !RegExp(r'^[1-9]\d*$').hasMatch(id) ||
+                  (kind != NotificationKind.direct &&
+                      kind != NotificationKind.groups))) ||
+          (req != null && req is! bool) ||
+          (req == true && id == null) ||
+          (title != null && title is! String)) return null;
+      return NotificationTap(json['epoch'], kind,
+          version: json['v'],
+          chatId: id,
+          isRequest: req == true,
+          titleText: title);
     } catch (_) {
       return null;
     }
@@ -128,8 +155,17 @@ class NotificationNotice extends NotificationTap {
       required NotificationKind kind,
       required this.id,
       required this.count,
-      required int version})
-      : super(epoch, kind, version: version);
+      required int version,
+      String? chatId,
+      bool isRequest = false,
+      this.senderTitle,
+      this.messagePreview})
+      : super(epoch, kind,
+            version: version,
+            chatId: chatId,
+            isRequest: isRequest,
+            titleText: senderTitle);
+  final String? senderTitle, messagePreview;
   final int id, count;
 }
 
@@ -137,6 +173,13 @@ class NotificationLease {
   const NotificationLease(this.token, this.preferences);
   final String token;
   final NotificationPreferences preferences;
+}
+
+typedef NotificationSnippetLoader = Future<({String title, String body})?>
+    Function(NotificationIdentity, NotificationKind);
+
+abstract interface class NotificationSnippetSource {
+  NotificationSnippetLoader? get loadSnippet;
 }
 
 abstract class NotificationDelivery {

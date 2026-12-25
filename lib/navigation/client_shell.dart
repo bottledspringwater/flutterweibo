@@ -244,6 +244,8 @@ extension _ShellView on ClientShellController {
   Widget _bottomNavigation(BuildContext context) {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('zh'));
+    final showMessagesBadge =
+        widget.unread.hasInteractions || widget.unread.hasChatsUnread;
     final items = <(ShellPage?, NavigationDestination, VoidCallback)>[
       (
         ShellPage.home,
@@ -275,10 +277,8 @@ extension _ShellView on ClientShellController {
       (
         ShellPage.messages,
         NavigationDestination(
-          icon: _unreadIcon(
-              Icons.notifications_outlined, widget.unread.hasInteractions),
-          selectedIcon:
-              _unreadIcon(Icons.notifications, widget.unread.hasInteractions),
+          icon: _unreadIcon(Icons.notifications_outlined, showMessagesBadge),
+          selectedIcon: _unreadIcon(Icons.notifications, showMessagesBadge),
           label: strings.bottomNotifications,
         ),
         () => onBottomTap(ShellPage.messages),

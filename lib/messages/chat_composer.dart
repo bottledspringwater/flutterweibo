@@ -7,7 +7,7 @@ import '../l10n/ui_text.dart';
 import '../ui/app_ui.dart';
 import 'chat_voice_recorder.dart';
 
-enum ChatAttachmentAction { photo, file, voice }
+enum ChatAttachmentAction { camera, photo, file, voice }
 
 /// Presentation only: ChatThread retains ownership of drafts and operations.
 class ChatComposer extends StatefulWidget {
@@ -19,6 +19,7 @@ class ChatComposer extends StatefulWidget {
       required this.onChanged,
       this.focusNode,
       this.sending = false,
+      this.onTakePhoto,
       this.onPickPhoto,
       this.onPickFile,
       this.onRecordVoice,
@@ -28,7 +29,7 @@ class ChatComposer extends StatefulWidget {
   final FocusNode? focusNode;
   final bool enabled, canSend, sending;
   final ValueChanged<String> onChanged;
-  final Future<void> Function()? onPickPhoto, onPickFile, onSend;
+  final Future<void> Function()? onTakePhoto, onPickPhoto, onPickFile, onSend;
   final Future<void> Function(File)? onRecordVoice;
   final Object? voiceOwner;
   @override
@@ -67,7 +68,8 @@ class _ChatComposerState extends State<ChatComposer> {
     return Padding(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
         child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          if (widget.onPickPhoto != null ||
+          if (widget.onTakePhoto != null ||
+              widget.onPickPhoto != null ||
               widget.onPickFile != null ||
               widget.onRecordVoice != null) ...[
             IconButton(
@@ -89,6 +91,11 @@ class _ChatComposerState extends State<ChatComposer> {
                           context,
                           title: strings.chatAddAttachment,
                           actions: [
+                            if (widget.onTakePhoto != null)
+                              AppSheetAction(
+                                  value: ChatAttachmentAction.camera,
+                                  label: strings.chatTakePhoto,
+                                  icon: Icons.photo_camera_outlined),
                             if (widget.onPickPhoto != null)
                               AppSheetAction(
                                   value: ChatAttachmentAction.photo,
@@ -113,6 +120,8 @@ class _ChatComposerState extends State<ChatComposer> {
                           return;
                         }
                         await switch (action) {
+                          ChatAttachmentAction.camera =>
+                            widget.onTakePhoto?.call(),
                           ChatAttachmentAction.photo =>
                             widget.onPickPhoto?.call(),
                           ChatAttachmentAction.file =>
