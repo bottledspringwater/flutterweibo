@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io' as io;
 import 'dart:typed_data';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
@@ -11,6 +12,25 @@ import 'package:flutterweibo/messages/webim_transport.dart';
 import 'package:flutterweibo/session/web_session.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
 import 'package:flutterweibo/settings/photo_exif_settings.dart';
+
+class _DisposeProbe extends StatefulWidget {
+  const _DisposeProbe(this.onDispose);
+  final VoidCallback onDispose;
+
+  @override
+  State<_DisposeProbe> createState() => _DisposeProbeState();
+}
+
+class _DisposeProbeState extends State<_DisposeProbe> {
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+
+  @override
+  void dispose() {
+    widget.onDispose();
+    super.dispose();
+  }
+}
 
 class _Store extends SessionCookieStore {
   final restored = <String>[];
@@ -820,6 +840,82 @@ void main() {
   });
 
   group('WebImTransport.readCookiesWithRetry', () {
+    testWidgets('disposes a native transport during widget teardown',
+        (tester) async {
+      await tester.pumpWidget(_DisposeProbe(() {
+        WebImTransport(session: session, owner: () => owner).dispose();
+      }));
+    });
+
+    testWidgets('reads cookies in the next FakeAsync zone', (tester) async {
+      final cookies = await WebImTransport.readCookiesWithRetry(
+        () async => [Cookie(name: 'SUB', value: 'ok')],
+      );
+      expect(cookies.single.value, 'ok');
+    });
+
+    test('awaits preparation and timeout recovery before retrying', () async {
+      final events = <String>[];
+      var reads = 0;
+      final cookies = await WebImTransport.readCookiesWithRetry(
+        () async {
+          events.add('read');
+          if (++reads == 1) return Completer<List<Cookie>>().future;
+          return [Cookie(name: 'SUB', value: 'fresh')];
+        },
+        attemptTimeout: const Duration(milliseconds: 20),
+        maxAttempts: 2,
+        beforeAttempt: () async {
+          await Future<void>.value();
+          events.add('prepare');
+        },
+        onTimeout: () async {
+          await Future<void>.value();
+          events.add('recover');
+        },
+      );
+      expect(events, ['prepare', 'read', 'recover', 'prepare', 'read']);
+      expect(cookies.single.value, 'fresh');
+    });
+
+    test('skips recovery after the final timeout', () async {
+      var recoveries = 0;
+      await expectLater(
+        WebImTransport.readCookiesWithRetry(
+          () => Completer<List<Cookie>>().future,
+          attemptTimeout: const Duration(milliseconds: 15),
+          maxAttempts: 2,
+          onTimeout: () async {
+            recoveries++;
+          },
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(recoveries, 1);
+    });
+
+    test('hook failures do not prevent reading or retrying', () async {
+      var reads = 0;
+      final cookies = await WebImTransport.readCookiesWithRetry(
+        () async {
+          if (++reads == 1) throw TimeoutException('read');
+          return [Cookie(name: 'SUB', value: 'fresh')];
+        },
+        maxAttempts: 2,
+        beforeAttempt: () => throw StateError('prepare'),
+        onTimeout: () async => throw StateError('recover'),
+      );
+      expect(reads, 2);
+      expect(cookies.single.value, 'fresh');
+    });
+
+    test('default transport can be disposed twice without plugins', () async {
+      final native = WebImTransport(session: session, owner: () => owner);
+      native.dispose();
+      native.dispose();
+      await WebImTransport.readCookiesWithRetry(() async => <Cookie>[]);
+    });
+
     test('retries after a timed-out native cookie read and succeeds', () async {
       var calls = 0;
       final cookies = await WebImTransport.readCookiesWithRetry(

@@ -236,8 +236,24 @@ class NotificationStore {
               as String) as Map));
   Future<NotificationPreferences> read() async =>
       _withBusyRetry(() async => _read(await _db));
+  Future<NotificationInboxBaseline> inboxBaseline() =>
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final prefs = await _read(tx);
+            final counters = {
+              for (final row in await tx.query('counters'))
+                row['kind']: row['count'] as int
+            };
+            return NotificationInboxBaseline(
+                directCounter: counters[NotificationKind.direct.name],
+                groupsCounter: counters[NotificationKind.groups.name],
+                lastRawDirect: prefs.lastRawDirect,
+                lastRawGroups: prefs.lastRawGroups,
+                lastInboxReadAtMs: prefs.lastInboxReadAtMs);
+          }));
+
   Future<void> _write(DatabaseExecutor db, NotificationPreferences value,
       {bool invalidate = false}) async {
+    if (invalidate) value = value.copy(clearInboxPoll: true);
     await db.update(
         'config',
         {
@@ -350,7 +366,8 @@ class NotificationStore {
                   prefs.idBase + kind.index
               ]);
             }
-            await _write(tx, prefs.copy(hideDetails: value));
+            await _write(
+                tx, prefs.copy(hideDetails: value, clearInboxPoll: !value));
           }));
 
   Future<void> setQuietHours(bool value) async =>
@@ -527,6 +544,8 @@ class NotificationStore {
   Future<bool> observe(
       NotificationLease lease, Map<NotificationKind, int?> counts,
       {List<ChatUnreadSummary>? chatSummaries,
+      int? rawDirect,
+      int? rawGroups,
       required bool notify,
       bool Function()? isActive}) async {
     void check() {
@@ -552,12 +571,19 @@ class NotificationStore {
               split.addAll(await _observeChats(tx, prefs, chatSummaries,
                   notify && hadBaseline && !prefs.hideDetails));
             } else {
-              await tx.delete('outbox', where: 'chatId IS NOT NULL');
+              if (chatSummaries != null) {
+                await tx.delete('outbox', where: 'chatId IS NOT NULL');
+              }
               for (final kind in [
                 NotificationKind.direct,
                 NotificationKind.groups
               ]) {
                 if (counts[kind] == 0) {
+                  if (chatSummaries == null) {
+                    await tx.delete('outbox',
+                        where: 'kind=? AND chatId IS NOT NULL',
+                        whereArgs: [kind.name]);
+                  }
                   await tx.delete('chat_counters',
                       where: 'convKey LIKE ?',
                       whereArgs: [
@@ -565,6 +591,24 @@ class NotificationStore {
                       ]);
                 }
               }
+            }
+            final direct = rawDirect ?? counts[NotificationKind.direct];
+            final groups = rawGroups ?? counts[NotificationKind.groups];
+            if (chatSummaries != null) {
+              await _write(
+                  tx,
+                  prefs.copy(
+                      lastInboxReadAtMs: _now().millisecondsSinceEpoch,
+                      lastRawDirect: direct,
+                      lastRawGroups: groups));
+            } else if (prefs.lastInboxReadAtMs > 0 &&
+                ((direct == 0 && prefs.lastRawDirect != 0) ||
+                    (groups == 0 && prefs.lastRawGroups != 0))) {
+              await _write(
+                  tx,
+                  prefs.copy(
+                      lastRawDirect: direct == 0 ? 0 : null,
+                      lastRawGroups: groups == 0 ? 0 : null));
             }
             for (final e in counts.entries) {
               final count = e.value;

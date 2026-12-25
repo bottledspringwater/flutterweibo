@@ -127,11 +127,111 @@ Future<List<NotificationNotice>> _observe(NotificationStore store,
   return store.pending(lease);
 }
 
+class _UnavailableDelivery extends TestDelivery {
+  @override
+  Future<void> show(NotificationNotice notice) async {
+    shown.add(notice);
+    throw StateError('unavailable');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfiNoIsolate;
+  });
+
+  test(
+      'showing details clears poll metadata and a new epoch also clears counters',
+      () async {
+    final store = await _store();
+    final lease = (await store.acquire())!;
+    await _observe(store, lease, [_ada, _team]);
+    await store.setHideDetails(true);
+    expect((await store.inboxBaseline()).lastInboxReadAtMs, greaterThan(0));
+    await store.setHideDetails(false);
+    final reset = await store.inboxBaseline();
+    expect((reset.lastInboxReadAtMs, reset.lastRawDirect, reset.lastRawGroups),
+        (0, null, null));
+    expect((reset.directCounter, reset.groupsCounter), (3, 4));
+    await _observe(store, lease, [_ada, _team]);
+    await store.setCategories({_dm});
+    final next = await store.inboxBaseline();
+    expect((next.lastInboxReadAtMs, next.lastRawDirect, next.lastRawGroups),
+        (0, null, null));
+    expect((next.directCounter, next.groupsCounter), (null, null));
+  });
+
+  test('unchanged muted raw DMs stay filtered until the raw count changes',
+      () async {
+    final store = await _store();
+    final delivery = TestDelivery();
+    final sync = NotificationSync(store: store, delivery: delivery);
+    var calls = 0;
+    Future<void> tick(int dm) async {
+      final counts = await NotificationUnreadReader.supplementInbox(
+          UnreadCounts(direct: dm), {_dm}, (_) async {
+        calls++;
+        return {
+          'ok': 1,
+          'data': [
+            {'scheme': '/message/chat?uid=7', 'unread': dm}
+          ]
+        };
+      },
+          mutedConversationKeys: {'dm:7'},
+          baseline: await store.inboxBaseline());
+      expect(counts.direct, 0);
+      await sync.run(observed: counts);
+      expect((await store.inboxBaseline()).lastRawDirect, dm);
+      expect(delivery.shown, isEmpty);
+    }
+
+    await tick(5);
+    await tick(5);
+    expect(calls, 1);
+    await tick(6);
+    expect(calls, 2);
+  });
+
+  test('failed split retries on a skipped tick until its kind clears',
+      () async {
+    final delivery = _UnavailableDelivery();
+    final sync = NotificationSync(store: await _store(), delivery: delivery);
+    await sync.run(observed: const UnreadCounts(direct: 0));
+    await sync.run(
+        observed: const UnreadCounts(direct: 3).withChatPreviews([_ada]));
+    final first = delivery.shown.single;
+    expect(first.chatId, '7');
+    await sync.run(observed: const UnreadCounts(direct: 3));
+    expect(delivery.shown.map((n) => n.encode()),
+        [first.encode(), first.encode()]);
+    await sync.run(observed: const UnreadCounts(direct: 0));
+    expect(delivery.shown, hasLength(2));
+  });
+
+  test('DM 2 to 0 to 2 fetches again and resets conversation counters',
+      () async {
+    final store = await _store();
+    final delivery = TestDelivery();
+    final sync = NotificationSync(store: store, delivery: delivery);
+    final calls = <int>[];
+    for (final dm in [2, 0, 2]) {
+      final counts = await NotificationUnreadReader.supplementInbox(
+          UnreadCounts(direct: dm), {_dm}, (_) async {
+        calls.add(dm);
+        return {
+          'ok': 1,
+          'data': [
+            {'scheme': '/message/chat?uid=7', 'unread': dm}
+          ]
+        };
+      }, baseline: await store.inboxBaseline());
+      await sync.run(observed: counts);
+    }
+    expect(calls, [2, 2]);
+    expect(delivery.shown.single.chatId, '7');
   });
 
   test(

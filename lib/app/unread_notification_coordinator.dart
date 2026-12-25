@@ -138,6 +138,8 @@ mixin UnreadNotificationCoordinator
   DateTime? unreadRetryAfter;
   bool markingNotificationsRead = false;
   (String, int)? _readingUnread;
+  (String, int, int, String, bool)? _inboxOwner;
+  NotificationInboxBaseline? _foregroundInboxBaseline;
 
   UnreadCounts get visibleUnread =>
       unread.withFollowers(followerSeen?.visibleCount);
@@ -358,7 +360,7 @@ mixin UnreadNotificationCoordinator
     }
 
     // The badge clears immediately; network work is debounced and merged.
-    observe(update.cleared);
+    observe(update.cleared.withInboxMetadata(inboxFetched: false));
     _pendingReminderMask =
         _mergeReminderMask(_pendingReminderMask, update.mask);
     _reminderClearTimer?.cancel();
@@ -399,9 +401,11 @@ mixin UnreadNotificationCoordinator
 
   Future<UnreadCounts> _supplementInbox(
       UnreadCounts counts, NotificationPreferences prefs, String uid,
-      {bool background = false}) async {
+      {bool background = false,
+      NotificationInboxBaseline? baseline,
+      bool forceInbox = false}) async {
+    final muted = await NotificationUnreadReader.mutedKeys(uid);
     try {
-      final muted = await NotificationUnreadReader.mutedKeys(uid);
       return await NotificationUnreadReader.supplementInbox(
           counts,
           prefs.kinds,
@@ -409,10 +413,12 @@ mixin UnreadNotificationCoordinator
               ? (uri) => transport.getJson(uri, background: true)
               : getSessionJson,
           mutedConversationKeys: muted,
-          onlyMissingDirect: background);
+          baseline: baseline,
+          forceInbox: forceInbox,
+          groupPollInterval:
+              NotificationUnreadReader.foregroundGroupFallbackInterval);
     } catch (_) {
-      // Keep the primary counts even when the optional inbox read fails.
-      return counts;
+      return NotificationUnreadReader.withoutMutedKinds(counts, muted);
     }
   }
 
@@ -455,7 +461,28 @@ mixin UnreadNotificationCoordinator
       unreadFailures = 0;
       unreadRetryAfter = null;
       if (prefs != null && prefs.enabled && !transport.isRateLimited) {
-        result = await _supplementInbox(result, prefs, uid, background: true);
+        final owner =
+            (uid, generation, unreadRevision, prefs.epoch, prefs.hideDetails);
+        if (_inboxOwner != owner) {
+          _inboxOwner = owner;
+          _foregroundInboxBaseline = null;
+        }
+        final previous = _foregroundInboxBaseline;
+        result = await _supplementInbox(result, prefs, uid,
+            background: true, baseline: previous, forceInbox: !automatic);
+        if (!current()) return;
+        if (result.inboxFetched ||
+            result.rawDirect != null ||
+            result.rawGroups != null) {
+          _foregroundInboxBaseline = NotificationInboxBaseline(
+              directCounter: result.direct,
+              groupsCounter: result.groups,
+              lastRawDirect: result.rawDirect,
+              lastRawGroups: result.rawGroups,
+              lastInboxReadAtMs: result.inboxFetched
+                  ? DateTime.now().millisecondsSinceEpoch
+                  : previous?.lastInboxReadAtMs ?? 0);
+        }
       }
       await seen.ready;
       if (current()) {
@@ -509,9 +536,20 @@ mixin UnreadNotificationCoordinator
     var counts = freshUnread.recent(identity.uid, generation, unreadRevision) ??
         await UnreadCounts.fetch(getSessionJson, identity.uid);
     if (!current()) return null;
+    // A recent foreground result may have already subtracted muted chats.
+    if (counts.inboxFetched ||
+        counts.rawDirect != null ||
+        counts.rawGroups != null) {
+      counts = counts
+          .withDirect(counts.rawDirect)
+          .withGroups(counts.rawGroups)
+          .withChatPreviews(const [],
+              inboxFetched: false, rawDirect: (null,), rawGroups: (null,));
+    }
     final prefs = await _notificationPreferences();
     if (prefs != null && current()) {
-      counts = await _supplementInbox(counts, prefs, identity.uid);
+      counts =
+          await _supplementInbox(counts, prefs, identity.uid, forceInbox: true);
     }
     return (counts: counts, isCurrent: current);
   }

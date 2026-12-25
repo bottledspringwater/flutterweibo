@@ -31,6 +31,9 @@ class _FrozenCookies extends SessionCookieStore {
 }
 
 class NotificationUnreadReader {
+  static const groupFallbackInterval = Duration(minutes: 15);
+  static const foregroundGroupFallbackInterval = Duration(minutes: 5);
+
   NotificationUnreadReader({CookieBackup? backup, this.request})
       : backup = backup ?? SecureCookieBackup(WeiboSite.mobile);
   final CookieBackup backup;
@@ -55,6 +58,10 @@ class NotificationUnreadReader {
   Future<UnreadCounts> read(
     NotificationIdentity identity, {
     Set<NotificationKind>? enabledKinds,
+    NotificationInboxBaseline? baseline,
+    DateTime? now,
+    Duration groupPollInterval = groupFallbackInterval,
+    bool forceInbox = false,
   }) =>
       _withSession(identity, (fetchJson) async {
         final result = await UnreadCounts.fetch(fetchJson, identity.uid);
@@ -62,10 +69,14 @@ class NotificationUnreadReader {
         if (_closed) throw accountChanged;
         try {
           return await supplementInbox(result, enabledKinds, fetchJson,
+              baseline: baseline,
+              now: now,
+              groupPollInterval: groupPollInterval,
+              forceInbox: forceInbox,
               mutedConversationKeys: muted);
         } catch (error) {
           if (stopsFetch(error)) rethrow;
-          return _withoutMutedKinds(result, muted);
+          return withoutMutedKinds(result, muted);
         }
       });
 
@@ -148,13 +159,14 @@ class NotificationUnreadReader {
     }
   }
 
-  static UnreadCounts _withoutMutedKinds(
+  static UnreadCounts withoutMutedKinds(
       UnreadCounts counts, Set<String> muted) {
-    if (muted.any((key) => key.startsWith('dm:')))
+    if ((counts.direct ?? 0) > 0 && muted.any((key) => key.startsWith('dm:')))
       counts = counts.withDirect(null);
-    if (muted.any((key) => key.startsWith('group:')))
+    if ((counts.groups ?? 0) > 0 &&
+        muted.any((key) => key.startsWith('group:')))
       counts = counts.withGroups(null);
-    return counts.withChatPreviews(const []);
+    return counts.withChatPreviews(const [], inboxFetched: false);
   }
 
   static Future<UnreadCounts> supplementInbox(
@@ -162,23 +174,60 @@ class NotificationUnreadReader {
       Set<NotificationKind>? enabledKinds,
       Future<Map<String, dynamic>> Function(Uri) fetchJson,
       {bool onlyMissingDirect = false,
+      NotificationInboxBaseline? baseline,
+      bool forceInbox = false,
+      DateTime? now,
+      Duration groupPollInterval = groupFallbackInterval,
       Set<String> mutedConversationKeys = const {}}) async {
+    final rawDirect = counts.direct;
+    final rawGroups = counts.groups;
     final wantGroups = enabledKinds?.contains(NotificationKind.groups) == true;
     final wantDirect = enabledKinds?.contains(NotificationKind.direct) == true;
-    final needsGroups = wantGroups && counts.groups == null;
-    final needsDirect =
-        wantDirect && (!onlyMissingDirect || (counts.direct ?? 0) == 0);
     if (!wantGroups && !wantDirect) return counts;
-    if (onlyMissingDirect &&
-        !needsGroups &&
-        !needsDirect &&
-        mutedConversationKeys.isEmpty) return counts;
+    if (!forceInbox && baseline != null && baseline.lastInboxReadAtMs > 0) {
+      final needsDirect = wantDirect &&
+          (rawDirect == null ||
+              (rawDirect > 0 && rawDirect != baseline.lastRawDirect));
+      final needsGroups = wantGroups &&
+          (rawGroups != null
+              ? rawGroups > 0 && rawGroups != baseline.lastRawGroups
+              : (now ?? DateTime.now()).millisecondsSinceEpoch -
+                      baseline.lastInboxReadAtMs >=
+                  groupPollInterval.inMilliseconds);
+      if (!needsDirect && !needsGroups) {
+        // The saved counters already exclude muted conversations.
+        if (wantDirect &&
+            rawDirect != null &&
+            rawDirect > 0 &&
+            rawDirect == baseline.lastRawDirect &&
+            baseline.directCounter != null) {
+          counts = counts.withDirect(baseline.directCounter);
+        }
+        if (wantGroups &&
+            rawGroups != null &&
+            rawGroups > 0 &&
+            rawGroups == baseline.lastRawGroups &&
+            baseline.groupsCounter != null) {
+          counts = counts.withGroups(baseline.groupsCounter);
+        }
+        return counts.withInboxMetadata(
+            inboxFetched: false,
+            rawDirect: (rawDirect,),
+            rawGroups: (rawGroups,));
+      }
+    } else if (!forceInbox &&
+        baseline == null &&
+        onlyMissingDirect &&
+        mutedConversationKeys.isEmpty &&
+        !(wantGroups && rawGroups == null) &&
+        !(wantDirect && rawDirect == null)) {
+      return counts;
+    }
     final json = await fetchJson(
         Uri.https('m.weibo.cn', '/message/msglist', {'page': '1'}));
     final totals = ChatApi.parseInboxUnreadTotals(json,
         mutedConversationKeys: mutedConversationKeys);
-    if (totals == null)
-      return _withoutMutedKinds(counts, mutedConversationKeys);
+    if (totals == null) return withoutMutedKinds(counts, mutedConversationKeys);
     final summaries = ChatApi.parseInboxUnreadSummaries(json,
         mutedConversationKeys: mutedConversationKeys);
     if (mutedConversationKeys.isNotEmpty) {
@@ -197,7 +246,10 @@ class NotificationUnreadReader {
     return counts
         .supplementInboxTotals(totals,
             includeGroups: wantGroups, includeDirect: wantDirect)
-        .withChatPreviews(summaries);
+        .withChatPreviews(summaries,
+            inboxFetched: true,
+            rawDirect: (rawDirect,),
+            rawGroups: (rawGroups,));
   }
 
   void close() {

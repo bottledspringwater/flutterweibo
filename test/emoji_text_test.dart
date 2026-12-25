@@ -885,8 +885,9 @@ void main() {
       await store.recordUse('[哈哈]');
       await store.recordUse('[微笑]');
       await store.recordUse('[宇航员]');
+      await store.recordUse('[未知不存在]');
       await reopened.initialize();
-      expect(reopened.recentTokens, ['[微笑]', '[哈哈]']);
+      expect(reopened.recentTokens, ['[宇航员]', '[微笑]', '[哈哈]']);
     } finally {
       store.dispose();
       reopened.dispose();
@@ -932,7 +933,7 @@ void main() {
     await tester.tap(find.byTooltip('微博表情'));
     await tester.pumpAndSettle();
     expect(find.text('最近使用'), findsOneWidget);
-    await tester.tap(find.text('常用'));
+    await tester.tap(find.text('热门'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('[2021]'));
     await tester.pumpAndSettle();
@@ -941,6 +942,13 @@ void main() {
     await tester.tap(find.text('最近使用'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('[2021]'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('emoji-picker-search-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('emoji-picker-search-field')), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('emoji-picker-search-field')), findsNothing);
+    expect(find.text('最近使用'), findsOneWidget);
     await tester.tap(find.byTooltip('切换到键盘'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('微博表情'), findsOneWidget);
@@ -1151,13 +1159,15 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    // Auto-selects first visible category ('常用') instead of empty Recent tab.
+    for (final tab in ['热门', '其他', '主题', '更多']) {
+      expect(find.text(tab), findsOneWidget);
+    }
     expect(loadCount, 1);
     expect(store.refreshing, isTrue);
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(find.byTooltip('[微笑]'), findsOneWidget);
 
-    // Tapping an emoji keeps viewing '常用' instead of jumping to Recent.
+    // Tapping an emoji keeps viewing '热门' instead of jumping to Recent.
     await tester.tap(find.byTooltip('[微笑]'));
     await tester.pump();
     expect(changes, ['[微笑]']);
@@ -1180,6 +1190,68 @@ void main() {
     expect(store.refreshing, isFalse);
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.byTooltip('[哇]'), findsOneWidget);
+  });
+
+  testWidgets('picker groups themes, sorts More and searches hidden emoji',
+      (tester) async {
+    final store = EmojiCatalogStore(
+        supportDirectory: () async => throw const FileSystemException());
+    addTearDown(store.dispose);
+    await tester.runAsync(store.initialize);
+    await store.observe({
+      '[旧毛球]': 'https://face.t.sinajs.cn/face/2021_old.png',
+      '[新毛球]': 'https://face.t.sinajs.cn/face/2025_new.png',
+    });
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    final focus = <bool>[];
+    await tester.pumpWidget(EmojiScope(
+      store: store,
+      child: MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: Scaffold(
+            body: EmojiPickerPanel(
+          store: store,
+          controller: controller,
+          onChanged: (_) {},
+          onSearchFocusChanged: focus.add,
+        )),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    for (final tab in ['最近使用', '热门', '其他', '主题', '更多']) {
+      expect(find.text(tab), findsOneWidget);
+    }
+    await tester.tap(find.text('主题'));
+    await tester.pumpAndSettle();
+    for (final title in ['哆啦A梦', '罗小黑', '影视']) {
+      expect(find.text(title), findsOneWidget);
+    }
+    await tester.tap(find.text('更多'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.byTooltip('[新毛球]')).dx,
+        lessThan(tester.getTopLeft(find.byTooltip('[旧毛球]')).dx));
+    await tester.tap(find.byKey(const Key('emoji-picker-search-toggle')));
+    await tester.pumpAndSettle();
+    final field = find.byKey(const Key('emoji-picker-search-field'));
+    await tester.enterText(field, '不存在');
+    await tester.pump();
+    expect(find.text('未找到匹配的表情'), findsOneWidget);
+    await tester.enterText(field, '新毛球');
+    await tester.pump();
+    await tester.tap(find.byTooltip('[新毛球]'));
+    await tester.pumpAndSettle();
+    expect(controller.text, '[新毛球]');
+    expect(field, findsOneWidget);
+    await tester.tap(find.byKey(const Key('emoji-picker-search-close')));
+    await tester.pumpAndSettle();
+    expect(focus, [true, false]);
+    await tester.tap(find.text('最近使用'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('[新毛球]'), findsOneWidget);
+    expect(find.byTooltip('[旧毛球]'), findsNothing);
   });
 
   test('enclosed CJK and alphanumeric emoji classify as colorEmoji runs', () {

@@ -21,6 +21,17 @@ class NotificationIdentity {
   }
 }
 
+class NotificationInboxBaseline {
+  const NotificationInboxBaseline(
+      {this.directCounter,
+      this.groupsCounter,
+      this.lastRawDirect,
+      this.lastRawGroups,
+      this.lastInboxReadAtMs = 0});
+  final int? directCounter, groupsCounter, lastRawDirect, lastRawGroups;
+  final int lastInboxReadAtMs;
+}
+
 class NotificationPreferences {
   const NotificationPreferences(
       {required this.epoch,
@@ -33,10 +44,14 @@ class NotificationPreferences {
       this.kinds = const {...NotificationKind.values},
       this.identity,
       this.foregroundUntil = 0,
+      this.lastInboxReadAtMs = 0,
+      this.lastRawDirect,
+      this.lastRawGroups,
       this.language = 'system'});
   final String epoch;
   final String language;
-  final int idBase, foregroundUntil;
+  final int idBase, foregroundUntil, lastInboxReadAtMs;
+  final int? lastRawDirect, lastRawGroups;
   final bool enabled, wifiOnly, keepAlive, quietHours, hideDetails;
   final Set<NotificationKind> kinds;
   final NotificationIdentity? identity;
@@ -53,6 +68,9 @@ class NotificationPreferences {
         'kinds': kinds.map((k) => k.name).toList(),
         'identity': identity?.toJson(),
         'foreground': foregroundUntil,
+        if (lastInboxReadAtMs > 0) 'inboxAtMs': lastInboxReadAtMs,
+        if (lastRawDirect != null) 'rawDirect': lastRawDirect,
+        if (lastRawGroups != null) 'rawGroups': lastRawGroups,
         'language': language
       };
   factory NotificationPreferences.fromJson(Map<String, dynamic> row) =>
@@ -70,6 +88,9 @@ class NotificationPreferences {
           },
           identity: NotificationIdentity.fromJson(row['identity']),
           foregroundUntil: row['foreground'] as int? ?? 0,
+          lastInboxReadAtMs: row['inboxAtMs'] as int? ?? 0,
+          lastRawDirect: row['rawDirect'] as int?,
+          lastRawGroups: row['rawGroups'] as int?,
           language: row['language'] as String? ?? 'system');
   NotificationPreferences copy(
           {String? epoch,
@@ -83,6 +104,10 @@ class NotificationPreferences {
           NotificationIdentity? identity,
           bool clearIdentity = false,
           int? foregroundUntil,
+          int? lastInboxReadAtMs,
+          int? lastRawDirect,
+          int? lastRawGroups,
+          bool clearInboxPoll = false,
           String? language}) =>
       NotificationPreferences(
           epoch: epoch ?? this.epoch,
@@ -95,6 +120,12 @@ class NotificationPreferences {
           kinds: kinds ?? this.kinds,
           identity: clearIdentity ? null : identity ?? this.identity,
           foregroundUntil: foregroundUntil ?? this.foregroundUntil,
+          lastInboxReadAtMs:
+              clearInboxPoll ? 0 : lastInboxReadAtMs ?? this.lastInboxReadAtMs,
+          lastRawDirect:
+              clearInboxPoll ? null : lastRawDirect ?? this.lastRawDirect,
+          lastRawGroups:
+              clearInboxPoll ? null : lastRawGroups ?? this.lastRawGroups,
           language: language ?? this.language);
 }
 

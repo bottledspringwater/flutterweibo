@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -244,6 +245,8 @@ class _ActionComposerState extends State<ActionComposer> {
   final _textFocus = FocusNode();
   bool _picking = false;
   bool _showEmoji = false;
+  bool _emojiSearchFocused = false;
+  bool _emojiSearching = false;
   bool _sending = false;
   bool _closing = false;
   bool _saveFailed = false;
@@ -293,15 +296,21 @@ class _ActionComposerState extends State<ActionComposer> {
     }
   }
 
+  void _hideEmoji() {
+    _showEmoji = false;
+    _emojiSearchFocused = false;
+    _emojiSearching = false;
+  }
+
   void _keyboardFocusChanged() {
     if (_textFocus.hasFocus && _showEmoji) {
-      setState(() => _showEmoji = false);
+      setState(_hideEmoji);
     }
   }
 
   void _toggleEmoji() {
     if (_showEmoji) {
-      setState(() => _showEmoji = false);
+      setState(_hideEmoji);
       _textFocus.requestFocus();
     } else {
       _textFocus.unfocus();
@@ -485,7 +494,7 @@ class _ActionComposerState extends State<ActionComposer> {
     if (!_toolbarActive) return;
     setState(() {
       _closing = true;
-      _showEmoji = false;
+      _hideEmoji();
     });
     try {
       _textFocus.unfocus();
@@ -932,11 +941,16 @@ class _ActionComposerState extends State<ActionComposer> {
     final theme = Theme.of(context);
     final emoji = EmojiScope.of(context);
     final insets = MediaQuery.viewInsetsOf(context);
-    final panelHeight =
-        (MediaQuery.sizeOf(context).height * .32).clamp(96.0, 260.0);
+    final height = MediaQuery.sizeOf(context).height;
+    var panelHeight = (height * .32).clamp(96.0, 260.0);
+    if (_showEmoji && _emojiSearchFocused && insets.bottom > 0) {
+      panelHeight = math.min(
+          panelHeight, math.max(120.0, height - insets.bottom - 140.0));
+    }
     return Padding(
       key: const ValueKey('composer-toolbar'),
-      padding: EdgeInsets.only(bottom: _showEmoji ? 0 : insets.bottom),
+      padding: EdgeInsets.only(
+          bottom: (_showEmoji && !_emojiSearchFocused) ? 0 : insets.bottom),
       child: SafeArea(
         top: false,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -1069,6 +1083,12 @@ class _ActionComposerState extends State<ActionComposer> {
                 height: panelHeight,
                 child: EmojiPickerPanel(
                   store: emoji,
+                  onSearchModeChanged: (active) => _emojiSearching = active,
+                  onSearchFocusChanged: (focused) {
+                    if (mounted && _emojiSearchFocused != focused) {
+                      setState(() => _emojiSearchFocused = focused);
+                    }
+                  },
                   controller: _text,
                   onChanged: _textChanged,
                   maxLength: _maxLength,
@@ -1131,8 +1151,10 @@ class _ActionComposerState extends State<ActionComposer> {
             }
             return;
           }
+          // The picker handles this back action even after the keyboard closes.
+          if (_showEmoji && _emojiSearching) return;
           if (_showEmoji && _toolbarActive) {
-            setState(() => _showEmoji = false);
+            setState(_hideEmoji);
           } else {
             unawaited(_close());
           }

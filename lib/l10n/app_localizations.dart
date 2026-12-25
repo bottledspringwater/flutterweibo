@@ -9555,6 +9555,36 @@ abstract class AppLocalizations {
   /// **'Anime'**
   String get emojiCategoryAnime;
 
+  /// No description provided for @emojiCategoryOthers.
+  ///
+  /// In en, this message translates to:
+  /// **'Others'**
+  String get emojiCategoryOthers;
+
+  /// No description provided for @emojiCategoryThemes.
+  ///
+  /// In en, this message translates to:
+  /// **'Themes'**
+  String get emojiCategoryThemes;
+
+  /// No description provided for @emojiCategoryMore.
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get emojiCategoryMore;
+
+  /// No description provided for @emojiSearchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search emoji'**
+  String get emojiSearchHint;
+
+  /// No description provided for @emojiSearchEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching emoji'**
+  String get emojiSearchEmpty;
+
   /// No description provided for @feedGapLoadFailedTapRetry.
   ///
   /// In en, this message translates to:

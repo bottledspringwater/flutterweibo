@@ -89,7 +89,7 @@ class EmojiCatalogStore extends ChangeNotifier {
   Future<void> recordUse(String token) async {
     if (!_initialized) await initialize();
     if (_disposed ||
-        _catalog.entries[token]?.visible != true ||
+        !_catalog.entries.containsKey(token) ||
         _recentTokens.firstOrNull == token) return;
     _recentTokens = List.unmodifiable(
       [token, ..._recentTokens.where((item) => item != token)]

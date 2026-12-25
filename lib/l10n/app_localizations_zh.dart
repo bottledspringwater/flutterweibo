@@ -5008,6 +5008,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get emojiCategoryAnime => '动漫';
 
   @override
+  String get emojiCategoryOthers => '其他';
+
+  @override
+  String get emojiCategoryThemes => '主题';
+
+  @override
+  String get emojiCategoryMore => '更多';
+
+  @override
+  String get emojiSearchHint => '搜索表情';
+
+  @override
+  String get emojiSearchEmpty => '未找到匹配的表情';
+
+  @override
   String get feedGapLoadFailedTapRetry => '补齐失败，轻点重试';
 
   @override

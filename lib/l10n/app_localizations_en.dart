@@ -5429,6 +5429,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get emojiCategoryAnime => 'Anime';
 
   @override
+  String get emojiCategoryOthers => 'Others';
+
+  @override
+  String get emojiCategoryThemes => 'Themes';
+
+  @override
+  String get emojiCategoryMore => 'More';
+
+  @override
+  String get emojiSearchHint => 'Search emoji';
+
+  @override
+  String get emojiSearchEmpty => 'No matching emoji';
+
+  @override
   String get feedGapLoadFailedTapRetry => 'Couldn\'t load gap. Tap to retry';
 
   @override

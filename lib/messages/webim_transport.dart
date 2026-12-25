@@ -6,6 +6,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as web;
 
 import '../feed/feed_data.dart';
@@ -40,12 +42,16 @@ class WebImTransport {
     HttpClient Function()? client,
     DiagnosticLog? diagnostics,
   })  : _owner = owner,
+        _usesNativeCookies = cookiesFor == null,
         _cookiesFor = cookiesFor ?? _nativeCookies,
         _client = (client ?? NativeWeiboHttpClient.createDefault)(),
         _diagnostics = diagnostics ?? DiagnosticLog.app {
     _client.connectionTimeout = _timeout;
+    if (_usesNativeCookies) _activeNativeTransports++;
   }
 
+  static int _activeNativeTransports = 0;
+  final bool _usesNativeCookies;
   final WebSession session;
   final String? Function() _owner;
   final Future<List<web.Cookie>> Function(Uri) _cookiesFor;
@@ -136,37 +142,133 @@ class WebImTransport {
   static const _cookieAttemptTimeout = Duration(seconds: 4);
   static const _cookieMaxAttempts = 3;
 
+  static Future<T> _serializeNativeCookieOp<T>(Future<T> Function() action) {
+    final previous = _nativeCookieQueue;
+    final done = Zone.root.run(Completer<void>.new);
+    _nativeCookieQueue = done.future;
+    Future<T> runAction() async {
+      await previous.catchError((Object _) {});
+      try {
+        return await action();
+      } finally {
+        Zone.root.run(() {
+          if (!done.isCompleted) done.complete();
+        });
+      }
+    }
+
+    return runAction();
+  }
+
   static Future<List<web.Cookie>> readCookiesWithRetry(
     Future<List<web.Cookie>> Function() read, {
     Duration attemptTimeout = _cookieAttemptTimeout,
     int maxAttempts = _cookieMaxAttempts,
+    Future<void> Function()? beforeAttempt,
+    Future<void> Function()? onTimeout,
   }) {
     assert(maxAttempts >= 1);
-    Future<List<web.Cookie>> run() async {
+    return _serializeNativeCookieOp(() async {
       Object? lastError;
       StackTrace? lastStack;
       for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        if (beforeAttempt != null) {
+          try {
+            await beforeAttempt().timeout(attemptTimeout);
+          } catch (_) {}
+        }
         try {
           return await read().timeout(attemptTimeout);
         } on TimeoutException catch (e, s) {
           lastError = e;
           lastStack = s;
+          if (attempt + 1 < maxAttempts && onTimeout != null) {
+            try {
+              await onTimeout().timeout(attemptTimeout);
+            } catch (_) {}
+          }
         }
       }
       Error.throwWithStackTrace(
           lastError ?? TimeoutException('Cookie read timed out'),
           lastStack ?? StackTrace.current);
-    }
+    });
+  }
 
-    final next =
-        _nativeCookieQueue.catchError((Object _) {}).then((_) => run());
-    _nativeCookieQueue = next.then((_) {}, onError: (Object _) {});
-    return next;
+  // Keep WebKit awake between scoped cookie reads without caching credentials.
+  static const _iosCookieKeepAliveIdle = Duration(seconds: 20);
+  static web.HeadlessInAppWebView? _iosCookieKeepAlive;
+  static Timer? _iosCookieKeepAliveTimer;
+
+  static Future<void> _disposeIosView(web.HeadlessInAppWebView view) async {
+    try {
+      await view.dispose().timeout(_cookieAttemptTimeout);
+    } catch (_) {}
+  }
+
+  static Future<void> _acquireIosCookieKeepAlive({
+    bool forceRestart = false,
+  }) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+
+    _iosCookieKeepAliveTimer?.cancel();
+    final lease = _iosCookieKeepAliveTimer =
+        Zone.root.run<Timer>(() => Timer(
+            _iosCookieKeepAliveIdle, _scheduleReleaseIosCookieKeepAlive));
+    final prev = _iosCookieKeepAlive;
+    if (forceRestart && prev != null) {
+      _iosCookieKeepAlive = null;
+      await _disposeIosView(prev);
+    }
+    if (!lease.isActive || _iosCookieKeepAlive != null) return;
+
+    web.HeadlessInAppWebView? view;
+    try {
+      view = web.HeadlessInAppWebView(
+        initialData: web.InAppWebViewInitialData(data: ''),
+        initialSettings: web.InAppWebViewSettings(javaScriptEnabled: false),
+      );
+      await view.run();
+      // A timed-out start can finish after a restart or the last dispose.
+      if (!lease.isActive) {
+        await _disposeIosView(view);
+        return;
+      }
+      _iosCookieKeepAlive = view;
+    } catch (_) {
+      if (lease.isActive) {
+        lease.cancel();
+        _iosCookieKeepAliveTimer = null;
+      }
+      if (view != null) await _disposeIosView(view);
+    }
+  }
+
+  static void _scheduleReleaseIosCookieKeepAlive() {
+    _iosCookieKeepAliveTimer?.cancel();
+    _iosCookieKeepAliveTimer = null;
+    if (_iosCookieKeepAlive == null) return;
+    Zone.root.run(() {
+      _serializeNativeCookieOp(() async {
+        if (_iosCookieKeepAliveTimer != null && _activeNativeTransports > 0) {
+          return;
+        }
+        _iosCookieKeepAliveTimer?.cancel();
+        _iosCookieKeepAliveTimer = null;
+        final view = _iosCookieKeepAlive;
+        _iosCookieKeepAlive = null;
+        if (view != null) await _disposeIosView(view);
+      });
+    });
   }
 
   static Future<List<web.Cookie>> _nativeCookies(Uri uri) =>
-      readCookiesWithRetry(() => web.CookieManager.instance()
-          .getCookies(url: web.WebUri(uri.toString())));
+      readCookiesWithRetry(
+        () => web.CookieManager.instance()
+            .getCookies(url: web.WebUri(uri.toString())),
+        beforeAttempt: _acquireIosCookieKeepAlive,
+        onTimeout: () => _acquireIosCookieKeepAlive(forceRestart: true),
+      );
 
   /// Revalidates the WebIM identity before a separately guarded private read.
   Future<void> verifyAccount(String uid) async {
@@ -1013,8 +1115,13 @@ class WebImTransport {
       );
 
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
     _client.close(force: true);
+    if (_usesNativeCookies) {
+      _activeNativeTransports = max(0, _activeNativeTransports - 1);
+      if (_activeNativeTransports == 0) _scheduleReleaseIosCookieKeepAlive();
+    }
   }
 }
 
