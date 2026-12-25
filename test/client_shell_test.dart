@@ -219,6 +219,22 @@ void main() {
             ],
           );
 
+  testWidgets('chat unread alone lights the bottom notifications badge',
+      (tester) async {
+    for (final counts in const [
+      UnreadCounts(direct: 1),
+      UnreadCounts(groups: 1)
+    ]) {
+      await tester.pumpWidget(shell(unread: counts));
+      final bar = tester
+          .widget<GlassBottomNavigation>(find.byType(GlassBottomNavigation));
+      final messages = bar.destinations[3];
+      for (final icon in [messages.icon, messages.selectedIcon]) {
+        expect((icon as Badge).isLabelVisible, isTrue);
+      }
+    }
+  });
+
   testWidgets('Me renders the unified classic self profile', (tester) async {
     final calls = <String>[];
     await tester.pumpWidget(shell(

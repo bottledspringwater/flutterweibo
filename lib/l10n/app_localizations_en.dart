@@ -5505,4 +5505,75 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get liveDefaultMuteDisabledToast =>
       'Live streams will start with sound on';
+
+  @override
+  String get chatStartNew => 'New chat';
+
+  @override
+  String get chatStartConversation => 'Start chat';
+
+  @override
+  String get chatPinConversation => 'Pin chat';
+
+  @override
+  String get chatUnpinConversation => 'Unpin chat';
+
+  @override
+  String get chatMuteConversation => 'Mute notifications';
+
+  @override
+  String get chatUnmuteConversation => 'Unmute notifications';
+
+  @override
+  String get chatMarkConversationRead => 'Mark as read';
+
+  @override
+  String get chatDeleteConversation => 'Delete chat';
+
+  @override
+  String get chatDeleteConversationConfirm =>
+      'Remove this chat and clear its message history?';
+
+  @override
+  String get chatRemoveFromListConfirm =>
+      'Hide this group from the chat list on this device without leaving the group?';
+
+  @override
+  String get chatGroupDescription => 'Group description';
+
+  @override
+  String get chatGroupEditDescription => 'Edit group description';
+
+  @override
+  String get chatGroupDescriptionEmpty => 'No description';
+
+  @override
+  String get chatGroupTransferOwner => 'Transfer ownership';
+
+  @override
+  String chatGroupTransferOwnerConfirm(String name) {
+    return 'Transfer group ownership to $name? You will no longer be the group owner';
+  }
+
+  @override
+  String get chatSelectText => 'Select text';
+
+  @override
+  String get chatMentionMember => 'Mention member';
+
+  @override
+  String get chatMentionAll => 'Everyone';
+
+  @override
+  String get chatTakePhoto => 'Take photo';
+
+  @override
+  String get chatForwardImage => 'Forward image';
+
+  @override
+  String get notificationHideDetails => 'Hide message details in notifications';
+
+  @override
+  String get notificationHideDetailsSubtitle =>
+      'Show unread counts only without sender names or message previews';
 }

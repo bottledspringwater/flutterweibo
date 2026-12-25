@@ -9680,6 +9680,138 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Live streams will start with sound on'**
   String get liveDefaultMuteDisabledToast;
+
+  /// No description provided for @chatStartNew.
+  ///
+  /// In en, this message translates to:
+  /// **'New chat'**
+  String get chatStartNew;
+
+  /// No description provided for @chatStartConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Start chat'**
+  String get chatStartConversation;
+
+  /// No description provided for @chatPinConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Pin chat'**
+  String get chatPinConversation;
+
+  /// No description provided for @chatUnpinConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Unpin chat'**
+  String get chatUnpinConversation;
+
+  /// No description provided for @chatMuteConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute notifications'**
+  String get chatMuteConversation;
+
+  /// No description provided for @chatUnmuteConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute notifications'**
+  String get chatUnmuteConversation;
+
+  /// No description provided for @chatMarkConversationRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark as read'**
+  String get chatMarkConversationRead;
+
+  /// No description provided for @chatDeleteConversation.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete chat'**
+  String get chatDeleteConversation;
+
+  /// No description provided for @chatDeleteConversationConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove this chat and clear its message history?'**
+  String get chatDeleteConversationConfirm;
+
+  /// No description provided for @chatRemoveFromListConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide this group from the chat list on this device without leaving the group?'**
+  String get chatRemoveFromListConfirm;
+
+  /// No description provided for @chatGroupDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Group description'**
+  String get chatGroupDescription;
+
+  /// No description provided for @chatGroupEditDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit group description'**
+  String get chatGroupEditDescription;
+
+  /// No description provided for @chatGroupDescriptionEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No description'**
+  String get chatGroupDescriptionEmpty;
+
+  /// No description provided for @chatGroupTransferOwner.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer ownership'**
+  String get chatGroupTransferOwner;
+
+  /// No description provided for @chatGroupTransferOwnerConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Transfer group ownership to {name}? You will no longer be the group owner'**
+  String chatGroupTransferOwnerConfirm(String name);
+
+  /// No description provided for @chatSelectText.
+  ///
+  /// In en, this message translates to:
+  /// **'Select text'**
+  String get chatSelectText;
+
+  /// No description provided for @chatMentionMember.
+  ///
+  /// In en, this message translates to:
+  /// **'Mention member'**
+  String get chatMentionMember;
+
+  /// No description provided for @chatMentionAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Everyone'**
+  String get chatMentionAll;
+
+  /// No description provided for @chatTakePhoto.
+  ///
+  /// In en, this message translates to:
+  /// **'Take photo'**
+  String get chatTakePhoto;
+
+  /// No description provided for @chatForwardImage.
+  ///
+  /// In en, this message translates to:
+  /// **'Forward image'**
+  String get chatForwardImage;
+
+  /// No description provided for @notificationHideDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide message details in notifications'**
+  String get notificationHideDetails;
+
+  /// No description provided for @notificationHideDetailsSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Show unread counts only without sender names or message previews'**
+  String get notificationHideDetailsSubtitle;
 }
 
 class _AppLocalizationsDelegate

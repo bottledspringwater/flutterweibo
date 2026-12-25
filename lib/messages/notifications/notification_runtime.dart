@@ -363,13 +363,24 @@ class NotificationRuntime {
   }
 
   Future<void> dispatchTap(
+          {required String verifiedUid,
+          required String verifiedFingerprint,
+          required bool Function() current,
+          required void Function(NotificationKind) open}) =>
+      dispatchNotificationTap(
+          verifiedUid: verifiedUid,
+          verifiedFingerprint: verifiedFingerprint,
+          current: current,
+          open: (tap) => open(tap.kind));
+
+  Future<void> dispatchNotificationTap(
       {required String verifiedUid,
       required String verifiedFingerprint,
       required bool Function() current,
-      required void Function(NotificationKind) open}) async {
+      required void Function(NotificationTap) open}) async {
     final tap = await takeTap(
         verifiedUid: verifiedUid, verifiedFingerprint: verifiedFingerprint);
-    if (!_disposed && tap != null && current()) open(tap.kind);
+    if (!_disposed && tap != null && current()) open(tap);
   }
 
   Future<void> setLanguage(String selection) => store.setLanguage(selection);

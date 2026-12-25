@@ -12,6 +12,7 @@ import 'chat_links.dart';
 enum ChatGroupRole { none, member, admin, owner }
 
 typedef GroupMessageDetails = ({
+  Map<String, String> senderUids,
   Map<String, List<ChatLink>> links,
   Map<String, List<ChatMessageReaction>> reactions,
   Map<String, ChatReplyRef> replies,
@@ -347,6 +348,49 @@ class ChatRemoteApi {
     );
   }
 
+  Future<ChatGroupInfo> updateGroupDescription(
+      String gid, String description) async {
+    _requireId(gid);
+    final trimmed = description.trim();
+    if (trimmed.contains('\x00') || _textWeight(trimmed) > 280) {
+      throw ArgumentError.value(
+          description, 'description', 'Invalid group description');
+    }
+    final before = await groupInfo(gid);
+    _requireManager(before);
+    await _write(
+        '/webim/groupchat/update.json', {'id': gid, 'summary': trimmed});
+    return _readback(
+        gid,
+        (after) =>
+            after.isMember && (after.description ?? '') == plainText(trimmed));
+  }
+
+  Future<ChatGroupInfo> transferGroupOwner(
+      String gid, String newOwnerUid) async {
+    _requireId(gid);
+    _requireId(newOwnerUid);
+    final before = await groupInfo(gid);
+    final target = _member(before, newOwnerUid);
+    if (before.role != ChatGroupRole.owner ||
+        target == null ||
+        newOwnerUid == uid ||
+        newOwnerUid == before.owner) {
+      throw const ChatRemoteException(Copy.chatGroupManageDenied);
+    }
+    await _postUnread('/webim/groupchat/set_group_owner.json', {
+      'id': gid,
+      'new_owner': newOwnerUid,
+      'privilege_use': '0',
+    });
+    return _readback(
+        gid,
+        (after) =>
+            after.isMember &&
+            after.owner == newOwnerUid &&
+            after.role != ChatGroupRole.owner);
+  }
+
   Future<ChatGroupInfo> renameGroup(String gid, String name) async {
     _requireId(gid);
     final value = _groupName(name);
@@ -513,11 +557,13 @@ class ChatRemoteApi {
     final replies = <String, ChatReplyRef>{};
     if (messages is! List) {
       return (
+        senderUids: const <String, String>{},
         links: const <String, List<ChatLink>>{},
         replies: Map<String, ChatReplyRef>.unmodifiable(replies),
         reactions: const <String, List<ChatMessageReaction>>{},
       );
     }
+    final senderUids = <String, String>{};
     final extracted = <String, List<ChatLink>>{};
     final reactions = <String, List<ChatMessageReaction>>{};
     for (final value in messages) {
@@ -526,6 +572,9 @@ class ChatRemoteApi {
       final id = _id(row['mid'] ?? row['id'] ?? row['idstr']) ??
           '${row['idstr'] ?? row['id'] ?? row['mid'] ?? ''}';
       if (id.isEmpty) continue;
+      final senderUid = _id(
+          row['sender_id'] ?? row['from_uid'] ?? _map(row['from_user'])?['id']);
+      if (senderUid != null) senderUids[id] = senderUid;
       if (parseChatReplyRef(row) case final ref?) replies[id] = ref;
       final body = '${row['content'] ?? row['text'] ?? ''}';
       final links = parseChatLinks(body, row);
@@ -537,6 +586,7 @@ class ChatRemoteApi {
       }
     }
     return (
+      senderUids: Map<String, String>.unmodifiable(senderUids),
       links: Map<String, List<ChatLink>>.unmodifiable(extracted),
       replies: Map<String, ChatReplyRef>.unmodifiable(replies),
       reactions: Map<String, List<ChatMessageReaction>>.unmodifiable(reactions),
@@ -605,6 +655,46 @@ class ChatRemoteApi {
             'is_encoded': '0',
             'decodetime': '1',
           });
+    _checkCurrent();
+    _checkFailure(result, failure: Copy.deliveryCouldNotBeConfirmedRefreshThe);
+    return _id(result['idstr'] ?? result['id'] ?? result['mid']);
+  }
+
+  Future<void> deleteDirectConversation(String targetUid,
+      {bool request = false}) async {
+    _requireId(targetUid);
+    final path = request
+        ? '/webim/2/direct_messages/public/destroy_batch.json'
+        : '/webim/2/direct_messages/destroy_batch.json';
+    final result = await _post(path, {'uid': targetUid});
+    _checkFailure(result, failure: Copy.chatActionFailed);
+  }
+
+  Future<String?> sendGroupTextWithMentions({
+    required String gid,
+    required String text,
+    bool atAll = false,
+    String? replyMessageId,
+  }) async {
+    _checkCurrent();
+    _requireId(gid);
+    if (replyMessageId != null) _requireId(replyMessageId);
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) throw ArgumentError.value(text, 'text');
+    final annotations = jsonEncode({
+      'webchat': 1,
+      'clientid': 'webim_${DateTime.now().millisecondsSinceEpoch}',
+      if (replyMessageId != null)
+        'source_msg_id': int.tryParse(replyMessageId) ?? replyMessageId,
+    });
+    final result = await post('/webim/groupchat/send_message.json', {
+      'content': trimmed,
+      'id': gid,
+      'media_type': '0',
+      'annotations': annotations,
+      'is_encoded': '0',
+      if (atAll) 'at_all': '1',
+    });
     _checkCurrent();
     _checkFailure(result, failure: Copy.deliveryCouldNotBeConfirmedRefreshThe);
     return _id(result['idstr'] ?? result['id'] ?? result['mid']);

@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../emoji/safe_emoji_text.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
+import '../../profile/profile_navigation.dart';
+import '../../reading/cached_image.dart';
 import '../../ui/app_ui.dart';
 import '../../widgets/auto_pagination.dart';
 import '../chat_api.dart';
@@ -15,6 +17,7 @@ import '../chat_links.dart';
 import '../chat_remote_api.dart';
 import '../message_cache.dart';
 import '../message_sync.dart';
+import 'chat_mention_picker.dart';
 import 'chat_message_tile.dart';
 import 'chat_shared_helpers.dart';
 import 'chat_thread_actions.dart';
@@ -270,10 +273,65 @@ class _ChatThreadState extends State<ChatThread>
         ));
   }
 
+  String _lastInputValue = '';
+  Future<void> _inputChanged(String value) async {
+    final previous = _lastInputValue;
+    setState(() => _lastInputValue = value);
+    final selection = controller.input.selection;
+    final offset = selection.baseOffset;
+    if (!widget.chat.group ||
+        widget.remote == null ||
+        value.length != previous.length + 1 ||
+        !selection.isValid ||
+        !selection.isCollapsed ||
+        offset <= 0 ||
+        offset > value.length ||
+        value[offset - 1] != '@' ||
+        value.replaceRange(offset - 1, offset, '') != previous) return;
+    final thread = controller.threadIdentity;
+    final choice = await showChatMentionPickerSheet(context,
+        loadGroup: controller.loadGroupMembersForMention, strings: _strings);
+    if (!mounted ||
+        !controller.current ||
+        controller.threadIdentity != thread ||
+        controller.sending ||
+        controller.input.text != value) return;
+    if (choice != null) {
+      controller.input.selection =
+          TextSelection(baseOffset: offset - 1, extentOffset: offset);
+      controller.insertMention(choice.name);
+      if (choice.atAll) controller.markAtAll(choice.name);
+    }
+    controller.inputFocus.requestFocus();
+  }
+
+  Widget _threadTitle() {
+    final chat = widget.chat;
+    final title = SafeEmojiText(localizeChatFallback(context, chat.title),
+        maxLines: 1, overflow: TextOverflow.ellipsis);
+    if (chat.group) return title;
+    return InkWell(
+        key: const Key('chat-appbar-profile-tap'),
+        onTap: profileTap(context,
+            uid: chat.id,
+            name: chat.title,
+            avatar: chat.avatar,
+            getJson: widget.api.getJson),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          CachedAvatar(
+              url: chat.avatar,
+              radius: 14,
+              child: const Icon(Icons.person_outline, size: 16)),
+          const SizedBox(width: 8),
+          Flexible(child: title),
+        ]));
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
+    _lastInputValue = controller.input.text;
     return PopScope(
       canPop: !_searching,
       onPopInvokedWithResult: (didPop, _) {
@@ -300,7 +358,7 @@ class _ChatThreadState extends State<ChatThread>
                       setState(() => _query = value.trim().toLowerCase()),
                   onSubmitted: (_) => FocusScope.of(context).unfocus(),
                 )
-              : SafeEmojiText(localizeChatFallback(context, widget.chat.title)),
+              : _threadTitle(),
           actions: [
             if (_searching)
               IconButton(
@@ -438,38 +496,50 @@ class _ChatThreadState extends State<ChatThread>
                         icon: const Icon(Icons.close),
                       ),
                     ),
-                  if (controller.photo case final photo?)
-                    Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Padding(
+                  if (controller.photos.isNotEmpty)
+                    SizedBox(
+                        key: const Key('chat-photo-preview'),
+                        height: 96,
+                        child: ListView(
+                            scrollDirection: Axis.horizontal,
                             padding: const EdgeInsetsDirectional.only(
                                 start: 12, top: 8),
-                            child: SizedBox(
-                                key: const Key('chat-photo-preview'),
-                                width: 88,
-                                height: 88,
-                                child: Stack(children: [
-                                  Positioned.fill(
-                                      child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(
-                                              appMediaThumbRadius),
-                                          child: Image.file(photo,
-                                              fit: BoxFit.cover,
-                                              errorBuilder: (_, __, ___) =>
-                                                  const Icon(
-                                                      Icons.image_outlined)))),
-                                  Positioned(
-                                      top: 0,
-                                      right: 0,
-                                      child: IconButton.filledTonal(
-                                          tooltip: strings.composerRemovePhoto,
-                                          onPressed: controller.sending ||
-                                                  controller.picking
-                                              ? null
-                                              : controller.removePhoto,
-                                          icon: const Icon(Icons.close,
-                                              size: 18))),
-                                ])))),
+                            children: [
+                              for (final (i, photo)
+                                  in controller.photos.indexed)
+                                Padding(
+                                    padding: const EdgeInsetsDirectional.only(
+                                        end: 8),
+                                    child: SizedBox.square(
+                                        dimension: 88,
+                                        child: Stack(children: [
+                                          Positioned.fill(
+                                              child: ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          appMediaThumbRadius),
+                                                  child: Image.file(photo,
+                                                      fit: BoxFit.cover,
+                                                      errorBuilder: (_, __,
+                                                              ___) =>
+                                                          const Icon(Icons
+                                                              .image_outlined)))),
+                                          Positioned(
+                                              top: 0,
+                                              right: 0,
+                                              child: IconButton.filledTonal(
+                                                  tooltip: strings
+                                                      .composerRemovePhoto,
+                                                  onPressed:
+                                                      controller.sending ||
+                                                              controller.picking
+                                                          ? null
+                                                          : () => controller
+                                                              .removePhotoAt(i),
+                                                  icon: const Icon(Icons.close,
+                                                      size: 18))),
+                                        ]))),
+                            ])),
                   if (controller.replyTarget case final target?)
                     _replyPreview(target, strings),
                   if (controller.sendError case final message?
@@ -486,8 +556,11 @@ class _ChatThreadState extends State<ChatThread>
                     canSend: controller.draftReady &&
                         !controller.loading &&
                         (controller.input.text.trim().isNotEmpty ||
-                            controller.photo != null ||
+                            controller.photos.isNotEmpty ||
                             controller.pickedFile != null),
+                    onTakePhoto: widget.api.sendPhoto == null
+                        ? null
+                        : controller.takePhoto,
                     onPickPhoto: widget.api.sendPhoto == null
                         ? null
                         : controller.pickPhoto,
@@ -497,7 +570,7 @@ class _ChatThreadState extends State<ChatThread>
                     onRecordVoice:
                         controller.canRecord ? controller.sendVoice : null,
                     voiceOwner: controller.threadIdentity,
-                    onChanged: (_) => setState(() {}),
+                    onChanged: _inputChanged,
                     onSend: controller.send,
                   ),
                 ]),

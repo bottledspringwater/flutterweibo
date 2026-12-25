@@ -81,6 +81,11 @@ class NotificationSettings extends ChangeNotifier {
     await _changed([]);
   }
 
+  Future<void> setHideDetails(bool value) async {
+    await store.setHideDetails(value);
+    await _changed([]);
+  }
+
   Future<void> setQuietHours(bool value) async {
     await store.setQuietHours(value);
     await _changed([]);

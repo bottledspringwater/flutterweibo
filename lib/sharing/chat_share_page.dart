@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import '../emoji/safe_emoji_text.dart';
@@ -12,10 +13,15 @@ import '../ui/app_section.dart';
 /// A separate explicit send step; selecting a recipient never transmits content.
 class ChatSharePage extends StatefulWidget {
   const ChatSharePage(
-      {super.key, required this.api, required this.chat, required this.text});
+      {super.key,
+      required this.api,
+      required this.chat,
+      required this.text,
+      this.photo});
   final ChatApi api;
   final ChatConversation chat;
   final String text;
+  final File? photo;
   @override
   State<ChatSharePage> createState() => _ChatSharePageState();
 }
@@ -38,7 +44,11 @@ class _ChatSharePageState extends State<ChatSharePage> {
       _error = null;
     });
     try {
-      await widget.api.sendText(widget.chat, widget.text);
+      if (widget.photo case final photo?) {
+        await widget.api.sendPhoto!(widget.chat, photo, widget.text);
+      } else {
+        await widget.api.sendText(widget.chat, widget.text);
+      }
       if (widget.api.isCurrent?.call() == false)
         throw StateError('Account changed');
       if (mounted) {
@@ -79,7 +89,13 @@ class _ChatSharePageState extends State<ChatSharePage> {
                     leading: CachedAvatar(url: widget.chat.avatar),
                     title: strings.shareSendTo(widget.chat.title)),
                 const SizedBox(height: 12),
-                SafeEmojiText(widget.text),
+                if (widget.photo case final photo?)
+                  Image.file(photo,
+                      height: 240,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) =>
+                          const Icon(Icons.broken_image_outlined)),
+                if (widget.text.isNotEmpty) SafeEmojiText(widget.text),
                 if (_error != null)
                   Padding(
                       padding: const EdgeInsets.only(top: 16),

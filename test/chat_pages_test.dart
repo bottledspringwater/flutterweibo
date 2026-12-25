@@ -1078,6 +1078,94 @@ void main() {
     expect(find.text('项目群'), findsOneWidget);
   });
 
+  for (final direct in [true, false]) {
+    testWidgets(
+        'deduplicates cached group previews with ${direct ? "a direct post" : "two short links"}',
+        (tester) async {
+      await tester.runAsync(() async {
+        const ChatConversation chat = (
+          id: '90',
+          group: true,
+          request: false,
+          title: '分享群',
+          preview: '',
+          unread: 0,
+          avatar: null,
+          ext: null,
+        );
+
+        final dir = await Directory.systemTemp.createTemp('chat-links-');
+        addTearDown(() async {
+          if (await dir.exists()) await dir.delete(recursive: true);
+        });
+        final cache = MessageCache(directory: () async => dir);
+        final urls = direct
+            ? ['https://t.cn/A6dup1', 'https://weibo.com/12/5101234567890123']
+            : ['https://t.cn/A6dupA', 'https://t.cn/A6dupB'];
+        await cache.thread('1', chat).write([
+          chatMessageFromCache({
+            'id': '11',
+            'sender': '群友甲',
+            'text': '分享',
+            'mine': false,
+            'showAvatar': true,
+            'links': [
+              for (final url in urls) {'url': url, 'title': '网页链接'}
+            ],
+          }),
+        ], contiguous: true);
+        final api = ChatApi(
+            uid: '1',
+            sendText: (_, __) async {},
+            getJson: (uri) async {
+              if (uri.path == '/statuses/show' ||
+                  uri.path == '/statuses/show.json') {
+                return {
+                  'ok': 1,
+                  'data': {
+                    'idstr': '5101234567890123',
+                    'user': {'idstr': '12', 'screen_name': '原博主'},
+                    'text': '展开后的正文'
+                  }
+                };
+              }
+              return {
+                'ok': 1,
+                'data': {'msgs': []}
+              };
+            });
+        await tester.pumpWidget(MaterialApp(
+            locale: const Locale('zh'),
+            supportedLocales: const [Locale('zh'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: PostEmbedScope(
+              onOpenWeb: (_, __) {},
+              resolveShortLink: (_) async =>
+                  Uri.parse('https://m.weibo.cn/detail/5101234567890123'),
+              child: ChatThread(api: api, chat: chat, cache: cache),
+            )));
+        for (var attempt = 0;
+            attempt < 50 &&
+                (find.text('原博主').evaluate().isEmpty ||
+                    find
+                        .byType(CircularProgressIndicator)
+                        .evaluate()
+                        .isNotEmpty);
+            attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 15));
+          await tester.pump();
+        }
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.pump();
+        expect(find.text('原博主'), findsOneWidget);
+        expect(find.text('展开后的正文'), findsOneWidget);
+        expect(find.byIcon(Icons.link), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+      });
+    });
+  }
+
   testWidgets(
       'expands t.cn links lazily via PostEmbedScope into native post cards and routes web links via onOpenWeb',
       (tester) async {

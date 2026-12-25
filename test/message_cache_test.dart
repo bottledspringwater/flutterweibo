@@ -160,6 +160,7 @@ void main() {
           (
             id: '1',
             sender: '联系人',
+            senderUid: null,
             text: '已缓存的私信',
             mine: false,
             senderAvatar: null,

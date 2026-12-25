@@ -116,6 +116,9 @@ class WebImTransport {
     '/webim/groupchat/attitude.json',
   };
   static const _writePaths = {
+    '/webim/groupchat/set_group_owner.json',
+    '/webim/2/direct_messages/destroy_batch.json',
+    '/webim/2/direct_messages/public/destroy_batch.json',
     '/webim/groupchat/update.json',
     '/webim/groupchat/create.json',
     '/webim/groupchat/join.json',
@@ -155,7 +158,8 @@ class WebImTransport {
           lastStack ?? StackTrace.current);
     }
 
-    final next = _nativeCookieQueue.catchError((Object _) {}).then((_) => run());
+    final next =
+        _nativeCookieQueue.catchError((Object _) {}).then((_) => run());
     _nativeCookieQueue = next.then((_) {}, onError: (Object _) {});
     return next;
   }
@@ -746,12 +750,18 @@ class WebImTransport {
     String uid, {
     required String target,
     required bool group,
+    bool request = false,
+    bool asImage = false,
     String? displayName,
   }) =>
       _operation(
           DiagnosticEvent.chatFileUpload,
           () => _uploadFile(file, uid,
-              target: target, group: group, displayName: displayName));
+              target: target,
+              group: group,
+              request: request,
+              asImage: asImage,
+              displayName: displayName));
 
   static const _imageExtensions = {
     'jpg',
@@ -863,26 +873,32 @@ class WebImTransport {
   Future<String> _uploadFile(File file, String uid,
       {required String target,
       required bool group,
+      bool request = false,
+      bool asImage = false,
       String? displayName}) async {
     if (!RegExp(r'^[1-9]\d*$').hasMatch(target)) {
       throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
     }
+    final maxBytes = asImage ? 25 * 1024 * 1024 : _maxFileBytes;
     final stat = await file.stat();
-    if (stat.type != FileSystemEntityType.file ||
-        stat.size <= 0 ||
-        stat.size > _maxFileBytes) {
+    if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
       throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
+    }
+    if (stat.size > maxBytes) {
+      throw FeedException(asImage
+          ? Copy.chatPhotoTooLarge
+          : Copy.thisMessageTypeIsNotSupportedYet);
     }
     Uint8List? strippedBytes;
     if (PhotoExifSettings.enabled.value &&
-        await _isImageUpload(file, stat.size, displayName)) {
+        (asImage || await _isImageUpload(file, stat.size, displayName))) {
       final rawBytes = await file.readAsBytes();
       try {
         strippedBytes = stripImageExifStrict(rawBytes);
       } on FormatException {
         throw const FeedException(Copy.chatPhotoUnsupported);
       }
-      if (strippedBytes.isEmpty || strippedBytes.length > _maxFileBytes) {
+      if (strippedBytes.isEmpty || strippedBytes.length > maxBytes) {
         throw const FeedException(Copy.chatPhotoUnsupported);
       }
     }
@@ -896,11 +912,13 @@ class WebImTransport {
     final init = await _request(
         context, Uri.https('api.weibo.com', '/webim/fileplatform/init.json'),
         fields: {
-          'extprops':
-              jsonEncode({'uploadType': group ? 3 : 1, 'recipientId': target}),
+          'extprops': jsonEncode({
+            'uploadType': group ? 3 : (request ? 2 : 1),
+            'recipientId': target
+          }),
           'length': '$uploadLength',
           'name': name,
-          'type': 'dm_attachment_default',
+          'type': asImage ? 'dm_attachment_pic' : 'dm_attachment_default',
           'source': _source,
         });
     final token = init['fileToken'];

@@ -98,6 +98,7 @@ void main() {
         fingerprint: sha256.convert(utf8.encode('credential')).toString(),
         userAgent: 'saved agent');
     var failMsglist = false;
+    var dm = 2;
     final reader = NotificationUnreadReader(
         backup: backup,
         request: (uri, snapshot) async {
@@ -105,7 +106,7 @@ void main() {
           if (uri.path == '/api/remind/unread') {
             return {
               'ok': 1,
-              'data': {'uid': '1', 'cmt': 1, 'dm': 2, 'group': null}
+              'data': {'uid': '1', 'cmt': 1, 'dm': dm, 'group': null}
             };
           }
           if (uri.path == '/message/msglist') {
@@ -140,6 +141,13 @@ void main() {
     expect(withGroups.direct, 2);
     expect(withGroups.groups, 7);
     expect(seen.map((u) => u.path), ['/api/remind/unread', '/message/msglist']);
+
+    seen.clear();
+    dm = 0;
+    final direct =
+        await reader.read(identity, enabledKinds: {NotificationKind.direct});
+    expect((direct.direct, direct.groups), (5, null));
+    expect(seen.last.queryParameters['page'], '1');
 
     seen.clear();
     failMsglist = true;

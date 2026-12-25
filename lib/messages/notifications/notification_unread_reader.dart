@@ -9,6 +9,7 @@ import '../../session/web_session.dart';
 import '../../session/request_scheduler.dart';
 import '../../session/weibo_site.dart';
 import '../../session/weibo_transport.dart';
+import '../chat/chat_conversation_prefs.dart';
 import '../chat_api.dart';
 import '../unread_counts.dart';
 import 'notification_types.dart';
@@ -54,7 +55,32 @@ class NotificationUnreadReader {
   Future<UnreadCounts> read(
     NotificationIdentity identity, {
     Set<NotificationKind>? enabledKinds,
-  }) async {
+  }) =>
+      _withSession(identity, (fetchJson) async {
+        final result = await UnreadCounts.fetch(fetchJson, identity.uid);
+        final muted = await mutedKeys(identity.uid);
+        if (_closed) throw accountChanged;
+        try {
+          return await supplementInbox(result, enabledKinds, fetchJson,
+              mutedConversationKeys: muted);
+        } catch (error) {
+          if (stopsFetch(error)) rethrow;
+          return _withoutMutedKinds(result, muted);
+        }
+      });
+
+  static Future<Set<String>> mutedKeys(String uid) async {
+    try {
+      return await ChatConversationPrefs.readMutedKeysForUid(uid);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<T> _withSession<T>(
+      NotificationIdentity identity,
+      Future<T> Function(Future<Map<String, dynamic>> Function(Uri))
+          action) async {
     if (_closed) throw StateError('Notification reader closed');
     final cookies = await backup.read();
     final session = WebSession(
@@ -71,26 +97,7 @@ class NotificationUnreadReader {
       Future<Map<String, dynamic>> fetchJson(Uri uri) =>
           request?.call(uri, snapshot) ??
           _transport!.getJson(uri, restoreSession: false, background: true);
-      var result = await UnreadCounts.fetch((uri) {
-        if (uri.host != 'm.weibo.cn' || uri.path != '/api/remind/unread')
-          throw const FormatException('Unsupported notification endpoint');
-        return fetchJson(uri);
-      }, identity.uid);
-      if (!_closed &&
-          result.groups == null &&
-          enabledKinds?.contains(NotificationKind.groups) == true) {
-        try {
-          final msglistJson = await fetchJson(
-              Uri.https('m.weibo.cn', '/message/msglist', {'page': '1'}));
-          final groupTotal = ChatApi.parseGroupUnreadTotal(msglistJson);
-          if (groupTotal != null) {
-            result = result.withGroups(groupTotal);
-          }
-        } catch (error) {
-          if (stopsFetch(error)) rethrow;
-          // Best effort: preserve primary unread counts if msglist fails.
-        }
-      }
+      final result = await action(fetchJson);
       final saved = await backup.read();
       if (_closed || _fingerprint(saved) != identity.fingerprint)
         throw accountChanged;
@@ -100,6 +107,97 @@ class NotificationUnreadReader {
       _transport = null;
       session.dispose();
     }
+  }
+
+  Future<({String title, String body})?> readSnippet(
+      NotificationIdentity identity, NotificationKind kind) async {
+    if (_closed) return null;
+    try {
+      return await _withSession(
+          identity, (getJson) => fetchInteractionSnippet(getJson, kind));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<({String title, String body})?> fetchInteractionSnippet(
+      Future<Map<String, dynamic>> Function(Uri) getJson,
+      NotificationKind kind) async {
+    final path = switch (kind) {
+      NotificationKind.comments => '/message/cmt',
+      NotificationKind.mentions => '/message/mentionsAt',
+      _ => null,
+    };
+    if (path == null) return null;
+    try {
+      final json = await getJson(Uri.https('m.weibo.cn', path, {'page': '1'}))
+          .timeout(const Duration(seconds: 3));
+      if (json['ok'] != 1 && json['ok'] != true) return null;
+      final data = json['data'];
+      final rows = data is List ? data : asMap(data)['data'];
+      if (rows is! List || rows.isEmpty) return null;
+      final row = asMap(rows.first);
+      String compact(dynamic value, int limit) => value is String
+          ? String.fromCharCodes(plainText(value).trim().runes.take(limit))
+          : '';
+      final title = compact(asMap(row['user'])['screen_name'], 40);
+      final body = compact(row['text'], 120);
+      return title.isEmpty || body.isEmpty ? null : (title: title, body: body);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static UnreadCounts _withoutMutedKinds(
+      UnreadCounts counts, Set<String> muted) {
+    if (muted.any((key) => key.startsWith('dm:')))
+      counts = counts.withDirect(null);
+    if (muted.any((key) => key.startsWith('group:')))
+      counts = counts.withGroups(null);
+    return counts.withChatPreviews(const []);
+  }
+
+  static Future<UnreadCounts> supplementInbox(
+      UnreadCounts counts,
+      Set<NotificationKind>? enabledKinds,
+      Future<Map<String, dynamic>> Function(Uri) fetchJson,
+      {bool onlyMissingDirect = false,
+      Set<String> mutedConversationKeys = const {}}) async {
+    final wantGroups = enabledKinds?.contains(NotificationKind.groups) == true;
+    final wantDirect = enabledKinds?.contains(NotificationKind.direct) == true;
+    final needsGroups = wantGroups && counts.groups == null;
+    final needsDirect =
+        wantDirect && (!onlyMissingDirect || (counts.direct ?? 0) == 0);
+    if (!wantGroups && !wantDirect) return counts;
+    if (onlyMissingDirect &&
+        !needsGroups &&
+        !needsDirect &&
+        mutedConversationKeys.isEmpty) return counts;
+    final json = await fetchJson(
+        Uri.https('m.weibo.cn', '/message/msglist', {'page': '1'}));
+    final totals = ChatApi.parseInboxUnreadTotals(json,
+        mutedConversationKeys: mutedConversationKeys);
+    if (totals == null)
+      return _withoutMutedKinds(counts, mutedConversationKeys);
+    final summaries = ChatApi.parseInboxUnreadSummaries(json,
+        mutedConversationKeys: mutedConversationKeys);
+    if (mutedConversationKeys.isNotEmpty) {
+      final all = ChatApi.parseInboxUnreadTotals(json)!;
+      int adjusted(int count, int raw, int filtered) =>
+          (count - (raw - filtered)).clamp(filtered, 0x7fffffff);
+      if (wantDirect && (counts.direct != null || all.direct > totals.direct)) {
+        counts = counts.withDirect(
+            adjusted(counts.direct ?? 0, all.direct, totals.direct));
+      }
+      if (wantGroups && counts.groups != null) {
+        counts = counts
+            .withGroups(adjusted(counts.groups!, all.groups, totals.groups));
+      }
+    }
+    return counts
+        .supplementInboxTotals(totals,
+            includeGroups: wantGroups, includeDirect: wantDirect)
+        .withChatPreviews(summaries);
   }
 
   void close() {

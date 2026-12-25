@@ -1,9 +1,15 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:image_picker/image_picker.dart' show XFile;
 import 'package:material_ui/material_ui.dart';
 
+import '../../detail/original_post_draft.dart';
 import '../../emoji/emoji_text.dart';
+import '../../feed/media_saver.dart';
+import '../../reading/media_cache.dart';
+import '../../reading/reading_history.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
 import '../../sharing/share_menu.dart';
@@ -13,10 +19,20 @@ import '../chat_group_page.dart';
 import '../chat_links.dart';
 import '../chat_recall_settings.dart';
 import 'chat_shared_helpers.dart';
+import 'chat_text_selection_sheet.dart';
 import 'chat_thread_controller.dart';
 import 'chat_thread_media.dart';
 
-enum _ChatMessageAction { copy, recall, reply, react, delete, forward }
+enum _ChatMessageAction {
+  copy,
+  recall,
+  reply,
+  react,
+  delete,
+  forward,
+  selectText,
+  forwardImage
+}
 
 Future<bool> confirmChatHistory(BuildContext context) {
   final strings = AppLocalizations.of(context) ??
@@ -69,7 +85,9 @@ class ChatThreadSheets {
         }
       }
     }
-    final forward = ShareScope.of(context)?.onSendToChat;
+    final scope = ShareScope.of(context);
+    final forward = scope?.onSendToChat;
+    final forwardImage = scope?.onSendPhotoToChat;
     final remote = controller.config.remote;
     final sentAt = message.sentAt;
     final canRecall = message.mine &&
@@ -85,6 +103,16 @@ class ChatThreadSheets {
               value: _ChatMessageAction.copy,
               label: strings.chatCopy,
               icon: Icons.copy_outlined),
+        if (trimmed.isNotEmpty && !strippedCardPlaceholders.contains(trimmed))
+          AppSheetAction(
+              value: _ChatMessageAction.selectText,
+              label: strings.chatSelectText,
+              icon: Icons.text_fields_rounded),
+        if (message.image != null && !message.deleted && forwardImage != null)
+          AppSheetAction(
+              value: _ChatMessageAction.forwardImage,
+              label: strings.chatForwardImage,
+              icon: Icons.photo_library_outlined),
         if (canRecall)
           AppSheetAction(
               value: _ChatMessageAction.recall,
@@ -121,6 +149,11 @@ class ChatThreadSheets {
         !controller.hasActiveMessage(message.id)) return;
     try {
       switch (action) {
+        case _ChatMessageAction.selectText:
+          await showChatTextSelectionSheet(context,
+              text: message.text, title: strings.chatSelectText);
+        case _ChatMessageAction.forwardImage:
+          await _forwardImage(message, forwardImage!);
         case _ChatMessageAction.copy:
           await Clipboard.setData(ClipboardData(text: copyable));
           if (mounted &&
@@ -181,6 +214,49 @@ class ChatThreadSheets {
         _messageFeedback(messageActionError(error, Copy.chatActionFailed));
       }
     }
+  }
+
+  Future<void> _forwardImage(ChatMessage message,
+      Future<void> Function(BuildContext, File) forward) async {
+    final store = ReadingScope.of(context);
+    final thread = controller.threadIdentity;
+    final uid = controller.config.api.uid;
+    final url = message.image!.fullUrl;
+    final uri = Uri.parse(url);
+    bool active() =>
+        mounted &&
+        controller.current &&
+        controller.threadIdentity == thread &&
+        controller.hasActiveMessage(message.id) &&
+        (store == null || store.owner.value == uid);
+    if (!active()) return;
+    if (store != null && MediaCache.allowed(uri)) {
+      final lease = await store.media.obtainLease(uid, url,
+          attachment: MediaCache.isPrivateAttachment(uri), isActive: active);
+      if (lease != null) {
+        Directory? temp;
+        try {
+          if (!active()) return;
+          // Cache paths can be extensionless. Detect the actual format without
+          // recompressing GIFs or changing the cached original.
+          temp = await Directory.systemTemp.createTemp('weibo-chat-forward-');
+          final photo = await OriginalPostDraftStore.stagePhoto(
+              XFile(lease.file.path), temp,
+              preserveOriginal: true);
+          if (context.mounted && active()) await forward(context, photo);
+          return;
+        } finally {
+          lease.release();
+          try {
+            await temp?.delete(recursive: true);
+          } on FileSystemException {}
+        }
+      }
+    }
+    await MediaSaver(store: store, isActive: active)
+        .withDownloadedFile<void>(url, (file, mime) async {
+      if (context.mounted && active()) await forward(context, file);
+    });
   }
 
   Future<String?> _pickReaction(ChatMessage message, AppLocalizations strings) {
@@ -260,9 +336,11 @@ class ChatThreadSheets {
         controller.config.remote != remote) return;
     final left = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
-        builder: (_) => ChatGroupPage(api: remote, id: thread.$2),
+        builder: (_) => ChatGroupPage(
+            api: remote, id: thread.$2, getJson: controller.config.api.getJson),
       ),
     );
+    controller.invalidateGroupInfo();
     if (left == true && mounted && controller.threadIdentity == thread) {
       Navigator.pop(context, true);
     }

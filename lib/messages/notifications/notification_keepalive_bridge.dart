@@ -17,16 +17,19 @@ class KeepAliveStatus {
 
 class KeepAliveTickResult {
   const KeepAliveTickResult({
+    this.notificationsSubmitted = 0,
     required this.nextDelayMs,
     required this.stopService,
     required this.cooldownUntilMs,
     required this.rateLimitedUntilMs,
   });
 
+  final int notificationsSubmitted;
   final int nextDelayMs, cooldownUntilMs, rateLimitedUntilMs;
   final bool stopService;
 
   Map<String, Object> toMap() => {
+        'notificationsSubmitted': notificationsSubmitted,
         'nextDelayMs': nextDelayMs,
         'stopService': stopService,
         'cooldownUntilMs': cooldownUntilMs,

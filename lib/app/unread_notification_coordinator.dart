@@ -10,6 +10,7 @@ import '../l10n/ui_text.dart';
 import '../messages/chat_api.dart';
 import '../messages/messages_api.dart';
 import '../messages/notifications/notification_types.dart';
+import '../messages/notifications/notification_unread_reader.dart';
 import '../messages/unread_counts.dart';
 import '../messages/unread_freshness.dart';
 import '../performance/background_work.dart';
@@ -27,7 +28,7 @@ mixin UnreadNotificationCoordinator
         BoardCatalogCoordinator,
         HomeFeedsCoordinator,
         OfficialSettingsCoordinator {
-  Future<void> openNotificationTarget(NotificationKind kind);
+  Future<void> openNotificationTarget(NotificationTap tap);
 
   bool _openingNotification = false;
   void notificationTapChanged() {
@@ -54,7 +55,7 @@ mixin UnreadNotificationCoordinator
         fingerprint == null) return;
     _openingNotification = true;
     try {
-      await runtime.dispatchTap(
+      await runtime.dispatchNotificationTap(
           verifiedUid: uid,
           verifiedFingerprint: fingerprint,
           current: () =>
@@ -62,8 +63,8 @@ mixin UnreadNotificationCoordinator
               accountSession.isLoggedIn &&
               accountSession.uid == uid &&
               mobileSession.loginFingerprint == fingerprint,
-          open: (kind) {
-            final route = openNotificationTarget(kind);
+          open: (tap) {
+            final route = openNotificationTarget(tap);
             unawaited(route.catchError((Object _) {
               DiagnosticLog.app.record(
                   DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
@@ -168,12 +169,9 @@ mixin UnreadNotificationCoordinator
     final runtime = widget.notifications;
     if (runtime != null) {
       final active = state == AppLifecycleState.resumed;
-      final recent = active ? Duration.zero : freshUnread.handoff;
-      final grace = state == AppLifecycleState.inactive &&
-              useBackgroundWork &&
-              recent < const Duration(seconds: 5)
-          ? const Duration(seconds: 5)
-          : recent;
+      final grace = state == AppLifecycleState.inactive && useBackgroundWork
+          ? const Duration(seconds: 3)
+          : Duration.zero;
       unawaited(runtime
           .setForeground(active, grace: grace)
           .catchError((Object _) {}));
@@ -391,6 +389,33 @@ mixin UnreadNotificationCoordinator
     return merged;
   }
 
+  Future<NotificationPreferences?> _notificationPreferences() async {
+    try {
+      return await widget.notifications?.store.read();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<UnreadCounts> _supplementInbox(
+      UnreadCounts counts, NotificationPreferences prefs, String uid,
+      {bool background = false}) async {
+    try {
+      final muted = await NotificationUnreadReader.mutedKeys(uid);
+      return await NotificationUnreadReader.supplementInbox(
+          counts,
+          prefs.kinds,
+          background
+              ? (uri) => transport.getJson(uri, background: true)
+              : getSessionJson,
+          mutedConversationKeys: muted,
+          onlyMissingDirect: background);
+    } catch (_) {
+      // Keep the primary counts even when the optional inbox read fails.
+      return counts;
+    }
+  }
+
   Future<void> refreshUnread(
       {bool automatic = false, bool polling = false}) async {
     final uid = accountSession.uid;
@@ -417,19 +442,23 @@ mixin UnreadNotificationCoordinator
     _readingUnread = request;
     try {
       final runtime = widget.notifications;
-      final epoch = await runtime?.store
-          .read()
-          .then<String?>((prefs) => prefs.epoch, onError: (Object _) => null);
-      if (!seen.isCurrent() ||
-          unreadRevision != currentUnreadRevision ||
-          lifecycleRevision != _unreadLifecycleRevision) return;
-      final result = await UnreadCounts.fetch(
+      bool current() =>
+          seen.isCurrent() &&
+          unreadRevision == currentUnreadRevision &&
+          lifecycleRevision == _unreadLifecycleRevision;
+      final prefs = await _notificationPreferences();
+      final epoch = prefs?.epoch;
+      if (!current()) return;
+      var result = await UnreadCounts.fetch(
           (uri) => transport.getJson(uri, background: true), uid);
-      if (!seen.isCurrent()) return;
+      if (!current()) return;
       unreadFailures = 0;
       unreadRetryAfter = null;
+      if (prefs != null && prefs.enabled && !transport.isRateLimited) {
+        result = await _supplementInbox(result, prefs, uid, background: true);
+      }
       await seen.ready;
-      if (seen.isCurrent() && unreadRevision == currentUnreadRevision) {
+      if (current()) {
         final merged = _applyUnreadCounts(result, seen);
         if (runtime != null && fingerprint != null && epoch != null)
           unawaited(runtime
@@ -479,25 +508,10 @@ mixin UnreadNotificationCoordinator
     if (!current()) return null;
     var counts = freshUnread.recent(identity.uid, generation, unreadRevision) ??
         await UnreadCounts.fetch(getSessionJson, identity.uid);
-    if (counts.groups == null && current()) {
-      final runtime = widget.notifications;
-      final prefs = await runtime?.store.read().then<NotificationPreferences?>(
-          (v) => v,
-          onError: (Object _) => null);
-      if (prefs != null &&
-          prefs.kinds.contains(NotificationKind.groups) &&
-          current()) {
-        try {
-          final msglist = await getSessionJson(
-              Uri.https('m.weibo.cn', '/message/msglist', {'page': '1'}));
-          final groupTotal = ChatApi.parseGroupUnreadTotal(msglist);
-          if (groupTotal != null) {
-            counts = counts.withGroups(groupTotal);
-          }
-        } catch (_) {
-          // Best-effort baseline for group unread counts.
-        }
-      }
+    if (!current()) return null;
+    final prefs = await _notificationPreferences();
+    if (prefs != null && current()) {
+      counts = await _supplementInbox(counts, prefs, identity.uid);
     }
     return (counts: counts, isCurrent: current);
   }

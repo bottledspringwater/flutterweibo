@@ -342,7 +342,15 @@ Future<PostImage?> _resolveImageLinkRedirect(Uri uri) async {
 }
 
 class PostBodyText extends StatefulWidget {
-  const PostBodyText({super.key, required this.post, this.style, this.onOpen});
+  const PostBodyText({
+    super.key,
+    required this.post,
+    this.style,
+    this.onOpen,
+    this.showFullTextLink = false,
+  });
+
+  final bool showFullTextLink;
 
   final WeiboPost post;
   final TextStyle? style;
@@ -375,8 +383,28 @@ class _PostBodyTextState extends State<PostBodyText> {
     final post = widget.post;
     final embed = post.shortLinks.isEmpty ? null : PostEmbedScope.of(context);
     final marker = _fullTextMarker(post);
+    var displayText = post.text;
+    ({int start, int end, VoidCallback? onTap})? trailing;
+    if (marker != null) {
+      trailing = (start: marker.start, end: marker.end, onTap: widget.onOpen);
+    } else if (widget.showFullTextLink && post.isLongText) {
+      final label = ui(context, Copy.viewFullText);
+      final base = post.text.trimRight();
+      if (base.isEmpty) {
+        displayText = label;
+        trailing = (start: 0, end: label.length, onTap: widget.onOpen);
+      } else {
+        final hasEllipsis = base.endsWith('…') || base.endsWith('...');
+        final isZh = Localizations.maybeLocaleOf(context)?.languageCode == 'zh' ||
+            label == '查看全文';
+        final prefix = hasEllipsis ? (isZh ? '' : ' ') : (isZh ? '……' : '… ');
+        displayText = '$base$prefix$label';
+        final start = base.length + prefix.length;
+        trailing = (start: start, end: displayText.length, onTap: widget.onOpen);
+      }
+    }
     return EmojiText(
-      post.text,
+      displayText,
       observed: post.emojiImages,
       mentions: post.mentionLinks,
       webLinks: post.shortLinks,
@@ -386,9 +414,7 @@ class _PostBodyTextState extends State<PostBodyText> {
           label == postImageLinkLabel && isPostImageLink(uri)
               ? () => unawaited(_openImage(uri))
               : null,
-      trailingAction: marker == null
-          ? null
-          : (start: marker.start, end: marker.end, onTap: widget.onOpen),
+      trailingAction: trailing,
       style: widget.style,
     );
   }
@@ -839,30 +865,19 @@ class _PostCardState extends State<PostCard> {
   }
 
   Widget _postText(WeiboPost post, TextStyle style, VoidCallback? onTap) {
-    final showLink = !widget.detailLayout &&
-        widget.showFullTextLink &&
-        post.isLongText &&
-        _fullTextMarker(post) == null;
     final body = AppLongPressDetector(
       onTap: onTap,
       onLongPress: _longPressOptions(post),
-      child: PostBodyText(post: post, style: style, onOpen: onTap),
+      child: PostBodyText(
+        post: post,
+        style: style,
+        onOpen: onTap,
+        showFullTextLink: !widget.detailLayout && widget.showFullTextLink,
+      ),
     );
-    if (widget.detailLayout) {
-      return FilterableSelection(enableTranslation: true, child: body);
-    }
-    if (!showLink) return body;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (post.text.isNotEmpty) body,
-        TextButton(
-          onPressed: onTap,
-          style: TextButton.styleFrom(padding: EdgeInsets.zero),
-          child: const UiText(Copy.viewFullText),
-        ),
-      ],
-    );
+    return widget.detailLayout
+        ? FilterableSelection(enableTranslation: true, child: body)
+        : body;
   }
 
   Widget _postLabel(IconData icon, String label) {
@@ -1152,16 +1167,21 @@ class _PostCardState extends State<PostCard> {
                                               CrossAxisAlignment.start,
                                           children: [
                                             retweetHeader(retweet),
-                                            const SizedBox(height: 6),
-                                            _postText(
-                                              retweet,
-                                              const TextStyle(
-                                                  fontSize: 14, height: 1.5),
-                                              onOpenRetweet == null
-                                                  ? null
-                                                  : () =>
-                                                      onOpenRetweet!(retweet),
-                                            ),
+                                            if (retweet.text.isNotEmpty ||
+                                                (!widget.detailLayout &&
+                                                    widget.showFullTextLink &&
+                                                    retweet.isLongText)) ...[
+                                              const SizedBox(height: 6),
+                                              _postText(
+                                                retweet,
+                                                const TextStyle(
+                                                    fontSize: 14, height: 1.5),
+                                                onOpenRetweet == null
+                                                    ? null
+                                                    : () =>
+                                                        onOpenRetweet!(retweet),
+                                              ),
+                                            ],
                                             if (quotedArticle
                                                 case final article?)
                                               PostArticleCard(article: article),

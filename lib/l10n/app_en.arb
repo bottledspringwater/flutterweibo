@@ -2503,5 +2503,34 @@
   "liveMenuDefaultMuteEnabled": "Mute live streams by default: On",
   "liveMenuDefaultMuteDisabled": "Mute live streams by default: Off",
   "liveDefaultMuteEnabledToast": "Live streams will start muted by default",
-  "liveDefaultMuteDisabledToast": "Live streams will start with sound on"
+  "liveDefaultMuteDisabledToast": "Live streams will start with sound on",
+  "chatStartNew": "New chat",
+  "chatStartConversation": "Start chat",
+  "chatPinConversation": "Pin chat",
+  "chatUnpinConversation": "Unpin chat",
+  "chatMuteConversation": "Mute notifications",
+  "chatUnmuteConversation": "Unmute notifications",
+  "chatMarkConversationRead": "Mark as read",
+  "chatDeleteConversation": "Delete chat",
+  "chatDeleteConversationConfirm": "Remove this chat and clear its message history?",
+  "chatRemoveFromListConfirm": "Hide this group from the chat list on this device without leaving the group?",
+  "chatGroupDescription": "Group description",
+  "chatGroupEditDescription": "Edit group description",
+  "chatGroupDescriptionEmpty": "No description",
+  "chatGroupTransferOwner": "Transfer ownership",
+  "chatGroupTransferOwnerConfirm": "Transfer group ownership to {name}? You will no longer be the group owner",
+  "@chatGroupTransferOwnerConfirm": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "chatSelectText": "Select text",
+  "chatMentionMember": "Mention member",
+  "chatMentionAll": "Everyone",
+  "chatTakePhoto": "Take photo",
+  "chatForwardImage": "Forward image",
+  "notificationHideDetails": "Hide message details in notifications",
+  "notificationHideDetailsSubtitle": "Show unread counts only without sender names or message previews"
 }

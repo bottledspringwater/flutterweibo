@@ -19,8 +19,7 @@ class AdaptivePollingPolicy {
       switch (consecutiveEmpty) {
         < 2 => _minDelay,
         < 4 => const Duration(minutes: 3),
-        < 6 => const Duration(minutes: 5),
-        _ => const Duration(minutes: 10),
+        _ => const Duration(minutes: 5),
       };
 
   static Duration nextDelay({

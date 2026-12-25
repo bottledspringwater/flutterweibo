@@ -6,9 +6,14 @@ import '../../l10n/app_localizations.dart';
 import 'notification_types.dart';
 import 'notification_text.dart';
 
-class NotificationPlatform implements NotificationDelivery {
+class NotificationPlatform
+    implements NotificationDelivery, NotificationSnippetSource {
+  @override
+  final NotificationSnippetLoader? loadSnippet;
   NotificationPlatform(
-      {required this.localizations, FlutterLocalNotificationsPlugin? plugin})
+      {required this.localizations,
+      this.loadSnippet,
+      FlutterLocalNotificationsPlugin? plugin})
       : _plugin = plugin ?? FlutterLocalNotificationsPlugin();
   static const _settingsChannel = MethodChannel('weibo/notification_settings');
   static bool get supportsBatteryOptimizationSettings =>
@@ -158,20 +163,29 @@ class NotificationPlatform implements NotificationDelivery {
   Future<void> show(NotificationNotice notice) async {
     await initialize();
     final s = await localizations();
-    final title = notificationKindLabel(s, notice.kind);
+    final label = notificationKindLabel(s, notice.kind);
+    final preview = notice.messagePreview;
+    final body =
+        notice.senderTitle != null && preview != null && preview.isNotEmpty
+            ? (notice.count > 1 && notice.chatId != null
+                ? '[${notice.count}] $preview'
+                : preview)
+            : notice.senderTitle == null &&
+                    notice.kind == NotificationKind.followers
+                ? s.notificationFollowerCount(notice.count)
+                : s.notificationUnreadCount(notice.count);
     final span = DiagnosticLog.app.begin(DiagnosticEvent.notificationDelivery,
         target: DiagnosticTarget.background);
     try {
       await _plugin.show(
           id: notice.id,
-          title: title,
-          body: notice.kind == NotificationKind.followers
-              ? s.notificationFollowerCount(notice.count)
-              : s.notificationUnreadCount(notice.count),
+          title: notice.senderTitle ?? label,
+          body: body,
           payload: notice.encode(),
           notificationDetails: NotificationDetails(
               android: AndroidNotificationDetails(
-                  'weibo_messages_v2_${notice.kind.name}', title,
+                  'weibo_messages_v2_${notice.kind.name}', label,
+                  groupKey: 'weibo.group.${notice.kind.name}',
                   importance: Importance.high,
                   priority: Priority.high,
                   visibility: NotificationVisibility.private,

@@ -158,7 +158,7 @@ void main() {
     expect(viewer.images.single.fullUrl, _image);
   });
 
-  testWidgets('long posts without a marker keep the separate full-text button',
+  testWidgets('long posts without a marker show an inline full-text link',
       (tester) async {
     var opened = false;
     await tester.pumpWidget(_app(PostCard(
@@ -168,8 +168,50 @@ void main() {
       showFullTextLink: true,
       onOpen: () => opened = true,
     )));
-    await tester.tap(find.text('查看全文'));
+    expect(find.byType(TextButton), findsNothing);
+    final line = _richLine('还有后续……查看全文');
+    final label = _span(line, '查看全文');
+    expect(label.style?.color, _primary);
+    expect(label.style?.fontWeight, FontWeight.w500);
+    expect(label.recognizer, isNotNull);
+    await _tapLabel(tester, line, '查看全文');
     expect(opened, isTrue);
+  });
+
+  testWidgets('full-text link reuses ellipsis and preserves image offsets',
+      (tester) async {
+    var opened = false;
+    await tester.pumpWidget(_app(PostCard(
+      post: const WeiboPost(
+        id: '123',
+        author: '读者',
+        text: '看图 查看图片… ',
+        shortLinks: {'3:7': _short},
+        isLongText: true,
+      ),
+      showMetrics: false,
+      showFullTextLink: true,
+      onOpen: () => opened = true,
+    )));
+    final line = _richLine('看图 查看图片…查看全文');
+    final image = _span(line, '查看图片');
+    expect(image.style?.color, _primary);
+    expect(image.recognizer, isNotNull);
+    expect(_span(line, '查看全文').recognizer, isNotNull);
+    await _tapLabel(tester, line, '查看全文');
+    expect(opened, isTrue);
+  });
+
+  testWidgets('detail layout skips the generated full-text link', (tester) async {
+    await tester.pumpWidget(_app(const PostCard(
+      post: WeiboPost(
+          id: '123', author: '读者', text: '还有后续', isLongText: true),
+      showMetrics: false,
+      showFullTextLink: true,
+      detailLayout: true,
+    )));
+    expect(_richLine('还有后续'), findsOneWidget);
+    expect(_richLine('还有后续……查看全文'), findsNothing);
   });
 
   for (final suffix in ['...全文', '…全文', ' 全文']) {

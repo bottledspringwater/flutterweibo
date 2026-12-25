@@ -4,6 +4,8 @@ import '../../emoji/emoji_text.dart';
 import '../../emoji/safe_emoji_text.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
+import '../../feed/feed_data.dart' show extractBareWebLinks;
+import '../../profile/profile_navigation.dart';
 import '../../reading/cached_image.dart';
 import '../../ui/app_theme_data.dart' show appCardRadius;
 import '../../ui/app_ui.dart';
@@ -118,6 +120,18 @@ class ChatMessageTile extends StatelessWidget {
       );
     }
     final showText = showMessageText(message, links);
+    final renderedText =
+        showText ? localizeChatFallback(context, message.text) : '';
+    final profileCallback = profileTap(context,
+        uid: message.senderUid,
+        name: message.sender,
+        avatar: message.senderAvatar,
+        getJson: controller.config.api.getJson);
+    final member = controller.config.chat.group &&
+        !message.mine &&
+        message.sender.trim().isNotEmpty;
+    final sender = SafeEmojiText(localizeChatFallback(context, message.sender),
+        style: Theme.of(context).textTheme.labelSmall);
     final replyRef =
         message.deleted ? null : _resolvedReplyRef(context, message, strings);
     const radius = BorderRadius.all(Radius.circular(appCardRadius));
@@ -143,13 +157,17 @@ class ChatMessageTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (controller.config.chat.group &&
-                    !message.mine &&
-                    message.sender.isNotEmpty)
-                  SafeEmojiText(localizeChatFallback(context, message.sender),
-                      style: Theme.of(context).textTheme.labelSmall),
+                if (member)
+                  profileCallback == null
+                      ? sender
+                      : GestureDetector(
+                          key: ValueKey('chat-sender-name-${message.id}'),
+                          onTap: profileCallback,
+                          child: sender),
                 if (showText)
-                  EmojiText(localizeChatFallback(context, message.text)),
+                  EmojiText(renderedText,
+                      webLinks: extractBareWebLinks(renderedText),
+                      onOpenWeb: media.openInlineUri),
                 if (message.attachment case final attachment?
                     when !message.deleted)
                   media.attachmentBubble(message, attachment),
@@ -242,11 +260,20 @@ class ChatMessageTile extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsetsDirectional.only(end: 8),
-          child: CachedAvatar(
-            url: url,
-            radius: 16,
-            child: const Icon(Icons.person_outline, size: 18),
-          ),
+          child: GestureDetector(
+              key: Key('chat-member-avatar-${message.id}'),
+              onTap: profileCallback,
+              onLongPress: member
+                  ? () {
+                      AppHaptics.medium(context);
+                      controller.insertMention(message.sender);
+                    }
+                  : null,
+              child: CachedAvatar(
+                url: url,
+                radius: 16,
+                child: const Icon(Icons.person_outline, size: 18),
+              )),
         ),
         Flexible(child: bubbleWithTimestamp),
       ],
