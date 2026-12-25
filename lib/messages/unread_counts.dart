@@ -16,6 +16,9 @@ class UnreadCounts {
       this.direct,
       this.groups,
       this.chatPreviews = const [],
+      this.inboxFetched = false,
+      this.rawDirect,
+      this.rawGroups,
       this.completeMentions = true});
 
   final int? comments,
@@ -27,8 +30,24 @@ class UnreadCounts {
       direct,
       groups;
   final List<ChatUnreadSummary> chatPreviews;
-  UnreadCounts withChatPreviews(List<ChatUnreadSummary> previews) =>
-      _copy(chatPreviews: previews);
+  final bool inboxFetched;
+  final int? rawDirect, rawGroups;
+
+  UnreadCounts withChatPreviews(List<ChatUnreadSummary> previews,
+          {bool inboxFetched = true, (int?,)? rawDirect, (int?,)? rawGroups}) =>
+      _copy(
+          chatPreviews: previews,
+          inboxFetched: inboxFetched,
+          rawDirect: rawDirect,
+          rawGroups: rawGroups);
+
+  UnreadCounts withInboxMetadata(
+          {bool? inboxFetched, (int?,)? rawDirect, (int?,)? rawGroups}) =>
+      _copy(
+          inboxFetched: inboxFetched,
+          rawDirect: rawDirect,
+          rawGroups: rawGroups);
+
   final bool completeMentions;
   Map<NotificationKind, int?> get notificationCounters => {
         NotificationKind.comments: comments,
@@ -76,11 +95,17 @@ class UnreadCounts {
           int? mentionComments,
           bool? completeMentions,
           List<ChatUnreadSummary>? chatPreviews,
+          bool? inboxFetched,
+          (int?,)? rawDirect,
+          (int?,)? rawGroups,
           (int?,)? followers,
           (int?,)? direct,
           (int?,)? groups}) =>
       UnreadCounts(
         chatPreviews: chatPreviews ?? this.chatPreviews,
+        inboxFetched: inboxFetched ?? this.inboxFetched,
+        rawDirect: rawDirect == null ? this.rawDirect : rawDirect.$1,
+        rawGroups: rawGroups == null ? this.rawGroups : rawGroups.$1,
         comments: comments ?? this.comments,
         likes: likes ?? this.likes,
         mentions: mentions ?? this.mentions,

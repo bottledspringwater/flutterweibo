@@ -114,7 +114,9 @@ Future<({NotificationBackgroundRunner runner, bool completed})>
                 localizations: () => notificationLocalizations(store)),
         load: (identity) async {
           final prefs = await store.read();
-          return reader.read(identity, enabledKinds: prefs.kinds);
+          return reader.read(identity,
+              enabledKinds: prefs.kinds,
+              baseline: ignoreBackoff ? null : await store.inboxBaseline());
         },
         diagnostics: DiagnosticLog.app,
         onCancel: reader.close,

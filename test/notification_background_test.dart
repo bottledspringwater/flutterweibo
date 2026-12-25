@@ -3,6 +3,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutterweibo/session/cookie_backup.dart';
+import 'package:flutterweibo/messages/unread_counts.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/messages/notifications/notification_types.dart';
 import 'package:flutterweibo/messages/notifications/notification_unread_reader.dart';
@@ -36,6 +37,92 @@ class _Backup implements CookieBackup {
 }
 
 void main() {
+  test(
+      'onlyMissingDirect distinguishes zero from unknown and force bypasses it',
+      () async {
+    var calls = 0;
+    Future<Map<String, dynamic>> inbox(Uri _) async {
+      calls++;
+      return {'ok': 1, 'data': []};
+    }
+
+    const kinds = {NotificationKind.direct};
+    await NotificationUnreadReader.supplementInbox(
+        const UnreadCounts(direct: 0), kinds, inbox,
+        onlyMissingDirect: true);
+    expect(calls, 0);
+    await NotificationUnreadReader.supplementInbox(
+        const UnreadCounts(), kinds, inbox,
+        onlyMissingDirect: true);
+    expect(calls, 1);
+    await NotificationUnreadReader.supplementInbox(
+        const UnreadCounts(direct: 0), kinds, inbox,
+        onlyMissingDirect: true,
+        forceInbox: true,
+        baseline: const NotificationInboxBaseline(lastInboxReadAtMs: 1));
+    expect(calls, 2);
+  });
+
+  test('foreground fallback waits five minutes and retries an invalid inbox',
+      () async {
+    final start = DateTime.utc(2026);
+    var calls = 0;
+    Future<UnreadCounts> tick(int seconds) =>
+        NotificationUnreadReader.supplementInbox(
+            const UnreadCounts(), {NotificationKind.groups}, (_) async {
+          calls++;
+          return {'ok': calls == 1 ? 0 : 1, 'data': []};
+        },
+            baseline: NotificationInboxBaseline(
+                lastInboxReadAtMs: start.millisecondsSinceEpoch),
+            now: start.add(Duration(seconds: seconds)),
+            groupPollInterval:
+                NotificationUnreadReader.foregroundGroupFallbackInterval);
+    expect((await tick(299)).inboxFetched, isFalse);
+    expect(calls, 0);
+    expect((await tick(300)).inboxFetched, isFalse);
+    expect((await tick(301)).inboxFetched, isTrue);
+    expect(calls, 2);
+  });
+
+  for (final (label, dm, age, kinds, fetch) in [
+    ('quiet DM', 0, 1, {NotificationKind.direct}, false),
+    ('new DM', 2, 1, {NotificationKind.direct}, true),
+    ('missing groups before deadline', 0, 14, {NotificationKind.groups}, false),
+    ('missing groups at deadline', 0, 15, {NotificationKind.groups}, true),
+  ]) {
+    test('inbox polling for $label', () async {
+      final seen = <Uri>[];
+      final reader = NotificationUnreadReader(
+          backup: _Backup(),
+          request: (uri, _) async {
+            seen.add(uri);
+            return {
+              'ok': 1,
+              'data':
+                  uri.path == '/api/remind/unread' ? {'uid': '1', 'dm': dm} : []
+            };
+          });
+      addTearDown(reader.close);
+      final start = DateTime.utc(2026);
+      final result = await reader.read(
+          NotificationIdentity(
+              uid: '1',
+              fingerprint: sha256.convert(utf8.encode('credential')).toString(),
+              userAgent: 'agent'),
+          enabledKinds: kinds,
+          baseline: NotificationInboxBaseline(
+              lastRawDirect: 0,
+              lastInboxReadAtMs: start.millisecondsSinceEpoch),
+          now: start.add(Duration(minutes: age)));
+      expect(seen.map((uri) => uri.path),
+          ['/api/remind/unread', if (fetch) '/message/msglist']);
+      if (fetch) expect(seen.last.query, 'page=1');
+      expect((result.inboxFetched, result.rawDirect, result.rawGroups),
+          (fetch, dm, null));
+    });
+  }
+
   test(
       'headless reader uses frozen secure cookies for only unread and never writes or clears them',
       () async {

@@ -15,6 +15,25 @@ class EmojiEntry {
   final String? categoryEn;
 }
 
+typedef EmojiThemeSection = ({String title, List<String> tokens});
+
+class EmojiPickerSections {
+  const EmojiPickerSections({
+    required this.popular,
+    required this.others,
+    required this.themes,
+    required this.more,
+  });
+
+  final List<String> popular;
+  final List<String> others;
+  final List<EmojiThemeSection> themes;
+  final List<String> more;
+
+  bool get isEmpty =>
+      popular.isEmpty && others.isEmpty && themes.isEmpty && more.isEmpty;
+}
+
 class EmojiCatalog {
   EmojiCatalog._(Map<String, EmojiEntry> entries, {this.updatedAt})
       : entries = Map.unmodifiable(entries);
@@ -36,6 +55,153 @@ class EmojiCatalog {
     'emoji': 'Emoji',
   };
 
+  static String? _bundledCategoryForUrl(String url) {
+    final segments = Uri.tryParse(url)?.pathSegments ?? const <String>[];
+    return segments.length > 1
+        ? _bundledGroups[segments[segments.length - 2]]
+        : null;
+  }
+
+  static String _normalizedUrl(String url) {
+    final q = url.indexOf('?');
+    final hash = url.indexOf('#');
+    if (q >= 0 && (hash < 0 || q < hash)) return url.substring(0, q);
+    return hash < 0 ? url : url.substring(0, hash);
+  }
+
+  static String _inner(String token) =>
+      token.length >= 2 && token.startsWith('[') && token.endsWith(']')
+          ? token.substring(1, token.length - 1)
+          : token;
+
+  static const _popularCategories = {
+    'PC热门表情',
+    '热门',
+    '默认',
+    '常用',
+    'Default',
+    'Popular'
+  };
+  static const _otherCategories = {
+    '其他',
+    '心情',
+    'Emoji',
+    'Other',
+    'Others',
+    'Mood'
+  };
+  static final _year = RegExp(r'^(20\d\d)_');
+  EmojiPickerSections? _sectionsZh;
+  EmojiPickerSections? _sectionsEn;
+
+  EmojiPickerSections pickerSectionsFor({String? languageCode}) {
+    if (languageCode?.toLowerCase().startsWith('en') == true) {
+      return _sectionsEn ??= _buildSections(preferEn: true);
+    }
+    return _sectionsZh ??= _buildSections(preferEn: false);
+  }
+
+  EmojiPickerSections _buildSections({required bool preferEn}) {
+    final popular = <String>[];
+    final others = <String>[];
+    final themes = <String, List<String>>{};
+    final visibleUrls = <String>{};
+    for (final MapEntry(key: token, value: emoji) in entries.entries) {
+      if (!emoji.visible) continue;
+      visibleUrls.add(_normalizedUrl(emoji.url));
+      final zh = emoji.category ?? _bundledCategoryForUrl(emoji.url) ?? '常用';
+      final display = preferEn && emoji.categoryEn?.isNotEmpty == true
+          ? emoji.categoryEn!
+          : zh;
+      if (_popularCategories.contains(zh) ||
+          _popularCategories.contains(display)) {
+        popular.add(token);
+      } else if (_otherCategories.contains(zh) ||
+          _otherCategories.contains(display)) {
+        others.add(token);
+      } else {
+        (themes[display] ??= []).add(token);
+      }
+    }
+    return EmojiPickerSections(
+      popular: List.unmodifiable(popular),
+      others: List.unmodifiable(others),
+      themes: List.unmodifiable([
+        for (final group in themes.entries)
+          (title: group.key, tokens: List<String>.unmodifiable(group.value)),
+      ]),
+      more: _moreTokens(visibleUrls, preferEn: preferEn),
+    );
+  }
+
+  List<String> _moreTokens(Set<String> visibleUrls, {required bool preferEn}) {
+    final aliases = <String, List<String>>{};
+    for (final item in entries.entries) {
+      if (item.value.visible) continue;
+      final url = _normalizedUrl(item.value.url);
+      if (!visibleUrls.contains(url)) (aliases[url] ??= []).add(item.key);
+    }
+    final ranked = <({String token, int year, int modern, int index})>[];
+    for (final (index, group) in aliases.entries.indexed) {
+      final token = group.value.firstWhere(
+        (token) => _inner(token).codeUnits.every((c) => c < 128) == preferEn,
+        orElse: () => group.value.first,
+      );
+      final url = group.key;
+      final filename = url.substring(url.lastIndexOf('/') + 1);
+      final year =
+          int.tryParse(_year.firstMatch(filename)?.group(1) ?? '') ?? 0;
+      final modern =
+          filename.contains('_mobile') || url.contains('/m/emoticon/');
+      ranked.add(
+          (token: token, year: year, modern: modern ? 1 : 0, index: index));
+    }
+    ranked.sort((a, b) {
+      if (a.year != b.year) return b.year.compareTo(a.year);
+      if (a.modern != b.modern) return b.modern.compareTo(a.modern);
+      return a.index.compareTo(b.index);
+    });
+    return List.unmodifiable(ranked.map((item) => item.token));
+  }
+
+  List<String> searchTokens(String query, {String? languageCode}) {
+    final q = query
+        .trim()
+        .replaceAll('[', '')
+        .replaceAll(']', '')
+        .trim()
+        .toLowerCase();
+    if (q.isEmpty) return const [];
+    // Ordered buckets preserve catalog order within each tier and visibility.
+    final buckets = List.generate(8, (_) => <String>[]);
+    bool matches(String? category) =>
+        category?.toLowerCase().contains(q) == true;
+    for (final MapEntry(key: token, value: emoji) in entries.entries) {
+      final inner = _inner(token).toLowerCase();
+      final int tier;
+      if (inner == q) {
+        tier = 0;
+      } else if (inner.startsWith(q)) {
+        tier = 1;
+      } else if (inner.contains(q)) {
+        tier = 2;
+      } else if (matches(emoji.category) ||
+          matches(emoji.categoryEn) ||
+          matches(_bundledCategoryForUrl(emoji.url))) {
+        tier = 3;
+      } else {
+        continue;
+      }
+      buckets[tier * 2 + (emoji.visible ? 0 : 1)].add(token);
+    }
+    final seen = <String>{};
+    return [
+      for (final bucket in buckets)
+        for (final token in bucket)
+          if (seen.add(_normalizedUrl(entries[token]!.url))) token,
+    ];
+  }
+
   Map<String, List<String>> get pickerGroups => pickerGroupsFor();
 
   Map<String, List<String>> pickerGroupsFor({String? languageCode}) {
@@ -45,15 +211,10 @@ class EmojiCatalog {
     for (final item in entries.entries) {
       final emoji = item.value;
       if (!emoji.visible) continue;
-      final path = Uri.parse(emoji.url).pathSegments;
       final enCategory = preferEn ? emoji.categoryEn : null;
       final category = (enCategory != null && enCategory.isNotEmpty)
           ? enCategory
-          : (emoji.category ??
-              (path.length > 1
-                  ? _bundledGroups[path[path.length - 2]]
-                  : null) ??
-              '常用');
+          : (emoji.category ?? _bundledCategoryForUrl(emoji.url) ?? '常用');
       (groups[category] ??= []).add(item.key);
     }
     return groups;
@@ -152,6 +313,18 @@ class EmojiCatalog {
         ],
       });
 
+  static EmojiEntry _preserveBundled(EmojiEntry bundled, EmojiEntry? remote) =>
+      EmojiEntry._(
+        remote?.url ?? bundled.url,
+        bundled.visible,
+        bundled.asset,
+        bundled.category ??
+            remote?.category ??
+            _bundledCategoryForUrl(bundled.url) ??
+            '常用',
+        bundled.categoryEn ?? remote?.categoryEn,
+      );
+
   EmojiCatalog restore(EmojiCatalog cache) {
     final merged = <String, EmojiEntry>{};
     for (final item in cache.entries.entries) {
@@ -168,8 +341,8 @@ class EmojiCatalog {
     for (final item in entries.entries) {
       if (item.value.asset == null || merged.containsKey(item.key)) continue;
       if (merged.length >= maxEntries) break;
-      merged[item.key] = cache.updatedAt == null
-          ? item.value
+      merged[item.key] = cache.updatedAt == null || item.value.visible
+          ? _preserveBundled(item.value, cache.entries[item.key])
           : EmojiEntry._(item.value.url, false, item.value.asset);
     }
     for (final item in cache.entries.entries) {
@@ -386,7 +559,11 @@ class EmojiCatalog {
     for (final item in entries.entries) {
       if (item.value.asset == null || merged.containsKey(item.key)) continue;
       if (merged.length >= maxEntries) break;
-      merged[item.key] = EmojiEntry._(item.value.url, false, item.value.asset);
+      final remote = incoming[item.key];
+      merged[item.key] = item.value.visible
+          ? _preserveBundled(item.value, remote)
+          : EmojiEntry._(
+              remote?.url ?? item.value.url, false, item.value.asset);
     }
     for (final item in incoming.entries) {
       if (merged.containsKey(item.key)) continue;

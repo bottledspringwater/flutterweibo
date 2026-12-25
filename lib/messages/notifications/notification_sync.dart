@@ -136,7 +136,9 @@ class NotificationSync {
       final permitted = !background || await delivery.granted();
       if (!current()) return result(BackgroundCheckReason.sessionChanged);
       final persisted = await store.observe(lease, counts.notificationCounters,
-          chatSummaries: counts.chatPreviews,
+          chatSummaries: counts.inboxFetched ? counts.chatPreviews : null,
+          rawDirect: counts.rawDirect,
+          rawGroups: counts.rawGroups,
           notify: background && permitted,
           isActive: current);
       if (!current()) return result(BackgroundCheckReason.sessionChanged);
