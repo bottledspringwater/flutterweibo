@@ -28,6 +28,7 @@ Map<String, Object> incident(int at, {String id = 'ab12'}) => {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2026, 11, 28, 10);
+  final privateHome = ['', 'Users', 'private'].join('/');
 
   test(
       'schema strips private payload and invalid frames, retaining original version',
@@ -40,7 +41,7 @@ void main() {
         'message': 'private conversation',
         'frames': [
           'java:com.flutterweibo.app.MainActivity.onCreate:42',
-          '/var/empty/private/account/password.dart:42',
+          '$privateHome/account/password.dart:42',
           'https://weibo.com/?token=secret',
           'image:12345678-1234-1234-1234-123456789abc:1234',
         ]
@@ -243,7 +244,7 @@ void main() {
     await runtime.start();
     final stack = StackTrace.fromString(
         '#0 App.run (package:flutterweibo/main.dart:42:5)\n'
-        '#1 private (/var/empty/private/password.dart:2:3)');
+        '#1 private ($privateHome/password.dart:2:3)');
     FlutterError.onError!(
         FlutterErrorDetails(exception: StateError('secret'), stack: stack));
     expect(
