@@ -479,6 +479,8 @@ mixin UnreadNotificationCoordinator
               groupsCounter: result.groups,
               lastRawDirect: result.rawDirect,
               lastRawGroups: result.rawGroups,
+              mutedSignature: result.mutedSignature ??
+                  (result.inboxFetched ? '' : previous?.mutedSignature),
               lastInboxReadAtMs: result.inboxFetched
                   ? DateTime.now().millisecondsSinceEpoch
                   : previous?.lastInboxReadAtMs ?? 0);

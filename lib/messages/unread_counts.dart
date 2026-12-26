@@ -19,6 +19,7 @@ class UnreadCounts {
       this.inboxFetched = false,
       this.rawDirect,
       this.rawGroups,
+      this.mutedSignature,
       this.completeMentions = true});
 
   final int? comments,
@@ -32,21 +33,30 @@ class UnreadCounts {
   final List<ChatUnreadSummary> chatPreviews;
   final bool inboxFetched;
   final int? rawDirect, rawGroups;
+  final String? mutedSignature;
 
   UnreadCounts withChatPreviews(List<ChatUnreadSummary> previews,
-          {bool inboxFetched = true, (int?,)? rawDirect, (int?,)? rawGroups}) =>
+          {bool inboxFetched = true,
+          (int?,)? rawDirect,
+          (int?,)? rawGroups,
+          (String?,)? mutedSignature}) =>
       _copy(
           chatPreviews: previews,
           inboxFetched: inboxFetched,
           rawDirect: rawDirect,
-          rawGroups: rawGroups);
+          rawGroups: rawGroups,
+          mutedSignature: mutedSignature);
 
   UnreadCounts withInboxMetadata(
-          {bool? inboxFetched, (int?,)? rawDirect, (int?,)? rawGroups}) =>
+          {bool? inboxFetched,
+          (int?,)? rawDirect,
+          (int?,)? rawGroups,
+          (String?,)? mutedSignature}) =>
       _copy(
           inboxFetched: inboxFetched,
           rawDirect: rawDirect,
-          rawGroups: rawGroups);
+          rawGroups: rawGroups,
+          mutedSignature: mutedSignature);
 
   final bool completeMentions;
   Map<NotificationKind, int?> get notificationCounters => {
@@ -98,6 +108,7 @@ class UnreadCounts {
           bool? inboxFetched,
           (int?,)? rawDirect,
           (int?,)? rawGroups,
+          (String?,)? mutedSignature,
           (int?,)? followers,
           (int?,)? direct,
           (int?,)? groups}) =>
@@ -106,6 +117,8 @@ class UnreadCounts {
         inboxFetched: inboxFetched ?? this.inboxFetched,
         rawDirect: rawDirect == null ? this.rawDirect : rawDirect.$1,
         rawGroups: rawGroups == null ? this.rawGroups : rawGroups.$1,
+        mutedSignature:
+            mutedSignature == null ? this.mutedSignature : mutedSignature.$1,
         comments: comments ?? this.comments,
         likes: likes ?? this.likes,
         mentions: mentions ?? this.mentions,

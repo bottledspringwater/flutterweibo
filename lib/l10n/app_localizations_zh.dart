@@ -5158,4 +5158,113 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get notificationHideDetailsSubtitle => '锁屏与横幅仅显示未读数量，不展示发送者与正文预览';
+
+  @override
+  String get mediaSaveAllOriginals => '保存全部原图';
+
+  @override
+  String mediaSaveAllOriginalsCount(int count) {
+    return '保存全部原图（$count）';
+  }
+
+  @override
+  String mediaSaveUnsavedOnlyCount(int count) {
+    return '仅保存未保存的图片（$count）';
+  }
+
+  @override
+  String mediaResaveAllCount(int count) {
+    return '重新保存全部（$count）';
+  }
+
+  @override
+  String mediaBatchAlreadySavedMessage(int count) {
+    return '这 $count 张原图均已保存到相册，要重新保存吗？';
+  }
+
+  @override
+  String mediaBatchSavingProgress(int current, int total) {
+    return '正在保存原图（$current/$total）';
+  }
+
+  @override
+  String mediaBatchSavedAll(int count) {
+    return '已保存全部 $count 张原图';
+  }
+
+  @override
+  String mediaBatchSavedPartial(int saved, int total, int failed) {
+    return '已保存 $saved/$total 张，$failed 张保存失败';
+  }
+
+  @override
+  String get videoQuality => '清晰度';
+
+  @override
+  String get videoQualityAuto => '自动';
+
+  @override
+  String videoQualitySwitched(String quality) {
+    return '已切换清晰度：$quality';
+  }
+
+  @override
+  String get videoQualityUnavailable => '当前视频暂无更多清晰度可选';
+
+  @override
+  String get videoQualityFailedFallback => '所选清晰度暂不可用，已切回自动';
+
+  @override
+  String get videoSubtitles => '字幕';
+
+  @override
+  String get videoSubtitlesOff => '关闭字幕';
+
+  @override
+  String get videoSubtitlesOriginal => '原文字幕';
+
+  @override
+  String get videoSubtitlesTranslated => '字幕翻译（译中）';
+
+  @override
+  String videoSubtitlesTranslatedLang(String language) {
+    return '字幕翻译（$language译中）';
+  }
+
+  @override
+  String get videoSubtitlesEnabledToast => '已开启字幕';
+
+  @override
+  String get videoSubtitlesDisabledToast => '已关闭字幕';
+
+  @override
+  String get videoSubtitlesLoadFailed => '字幕加载失败，请重试';
+
+  @override
+  String get pollVoteAction => '投票';
+
+  @override
+  String get pollVoteSubmitted => '投票成功';
+
+  @override
+  String get pollVoteCancel => '撤回投票';
+
+  @override
+  String get pollVoteCancelConfirm => '确定要撤回本次投票吗？';
+
+  @override
+  String get pollVoteCancelled => '已撤回投票';
+
+  @override
+  String pollSelectAtLeast(int count) {
+    return '请至少选择 $count 项';
+  }
+
+  @override
+  String pollSelectAtMost(int count) {
+    return '最多只能选择 $count 项';
+  }
+
+  @override
+  String get pollVotedSelectionBadge => '已选';
 }

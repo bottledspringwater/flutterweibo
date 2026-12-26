@@ -9,6 +9,8 @@ import '../ui/app_ui.dart';
 import 'feed_data.dart';
 import 'weibo_live_api.dart' show localizeWeiboMediaTitle;
 
+export 'post_poll_card.dart';
+
 class PostEmbedScope extends InheritedWidget {
   const PostEmbedScope({
     super.key,
@@ -52,7 +54,7 @@ class PostArticleCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scope = PostEmbedScope.of(context);
-    return _EmbedSurface(
+    return PostEmbedSurface(
       onPressed: () {
         final generation = scope?.sessionGeneration?.call();
         Navigator.of(context).push(MaterialPageRoute<void>(
@@ -144,7 +146,7 @@ class PostLiveCard extends StatelessWidget {
       strings,
       author: live.author,
     );
-    return _EmbedSurface(
+    return PostEmbedSurface(
       onPressed: scope != null && uri != null
           ? () => scope.onOpenWeb(context, uri)
           : null,
@@ -243,187 +245,8 @@ class PostPollDetailScope extends InheritedWidget {
       detail != oldWidget.detail;
 }
 
-class PostPollCard extends StatelessWidget {
-  const PostPollCard({
-    super.key,
-    required this.poll,
-    this.compact,
-  });
-
-  final PostPoll poll;
-  final bool? compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final effectiveCompact = compact ?? !PostPollDetailScope.isDetail(context);
-    final scope = PostEmbedScope.of(context);
-    final url = webUrl(poll.url);
-    final uri = url == null ? null : Uri.parse(url);
-    final canOpen = scope != null && uri != null;
-    final strings = _strings(context);
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final statusStyle = theme.textTheme.labelSmall?.copyWith(
-      color: colors.onSurfaceVariant,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    final left = poll.expiresAt?.difference(DateTime.now());
-    final ended = poll.ended == true || (left != null && left <= Duration.zero);
-    final remaining = poll.remaining ??
-        (left == null || ended
-            ? null
-            : left.inDays >= 1
-                ? strings.pollDaysLeft(left.inDays)
-                : left.inHours >= 1
-                    ? strings.pollHoursLeft(left.inHours)
-                    : strings.pollMinutesLeft(left.inMinutes.clamp(1, 59)));
-    final metadata = [
-      if (poll.participants case final count?) strings.pollParticipants(count),
-      if (poll.multiple case final multiple?)
-        multiple ? strings.pollMultiple : strings.pollSingle,
-      if (!ended && remaining != null) remaining,
-    ];
-    final allVotesKnown = poll.options.every((option) => option.votes != null);
-    final voteTotal = allVotesKnown
-        ? poll.options.fold(0, (sum, option) => sum + option.votes!)
-        : 0;
-    final isUnvoted = poll.options.every(
-      (option) => (option.votes ?? 0) == 0 && (option.fraction ?? 0) == 0,
-    );
-    final isTruncated =
-        effectiveCompact && isUnvoted && poll.options.length > 4;
-    final visibleOptions = isTruncated ? poll.options.take(3) : poll.options;
-    return _EmbedSurface(
-      onPressed: canOpen ? () => scope.onOpenWeb(context, uri) : null,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(strings.pollCardLabel, style: statusStyle),
-          const SizedBox(height: 3),
-          SafeEmojiText(poll.title,
-              style: theme.textTheme.titleSmall
-                  ?.copyWith(fontWeight: FontWeight.w700)),
-          for (final option in visibleOptions)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: _PollOptionRow(
-                option: option,
-                fraction: option.fraction ??
-                    (voteTotal > 0 ? option.votes! / voteTotal : null),
-              ),
-            ),
-          if (isTruncated)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                strings.pollMoreOptionsCount(poll.options.length),
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  fontWeight: FontWeight.w500,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-          if (metadata.isNotEmpty ||
-              ended ||
-              poll.ended == false ||
-              remaining != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(spacing: 8, runSpacing: 3, children: [
-                if (ended || poll.ended == false || remaining != null)
-                  AppBadge(
-                      label: ended ? strings.pollEnded : strings.pollOngoing,
-                      pill: true,
-                      backgroundColor: colors.surfaceContainerHighest,
-                      foregroundColor: colors.onSurfaceVariant),
-                for (final label in metadata) Text(label, style: statusStyle),
-              ]),
-            ),
-          if (canOpen)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Row(
-                children: [
-                  Flexible(
-                      child: Text(strings.pollOpenWeb,
-                          style: theme.textTheme.labelMedium
-                              ?.copyWith(color: colors.primary))),
-                  const SizedBox(width: 4),
-                  Icon(Icons.open_in_new_rounded,
-                      size: 14, color: colors.primary),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PollOptionRow extends StatelessWidget {
-  const _PollOptionRow({required this.option, required this.fraction});
-  final PostPollOption option;
-  final double? fraction;
-
-  @override
-  Widget build(BuildContext context) {
-    final strings = _strings(context);
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final metrics = [
-      if (option.votes case final votes?) strings.pollVotes(votes),
-      if (option.fraction case final ratio?)
-        strings.pollPercent((ratio * 100).toStringAsFixed(
-            ratio == 0 || ratio >= .1 || ratio * 100 == (ratio * 100).round()
-                ? 0
-                : 1)),
-    ];
-    return ClipRRect(
-      borderRadius:
-          const BorderRadius.all(Radius.circular(appMediaThumbRadius)),
-      child: ColoredBox(
-        color: colors.surfaceContainerHigh,
-        child: Stack(
-          children: [
-            if (fraction case final value? when value.isFinite && value > 0)
-              Positioned.fill(
-                child: FractionallySizedBox(
-                  widthFactor: value.clamp(0, 1),
-                  alignment: AlignmentDirectional.centerStart,
-                  child:
-                      ColoredBox(color: colors.primary.withValues(alpha: .12)),
-                ),
-              ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              child: Row(
-                children: [
-                  Expanded(
-                      child: SafeEmojiText(option.text,
-                          style: theme.textTheme.bodyMedium)),
-                  if (metrics.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Flexible(
-                        child: Text(metrics.join(' · '),
-                            textAlign: TextAlign.end,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures()
-                                ]))),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _EmbedSurface extends StatelessWidget {
-  const _EmbedSurface({required this.child, this.onPressed});
+class PostEmbedSurface extends StatelessWidget {
+  const PostEmbedSurface({super.key, required this.child, this.onPressed});
   final Widget child;
   final VoidCallback? onPressed;
 

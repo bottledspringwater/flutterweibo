@@ -5,6 +5,9 @@ import 'package:share_plus/share_plus.dart';
 import '../detail/post_actions.dart';
 import '../detail/post_detail_api.dart';
 import '../detail/text_translation.dart';
+import '../feed/batch_media_saver.dart';
+import '../feed/feed_data.dart' show PostImage;
+import '../feed/saved_image_tracker.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/reading_history.dart';
 import 'post_share_page.dart';
@@ -32,7 +35,7 @@ class ShareScope extends InheritedWidget {
       systemShare != oldWidget.systemShare;
 }
 
-enum _ShareChoice { chat, text, link, system, poster, translate }
+enum _ShareChoice { chat, text, link, system, poster, translate, saveAllImages }
 
 Future<void> showShareMenu(BuildContext context, ShareContent content,
     {PosterGetJson? getJson,
@@ -41,6 +44,9 @@ Future<void> showShareMenu(BuildContext context, ShareContent content,
       lookupAppLocalizations(const Locale('zh'));
   final scope = ShareScope.of(context);
   final post = content.post;
+  final postImages = post == null
+      ? const <PostImage>[]
+      : collectPostOriginalImages(post);
   final store = post == null ? null : ReadingScope.of(context);
   final generation =
       post == null ? null : PostActions.maybeOf(context)?.generation;
@@ -79,6 +85,12 @@ Future<void> showShareMenu(BuildContext context, ShareContent content,
           label: strings.shareLongImage,
           icon: Icons.image_outlined,
         ),
+      if (postImages.length >= 2)
+        AppSheetAction(
+          value: _ShareChoice.saveAllImages,
+          label: strings.mediaSaveAllOriginalsCount(postImages.length),
+          icon: Icons.collections_outlined,
+        ),
     ],
     footerAction: AppSheetAction(
       value: _ShareChoice.system,
@@ -112,6 +124,9 @@ Future<void> showShareMenu(BuildContext context, ShareContent content,
             systemShare: scope?.systemShare,
           ),
         ));
+      case _ShareChoice.saveAllImages:
+        if (!session.isCurrent) return;
+        await saveAllOriginalImages(context, postImages);
       case _ShareChoice.system:
         final box = context.findRenderObject();
         final origin = box is RenderBox && box.hasSize

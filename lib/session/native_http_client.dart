@@ -70,6 +70,8 @@ class NativeWeiboHttpClient implements HttpClient {
   final HttpClient Function() _fallbackFactory;
   HttpClient? _fallbackClient;
   bool _closed = false;
+  bool _forceClosed = false;
+  final _activeRequests = <NativeHttpClientRequest>{};
   int _nextId = 0;
   static int _instanceSeed = 0;
   late final String _idPrefix =
@@ -104,8 +106,12 @@ class NativeWeiboHttpClient implements HttpClient {
       throw ArgumentError.value(url, 'url', 'Unsupported scheme');
     }
     if (_channelUnavailable) return _fallback.openUrl(method, url);
-    return NativeHttpClientRequest._(
+    final request = NativeHttpClientRequest._(
         this, method.toUpperCase(), url, '$_idPrefix-${_nextId++}');
+    _activeRequests.add(request);
+    unawaited(request._done.future.then((_) => _activeRequests.remove(request),
+        onError: (_, __) => _activeRequests.remove(request)));
+    return request;
   }
 
   @override
@@ -157,6 +163,12 @@ class NativeWeiboHttpClient implements HttpClient {
   @override
   void close({bool force = false}) {
     _closed = true;
+    if (force) {
+      _forceClosed = true;
+      for (final req in _activeRequests.toList()) {
+        req.abort(const HttpException('Client closed forcefully'));
+      }
+    }
     _fallbackClient?.close(force: force);
   }
 
@@ -349,6 +361,10 @@ class NativeHttpClientRequest implements HttpClientRequest {
   Future<void> _send() async {
     try {
       await _pendingStream;
+      if (_client._forceClosed) {
+        abort(const HttpException('Client closed forcefully'));
+        return;
+      }
       if (_aborted || _done.isCompleted) return;
       final body = _body.takeBytes();
       final timeout = _client.requestTimeout;

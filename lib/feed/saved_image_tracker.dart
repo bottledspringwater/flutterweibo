@@ -108,7 +108,7 @@ class SavedImageTracker {
   final _keys = LinkedHashSet<String>();
   Future<Directory?> Function()? _directoryOverride;
   Directory? _pinnedDirectory;
-  Future<void> _serial = Future.value();
+  Future<void>? _serial;
 
   bool hasSavedSync(String url) => _keys.contains(canonicalImageKey(url));
 
@@ -149,7 +149,7 @@ class SavedImageTracker {
     }
     if (_directoryOverride == null && _pinnedDirectory == null)
       return Future.value();
-    return _serial = _serial.then((_) async {
+    Future<void> persist() async {
       try {
         final directory = _pinnedDirectory ?? await _directoryOverride?.call();
         if (directory == null) return;
@@ -161,7 +161,11 @@ class SavedImageTracker {
       } catch (_) {
         // An album write remains successful even if history cannot be persisted.
       }
-    });
+    }
+
+    final previous = _serial;
+    return _serial =
+        previous == null ? persist() : previous.then((_) => persist());
   }
 
   @visibleForTesting
@@ -175,6 +179,6 @@ class SavedImageTracker {
     _keys.clear();
     _directoryOverride = null;
     _pinnedDirectory = null;
-    _serial = Future.value();
+    _serial = null;
   }
 }

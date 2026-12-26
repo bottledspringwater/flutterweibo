@@ -1923,5 +1923,120 @@
   "chatTakePhoto": "拍照",
   "chatForwardImage": "转发图片",
   "notificationHideDetails": "通知隐藏消息详情",
-  "notificationHideDetailsSubtitle": "锁屏与横幅仅显示未读数量，不展示发送者与正文预览"
+  "notificationHideDetailsSubtitle": "锁屏与横幅仅显示未读数量，不展示发送者与正文预览",
+  "mediaSaveAllOriginals": "保存全部原图",
+  "mediaSaveAllOriginalsCount": "保存全部原图（{count}）",
+  "@mediaSaveAllOriginalsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaSaveUnsavedOnlyCount": "仅保存未保存的图片（{count}）",
+  "@mediaSaveUnsavedOnlyCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaResaveAllCount": "重新保存全部（{count}）",
+  "@mediaResaveAllCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaBatchAlreadySavedMessage": "这 {count} 张原图均已保存到相册，要重新保存吗？",
+  "@mediaBatchAlreadySavedMessage": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaBatchSavingProgress": "正在保存原图（{current}/{total}）",
+  "@mediaBatchSavingProgress": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaBatchSavedAll": "已保存全部 {count} 张原图",
+  "@mediaBatchSavedAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaBatchSavedPartial": "已保存 {saved}/{total} 张，{failed} 张保存失败",
+  "@mediaBatchSavedPartial": {
+    "placeholders": {
+      "saved": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "videoQuality": "清晰度",
+  "videoQualityAuto": "自动",
+  "videoQualitySwitched": "已切换清晰度：{quality}",
+  "@videoQualitySwitched": {
+    "placeholders": {
+      "quality": {
+        "type": "String"
+      }
+    }
+  },
+  "videoQualityUnavailable": "当前视频暂无更多清晰度可选",
+  "videoQualityFailedFallback": "所选清晰度暂不可用，已切回自动",
+  "videoSubtitles": "字幕",
+  "videoSubtitlesOff": "关闭字幕",
+  "videoSubtitlesOriginal": "原文字幕",
+  "videoSubtitlesTranslated": "字幕翻译（译中）",
+  "videoSubtitlesTranslatedLang": "字幕翻译（{language}译中）",
+  "@videoSubtitlesTranslatedLang": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "videoSubtitlesEnabledToast": "已开启字幕",
+  "videoSubtitlesDisabledToast": "已关闭字幕",
+  "videoSubtitlesLoadFailed": "字幕加载失败，请重试",
+  "pollVoteAction": "投票",
+  "pollVoteSubmitted": "投票成功",
+  "pollVoteCancel": "撤回投票",
+  "pollVoteCancelConfirm": "确定要撤回本次投票吗？",
+  "pollVoteCancelled": "已撤回投票",
+  "pollSelectAtLeast": "请至少选择 {count} 项",
+  "@pollSelectAtLeast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pollSelectAtMost": "最多只能选择 {count} 项",
+  "@pollSelectAtMost": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pollVotedSelectionBadge": "已选"
 }
