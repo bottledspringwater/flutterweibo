@@ -11,8 +11,10 @@ import '../feed/feed_data.dart';
 import '../feed/image_viewer.dart';
 import '../feed/live_photo_indicator.dart';
 import '../feed/post_card.dart';
+import '../feed/post_embed_cards.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
+import '../session/content_web_page.dart';
 import '../supertopics/supertopic_link.dart';
 import '../widgets/auto_pagination.dart';
 import 'profile_sections.dart';
@@ -145,6 +147,13 @@ Future<void> openProfileSectionLink(BuildContext context, String uid,
                       : null),
               getJson: getJson)));
     } else if (['https', 'http'].contains(uri.scheme) && uri.userInfo.isEmpty) {
+      if (isWeiboContentUri(uri)) {
+        final embed = context.getInheritedWidgetOfExactType<PostEmbedScope>();
+        if (embed != null) {
+          embed.onOpenWeb(context, uri);
+          return;
+        }
+      }
       final opened = await launchUrl(uri, mode: LaunchMode.inAppBrowserView);
       if (!opened)
         throw const FeedException(Copy.noUsableContentReturnedTryAgainLater);

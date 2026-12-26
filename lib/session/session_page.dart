@@ -519,7 +519,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
         },
       );
 
-  Widget _buildWebView() => InAppWebView(
+  Widget _buildWebView(BuildContext context) => InAppWebView(
         initialUrlRequest: URLRequest(url: WebUri(_initialUri.toString())),
         initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
@@ -529,6 +529,10 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
             preferredContentMode: widget.session.site == WeiboSite.desktop
                 ? UserPreferredContentMode.DESKTOP
                 : UserPreferredContentMode.RECOMMENDED,
+            underPageBackgroundColor:
+                Theme.of(context).brightness == Brightness.dark
+                    ? Theme.of(context).colorScheme.surface
+                    : null,
             // Android must follow the original SSO navigation
             // without the plugin cancelling and reloading it.
             useShouldOverrideUrlLoading:
@@ -614,7 +618,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     return Stack(
       fit: StackFit.expand,
       children: [
-        _buildWebView(),
+        _buildWebView(context),
         if (navigationError != null)
           ColoredBox(
             color: Theme.of(context).colorScheme.surface,

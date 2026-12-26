@@ -5267,4 +5267,10 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get pollVotedSelectionBadge => '已选';
+
+  @override
+  String get webPageOriginalColors => '切换为网页原色';
+
+  @override
+  String get webPageDarkAdaptation => '开启网页暗黑适配';
 }

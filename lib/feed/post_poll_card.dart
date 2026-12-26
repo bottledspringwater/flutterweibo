@@ -32,9 +32,8 @@ class PostPollCard extends StatelessWidget {
         builder: (context, _) {
           final mobile = api?.generation?.call();
           final desktop = api?.desktopGeneration?.call();
-          final effective = PollVoteStateCache.shared.lookup(poll.id,
-                  mobileGeneration: mobile, desktopGeneration: desktop) ??
-              poll;
+          final effective = PollVoteStateCache.shared.resolve(poll,
+              mobileGeneration: mobile, desktopGeneration: desktop);
           return _PollBody(
               key: ValueKey((poll.id ?? poll.title, mobile, desktop)),
               poll: effective,

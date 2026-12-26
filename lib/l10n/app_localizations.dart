@@ -10016,6 +10016,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Voted'**
   String get pollVotedSelectionBadge;
+
+  /// No description provided for @webPageOriginalColors.
+  ///
+  /// In en, this message translates to:
+  /// **'Show original page colors'**
+  String get webPageOriginalColors;
+
+  /// No description provided for @webPageDarkAdaptation.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable dark page adaptation'**
+  String get webPageDarkAdaptation;
 }
 
 class _AppLocalizationsDelegate

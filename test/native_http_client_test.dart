@@ -349,5 +349,24 @@ void main() {
       expect(ref('https://m.weibo.cn/api/config', WeiboSite.mobile),
           Uri.parse('https://m.weibo.cn/'));
     });
+
+    test('abort cancels active addStream subscription without buffering further chunks',
+        () async {
+      final client = NativeWeiboHttpClient();
+      addTearDown(() => client.close(force: true));
+      var cancelled = false;
+      final controller = StreamController<List<int>>(onCancel: () {
+        cancelled = true;
+      });
+      final req = await client.postUrl(Uri.parse('https://m.weibo.cn/upload'));
+      final streamFuture = req.addStream(controller.stream);
+      controller.add([1, 2, 3]);
+      await Future<void>.delayed(Duration.zero);
+      req.abort(StateError('stop upload'));
+      await streamFuture;
+      expect(cancelled, isTrue);
+      await expectLater(req.done, throwsA(isA<StateError>()));
+      await controller.close();
+    });
   });
 }

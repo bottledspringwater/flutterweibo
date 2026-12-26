@@ -2,6 +2,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
+import 'web_dark_mode.dart';
 
 bool isWeiboContentUri(Uri? uri) =>
     uri != null &&
@@ -42,6 +43,7 @@ class ContentWebPage extends StatefulWidget {
 }
 
 class _ContentWebPageState extends State<ContentWebPage> {
+  final _dark = WebDarkModeController();
   bool _closing = false;
 
   @override
@@ -49,6 +51,12 @@ class _ContentWebPageState extends State<ContentWebPage> {
     super.initState();
     widget.sessionChanges.addListener(_checkSession);
     _checkSession();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _dark.syncTheme(Theme.of(context), _buildSettings);
   }
 
   @override
@@ -64,12 +72,26 @@ class _ContentWebPageState extends State<ContentWebPage> {
   @override
   void dispose() {
     widget.sessionChanges.removeListener(_checkSession);
+    _dark.dispose();
     super.dispose();
   }
 
+  InAppWebViewSettings _buildSettings(Color underPageColor) =>
+      InAppWebViewSettings(
+        useShouldOverrideUrlLoading: true,
+        allowFileAccess: false,
+        allowContentAccess: false,
+        thirdPartyCookiesEnabled: false,
+        mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
+        forceDark: ForceDark.OFF,
+        algorithmicDarkeningAllowed: false,
+        underPageBackgroundColor: underPageColor,
+      );
+
   void _checkSession() {
-    if (!mounted || widget.openedGeneration == widget.sessionGeneration())
+    if (!mounted || widget.openedGeneration == widget.sessionGeneration()) {
       return;
+    }
     _close();
   }
 
@@ -92,18 +114,22 @@ class _ContentWebPageState extends State<ContentWebPage> {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('zh'));
     return Scaffold(
-      appBar: AppBar(title: Text(strings.weibo)),
+      appBar: AppBar(
+        title: Text(strings.weibo),
+        actions: [
+          WebDarkModeToggleButton(
+            controller: _dark,
+            buildSettings: _buildSettings,
+            strings: strings,
+          ),
+        ],
+      ),
       body: SafeArea(
         top: false,
-        child: InAppWebView(
+        child: WebDarkModeView(
+          controller: _dark,
           initialUrlRequest: URLRequest(url: WebUri(widget.target.toString())),
-          initialSettings: InAppWebViewSettings(
-            useShouldOverrideUrlLoading: true,
-            allowFileAccess: false,
-            allowContentAccess: false,
-            thirdPartyCookiesEnabled: false,
-            mixedContentMode: MixedContentMode.MIXED_CONTENT_NEVER_ALLOW,
-          ),
+          buildSettings: _buildSettings,
           onLoadStart: (_, url) {
             if (!isWeiboContentUri(url?.uriValue)) _close();
           },

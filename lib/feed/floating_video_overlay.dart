@@ -96,12 +96,24 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     _syncNowPlaying(force: true);
   }
 
+  void _guardPlayer(
+    FloatingVideoSession target,
+    Future<void> Function(VideoPlayerController controller) action,
+  ) {
+    unawaited(() async {
+      if (!identical(_session, target)) return;
+      try {
+        await action(target.controller);
+      } catch (_) {}
+    }());
+  }
+
   void _syncLooping() {
     final s = _session;
     if (s == null || !s.controller.value.isInitialized || s.video.isLive) {
       return;
     }
-    unawaited(s.controller.setLooping(VideoPlaybackSettings.loopVideo.value));
+    _guardPlayer(s, (c) => c.setLooping(VideoPlaybackSettings.loopVideo.value));
   }
 
   static const _mediaOwnerId = 'floating';
@@ -625,7 +637,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
         VideoPlaybackSettings.backgroundExitBehavior.value ==
             VideoExitBehavior.floatingWindow &&
         s.controller.value.isPlaying) {
-      unawaited(s.controller.pause());
+      _guardPlayer(s, (c) => c.pause());
     }
     _wasInPip = inPip;
     _syncKeepScreenOn();
@@ -637,9 +649,9 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     if (s == null) return;
     switch (command.action) {
       case MediaRemoteAction.play:
-        unawaited(s.controller.play());
+        _guardPlayer(s, (c) => c.play());
       case MediaRemoteAction.pause:
-        unawaited(s.controller.pause());
+        _guardPlayer(s, (c) => c.pause());
       case MediaRemoteAction.togglePlayPause:
         unawaited(togglePlayPause());
       case MediaRemoteAction.seekForward:
@@ -657,11 +669,11 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
           _pausedForNativePip = false;
           if (!s.video.isLive) {
             if (command.positionMs case final ms? when ms >= 0) {
-              unawaited(s.controller.seekTo(Duration(milliseconds: ms)));
+              _guardPlayer(s, (c) => c.seekTo(Duration(milliseconds: ms)));
             }
           }
           if (command.isPlaying == true) {
-            unawaited(s.controller.play());
+            _guardPlayer(s, (c) => c.play());
           }
         }
     }
@@ -690,7 +702,7 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     if (!_foreground &&
         !_allowsBackgroundPlayback &&
         s.controller.value.isPlaying) {
-      unawaited(s.controller.pause());
+      _guardPlayer(s, (c) => c.pause());
     }
   }
 

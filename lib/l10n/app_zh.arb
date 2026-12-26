@@ -2038,5 +2038,7 @@
       }
     }
   },
-  "pollVotedSelectionBadge": "已选"
+  "pollVotedSelectionBadge": "已选",
+  "webPageOriginalColors": "切换为网页原色",
+  "webPageDarkAdaptation": "开启网页暗黑适配"
 }

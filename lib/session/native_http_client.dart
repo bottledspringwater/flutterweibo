@@ -246,6 +246,9 @@ class NativeHttpClientRequest implements HttpClientRequest {
   final _body = BytesBuilder(copy: true);
   final _done = Completer<HttpClientResponse>();
   Future<void>? _pendingStream;
+  StreamSubscription<List<int>>? _streamSub;
+  Completer<void>? _streamCompleter;
+  HttpClientRequest? _fallbackRequest;
   bool _listened = false;
   bool _closing = false;
   bool _aborted = false;
@@ -279,9 +282,39 @@ class NativeHttpClientRequest implements HttpClientRequest {
   @override
   Future<void> addStream(Stream<List<int>> stream) {
     _checkWritable();
-    final operation = stream.forEach(_body.add);
-    _pendingStream = operation;
-    return operation;
+    if (_aborted || _done.isCompleted || _client._forceClosed) {
+      return Future.error(
+          _abortError ?? const HttpException('Request has been aborted'));
+    }
+    final completer = Completer<void>();
+    _streamCompleter = completer;
+    late final StreamSubscription<List<int>> sub;
+    sub = stream.listen(
+      (chunk) {
+        if (_aborted || _done.isCompleted || _client._forceClosed) {
+          if (identical(_streamSub, sub)) _streamSub = null;
+          if (identical(_streamCompleter, completer)) _streamCompleter = null;
+          unawaited(sub.cancel().then<void>((_) {}, onError: (Object _) {}));
+          if (!completer.isCompleted) completer.complete();
+          return;
+        }
+        _body.add(chunk);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (identical(_streamSub, sub)) _streamSub = null;
+        if (identical(_streamCompleter, completer)) _streamCompleter = null;
+        if (!completer.isCompleted) completer.completeError(error, stackTrace);
+      },
+      onDone: () {
+        if (identical(_streamSub, sub)) _streamSub = null;
+        if (identical(_streamCompleter, completer)) _streamCompleter = null;
+        if (!completer.isCompleted) completer.complete();
+      },
+      cancelOnError: true,
+    );
+    _streamSub = sub;
+    _pendingStream = completer.future;
+    return completer.future;
   }
 
   @override
@@ -312,6 +345,20 @@ class NativeHttpClientRequest implements HttpClientRequest {
     if (_aborted || _done.isCompleted) return;
     _aborted = true;
     _abortError = exception ?? const HttpException('Request has been aborted');
+    final sub = _streamSub;
+    _streamSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel().then<void>((_) {}, onError: (Object _) {}));
+    }
+    final streamCompleter = _streamCompleter;
+    _streamCompleter = null;
+    if (streamCompleter != null && !streamCompleter.isCompleted) {
+      streamCompleter.complete();
+    }
+    _body.clear();
+    final fallback = _fallbackRequest;
+    _fallbackRequest = null;
+    fallback?.abort(_abortError, stackTrace);
     if (_dispatched) {
       unawaited(_client._channel
           .invokeMethod<void>('abort', {'requestId': _id}).then<void>((_) {},
@@ -416,24 +463,33 @@ class NativeHttpClientRequest implements HttpClientRequest {
 
   Future<HttpClientResponse> _viaFallback(Uint8List body) async {
     final request = await _client._fallback.openUrl(method, uri);
-    request.followRedirects = followRedirects;
-    request.maxRedirects = maxRedirects;
-    request.persistentConnection = persistentConnection;
-    headers.forEach((name, values) {
-      if (const {'host', 'content-length', 'transfer-encoding'}
-          .contains(name)) {
-        return;
-      }
-      for (final value in values) {
-        request.headers.add(headers._originalName(name), value);
-      }
-    });
-    request.cookies.addAll(cookies);
-    if (body.isNotEmpty) {
-      request.contentLength = body.length;
-      request.add(body);
+    if (_aborted || _done.isCompleted || _client._forceClosed) {
+      request.abort(_abortError);
+      throw _abortError ?? const HttpException('Request has been aborted');
     }
-    return request.close();
+    _fallbackRequest = request;
+    try {
+      request.followRedirects = followRedirects;
+      request.maxRedirects = maxRedirects;
+      request.persistentConnection = persistentConnection;
+      headers.forEach((name, values) {
+        if (const {'host', 'content-length', 'transfer-encoding'}
+            .contains(name)) {
+          return;
+        }
+        for (final value in values) {
+          request.headers.add(headers._originalName(name), value);
+        }
+      });
+      request.cookies.addAll(cookies);
+      if (body.isNotEmpty) {
+        request.contentLength = body.length;
+        request.add(body);
+      }
+      return await request.close();
+    } finally {
+      if (identical(_fallbackRequest, request)) _fallbackRequest = null;
+    }
   }
 
   Object _mapPlatformError(PlatformException error, Duration timeout) {

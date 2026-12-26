@@ -164,27 +164,52 @@ class WebImTransport {
     Future<List<web.Cookie>> Function() read, {
     Duration attemptTimeout = _cookieAttemptTimeout,
     int maxAttempts = _cookieMaxAttempts,
+    Duration? totalBudget,
     Future<void> Function()? beforeAttempt,
     Future<void> Function()? onTimeout,
   }) {
     assert(maxAttempts >= 1);
+    final watch = totalBudget == null ? null : (Stopwatch()..start());
     return _serializeNativeCookieOp(() async {
       Object? lastError;
       StackTrace? lastStack;
+      Duration stepTimeout() {
+        if (totalBudget == null || watch == null) return attemptTimeout;
+        final remaining = totalBudget - watch.elapsed;
+        final minSlice = attemptTimeout < const Duration(milliseconds: 10)
+            ? const Duration(milliseconds: 1)
+            : const Duration(milliseconds: 5);
+        if (remaining <= Duration.zero || remaining < minSlice) {
+          Error.throwWithStackTrace(
+              lastError ?? TimeoutException('Cookie read budget exhausted'),
+              lastStack ?? StackTrace.current);
+        }
+        return remaining < attemptTimeout ? remaining : attemptTimeout;
+      }
+
       for (var attempt = 0; attempt < maxAttempts; attempt++) {
         if (beforeAttempt != null) {
+          final prepareTimeout = stepTimeout();
           try {
-            await beforeAttempt().timeout(attemptTimeout);
+            await beforeAttempt().timeout(prepareTimeout);
+          } on TimeoutException catch (e, s) {
+            lastError = e;
+            lastStack = s;
           } catch (_) {}
         }
+        final readTimeout = stepTimeout();
         try {
-          return await read().timeout(attemptTimeout);
+          return await read().timeout(readTimeout);
         } on TimeoutException catch (e, s) {
           lastError = e;
           lastStack = s;
           if (attempt + 1 < maxAttempts && onTimeout != null) {
+            final recoverTimeout = stepTimeout();
             try {
-              await onTimeout().timeout(attemptTimeout);
+              await onTimeout().timeout(recoverTimeout);
+            } on TimeoutException catch (te, ts) {
+              lastError = te;
+              lastStack = ts;
             } catch (_) {}
           }
         }
@@ -266,6 +291,7 @@ class WebImTransport {
       readCookiesWithRetry(
         () => web.CookieManager.instance()
             .getCookies(url: web.WebUri(uri.toString())),
+        totalBudget: const Duration(seconds: 18),
         beforeAttempt: _acquireIosCookieKeepAlive,
         onTimeout: () => _acquireIosCookieKeepAlive(forceRestart: true),
       );

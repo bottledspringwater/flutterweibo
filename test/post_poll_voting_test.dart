@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart' show PostDetailCache;
@@ -321,5 +322,86 @@ void main() {
     await tap('Option 1');
     await tap('Vote');
     expect(server.writes.single.$2['vote_items'], '5,1');
+  });
+
+  test('PollVoteStateCache lets fresher server snapshots win and enforces TTL and LRU bounds',
+      () {
+    final t0 = DateTime.utc(2026, 12, 26, 12);
+    withClock(Clock.fixed(t0), () {
+      for (var i = 0; i < PollVoteStateCache.maxEntries + 5; i++) {
+        final item = PostPoll.fromVoteObject({...vote(selected: '1'), 'id': i})!;
+        cache.record(item, mobileGeneration: 1, desktopGeneration: 1);
+      }
+      // Oldest 5 entries were evicted.
+      for (var i = 0; i < 5; i++) {
+        expect(cache.lookup('$i', mobileGeneration: 1, desktopGeneration: 1),
+            isNull);
+      }
+      expect(cache.lookup('5', mobileGeneration: 1, desktopGeneration: 1),
+          isNotNull);
+    });
+
+    cache.clear();
+    final votedLocal = PostPoll.fromVoteObject({
+      ...vote(selected: '1'),
+      'part_info': 10,
+      'vote_list': [
+        for (var i = 1; i <= 5; i++)
+          {
+            'id': i,
+            'content': 'Option $i',
+            'selected': i == 1 ? '1' : 0,
+            'part_num': i == 1 ? 10 : 0,
+          }
+      ],
+    })!;
+    final staleUnvoted = PostPoll.fromVoteObject(vote())!;
+    final fresherServer = PostPoll.fromVoteObject({
+      ...vote(selected: '1'),
+      'part_info': 15,
+      'vote_list': [
+        for (var i = 1; i <= 5; i++)
+          {
+            'id': i,
+            'content': 'Option $i',
+            'selected': i == 1 ? '1' : 0,
+            'part_num': i == 1 ? 12 : (i == 2 ? 3 : 0),
+          }
+      ],
+    })!;
+    final endedServer =
+        PostPoll.fromVoteObject({...vote(), 'state': 0, 'part_info': 20})!;
+
+    withClock(Clock.fixed(t0), () {
+      cache.record(votedLocal, mobileGeneration: 1, desktopGeneration: 1);
+      // Pre-vote card still receives the cached vote.
+      expect(
+          cache.resolve(staleUnvoted, mobileGeneration: 1, desktopGeneration: 1),
+          same(votedLocal));
+      // Fresher server snapshot with matching selection & updated totals wins and clears cache.
+      expect(
+          cache.resolve(fresherServer,
+              mobileGeneration: 1, desktopGeneration: 1),
+          same(fresherServer));
+      expect(cache.lookup('81', mobileGeneration: 1, desktopGeneration: 1),
+          isNull);
+
+      // Ended poll from server supersedes local open vote cache.
+      cache.record(votedLocal, mobileGeneration: 1, desktopGeneration: 1);
+      expect(
+          cache.resolve(endedServer, mobileGeneration: 1, desktopGeneration: 1),
+          same(endedServer));
+      expect(cache.lookup('81', mobileGeneration: 1, desktopGeneration: 1),
+          isNull);
+    });
+
+    // TTL expires after 10 minutes.
+    withClock(Clock.fixed(t0), () {
+      cache.record(votedLocal, mobileGeneration: 1, desktopGeneration: 1);
+    });
+    withClock(Clock.fixed(t0.add(const Duration(minutes: 11))), () {
+      expect(cache.lookup('81', mobileGeneration: 1, desktopGeneration: 1),
+          isNull);
+    });
   });
 }

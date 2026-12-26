@@ -964,5 +964,23 @@ void main() {
       );
       expect(calls, 2);
     });
+
+    test('enforces totalBudget across queued retries without exceeding caller budget',
+        () async {
+      var calls = 0;
+      await expectLater(
+        WebImTransport.readCookiesWithRetry(
+          () {
+            calls++;
+            return Completer<List<Cookie>>().future;
+          },
+          attemptTimeout: const Duration(milliseconds: 40),
+          maxAttempts: 5,
+          totalBudget: const Duration(milliseconds: 65),
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+      expect(calls, lessThanOrEqualTo(2));
+    });
   });
 }

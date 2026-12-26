@@ -5701,4 +5701,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get pollVotedSelectionBadge => 'Voted';
+
+  @override
+  String get webPageOriginalColors => 'Show original page colors';
+
+  @override
+  String get webPageDarkAdaptation => 'Enable dark page adaptation';
 }

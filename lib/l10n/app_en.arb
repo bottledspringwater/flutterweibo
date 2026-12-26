@@ -2652,5 +2652,7 @@
       }
     }
   },
-  "pollVotedSelectionBadge": "Voted"
+  "pollVotedSelectionBadge": "Voted",
+  "webPageOriginalColors": "Show original page colors",
+  "webPageDarkAdaptation": "Enable dark page adaptation"
 }
