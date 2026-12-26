@@ -715,9 +715,20 @@ void main() {
             ),
           );
 
+      Future<void> pumpUntil(bool Function() done) async {
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (!done() && DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+      }
+
       await tester.pumpWidget(buildHost(visible: true));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pumpAndSettle();
+      await pumpUntil(() =>
+          fetchCount >= 1 &&
+          find.text('缓存转发通知').evaluate().isNotEmpty &&
+          find.byType(CircularProgressIndicator).evaluate().isEmpty);
       final fetchesBeforeRevisit = fetchCount;
       expect(fetchesBeforeRevisit, greaterThanOrEqualTo(1));
       expect(find.text('缓存转发通知'), findsOneWidget);
@@ -727,8 +738,10 @@ void main() {
       await tester.pumpWidget(buildHost(visible: false));
       await tester.pump();
       await tester.pumpWidget(buildHost(visible: true));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      await tester.pumpAndSettle();
+      await pumpUntil(() =>
+          fetchCount > fetchesBeforeRevisit &&
+          find.text('恢复后最新转发').evaluate().isNotEmpty &&
+          find.byType(CircularProgressIndicator).evaluate().isEmpty);
       expect(fetchCount, greaterThan(fetchesBeforeRevisit));
       expect(find.text('恢复后最新转发'), findsOneWidget);
     });
