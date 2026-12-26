@@ -5,8 +5,10 @@ import '../ui/app_ui.dart';
 import 'official_preferences.dart';
 import 'official_preferences_settings.dart';
 
+final _htmlTag = RegExp(r'<[^>]*>');
+
 String _plain(String value) => value
-    .replaceAll(RegExp(r'<[^>]*>'), '')
+    .replaceAll(_htmlTag, '')
     .replaceAll('&nbsp;', ' ')
     .replaceAll('&amp;', '&')
     .trim();

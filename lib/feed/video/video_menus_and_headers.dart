@@ -16,6 +16,9 @@ import '../media_system_control.dart';
 import '../media_viewer_surface.dart';
 import '../video_playback_settings.dart';
 
+final _httpStatusPattern =
+    RegExp(r'\b(401|403|404|410|416|418|429|500|502|503|504)\b');
+
 Map<String, String> videoHttpHeaders({required bool isLive}) => {
       'Referer': isLive ? 'https://weibo.com/' : 'https://m.weibo.cn/',
       'User-Agent':
@@ -35,7 +38,7 @@ Map<String, String> videoHttpHeaders({required bool isLive}) => {
     if (description != null) description,
     if (error != null) '$error',
   ].join(' ');
-  final match = RegExp(r'\b(401|403|404|410|416|418|429|500|502|503|504)\b')
+  final match = _httpStatusPattern
       .firstMatch(text);
   final status = match != null ? int.tryParse(match.group(1)!) : null;
   if (status != null) {

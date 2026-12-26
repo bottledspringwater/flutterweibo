@@ -48,6 +48,10 @@ class MainActivity : FlutterActivity() {
     private var mediaPlaybackController: MediaPlaybackController? = null
     private var notificationKeepAliveController: NotificationKeepAliveController? = null
     private var recentsPrivacyChannel: MethodChannel? = null
+    private var translationChannel: MethodChannel? = null
+    private var notificationSettingsChannel: MethodChannel? = null
+    private var mediaSaveChannel: MethodChannel? = null
+    private var deviceInfoChannel: MethodChannel? = null
     private var nativeHttpBridge: NativeHttpBridge? = null
     private val displayManager by lazy { getSystemService(DisplayManager::class.java) }
     private val powerManager by lazy { getSystemService(PowerManager::class.java) }
@@ -230,8 +234,8 @@ class MainActivity : FlutterActivity() {
             this,
             flutterEngine.dartExecutor.binaryMessenger,
         )
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/translation")
-            .setMethodCallHandler { call, result ->
+        translationChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/translation")
+        translationChannel?.setMethodCallHandler { call, result ->
                 val text = call.arguments as? String
                 when {
                     call.method != "translate" -> result.notImplemented()
@@ -246,8 +250,8 @@ class MainActivity : FlutterActivity() {
                     }
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/notification_settings")
-            .setMethodCallHandler { call, result ->
+        notificationSettingsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/notification_settings")
+        notificationSettingsChannel?.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "open" -> {
                         val primary = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -309,8 +313,8 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/media_save")
-            .setMethodCallHandler { call, result ->
+        mediaSaveChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/media_save")
+        mediaSaveChannel?.setMethodCallHandler { call, result ->
                 val args = call.arguments as? Map<*, *>
                 val path = args?.get("path") as? String
                 val mime = args?.get("mime") as? String
@@ -374,8 +378,8 @@ class MainActivity : FlutterActivity() {
                     }.start()
                 }
             }
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/device_info")
-            .setMethodCallHandler { call, result ->
+        deviceInfoChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/device_info")
+        deviceInfoChannel?.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "timezone" -> {
                         val identifier = TimeZone.getDefault().id
@@ -395,6 +399,16 @@ class MainActivity : FlutterActivity() {
     )
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        recentsPrivacyChannel?.setMethodCallHandler(null)
+        recentsPrivacyChannel = null
+        translationChannel?.setMethodCallHandler(null)
+        translationChannel = null
+        notificationSettingsChannel?.setMethodCallHandler(null)
+        notificationSettingsChannel = null
+        mediaSaveChannel?.setMethodCallHandler(null)
+        mediaSaveChannel = null
+        deviceInfoChannel?.setMethodCallHandler(null)
+        deviceInfoChannel = null
         notificationKeepAliveController?.detach()
         notificationKeepAliveController = null
         nativeHttpBridge?.dispose()

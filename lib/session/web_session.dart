@@ -1,187 +1,19 @@
-import '../l10n/copy.dart';
 import 'dart:async';
-import 'request_scheduler.dart';
 import 'dart:convert';
 import 'dart:io' as io;
 
 import 'package:crypto/crypto.dart';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../feed/feed_data.dart';
+import '../l10n/copy.dart';
 import 'cookie_backup.dart';
+import 'request_scheduler.dart';
+import 'web_session_store.dart';
 import 'weibo_site.dart';
 
-bool _isDeletedCookieValue(String value) =>
-    value.isEmpty || value.toLowerCase() == 'deleted';
-
-int? _cookieExpiresMs(io.Cookie cookie) {
-  final age = cookie.maxAge;
-  if (age == null) return cookie.expires?.millisecondsSinceEpoch;
-  return age <= 0
-      ? 0
-      : DateTime.now().add(Duration(seconds: age)).millisecondsSinceEpoch;
-}
-
-class SessionSnapshot {
-  const SessionSnapshot(
-      {required this.cookieHeader,
-      required this.userAgent,
-      required this.generation,
-      this.xsrfToken});
-
-  final String cookieHeader;
-  final String userAgent;
-  final String? xsrfToken;
-  final int generation;
-}
-
-abstract class SessionCookieStore {
-  Future<List<Cookie>> read(InAppWebViewController? controller);
-  Future<String> userAgent();
-  Future<void> write(io.Cookie cookie);
-  Future<void> restoreCookie(Cookie cookie) async {
-    if (_isDeletedCookieValue('${cookie.value}')) return;
-    final restored = io.Cookie(cookie.name, '${cookie.value}')
-      ..domain = cookie.domain
-      ..path = cookie.path ?? '/'
-      ..secure = cookie.isSecure ?? true
-      ..httpOnly = cookie.isHttpOnly ?? false;
-    if (cookie.expiresDate case final expires?) {
-      restored.expires = DateTime.fromMillisecondsSinceEpoch(expires);
-    }
-    await write(restored);
-  }
-
-  Future<bool> clear();
-}
-
-class NativeSessionCookieStore extends SessionCookieStore {
-  NativeSessionCookieStore({this.site = WeiboSite.mobile});
-  final WeiboSite site;
-  WebUri get _url => WebUri(site.origin);
-  static const crossSubdomainAuthCookies = {
-    'SUB',
-    'SUBP',
-    'ALF',
-    'SCF',
-    'ALC',
-    'SSOLoginState',
-    'SSO',
-    'SUP',
-    'SUS',
-  };
-
-  String? effectiveCookieDomain(String name, String? rawDomain) {
-    if (crossSubdomainAuthCookies.contains(name)) {
-      final clean =
-          rawDomain?.trim().toLowerCase().replaceFirst(RegExp(r'^\.'), '');
-      if (clean == null || clean.isEmpty || clean == site.cookieDomain)
-        return '.${site.cookieDomain}';
-    }
-    return rawDomain;
-  }
-
-  @override
-  Future<List<Cookie>> read(InAppWebViewController? controller) async {
-    final cookies = await CookieManager.instance()
-        .getCookies(url: _url, webViewController: controller);
-    if (controller == null) return cookies;
-    final normalized = cookies.toList();
-    final now = DateTime.now().millisecondsSinceEpoch;
-    for (final (index, cookie) in cookies.indexed) {
-      if (_isDeletedCookieValue('${cookie.value}') ||
-          (cookie.expiresDate != null && cookie.expiresDate! <= now) ||
-          !crossSubdomainAuthCookies.contains(cookie.name) ||
-          cookie.domain?.startsWith('.') == true) continue;
-      final domain = effectiveCookieDomain(cookie.name, cookie.domain);
-      if (domain == cookie.domain) continue;
-      try {
-        await restoreCookie(cookie);
-        normalized[index] =
-            Cookie.fromMap({...cookie.toMap(), 'domain': domain})!;
-      } catch (_) {
-        // Keep the original login cookie if promotion is unavailable.
-      }
-    }
-    return normalized;
-  }
-
-  @override
-  Future<String> userAgent() async {
-    if (site != WeiboSite.desktop) {
-      return InAppWebViewController.getDefaultUserAgent();
-    }
-    String? defaultUa;
-    try {
-      defaultUa = await InAppWebViewController.getDefaultUserAgent();
-    } catch (_) {
-      // Fall back to the platform's default desktop engine version.
-    }
-    return WeiboSite.desktopUserAgentFor(
-        platform: defaultTargetPlatform, systemWebViewUserAgent: defaultUa);
-  }
-
-  @override
-  Future<void> write(io.Cookie cookie) async {
-    final expiresDate = _cookieExpiresMs(cookie);
-    if (_isDeletedCookieValue(cookie.value) ||
-        (expiresDate != null &&
-            expiresDate <= DateTime.now().millisecondsSinceEpoch)) {
-      for (final domain in {cookie.domain, '.${site.cookieDomain}', null}) {
-        try {
-          await CookieManager.instance().deleteCookie(
-              url: _url,
-              name: cookie.name,
-              domain: domain,
-              path: cookie.path ?? '/');
-        } catch (_) {
-          // Try each scope independently, even if the first deletion failed.
-        }
-      }
-      return;
-    }
-
-    final stored = await CookieManager.instance().setCookie(
-      url: _url,
-      name: cookie.name,
-      value: cookie.value,
-      domain: effectiveCookieDomain(cookie.name, cookie.domain),
-      path: cookie.path ?? '/',
-      expiresDate: expiresDate,
-      maxAge: cookie.maxAge,
-      isSecure: cookie.secure,
-      isHttpOnly: cookie.httpOnly,
-    );
-    if (!stored)
-      throw const FeedException(Copy.unableToRestoreWebviewCookiesYourSaved);
-  }
-
-  @override
-  Future<void> restoreCookie(Cookie cookie) async {
-    if (_isDeletedCookieValue('${cookie.value}')) return;
-    final stored = await CookieManager.instance().setCookie(
-        url: _url,
-        name: cookie.name,
-        value: '${cookie.value}',
-        domain: effectiveCookieDomain(cookie.name, cookie.domain),
-        path: cookie.path ?? '/',
-        expiresDate: cookie.expiresDate,
-        isSecure: cookie.isSecure ?? true,
-        isHttpOnly: cookie.isHttpOnly,
-        sameSite: cookie.sameSite);
-    if (!stored)
-      throw const FeedException(Copy.unableToRestoreWebviewCookiesYourSaved);
-  }
-
-  @override
-  Future<bool> clear() async {
-    // Android's callback is false when the jar was already empty, not an error.
-    await CookieManager.instance().deleteAllCookies();
-    return (await read(null)).isEmpty;
-  }
-}
+export 'web_session_store.dart';
 
 /// Native cookies plus a secure backup for cookies lost on process/device exit.
 class WebSession extends ChangeNotifier {
@@ -222,26 +54,37 @@ class WebSession extends ChangeNotifier {
       canOpenContent &&
       hasCookies &&
       _userAgent != null;
-  String? get loginFingerprint =>
-      canOpenContent ? fingerprint(_cookies.where(_usable)) : null;
+  String? get loginFingerprint {
+    if (!canOpenContent) return null;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return fingerprint(_cookies.where((c) => _usable(c, now)));
+  }
 
   static String? fingerprint(Iterable<Cookie> cookies) {
-    final login = cookies.where((cookie) => cookie.name == 'SUB').firstOrNull;
-    if (login == null || '${login.value}'.isEmpty) return null;
-    return sha256.convert(utf8.encode('${login.value}')).toString();
+    for (final cookie in cookies) {
+      if (cookie.name == 'SUB') {
+        final value = '${cookie.value}';
+        if (value.isEmpty) return null;
+        return sha256.convert(utf8.encode(value)).toString();
+      }
+    }
+    return null;
   }
 
   // Only export a jar from the current generation. Include response updates
   // when they still belong to the verified credential.
   List<Cookie> exportCookies() {
     if (!canOpenContent) return const [];
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final activeFingerprint = fingerprint(_cookies.where((c) => _usable(c, now)));
+    final knownFingerprint =
+        fingerprint(_knownCookies.where((c) => _usable(c, now)));
     final cookies =
-        fingerprint(_knownCookies.where(_usable)) == loginFingerprint
-            ? _knownCookies
-            : _cookies;
-    return List.unmodifiable(cookies
-        .where(_usable)
-        .map((cookie) => Cookie.fromMap(cookie.toMap())!));
+        knownFingerprint == activeFingerprint ? _knownCookies : _cookies;
+    return List.unmodifiable([
+      for (final cookie in cookies)
+        if (_usable(cookie, now)) cloneWebViewCookie(cookie),
+    ]);
   }
 
   /// Called inside a coordinated web flow after both native jars are cleared.
@@ -258,7 +101,11 @@ class WebSession extends ChangeNotifier {
       }
 
       check();
-      final usable = cookies.where(_usable).toList();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final usable = [
+        for (final cookie in cookies)
+          if (_usable(cookie, now)) cookie,
+      ];
       for (final cookie in usable) {
         await _store.restoreCookie(cookie);
         check();
@@ -293,6 +140,7 @@ class WebSession extends ChangeNotifier {
     bool clearExisting = false,
     Future<void>? beforeClear,
   }) async {
+    if (_disposed) return;
     _generation++;
     _webFlows++;
     status = '正在准备网页会话…';
@@ -327,7 +175,11 @@ class WebSession extends ChangeNotifier {
     return _writes = _writes.catchError((Object _) {}).then((_) async {
       bool current() => canOpenContent && generation == _generation;
       if (!current() || !_hydrated) return;
-      final known = _knownCookies.where(_usable);
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final known = [
+        for (final cookie in _knownCookies)
+          if (_usable(cookie, now)) cookie,
+      ];
       // A failed SSO redirect can create a SUB where none existed. Without
       // removing it, the next foreground restore would import that identity.
       if (fingerprint(known) == null) {
@@ -359,10 +211,13 @@ class WebSession extends ChangeNotifier {
         if (!current()) return false;
         final restoredMissing = <Cookie>[];
         if (controller == null && _webFlows == 0) {
-          for (final cookie in List<Cookie>.of(_knownCookies)) {
+          final now = DateTime.now().millisecondsSinceEpoch;
+          final knownSnapshot = _knownCookies;
+          for (final cookie in knownSnapshot) {
             if (!current()) return false;
-            if (!_usable(cookie) ||
-                native.any((c) => c.name == cookie.name && _usable(c))) {
+            if (!_usable(cookie, now) ||
+                native.any(
+                    (c) => c.name == cookie.name && _usable(c, now))) {
               continue;
             }
             await _store.restoreCookie(cookie);
@@ -376,11 +231,12 @@ class WebSession extends ChangeNotifier {
             _webFlows == 0 &&
             restoredMissing.isNotEmpty) {
           // WebKit may acknowledge writes before the next read sees them.
-          cookies = [
-            ...cookies,
-            for (final c in restoredMissing)
-              if (_usable(c) && !cookies.any((x) => x.name == c.name)) c,
-          ];
+          final now = DateTime.now().millisecondsSinceEpoch;
+          for (final c in restoredMissing) {
+            if (_usable(c, now) && !cookies.any((x) => x.name == c.name)) {
+              cookies.add(c);
+            }
+          }
         }
         final userAgent = _userAgent ?? await _store.userAgent();
         if (!current()) return false;
@@ -418,25 +274,8 @@ class WebSession extends ChangeNotifier {
     return operation;
   }
 
-  // Older Android WebViews return name/value only. Keep any previously known
-  // attributes for that exact value instead of erasing its expiration date.
-  List<Cookie> _withKnownMetadata(List<Cookie> native) => native
-      .map((cookie) {
-        if (cookie.isSessionOnly != null ||
-            (cookie.domain != null && cookie.path != null)) return cookie;
-        final known = _knownCookies.where((c) =>
-            c.name == cookie.name &&
-            c.value == cookie.value &&
-            (cookie.domain == null || c.domain == cookie.domain));
-        if (known.isEmpty) return cookie;
-        final map = known.first.toMap();
-        for (final entry in cookie.toMap().entries) {
-          if (entry.value != null) map[entry.key] = entry.value;
-        }
-        return Cookie.fromMap(map)!;
-      })
-      .where(_usable)
-      .toList();
+  List<Cookie> _withKnownMetadata(List<Cookie> native) =>
+      mergeKnownCookieMetadata(native, _knownCookies, site);
 
   SessionSnapshot get snapshot {
     if (!canOpenContent) {
@@ -447,18 +286,29 @@ class WebSession extends ChangeNotifier {
       throw FeedException(Copy.noSavedSessionPleaseLogInFirst,
           needsSession: true);
     }
-    final xsrf = _cookies.where((cookie) => cookie.name == 'XSRF-TOKEN');
+    String? xsrfToken;
+    final header = StringBuffer();
+    var first = true;
+    for (final cookie in _cookies) {
+      if (!first) header.write('; ');
+      first = false;
+      header.write(cookie.name);
+      header.write('=');
+      header.write(cookie.value);
+      if (xsrfToken == null && cookie.name == 'XSRF-TOKEN') {
+        xsrfToken = '${cookie.value}';
+      }
+    }
     return SessionSnapshot(
-      cookieHeader:
-          _cookies.map((cookie) => '${cookie.name}=${cookie.value}').join('; '),
+      cookieHeader: header.toString(),
       userAgent: _userAgent!,
-      xsrfToken: xsrf.isEmpty ? null : '${xsrf.first.value}',
+      xsrfToken: xsrfToken,
       generation: _generation,
     );
   }
 
   Future<void> acceptResponseCookies(List<io.Cookie> cookies, int generation) {
-    if (cookies.isEmpty || _webFlows > 0) return Future.value();
+    if (cookies.isEmpty || _webFlows > 0 || _disposed) return Future.value();
     _writes = _writes.catchError((Object _) {}).then((_) async {
       bool current() =>
           !_disposed &&
@@ -479,8 +329,8 @@ class WebSession extends ChangeNotifier {
         }
         if (!current()) return;
         changed = true;
-        final expiresMs = _cookieExpiresMs(cookie);
-        final deleted = _isDeletedCookieValue(cookie.value) ||
+        final expiresMs = cookieExpiresMs(cookie);
+        final deleted = isDeletedCookieValue(cookie.value) ||
             (expiresMs != null &&
                 expiresMs <= DateTime.now().millisecondsSinceEpoch);
         _knownCookies.removeWhere((c) => c.name == cookie.name);
@@ -495,61 +345,59 @@ class WebSession extends ChangeNotifier {
               expiresDate: expiresMs));
         }
       }
-      if (current() && changed) {
-        final priorUsable = _cookies.where(_usable).toList();
-        final hadSub = priorFingerprint != null;
-        final touchedNames = {
-          for (final c in cookies)
-            if (site.acceptsDomain(c.domain)) c.name,
-        };
-        var latest = <Cookie>[];
-        var readFailed = false;
+      if (!current() || !changed) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final priorUsable = [
+        for (final cookie in _cookies)
+          if (_usable(cookie, now)) cookie,
+      ];
+      final hadSub = priorFingerprint != null;
+      final touchedNames = {
+        for (final c in cookies)
+          if (site.acceptsDomain(c.domain)) c.name,
+      };
+      List<Cookie> latest;
+      try {
+        latest = _withKnownMetadata(await _store.read(null));
+      } catch (_) {
+        // The response was already accepted; keep it in memory and report
+        // that the native store could not be verified or persisted.
+        if (!current()) return;
+        _cookies = _withKnownMetadata(_knownCookies);
+        persistenceFailed = true;
+        if (hadSub && loginFingerprint != priorFingerprint) {
+          notifyListeners();
+        }
+        return;
+      }
+      final missingPrior = [
+        for (final c in priorUsable)
+          if (!touchedNames.contains(c.name) &&
+              !latest.any((x) => x.name == c.name))
+            c,
+      ];
+      for (final c in missingPrior) {
+        if (!current()) return;
         try {
-          latest = _withKnownMetadata(await _store.read(null));
+          await _store.restoreCookie(c);
         } catch (_) {
-          // The response was already accepted; keep it in memory and report
-          // that the native store could not be verified or persisted.
-          readFailed = true;
+          // Keep the backup so a foreground restore can retry.
         }
-        if (readFailed) {
-          if (!current()) return;
-          _cookies = _withKnownMetadata(List<Cookie>.of(_knownCookies));
-          persistenceFailed = true;
-          if (hadSub && loginFingerprint != priorFingerprint) {
-            notifyListeners();
-          }
-          return;
-        }
-        final missingPrior = [
-          for (final c in priorUsable)
-            if (!touchedNames.contains(c.name) &&
-                !latest.any((x) => x.name == c.name))
-              c,
-        ];
-        for (final c in missingPrior) {
-          if (!current()) return;
-          try {
-            await _store.restoreCookie(c);
-          } catch (_) {
-            // Keep the backup so a foreground restore can retry.
-          }
-        }
-        latest = [...missingPrior, ...latest];
-        if (current()) {
-          _cookies = latest;
-          _knownCookies = List.of(latest);
-          var saveFailed = false;
-          try {
-            await _backup?.write(latest);
-          } catch (_) {
-            saveFailed = true;
-          }
-          if (current()) {
-            persistenceFailed = saveFailed;
-            if (hadSub && loginFingerprint != priorFingerprint) {
-              notifyListeners();
-            }
-          }
+      }
+      if (missingPrior.isNotEmpty) latest.insertAll(0, missingPrior);
+      if (!current()) return;
+      _cookies = latest;
+      _knownCookies = List.of(latest);
+      var saveFailed = false;
+      try {
+        await _backup?.write(latest);
+      } catch (_) {
+        saveFailed = true;
+      }
+      if (current()) {
+        persistenceFailed = saveFailed;
+        if (hadSub && loginFingerprint != priorFingerprint) {
+          notifyListeners();
         }
       }
     });
@@ -557,14 +405,10 @@ class WebSession extends ChangeNotifier {
   }
 
   static bool hasCookieValue(Cookie cookie) =>
-      !_isDeletedCookieValue('${cookie.value}');
+      !isDeletedCookieValue('${cookie.value}');
 
-  bool _usable(Cookie cookie) =>
-      hasCookieValue(cookie) &&
-      site.acceptsDomain(cookie.domain) &&
-      (cookie.path == null || cookie.path == '/') &&
-      (cookie.expiresDate == null ||
-          cookie.expiresDate! > DateTime.now().millisecondsSinceEpoch);
+  bool _usable(Cookie cookie, [int? nowMs]) =>
+      isUsableSessionCookie(cookie, site, nowMs: nowMs);
 
   Future<void> clear({Future<void>? beforeClear}) async {
     final revision = ++_clearRevision;
@@ -589,13 +433,15 @@ class WebSession extends ChangeNotifier {
       }
       try {
         final deleted = await _store.clear();
-        if (!deleted)
+        if (!deleted) {
           throw const FeedException(Copy.unableToClearWebSessionTryAgain);
+        }
       } catch (error) {
         failure ??= error;
       }
-      if (failure != null)
+      if (failure != null) {
         throw const FeedException(Copy.unableToFullyClearTheSessionTry);
+      }
       if (revision == _clearRevision) _requiresClear = false;
     });
     _writes = operation;
@@ -618,6 +464,7 @@ class WebSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _generation++;
+    onAuthenticationRejected = null;
     super.dispose();
   }
 }

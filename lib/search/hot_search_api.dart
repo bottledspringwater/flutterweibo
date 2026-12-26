@@ -39,23 +39,21 @@ class HotSearchApi {
     for (final (index, raw) in rows.indexed) {
       final row = asMap(raw);
       final topic = _text(row['topic']);
-      final word = _text(row['word']);
-      final title = topic.isNotEmpty ? topic : word;
+      final title = topic.isNotEmpty ? topic : _text(row['word']);
       if (title.isEmpty) continue;
       final isTopic = topic.isNotEmpty || integer(row['topic_flag']) == 1;
       final query = isTopic && !(title.startsWith('#') && title.endsWith('#'))
           ? '#$title#'
           : title;
+      if (entries.containsKey(query)) continue;
       final rank = integer(row['rank']);
       final badge = _text(row['small_icon_desc'] ?? row['icon_desc']);
-      entries.putIfAbsent(
-          query,
-          () => (
-                title: title,
-                query: query,
-                rank: (rank != null && rank >= 0 ? rank : index) + 1,
-                badge: badge.isEmpty ? null : badge,
-              ));
+      entries[query] = (
+        title: title,
+        query: query,
+        rank: (rank != null && rank >= 0 ? rank : index) + 1,
+        badge: badge.isEmpty ? null : badge,
+      );
     }
     if (rows.isNotEmpty && entries.isEmpty) {
       throw const FeedException(Copy.unableToReadSearchResultsTryAgain);

@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' show Cookie;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../performance/fast_patterns.dart';
 import '../feed/feed_data.dart';
 import 'web_session.dart';
 import 'weibo_site.dart';
+
+final _leadingDot = RegExp(r'^\.');
 
 abstract interface class SavedAccountsStorage {
   Future<String?> read();
@@ -44,7 +47,7 @@ const ssoDomains = {
 };
 
 String? normalizedSsoDomain(Cookie cookie) =>
-    cookie.domain?.toLowerCase().replaceFirst(RegExp(r'^\.'), '');
+    cookie.domain?.toLowerCase().replaceFirst(_leadingDot, '');
 
 List<Cookie> usableSsoCookies(Iterable<Cookie> cookies) {
   final now = DateTime.now().millisecondsSinceEpoch;
@@ -70,7 +73,7 @@ class SavedAccount {
   })  : _ssoCookies = usableSsoCookies(ssoCookies),
         _mobileCookies = _copy(mobileCookies, WeiboSite.mobile),
         _desktopCookies = _copy(desktopCookies, WeiboSite.desktop) {
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) ||
+    if (!isPositiveNumericId(uid) ||
         WebSession.fingerprint(_mobileCookies) != loginFingerprint) {
       throw const FormatException('Invalid saved account');
     }

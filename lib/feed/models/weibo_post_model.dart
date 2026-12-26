@@ -1,11 +1,13 @@
-import '../../identity/user_identity.dart';
-import '../../supertopics/supertopic_link.dart';
-import '../../text/mention_links.dart';
+import 'package:flutterweibo/identity/user_identity.dart';
+import 'package:flutterweibo/supertopics/supertopic_link.dart';
+import 'weibo_rich_text.dart' show PostMarkup;
 
 import 'post_embeds_model.dart';
 import 'post_image_media.dart';
 import 'post_video_model.dart';
 import 'weibo_primitives_and_text.dart';
+
+final _richTextTag = RegExp('<img|<a\\s', caseSensitive: false);
 
 class WeiboPost {
   const WeiboPost({
@@ -127,14 +129,14 @@ class WeiboPost {
     final webAnchors = <(int, int), String>{};
     final raw = json['text_raw'];
     final body = '${json['text'] ?? ''}';
-    final parsed =
-        raw is! String || body.toLowerCase().contains(RegExp('<img|<a\\s'))
-            ? plainText(body,
-                emojiImages: emojiImages,
-                imageAnchors: imageAnchors,
-                webAnchors: webAnchors)
-            : '';
-    final text = labelShortLinks(raw is String ? raw : parsed, body, json,
+    final markup = PostMarkup(body);
+    final parsed = raw is! String || _richTextTag.hasMatch(body)
+        ? markup.render(
+            emojiImages: emojiImages,
+            imageAnchors: imageAnchors,
+            webAnchors: webAnchors)
+        : '';
+    final text = markup.labelLinks(raw is String ? raw : parsed, json,
         parsed: parsed,
         imageAnchors: imageAnchors,
         webAnchors: webAnchors,
@@ -142,17 +144,19 @@ class WeiboPost {
         pageInfo: page,
         standaloneVideo:
             media.items.length == 1 && media.items.single is PostMediaVideo);
-    final superTopicLinks = <String, String>{...parseSuperTopicLinks(body)};
+    final superTopicLinks = <String, String>{
+      if (markup.hasAnchors) ...parseSuperTopicLinks(body)
+    };
     if (json['url_struct'] is List) {
-      for (final entity in (json['url_struct'] as List).map(asMap)) {
+      for (final item in json['url_struct'] as List) {
+        final entity = asMap(item);
+        final cid = superTopicContainerId(entity['long_url']) ??
+            superTopicContainerId(entity['h5_target_url']);
+        if (cid == null) continue;
         final label =
             plainText('${entity['url_title'] ?? entity['title'] ?? ''}').trim();
         if (label.isEmpty) continue;
-        final cid = superTopicContainerId(entity['long_url']) ??
-            superTopicContainerId(entity['h5_target_url']);
-        if (cid != null) {
-          superTopicLinks.putIfAbsent(label, () => cid);
-        }
+        superTopicLinks.putIfAbsent(label, () => cid);
       }
     }
     final retweet = asMap(json['retweeted_status']);
@@ -203,9 +207,12 @@ class WeiboPost {
           : null,
       text: text.value,
       shortLinks: text.links,
-      emojiImages: Map.unmodifiable(emojiImages),
-      superTopicLinks: Map.unmodifiable(superTopicLinks),
-      mentionLinks: parseMentionLinks(body, text: text.value),
+      emojiImages:
+          emojiImages.isEmpty ? const {} : Map.unmodifiable(emojiImages),
+      superTopicLinks: superTopicLinks.isEmpty
+          ? const {}
+          : Map.unmodifiable(superTopicLinks),
+      mentionLinks: markup.mentions(text.value),
       avatarUrl:
           imageUrl(user['profile_image_url']) ?? imageUrl(user['avatar_hd']),
       rawTime: time,

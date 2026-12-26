@@ -3,9 +3,15 @@ import 'dart:io';
 import 'package:clock/clock.dart';
 import '../l10n/copy.dart';
 import '../feed/feed_data.dart';
+import '../performance/fast_patterns.dart';
 import 'chat_links.dart';
 import 'chat_file_attachment.dart';
 import 'message_sync.dart';
+
+final _epochDigitsPattern = RegExp(r'^\d{10,13}$');
+final _fallbackDateTimePattern = RegExp(
+  r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?$',
+);
 
 enum ChatFolder { direct, groups, requests }
 
@@ -52,7 +58,7 @@ ChatReplyRef? parseChatReplyRef(Object? rowOrMap) {
     }
   }
   final rawId = '${asMap(ext)['source_msg_id'] ?? ''}'.trim();
-  return RegExp(r'^[1-9]\d*$').hasMatch(rawId)
+  return isPositiveNumericId(rawId)
       ? (id: rawId, sender: '', text: '')
       : null;
 }
@@ -134,7 +140,7 @@ DateTime? _parseChatTimeCandidate(Object? value) {
   }
   final trimmed = '$value'.trim();
   if (trimmed.isEmpty || trimmed == '0') return null;
-  if (RegExp(r'^\d{10,13}$').hasMatch(trimmed)) {
+  if (_epochDigitsPattern.hasMatch(trimmed)) {
     final epoch = int.tryParse(trimmed);
     if (epoch == null) return null;
     return trimmed.length >= 12
@@ -143,9 +149,7 @@ DateTime? _parseChatTimeCandidate(Object? value) {
   }
   final parsed = parseWeiboTime(trimmed);
   if (parsed != null) return parsed;
-  final fallback = RegExp(
-    r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T ](\d{1,2}):(\d{2})(?::(\d{2}))?)?$',
-  ).firstMatch(trimmed);
+  final fallback = _fallbackDateTimePattern.firstMatch(trimmed);
   if (fallback == null) return null;
   return DateTime(
     int.parse(fallback[1]!),
@@ -263,7 +267,7 @@ ChatMessage chatMessageFromCache(Map<String, dynamic> row) => (
       id: row['id'] as String,
       sender: row['sender'] as String,
       senderUid: row['senderUid'] is String &&
-              RegExp(r'^[1-9]\d*$').hasMatch(row['senderUid'] as String)
+              isPositiveNumericId(row['senderUid'] as String)
           ? row['senderUid'] as String
           : null,
       text: row['text'] as String,
@@ -371,7 +375,6 @@ class ChatApi {
     final envelope = asMap(data);
     final rows = data is List ? data : envelope['data'];
     if (rows is! List) return false;
-    final validId = RegExp(r'^[1-9]\d*$');
     for (final raw in rows) {
       final row = asMap(raw);
       final scheme = Uri.tryParse('${row['scheme'] ?? ''}');
@@ -388,7 +391,7 @@ class ChatApi {
       }
       final gid = query['gid'];
       final id = gid ?? query['uid'];
-      if (id == null || !validId.hasMatch(id)) continue;
+      if (id == null || !isPositiveNumericId(id)) continue;
       final unread = integer(row['unread']) ?? 0;
       if (unread <= 0 || muted.contains('${gid != null ? 'group' : 'dm'}:$id'))
         continue;
@@ -427,7 +430,7 @@ class ChatApi {
       }
       final group = query['gid'] != null;
       final id = group ? query['gid'] : query['uid'];
-      if (id == null || !RegExp(r'^[1-9]\d*$').hasMatch(id)) continue;
+      if (id == null || !isPositiveNumericId(id)) continue;
       final title = plainText('${row['title'] ?? user['screen_name'] ?? ''}');
       items.add((
         id: id,
@@ -505,7 +508,7 @@ class ChatApi {
       messages.add((
         id: id,
         mine: sender == uid,
-        senderUid: RegExp(r'^[1-9]\d*$').hasMatch(sender) ? sender : null,
+        senderUid: isPositiveNumericId(sender) ? sender : null,
         sender: plainText(
             '${row['sender_screen_name'] ?? member['screen_name'] ?? fromUser['screen_name'] ?? ''}'),
         deleted: deleted,

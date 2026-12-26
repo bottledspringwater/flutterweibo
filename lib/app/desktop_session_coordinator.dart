@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../feed/feed_controller.dart';
 import '../feed/feed_data.dart';
+import '../feed/feed_refresh_settings.dart';
 import '../l10n/ui_text.dart';
 import '../session/session_page.dart';
 import 'board_catalog_cache.dart';
@@ -183,7 +184,9 @@ mixin DesktopSessionCoordinator on FeedProbeState, BoardCatalogCoordinator {
         }
       }
       if (verified && current()) {
-        unawaited(boardFeed(index).refresh());
+        unawaited(boardFeed(index).refresh(
+            snapToNewest: FeedRefreshSettings.refreshOrder.value ==
+                FeedRefreshOrder.newestFirst));
         unawaited(discoverBoards(force: true));
       }
     } finally {

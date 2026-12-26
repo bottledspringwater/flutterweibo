@@ -7,8 +7,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../performance/background_work.dart';
+import '../performance/fast_patterns.dart';
 import '../settings/app_preferences_store.dart';
 import 'weibo_official_settings.dart';
+
+final _scopeSeparators = RegExp(r'[、，,；;／/\s]+');
 
 String? _displayText(Object? raw) {
   if (raw is! String) return null;
@@ -29,7 +32,7 @@ DateTime? _date(Object? raw) {
 
 String? _postId(Object? raw) {
   final id = '$raw';
-  return RegExp(r'^[1-9]\d*$').hasMatch(id) ? id : null;
+  return isPositiveNumericId(id) ? id : null;
 }
 
 class OfficialBlockedWord {
@@ -51,8 +54,7 @@ class OfficialBlockedWord {
     final card = asMap(raw);
     final text = _displayText(card['title_sub']);
     if (text == null) return null;
-    final scopes =
-        (_displayText(card['desc']) ?? '').split(RegExp(r'[、，,；;／/\s]+'));
+    final scopes = (_displayText(card['desc']) ?? '').split(_scopeSeparators);
     // The saved web client uses the labels below and separate status/comment
     // switches. The audit did not capture a non-empty live word response.
     final inFeed = weiboFlag(card['status']) ??

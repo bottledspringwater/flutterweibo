@@ -4,13 +4,11 @@ import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
-import '../../ui/app_ui.dart';
-import '../media_system_control.dart';
-import '../media_viewer_surface.dart';
-
-import 'video_playback_core.dart';
-
-enum _VideoEdge { left, right }
+import 'package:flutterweibo/feed/media_system_control.dart';
+import 'package:flutterweibo/feed/media_viewer_surface.dart';
+import 'package:flutterweibo/feed/video/video_gesture_overlays.dart';
+import 'package:flutterweibo/feed/video/video_playback_core.dart';
+import 'package:flutterweibo/ui/app_ui.dart';
 
 mixin VideoGestureLayer on VideoPlaybackCore {
   void restoreBrightness() {
@@ -37,7 +35,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
   bool _controlsWereVisibleBeforeBoost = false;
   bool _resumePauseAfterBoost = false;
   int _boostSessionId = 0;
-  _VideoEdge? _dragEdge, _levelHud, _seekHud, _pendingTapEdge;
+  VideoGestureEdge? _dragEdge, _levelHud, _seekHud, _pendingTapEdge;
   bool _hasPendingTap = false;
   bool _seekStreakActive = false;
   int _seekAccumulatedSeconds = 0;
@@ -46,6 +44,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
   Duration? _queuedSeekTarget;
   VideoPlayerController? _queuedSeekPlayer;
   double _dragLevel = 0.5;
+  int _seekGeneration = 0, _levelGeneration = 0;
   Timer? _hudTimer;
   Timer? _pendingTapTimer;
   Timer? _boostLockedHudTimer;
@@ -53,21 +52,25 @@ mixin VideoGestureLayer on VideoPlaybackCore {
   bool get isGestureActive => _boosting || _dragEdge != null;
   bool get isBoostLocked => _boostLocked;
   bool get _canLockBoost => _boosting && baseSpeed != 2.0;
-  _VideoEdge? _edge(double x, double width) {
-    if (x < width * .32) return _VideoEdge.left;
-    if (x >= width * .68) return _VideoEdge.right;
+
+  VideoGestureEdge? _edge(double x, double width) {
+    if (x < width * .32) return VideoGestureEdge.left;
+    if (x >= width * .68) return VideoGestureEdge.right;
     return null;
   }
 
   @override
   void clearGestureState() {
     _hudTimer?.cancel();
+    _hudTimer = null;
     _pendingTapTimer?.cancel();
     _pendingTapTimer = null;
     _hasPendingTap = false;
     _pendingTapEdge = null;
     _boostLockedHudTimer?.cancel();
     _boostLockedHudTimer = null;
+    _seekGeneration++;
+    _seekInFlight = false;
     _boostSessionId++;
     _boosting = false;
     _boostLockArmed = false;
@@ -86,6 +89,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
   void _hideHudAfter(Duration delay) {
     _hudTimer?.cancel();
     _hudTimer = Timer(delay, () {
+      _hudTimer = null;
       if (!mounted) return;
       update(() {
         _levelHud = null;
@@ -112,15 +116,16 @@ mixin VideoGestureLayer on VideoPlaybackCore {
   }
 
   Future<void> syncHardwareLevels() async {
+    final generation = ++_levelGeneration;
     final results = await Future.wait([
       MediaSystemControl.getScreenBrightness(),
       MediaSystemControl.getSystemVolume(),
     ]);
-    if (!mounted) return;
-    if (results[0] case final b? when _dragEdge != _VideoEdge.left) {
+    if (!mounted || generation != _levelGeneration) return;
+    if (results[0] case final b? when _dragEdge != VideoGestureEdge.left) {
       _brightness = b;
     }
-    if (results[1] case final v? when _dragEdge != _VideoEdge.right) {
+    if (results[1] case final v? when _dragEdge != VideoGestureEdge.right) {
       _volume = v;
     }
   }
@@ -158,7 +163,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
             playerController == player &&
             player.value.isPlaying) {
           await applyVideoChange(() => player.pause());
-          if (mounted) {
+          if (mounted && playerController == player && !handedOffToFloating) {
             syncKeepScreenOn();
             syncNowPlaying(force: true);
           }
@@ -208,6 +213,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
       }
       syncNowPlaying(force: true);
       _boostLockedHudTimer = Timer(_boostLockedHudDuration, () {
+        _boostLockedHudTimer = null;
         if (mounted) update(() => _boostLockedHud = false);
       });
       syncControlsAutoHide(reset: true);
@@ -224,7 +230,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
       unawaited(applyVideoChange(() => player.setPlaybackSpeed(baseSpeed)));
       if (shouldPause) {
         unawaited(applyVideoChange(() => player.pause()).then((_) {
-          if (mounted) {
+          if (mounted && playerController == player && !handedOffToFloating) {
             syncKeepScreenOn();
             syncAutoPip();
             syncNowPlaying(force: true);
@@ -239,7 +245,8 @@ mixin VideoGestureLayer on VideoPlaybackCore {
   }
 
   Future<void> restorePreLockSpeed() async {
-    if (!_boostLocked) return;
+    if (!mounted || !_boostLocked) return;
+    final generation = _boostSessionId;
     final targetSpeed = _preLockSpeed == 2.0 ? 1.0 : _preLockSpeed;
     _boostLockedHudTimer?.cancel();
     _boostLockedHudTimer = null;
@@ -252,7 +259,7 @@ mixin VideoGestureLayer on VideoPlaybackCore {
     if (playerController case final player? when !_boosting) {
       await applyVideoChange(() => player.setPlaybackSpeed(baseSpeed));
     }
-    if (mounted) {
+    if (mounted && generation == _boostSessionId && !handedOffToFloating) {
       syncNowPlaying(force: true);
       syncControlsAutoHide(reset: true);
     }
@@ -264,11 +271,14 @@ mixin VideoGestureLayer on VideoPlaybackCore {
       _queuedSeekPlayer = player;
       return;
     }
+    final generation = _seekGeneration;
     _seekInFlight = true;
     unawaited(() async {
       try {
         await applyVideoChange(() => player.seekTo(target));
-        while (mounted && _queuedSeekTarget != null) {
+        while (mounted &&
+            generation == _seekGeneration &&
+            _queuedSeekTarget != null) {
           final nextTarget = _queuedSeekTarget!;
           final nextPlayer = _queuedSeekPlayer;
           _queuedSeekTarget = null;
@@ -277,27 +287,30 @@ mixin VideoGestureLayer on VideoPlaybackCore {
           await applyVideoChange(() => nextPlayer.seekTo(nextTarget));
         }
       } finally {
-        _seekInFlight = false;
-        _queuedSeekTarget = null;
-        _queuedSeekPlayer = null;
+        if (generation == _seekGeneration) {
+          _seekInFlight = false;
+          _queuedSeekTarget = null;
+          _queuedSeekPlayer = null;
+        }
       }
     }());
   }
 
   void _triggerSeekStep(
-    _VideoEdge edge, {
+    VideoGestureEdge edge, {
     required bool isStreakContinuation,
   }) {
     final player = playerController;
     if (player == null || !canPlay || viewerChrome.isMultitouchSequence) return;
     final value = player.value;
-    final delta = Duration(seconds: edge == _VideoEdge.left ? -10 : 10);
+    final delta = Duration(seconds: edge == VideoGestureEdge.left ? -10 : 10);
     final basePosition = _seekTargetPosition ?? value.position;
     final micros = (basePosition + delta)
         .inMicroseconds
         .clamp(0, value.duration.inMicroseconds);
     final target = Duration(microseconds: micros);
-    final nextSeconds = isStreakContinuation ? _seekAccumulatedSeconds + 10 : 10;
+    final nextSeconds =
+        isStreakContinuation ? _seekAccumulatedSeconds + 10 : 10;
     update(() {
       _seekStreakActive = true;
       _seekHud = edge;
@@ -322,15 +335,13 @@ mixin VideoGestureLayer on VideoPlaybackCore {
     }
     final edge = _edge(details.localPosition.dx, width);
     if (_seekStreakActive) {
-      if (edge != null &&
-          edge == _seekHud &&
-          !isLive &&
-          gesturesEnabled) {
+      if (edge != null && edge == _seekHud && !isLive && gesturesEnabled) {
         _cancelPendingTap();
         _triggerSeekStep(edge, isStreakContinuation: true);
         return;
       }
       _hudTimer?.cancel();
+      _hudTimer = null;
       update(_resetSeekStreak);
     }
     if (_hasPendingTap) {
@@ -355,44 +366,47 @@ mixin VideoGestureLayer on VideoPlaybackCore {
       _pendingTapTimer = null;
       _hasPendingTap = false;
       _pendingTapEdge = null;
-      if (mounted) {
+      if (mounted &&
+          canPlay &&
+          isRouteTicking &&
+          !handedOffToFloating &&
+          !webFallbackOpen) {
         viewerChrome.toggleControls();
       }
     });
   }
 
-  void _startLevelDrag(_VideoEdge? edge) {
+  void _startLevelDrag(VideoGestureEdge? edge) {
     _cancelPendingTap();
     if (!gesturesEnabled) {
       _dragEdge = null;
       return;
     }
+    final generation = ++_levelGeneration;
     _dragEdge = edge;
     if (edge == null) return;
     syncControlsAutoHide();
-    _dragLevel = edge == _VideoEdge.left ? _brightness : _volume;
+    final isLeft = edge == VideoGestureEdge.left;
+    _dragLevel = isLeft ? _brightness : _volume;
     // Refresh from real hardware so the first drag aligns with actual OS level.
-    if (edge == _VideoEdge.left) {
-      unawaited(MediaSystemControl.getScreenBrightness().then((live) {
-        if (mounted &&
-            live != null &&
-            _dragEdge == _VideoEdge.left &&
-            _levelHud == null) {
-          _brightness = live;
-          _dragLevel = live;
-        }
-      }));
-    } else {
-      unawaited(MediaSystemControl.getSystemVolume().then((live) {
-        if (mounted &&
-            live != null &&
-            _dragEdge == _VideoEdge.right &&
-            _levelHud == null) {
-          _volume = live;
-          _dragLevel = live;
-        }
-      }));
-    }
+    final readLevel = isLeft
+        ? MediaSystemControl.getScreenBrightness
+        : MediaSystemControl.getSystemVolume;
+    unawaited(readLevel().then((live) {
+      if (!mounted ||
+          generation != _levelGeneration ||
+          live == null ||
+          _dragEdge != edge ||
+          _levelHud != null) {
+        return;
+      }
+      if (isLeft) {
+        _brightness = live;
+      } else {
+        _volume = live;
+      }
+      _dragLevel = live;
+    }));
   }
 
   void _changeLevel(double delta, double height) {
@@ -403,10 +417,11 @@ mixin VideoGestureLayer on VideoPlaybackCore {
         edge == null ||
         !canPlay ||
         viewerChrome.isMultitouchSequence) return;
-    final left = edge == _VideoEdge.left;
+    final left = edge == VideoGestureEdge.left;
     _dragLevel =
         (_dragLevel - delta / (height * .65)).clamp(left ? .01 : 0.0, 1.0);
     _hudTimer?.cancel();
+    _hudTimer = null;
     update(() {
       _levelHud = edge;
       _seekHud = null;
@@ -462,8 +477,8 @@ mixin VideoGestureLayer on VideoPlaybackCore {
                     onTapUp: (details) => _handleSurfaceTapUp(details, width),
                     dragStartBehavior: DragStartBehavior.down,
                     onVerticalDragStart: gesturesOn
-                        ? (event) =>
-                            _startLevelDrag(_edge(event.localPosition.dx, width))
+                        ? (event) => _startLevelDrag(
+                            _edge(event.localPosition.dx, width))
                         : null,
                     onVerticalDragUpdate: gesturesOn
                         ? (event) =>
@@ -481,245 +496,35 @@ mixin VideoGestureLayer on VideoPlaybackCore {
                         child: centerPlayButton(context),
                       ),
                     ),
-                  IgnorePointer(child: _gestureHud()),
+                  IgnorePointer(
+                    child: VideoGestureHud(
+                      boosting: _boosting,
+                      canLockBoost: _canLockBoost,
+                      boostLockArmed: _boostLockArmed,
+                      seekHud: _seekHud,
+                      seekAccumulatedSeconds: _seekAccumulatedSeconds,
+                      levelHud: _levelHud,
+                      brightness: _brightness,
+                      volume: _volume,
+                      strings: strings,
+                    ),
+                  ),
                 ]),
               ),
             ),
-            _interactiveBoostOverlay(),
+            VideoBoostOverlay(
+              viewerChrome: viewerChrome,
+              boostLocked: _boostLocked,
+              boostLockedHud: _boostLockedHud,
+              boosting: _boosting,
+              preLockSpeed: _preLockSpeed,
+              strings: strings,
+              speedLabel: speedLabel,
+              onRestoreSpeed: restorePreLockSpeed,
+            ),
           ]);
         },
       );
-
-  Widget _interactiveBoostOverlay() => ListenableBuilder(
-        listenable: viewerChrome,
-        builder: (context, _) {
-          final showRestore = viewerChrome.showsControls &&
-              _boostLocked &&
-              !_boostLockedHud &&
-              !_boosting;
-          if (!(_boostLockedHud && !_boosting) && !showRestore) {
-            return const SizedBox.shrink();
-          }
-          final top = MediaQuery.paddingOf(context).top + kToolbarHeight + 12;
-          return Positioned(
-            top: top,
-            left: 12,
-            right: 12,
-            child: Center(
-              child: MediaViewerControlRegion(
-                controller: viewerChrome,
-                child: _boostLockedHud
-                    ? AppPressable(
-                        key: const ValueKey('video-boost-locked-hud'),
-                        borderRadius: BorderRadius.circular(24),
-                        onPressed: () => unawaited(restorePreLockSpeed()),
-                        child: _hudPill(Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.lock_rounded,
-                                color: Colors.white, size: 16),
-                            const SizedBox(width: 6),
-                            Text(
-                              strings.videoSpeedBoostLocked,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                          ],
-                        )),
-                      )
-                    : AppPressable(
-                        key: const ValueKey('video-boost-restore-pill'),
-                        borderRadius: BorderRadius.circular(24),
-                        onPressed: () => unawaited(restorePreLockSpeed()),
-                        child: _hudPill(Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.replay_rounded,
-                                color: Colors.white, size: 16),
-                            const SizedBox(width: 6),
-                            Text(
-                              strings.videoSpeedRestore(
-                                  speedLabel(_preLockSpeed == 2.0 ? 1.0 : _preLockSpeed)),
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                          ],
-                        )),
-                      ),
-              ),
-            ),
-          );
-        },
-      );
-
-  Widget _boostLockHintPill() {
-    final armed = _boostLockArmed;
-    final disableAnimations = appReduceMotion(context);
-    return AnimatedContainer(
-      key: const ValueKey('video-boost-lock-hint'),
-      duration:
-          disableAnimations ? Duration.zero : const Duration(milliseconds: 140),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: BoxDecoration(
-        color: armed
-            ? Theme.of(context).colorScheme.primary
-            : Colors.black.withValues(alpha: .56),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: armed ? Colors.transparent : Colors.white24,
-          width: 1,
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            armed ? Icons.lock_rounded : Icons.keyboard_arrow_up_rounded,
-            color: armed ? Colors.white : Colors.white70,
-            size: armed ? 15 : 16,
-          ),
-          const SizedBox(width: 4),
-          Text(
-            armed
-                ? strings.videoSpeedBoostReleaseToLock
-                : strings.videoSpeedBoostSlideUpToLock,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: armed ? Colors.white : Colors.white70,
-              fontSize: 12,
-              fontWeight: armed ? FontWeight.w600 : FontWeight.w400,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _gestureHud() => Stack(children: [
-        if (_boosting)
-          Positioned(
-            top: MediaQuery.paddingOf(context).top + kToolbarHeight + 12,
-            left: 12,
-            right: 12,
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  KeyedSubtree(
-                    key: const ValueKey('video-boost-hud'),
-                    child: _hudPill(Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.fast_forward_rounded,
-                            color: Colors.white, size: 18),
-                        const SizedBox(width: 6),
-                        Text(
-                          strings.videoSpeedBoost,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      ],
-                    )),
-                  ),
-                  if (_canLockBoost) ...[
-                    const SizedBox(height: 8),
-                    _boostLockHintPill(),
-                  ],
-                ],
-              ),
-            ),
-          ),
-        if (_seekHud case final edge?)
-          Align(
-            alignment: Alignment(edge == _VideoEdge.left ? -.65 : .65, 0),
-            child: KeyedSubtree(
-              key: const ValueKey('video-seek-hud'),
-              child: _hudPill(Row(
-                mainAxisSize: MainAxisSize.min,
-                children: edge == _VideoEdge.left
-                    ? [
-                        const Icon(Icons.fast_rewind_rounded,
-                            color: Colors.white, size: 18),
-                        const SizedBox(width: 6),
-                        Text(
-                          strings.videoSeekBackwardSeconds(
-                              _seekAccumulatedSeconds),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ]
-                    : [
-                        Text(
-                          strings.videoSeekForwardSeconds(
-                              _seekAccumulatedSeconds),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        const Icon(Icons.fast_forward_rounded,
-                            color: Colors.white, size: 18),
-                      ],
-              )),
-            ),
-          ),
-        if (_levelHud case final edge?)
-          Align(
-            alignment: Alignment(edge == _VideoEdge.left ? -.9 : .9, 0),
-            child: _levelIndicator(edge),
-          ),
-      ]);
-
-  Widget _hudPill(Widget child) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: .72),
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: child,
-        ),
-      );
-
-  Widget _levelIndicator(_VideoEdge edge) {
-    final left = edge == _VideoEdge.left;
-    final label = left ? strings.videoBrightness : strings.videoVolume;
-    final level = left ? _brightness : _volume;
-    return Semantics(
-      label: label,
-      value: '${(level * 100).round()}%',
-      child: _hudPill(Column(mainAxisSize: MainAxisSize.min, children: [
-        SizedBox(
-          width: 6,
-          height: 65,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: ColoredBox(
-              color: Colors.white30,
-              child: FractionallySizedBox(
-                heightFactor: level.clamp(0.0, 1.0),
-                alignment: Alignment.bottomCenter,
-                child: const ColoredBox(color: Colors.white),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Icon(
-          left
-              ? Icons.brightness_6_outlined
-              : (level <= 0.01
-                  ? Icons.volume_off_outlined
-                  : Icons.volume_up_outlined),
-          color: Colors.white,
-          size: 20,
-        ),
-      ])),
-    );
-  }
 
   void clearBoostFeedback() {
     _boostLockedHudTimer?.cancel();

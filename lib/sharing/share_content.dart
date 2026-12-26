@@ -21,11 +21,14 @@ class ShareContent {
         if (excerpt.isNotEmpty) excerpt,
         link
       ].join('\n\n');
-  static bool validId(String id) => RegExp(r'^[1-9]\d{0,24}$').hasMatch(id);
-  static String _clean(String text) =>
-      text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  static final _validIdPattern = RegExp(r'^[1-9]\d{0,24}$');
+  static final _whitespaceRun = RegExp(r'\s+');
+  static final _leadingAt = RegExp(r'^@+');
+
+  static bool validId(String id) => _validIdPattern.hasMatch(id);
+  static String _clean(String text) => text.replaceAll(_whitespaceRun, ' ').trim();
   static String _author(String value) =>
-      _clean(value).replaceFirst(RegExp(r'^@+'), '');
+      _clean(value).replaceFirst(_leadingAt, '');
   factory ShareContent.post(WeiboPost post) {
     if (!validId(post.id)) throw const FormatException('Invalid post ID');
     final body = _clean(post.text), chars = body.characters;

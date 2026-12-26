@@ -42,13 +42,16 @@ class LatestTimeline {
         'anchor': anchor,
       };
 
+  String? get chronologicalHeadId =>
+      posts.where((post) => post.pinned != true).firstOrNull?.id ??
+      posts.firstOrNull?.id;
+
   void refresh(FeedPage page) {
     if (posts.isEmpty) {
       posts = List.of(page.posts);
       older = page.next;
     } else if (page.posts.isNotEmpty) {
-      final first = posts.first.id;
-      _splice(0, page, first);
+      _splice(0, page, chronologicalHeadId ?? posts.first.id);
     }
     _trim();
   }
@@ -79,13 +82,18 @@ class LatestTimeline {
   void _splice(int index, FeedPage page, String boundary) {
     final known = posts.skip(index).toList();
     final returned = {for (final post in page.posts) post.id: post};
-    final overlap = known.indexWhere((post) => returned.containsKey(post.id));
+    final checkChronological =
+        index == 0 && known.any((post) => post.pinned != true);
+    final overlap = known.indexWhere((post) =>
+        (!checkChronological || post.pinned != true) &&
+        returned.containsKey(post.id));
     // Keep every cached post. Seeing overlap proves adjacency only as far
-    // as the first shared entry; older recorded gaps keep their own cursors.
+    // as the first shared chronological entry; older recorded gaps keep their own cursors.
     if (overlap >= 0) {
       gaps.remove(boundary);
       for (var i = 1; i < known.length; i++) {
-        if (returned.containsKey(known[i - 1].id) &&
+        if ((!checkChronological || known[i - 1].pinned != true) &&
+            returned.containsKey(known[i - 1].id) &&
             returned.containsKey(known[i].id)) {
           gaps.remove(known[i].id);
         }

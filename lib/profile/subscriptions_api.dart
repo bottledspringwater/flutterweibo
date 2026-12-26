@@ -2,6 +2,7 @@ import '../feed/feed_data.dart';
 import '../feed/home_boards.dart';
 import '../identity/user_identity.dart';
 import '../l10n/copy.dart';
+import '../performance/fast_patterns.dart';
 import 'profile_sections.dart';
 
 typedef SubscriptionUser = ({
@@ -32,7 +33,7 @@ class SubscriptionsApi {
         Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
     requireSuccess(json);
     final actual = '${json['data'] ?? ''}';
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(actual)) {
+    if (!isPositiveNumericId(actual)) {
       throw const FeedException(Copy.yourWebSessionHasExpiredPleaseLog,
           needsSession: true);
     }
@@ -73,7 +74,7 @@ class SubscriptionsApi {
       final user = embedded.isEmpty ? row : embedded;
       final id = '${user['idstr'] ?? user['id'] ?? ''}';
       final name = plainText('${user['screen_name'] ?? ''}');
-      if (!RegExp(r'^[1-9]\d*$').hasMatch(id) || name.isEmpty || id == uid) {
+      if (!isPositiveNumericId(id) || name.isEmpty || id == uid) {
         continue;
       }
       final identity = UserIdentity.fromJson(user);
@@ -137,7 +138,7 @@ class SubscriptionsApi {
   }
 
   Future<void> setSpecial(String target, bool enabled) async {
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(target) || target == uid) {
+    if (!isPositiveNumericId(target) || target == uid) {
       throw const FeedException(Copy.unableToReadUserDetails);
     }
     await _verifyAccount();
@@ -211,7 +212,7 @@ class SubscriptionsApi {
     for (final post in page.posts) {
       final id = post.authorUid;
       if (id != null &&
-          RegExp(r'^[1-9]\d*$').hasMatch(id) &&
+          isPositiveNumericId(id) &&
           _specialStatusCache[id]?.expiresAt.isAfter(now) != true &&
           checks.add(id) &&
           checks.length > 3) break;
@@ -222,7 +223,7 @@ class SubscriptionsApi {
     final authors = result.posts
         .map((post) => post.authorUid)
         .whereType<String>()
-        .where((id) => RegExp(r'^[1-9]\d*$').hasMatch(id))
+        .where(isPositiveNumericId)
         .toSet()
         .toList();
     final allowed = <String>{};

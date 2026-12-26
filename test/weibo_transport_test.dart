@@ -950,4 +950,38 @@ void main() {
       }
     }, createHttpClient: (_) => client);
   });
+
+  test('/ajax/feed/throwbatch treats 200/204 empty, 1, ok, true as success without cooldown',
+      () async {
+    const okResponses = <(int, String)>[
+      (200, ''),
+      (204, ''),
+      (200, '1'),
+      (200, ' ok '),
+      (200, 'true'),
+      (200, '[]'),
+    ];
+    var index = 0;
+    final client = _TestHttpClient((method, uri, req) async {
+      final (code, body) = okResponses[index++];
+      return _TestResponse(code, body);
+    });
+
+    await io.HttpOverrides.runZoned(() async {
+      final session = WebSession(
+          site: WeiboSite.desktop, store: _TestCookieStore(WeiboSite.desktop));
+      final transport = WeiboTransport(session, diagnostics: DiagnosticLog());
+      addTearDown(session.dispose);
+      addTearDown(transport.close);
+
+      for (var i = 0; i < okResponses.length; i++) {
+        final result = await transport.postJson(
+          Uri.https('weibo.com', '/ajax/feed/throwbatch'),
+          {'actionlog': 'act_code:4778|mid:99101'},
+        );
+        expect(result['ok'], 1);
+        expect(transport.isRateLimited, isFalse);
+      }
+    }, createHttpClient: (_) => client);
+  });
 }

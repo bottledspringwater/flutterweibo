@@ -3,7 +3,20 @@ import 'dart:math' as math;
 
 import 'package:html/dom.dart' as dom;
 
+import 'package:flutterweibo/performance/fast_patterns.dart';
 import 'weibo_primitives_and_text.dart';
+
+final _httpScheme = RegExp(r'^https?://', caseSensitive: false);
+final _trailingPathSlashes = RegExp(r'^([^?#]*?)/+([?#].*)?$');
+final _articlePath = RegExp(r'^/article/m/show/id/([0-9]+)$');
+final _geoArticlePath = RegExp(r'^/ttarticle/x/m/geoshow/id/([0-9]+)$');
+final _articleQueryId = RegExp(r'^/?(?:.*&)?id=([0-9]+)(?:&|$)');
+final _invalidLiveUrlCharacter = RegExp(r'[\x00-\x20\\]');
+final _liveRoomPath = RegExp(
+  '^/l/wblive/(?:[pm]/)?(?:show|replay)/($_liveIdPattern)/?\$',
+);
+final _liveId = RegExp('^$_liveIdPattern\$');
+final _videoObjectId = RegExp(r'^\d+:\d+$');
 
 String? _nonEmptyEmbedValue(String? value) =>
     value == null || value.trim().isEmpty ? null : value;
@@ -12,9 +25,9 @@ String? _normalizedEmbedUrl(String? url) {
   final value = _nonEmptyEmbedValue(url)?.trim();
   if (value == null) return null;
   return (webUrl(value) ?? value)
-      .replaceFirst(RegExp(r'^https?://', caseSensitive: false), '')
-      .replaceFirstMapped(RegExp(r'^([^?#]*?)/+([?#].*)?$'),
-          (match) => '${match[1]}${match[2] ?? ''}');
+      .replaceFirst(_httpScheme, '')
+      .replaceFirstMapped(
+          _trailingPathSlashes, (match) => '${match[1]}${match[2] ?? ''}');
 }
 
 class PostArticle {
@@ -114,8 +127,11 @@ class PostArticle {
 }
 
 String? _articleId(Object? value) {
-  final raw = '${value ?? ''}'.replaceFirst(RegExp(r'^1022:'), '');
-  return RegExp(r'^[0-9]{10,32}$').hasMatch(raw) ? raw : null;
+  final source = '${value ?? ''}';
+  final raw = source.startsWith('1022:') ? source.substring(5) : source;
+  return raw.length >= 10 && raw.length <= 32 && isAsciiDigits(raw)
+      ? raw
+      : null;
 }
 
 String? articleIdFromUrl(Uri? uri) {
@@ -125,24 +141,21 @@ String? articleIdFromUrl(Uri? uri) {
     final http = uri.scheme == 'http' && uri.port == 80;
     if (!https && !http) return null;
     if (uri.host == 'card.weibo.com') {
-      final match =
-          RegExp(r'^/article/m/show/id/([0-9]+)$').firstMatch(uri.path);
+      final match = _articlePath.firstMatch(uri.path);
       return _articleId(match?[1]);
     }
     if (uri.host == 'media.weibo.cn' && uri.path == '/article') {
       return _articleId(uri.queryParameters['id']);
     }
     if (const {'weibo.com', 'www.weibo.com', 'm.weibo.cn'}.contains(uri.host)) {
-      final geoMatch =
-          RegExp(r'^/ttarticle/x/m/geoshow/id/([0-9]+)$').firstMatch(uri.path);
+      final geoMatch = _geoArticlePath.firstMatch(uri.path);
       if (geoMatch != null) return _articleId(geoMatch[1]);
       if (const {'/ttarticle/p/show', '/ttarticle/x/m/show'}
           .contains(uri.path)) {
         final queryId = uri.queryParameters['id'];
         if (queryId != null) return _articleId(queryId);
         if (uri.path == '/ttarticle/x/m/show') {
-          return _articleId(RegExp(r'^/?(?:.*&)?id=([0-9]+)(?:&|$)')
-              .firstMatch(uri.fragment)?[1]);
+          return _articleId(_articleQueryId.firstMatch(uri.fragment)?[1]);
         }
       }
     }
@@ -324,7 +337,7 @@ class PostPoll {
       remaining: embedText(vote['remaining_time']) ?? fallback?.remaining,
       url: webUrl(vote['target_url']) ??
           fallback?.url ??
-          (postId != null && RegExp(r'^[1-9][0-9]*$').hasMatch(postId)
+          (postId != null && isPositiveNumericId(postId)
               ? 'https://m.weibo.cn/detail/$postId'
               : null),
     );
@@ -349,7 +362,7 @@ class PostPollOption {
 
 String? embedText(Object? value) {
   if (value is! String) return null;
-  final text = plainText(value).trim();
+  final text = plainText(value);
   return text.isEmpty ? null : text;
 }
 
@@ -388,7 +401,7 @@ String? weiboLiveIdFromUrl(String? raw) {
   if (normalized != null) {
     return weiboLiveIdFromUri(Uri.tryParse(normalized));
   }
-  if (raw == null || RegExp(r'[\x00-\x20\\]').hasMatch(raw)) return null;
+  if (raw == null || _invalidLiveUrlCharacter.hasMatch(raw)) return null;
   final uri = Uri.tryParse(raw.trim());
   return weiboLiveIdFromUri(uri);
 }
@@ -401,9 +414,7 @@ String? weiboLiveIdFromUri(Uri? uri) {
       candidate = uri.queryParameters['live_id'] ?? uri.queryParameters['id'];
     } else {
       final path = uri.path;
-      final roomMatch = RegExp(
-        '^/l/wblive/(?:[pm]/)?(?:show|replay)/($_liveIdPattern)/?\$',
-      ).firstMatch(path);
+      final roomMatch = _liveRoomPath.firstMatch(path);
       if (roomMatch != null) {
         candidate = roomMatch[1];
       } else if (_isWeiboLivePath(path)) {
@@ -421,9 +432,7 @@ String? weiboLiveIdFromUri(Uri? uri) {
   }
   if (candidate == null) return null;
   final trimmed = candidate.trim();
-  return RegExp('^$_liveIdPattern\$').hasMatch(trimmed) && trimmed.length >= 6
-      ? trimmed
-      : null;
+  return _liveId.hasMatch(trimmed) && trimmed.length >= 6 ? trimmed : null;
 }
 
 class PostLive {
@@ -453,6 +462,7 @@ class PostLive {
     final preferFallbackTitle = ownTitle?.trim() == '微博直播' &&
         fallbackTitle != null &&
         fallbackTitle.trim() != '微博直播';
+
     return PostLive(
       liveId: liveId,
       title: preferFallbackTitle
@@ -480,7 +490,7 @@ class PostLive {
     if (liveId == null) {
       for (final raw in [page['object_id'], page['page_id']]) {
         final value = '${raw ?? ''}'.trim();
-        if (RegExp(r'^\d+:\d+$').hasMatch(value)) {
+        if (_videoObjectId.hasMatch(value)) {
           liveId = value;
           break;
         }

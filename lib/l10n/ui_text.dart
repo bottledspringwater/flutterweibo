@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../emoji/safe_emoji_text.dart';
+import '../performance/fast_patterns.dart';
 import 'app_localizations.dart';
 import 'copy.dart';
 import 'legacy_copy.dart';
@@ -57,18 +58,27 @@ class UiText extends StatelessWidget {
       textScaler: textScaler);
 }
 
+final RegExp _cjkCountPattern = RegExp(r'^(\d+(?:\.\d+)?)(万|亿)$');
+const List<(int, String)> _countUnits = [
+  (1000000000, 'B'),
+  (1000000, 'M'),
+  (1000, 'K'),
+];
+
 String uiCount(BuildContext context, Object? value) {
   final raw = '${value ?? '—'}';
   if ((Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh')
     return raw;
-  final match = RegExp(r'^(\d+(?:\.\d+)?)(万|亿)$').firstMatch(raw);
+  final match = _cjkCountPattern.firstMatch(raw);
   final number = match == null
       ? num.tryParse(raw)
       : num.parse(match[1]!) * (match[2] == '万' ? 10000 : 100000000);
   if (number == null) return raw;
-  for (final unit in [(1000000000, 'B'), (1000000, 'M'), (1000, 'K')]) {
-    if (number >= unit.$1)
-      return '${(number / unit.$1).toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')}${unit.$2}';
+  for (final unit in _countUnits) {
+    if (number >= unit.$1) {
+      final text = (number / unit.$1).toStringAsFixed(1);
+      return '${trimTrailingPointZero(text)}${unit.$2}';
+    }
   }
   return number.toString();
 }

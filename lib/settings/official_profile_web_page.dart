@@ -99,7 +99,7 @@ class _OfficialProfileWebPageState extends State<OfficialProfileWebPage> {
               onLoadStart: (web, url) {
                 if (!widget.isCurrent() ||
                     !isOfficialProfileUri(url?.uriValue)) {
-                  unawaited(web.stopLoading());
+                  unawaited(web.stopLoading().catchError((Object _) {}));
                 }
               },
               shouldOverrideUrlLoading: (_, action) async {

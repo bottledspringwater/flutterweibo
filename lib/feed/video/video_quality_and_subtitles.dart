@@ -11,8 +11,10 @@ import '../feed_data.dart';
 import 'video_menus_and_headers.dart';
 import 'video_playback_core.dart';
 
+final _languageSeparator = RegExp('[-_]');
+
 String? subtitleLanguageName(AppLocalizations strings, String? code) {
-  final language = code?.toLowerCase().split(RegExp('[-_]')).first;
+  final language = code?.toLowerCase().split(_languageSeparator).first;
   const names = {
     'en': ('英', 'English'),
     'ja': ('日', 'Japanese'),

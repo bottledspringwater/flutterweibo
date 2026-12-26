@@ -2,6 +2,8 @@ import '../l10n/copy.dart';
 import 'feed_data.dart';
 import '../supertopics/followed_topic_feed.dart';
 
+final _boardIdPattern = RegExp(r'^[0-9][0-9A-Za-z_-]{0,119}$');
+
 enum HomeSource {
   core,
   mobileGroup,
@@ -368,5 +370,5 @@ class HomeBoardsApi {
       isGroupId('${row['gid'] ?? ''}');
 
   static bool isGroupId(String value) =>
-      RegExp(r'^[0-9][0-9A-Za-z_-]{0,119}$').hasMatch(value);
+      _boardIdPattern.hasMatch(value);
 }

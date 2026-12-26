@@ -1,3 +1,4 @@
+import '../../performance/fast_patterns.dart';
 import 'post_video_model.dart';
 import 'weibo_primitives_and_text.dart';
 
@@ -386,7 +387,7 @@ List<FavoriteTag>? parseFavoriteTagRows(Object? rows) {
     final label = data['tag'];
     final name = label is String ? plainText(label).trim() : '';
     final count = integer(data['count']);
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(id) ||
+    if (!isPositiveNumericId(id) ||
         !ids.add(id) ||
         name.isEmpty ||
         data['count'] != null && (count == null || count < 0)) {
@@ -440,36 +441,65 @@ class PostNegativeFeedback {
   }
 }
 
+bool _isExactPerPostNotInterested(String name, Object? actionlog) {
+  if (name == '对此条不感兴趣' || name == '不感兴趣') return true;
+  if (actionlog is Map) {
+    final unlikeType = '${actionlog['unLike_type'] ?? ''}'.trim();
+    if (unlikeType == 'not_interest') return true;
+    final ext = '${actionlog['ext'] ?? ''}';
+    if (ext.contains('not_interest')) return true;
+  } else if (actionlog is String && actionlog.contains('not_interest')) {
+    return true;
+  }
+  return false;
+}
+
 PostNegativeFeedback? parsePostNegativeFeedback(Map<String, dynamic> json) {
-  for (final key in const ['mblog_menus_new', 'mblog_menus']) {
+  PostNegativeFeedback? fallback;
+  for (final key in const [
+    'mblog_feed_back_menus_format',
+    'mblogFeedBackMenusFormat',
+    'mblog_menus_new',
+    'mblog_menus',
+  ]) {
     final rawList = json[key];
     if (rawList is! List) continue;
     for (final raw in rawList) {
       final item = asMap(raw);
       final type = '${item['type'] ?? ''}';
       final name = '${item['name'] ?? ''}'.trim();
-      if (type == 'mblog_menus_no_interst' ||
-          type == 'mblog_menus_no_interst_filter') {
+      if (type == 'mblog_menus_hide_status' && name == '不感兴趣') {
+        final needBack = '${item['need_back'] ?? ''}'.trim();
         return PostNegativeFeedback(
+          kind: PostNegativeFeedbackKind.menuBack,
+          actionlog: item['actionlog'],
+          menuKey: needBack.isEmpty ? '1' : needBack,
+          label: name,
+        );
+      }
+      final isThrowBatch = type == 'mblog_menus_no_interst' ||
+          type == 'mblog_menus_no_interst_filter' ||
+          ((name == '对此条不感兴趣' || name == '不感兴趣') &&
+              item['actionlog'] != null);
+      if (isThrowBatch) {
+        final candidate = PostNegativeFeedback(
           kind: PostNegativeFeedbackKind.throwBatch,
           actionlog: item['actionlog'],
           label: name.isEmpty ? null : name,
         );
-      }
-      if (type == 'mblog_menus_hide_status' && name == '不感兴趣') {
-        return PostNegativeFeedback(
-          kind: PostNegativeFeedbackKind.menuBack,
-          actionlog: item['actionlog'],
-          menuKey: '1',
-          label: name,
-        );
+        if (_isExactPerPostNotInterested(name, item['actionlog'])) {
+          return candidate;
+        }
+        fallback ??= candidate;
       }
     }
+    if (fallback != null) return fallback;
   }
   final menus = json['menus'];
   if (menus is List) {
     for (final raw in menus) {
       final item = asMap(raw);
+      final type = '${item['type'] ?? ''}';
       final name = '${item['name'] ?? ''}'.trim();
       if (name == '今日不再出现此类内容' && item['actionlog'] != null) {
         return PostNegativeFeedback(
@@ -478,9 +508,23 @@ PostNegativeFeedback? parsePostNegativeFeedback(Map<String, dynamic> json) {
           label: name,
         );
       }
+      if (type == 'mblog_menus_no_interst' ||
+          type == 'mblog_menus_no_interst_filter' ||
+          ((name == '对此条不感兴趣' || name == '不感兴趣') &&
+              item['actionlog'] != null)) {
+        final candidate = PostNegativeFeedback(
+          kind: PostNegativeFeedbackKind.throwBatch,
+          actionlog: item['actionlog'],
+          label: name.isEmpty ? null : name,
+        );
+        if (_isExactPerPostNotInterested(name, item['actionlog'])) {
+          return candidate;
+        }
+        fallback ??= candidate;
+      }
     }
   }
-  return null;
+  return fallback;
 }
 
 bool _isGifUrl(String? url) =>

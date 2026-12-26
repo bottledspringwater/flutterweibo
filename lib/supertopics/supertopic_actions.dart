@@ -10,6 +10,7 @@ import 'package:flutter/widgets.dart';
 import '../detail/post_actions.dart';
 import '../detail/original_post_draft.dart';
 import '../feed/feed_data.dart';
+import '../performance/fast_patterns.dart';
 import 'device_timezone.dart';
 
 enum SuperTopicActionFailure {
@@ -83,6 +84,7 @@ class SuperTopicActionsApi {
   final Future<String> Function()? loadTimezone;
 
   static final _target = RegExp(r'^100808[0-9a-fA-F]{32}$');
+  static final _oidPrefixPattern = RegExp(r'^1022:');
 
   Future<SuperTopicActionState> readState(String containerId,
       {required String expectedUid}) async {
@@ -210,7 +212,7 @@ class SuperTopicActionsApi {
       final postId = '${post['idstr'] ?? post['id'] ?? ''}';
       final author = asMap(post['user']);
       final authorId = '${author['idstr'] ?? author['id'] ?? ''}';
-      if (!RegExp(r'^[1-9]\d*$').hasMatch(postId) ||
+      if (!isPositiveNumericId(postId) ||
           (authorId.isNotEmpty && authorId != uid)) {
         _resultFailure(response);
       }
@@ -234,7 +236,7 @@ class SuperTopicActionsApi {
     final read = postActions.desktopGetJson;
     if (read == null ||
         postActions.desktopPostForm == null ||
-        !RegExp(r'^[1-9]\d*$').hasMatch(expectedUid)) {
+        !isPositiveNumericId(expectedUid)) {
       throw const SuperTopicActionException(
           SuperTopicActionFailure.unavailable);
     }
@@ -271,7 +273,7 @@ class SuperTopicActionsApi {
     ensureCurrent();
     final header = asMap(page['header']);
     final data = asMap(header['data']);
-    final oid = '${data['oid'] ?? ''}'.replaceFirst(RegExp(r'^1022:'), '');
+    final oid = '${data['oid'] ?? ''}'.replaceFirst(_oidPrefixPattern, '');
     final name = data['nick'];
     final items = page['items'];
     if (header['type'] == 'sgPageUnavailable' ||

@@ -2,9 +2,6 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../feed/feed_data.dart';
-import '../../l10n/ui_text.dart';
-import '../../session/app_mutation_bus.dart';
 import '../../ui/app_ui.dart';
 import '../chat_api.dart';
 import '../chat_links.dart';
@@ -12,6 +9,25 @@ import '../chat_remote_api.dart';
 import '../message_cache.dart';
 import 'chat_shared_helpers.dart';
 import 'chat_thread_actions.dart';
+import 'chat_thread_mutations.dart';
+
+export 'chat_thread_mutations.dart'
+    show
+        applyChatReactionToggle,
+        deletedChatMessageRecord,
+        withChatMessageEnrichments;
+
+BigInt? _idWindowBound(Iterable<String> ids, {required bool minimum}) {
+  BigInt? result;
+  for (final id in ids) {
+    final value = BigInt.tryParse(id);
+    if (value == null) return null;
+    if (result == null || (minimum ? value < result : value > result)) {
+      result = value;
+    }
+  }
+  return result;
+}
 
 class ChatThreadController extends ChatThreadActions {
   ChatThreadController(super.config, super.effects);
@@ -37,9 +53,10 @@ class ChatThreadController extends ChatThreadActions {
   void dismissWebImBanner() => change(() => webImBannerDismissed = true);
   @override
   Future<void> refreshAfterSend() => load(afterSend: true);
+
   bool _syncStarted = false;
   bool _confirmingHistory = false;
-  late Future<void> _cacheRestoration;
+  Future<void> _cacheRestoration = Future<void>.value();
   bool _cacheRestored = false;
   bool _cacheContiguous = true;
   MessageSnapshot<ChatMessage>? _snapshot;
@@ -53,6 +70,27 @@ class ChatThreadController extends ChatThreadActions {
   bool ready = false;
   Object? readError;
   bool retryOlder = false;
+
+  final messageRowKeys = <String, GlobalKey>{};
+  bool webImNeedsSession = false;
+  bool reverifyingWebIm = false;
+  bool webImBannerDismissed = false;
+  final messageActions = <String>{};
+
+  late final ChatThreadMutations _mutations = ChatThreadMutations(
+    actions: this,
+    change: change,
+    readMessages: () => messages,
+    writeMessages: (value) => messages = value,
+    readSnapshot: () => _snapshot,
+    readCacheContiguous: () => _cacheContiguous,
+    readWebImNeedsSession: () => webImNeedsSession,
+    writeWebImNeedsSession: (value) => webImNeedsSession = value,
+    readReverifyingWebIm: () => reverifyingWebIm,
+    writeReverifyingWebIm: (value) => reverifyingWebIm = value,
+    messageRowKeys: messageRowKeys,
+    messageActions: messageActions,
+  );
 
   void _onScrollChanged() {
     if (!scroll.hasClients || scroll.positions.length != 1) return;
@@ -117,21 +155,16 @@ class ChatThreadController extends ChatThreadActions {
       pendingAtAll = false;
       effects.onThreadChanged();
       connectedThread = null;
-      _groupMessageEnrichments.clear();
-      _groupMessageReactions.clear();
-      _groupEnrichAttempts.clear();
-      _webImRenewal = null;
+      _mutations.reset();
       webImNeedsSession = false;
       reverifyingWebIm = false;
       webImBannerDismissed = false;
-      _dmEnrichAttempts.clear();
       messageReplies.clear();
       messageRowKeys.clear();
       replyTarget = null;
       awayFromLatest = false;
       unreadWhileAway = 0;
       messageActions.clear();
-      _locallyDeletedIds.clear();
       messages = [];
       _cacheContiguous = true;
       older = true;
@@ -148,6 +181,7 @@ class ChatThreadController extends ChatThreadActions {
   void dispose() {
     scroll.removeListener(_onScrollChanged);
     scroll.dispose();
+    messageRowKeys.clear();
     super.dispose();
   }
 
@@ -204,11 +238,12 @@ class ChatThreadController extends ChatThreadActions {
     await load(older: older, userInitiated: true);
   }
 
-  Future<void> load(
-      {bool older = false,
-      bool silent = false,
-      bool afterSend = false,
-      bool userInitiated = false}) async {
+  Future<void> load({
+    bool older = false,
+    bool silent = false,
+    bool afterSend = false,
+    bool userInitiated = false,
+  }) async {
     final requestedThread = threadIdentity;
     if (explicitHistory && !userInitiated && !afterSend) return;
     if (!mounted || !current) return;
@@ -231,34 +266,24 @@ class ChatThreadController extends ChatThreadActions {
       final previous = {for (final item in messages) item.id: item};
       final incoming = <String, ChatMessage>{};
       for (final item in batch) {
-        if (_locallyDeletedIds.contains(item.id)) continue;
+        if (_mutations.locallyDeletedIds.contains(item.id)) continue;
         final old = previous[item.id];
         if (item.deleted || old?.deleted == true) {
           messageReplies.remove(item.id);
         }
         incoming[item.id] = old != null && (item.deleted || old.deleted)
-            ? (
-                id: old.id,
-                sender: old.sender,
-                senderUid: old.senderUid ?? item.senderUid,
+            ? deletedChatMessageRecord(
+                old,
                 text: old.text,
-                mine: old.mine,
-                senderAvatar: old.senderAvatar,
-                showMemberAvatar: old.showMemberAvatar,
-                isNotice: old.isNotice,
-                deleted: true,
+                senderUid: old.senderUid ?? item.senderUid,
                 links:
                     !old.deleted && old.links.isEmpty ? item.links : old.links,
-                reply: null,
-                reactions: const <ChatMessageReaction>[],
-                image: null,
-                attachment: null,
                 sentAt: old.sentAt ?? item.sentAt,
               )
             : old != null &&
                     ((item.reply == null && old.reply != null) ||
                         (item.senderUid == null && old.senderUid != null))
-                ? _withEnrichments(item,
+                ? withChatMessageEnrichments(item,
                     reply: item.reply ?? old.reply,
                     senderUid: item.senderUid ?? old.senderUid)
                 : item;
@@ -266,31 +291,21 @@ class ChatThreadController extends ChatThreadActions {
       final added = incoming.keys.any((id) => !previous.containsKey(id));
       final merged = older ? {...incoming, ...previous} : {...previous};
       var hasOlder = older ? added : this.older;
+      BigInt? maxPreviousId;
+      var maxPreviousComputed = false;
       if (!older && !explicitHistory) {
         if (incoming.isEmpty) {
           if (batch.isEmpty &&
               (previous.isEmpty ||
-                  (userInitiated && _locallyDeletedIds.isEmpty))) {
+                  (userInitiated && _mutations.locallyDeletedIds.isEmpty))) {
             merged.clear();
             _cacheContiguous = true;
             hasOlder = false;
           }
         } else {
-          BigInt? bound(Iterable<String> ids, {required bool minimum}) {
-            BigInt? result;
-            for (final id in ids) {
-              final value = BigInt.tryParse(id);
-              if (value == null) return null;
-              if (result == null ||
-                  (minimum ? value < result : value > result)) {
-                result = value;
-              }
-            }
-            return result;
-          }
-
-          final maxPreviousId = bound(previous.keys, minimum: false);
-          final minIncomingId = bound(incoming.keys, minimum: true);
+          maxPreviousId = _idWindowBound(previous.keys, minimum: false);
+          maxPreviousComputed = true;
+          final minIncomingId = _idWindowBound(incoming.keys, minimum: true);
           final overlapsPrevious = previous.isEmpty ||
               incoming.keys.any(previous.containsKey) ||
               (minIncomingId != null &&
@@ -316,24 +331,24 @@ class ChatThreadController extends ChatThreadActions {
       // A refreshed window can overlap the cached window or contain gaps.
       // Order the merged numeric Weibo message IDs chronologically.
       final ordered = merged.values.toList();
-      final numericIds = {
-        for (final item in ordered) item.id: BigInt.tryParse(item.id),
-      };
-      if (numericIds.values.every((id) => id != null)) {
+      final numericIds = <String, BigInt>{};
+      var allOrderedNumeric = true;
+      for (final item in ordered) {
+        final parsed = BigInt.tryParse(item.id);
+        if (parsed == null) {
+          allOrderedNumeric = false;
+          break;
+        }
+        numericIds[item.id] = parsed;
+      }
+      if (allOrderedNumeric) {
         ordered.sort((a, b) => numericIds[a.id]!.compareTo(numericIds[b.id]!));
       }
       var newPeerMessagesWhileAway = 0;
       if (!older && previous.isNotEmpty && awayFromLatest) {
-        BigInt? prevMax;
-        var allNumeric = true;
-        for (final id in previous.keys) {
-          final parsed = BigInt.tryParse(id);
-          if (parsed == null) {
-            allNumeric = false;
-            break;
-          }
-          if (prevMax == null || parsed > prevMax) prevMax = parsed;
-        }
+        final prevMax = maxPreviousComputed
+            ? maxPreviousId
+            : _idWindowBound(previous.keys, minimum: false);
         for (final item in incoming.values) {
           if (previous.containsKey(item.id) ||
               item.mine ||
@@ -341,7 +356,7 @@ class ChatThreadController extends ChatThreadActions {
               item.isNotice) {
             continue;
           }
-          if (allNumeric && prevMax != null) {
+          if (prevMax != null) {
             final parsed = BigInt.tryParse(item.id);
             if (parsed != null && parsed <= prevMax) continue;
           }
@@ -359,292 +374,36 @@ class ChatThreadController extends ChatThreadActions {
           unreadWhileAway += newPeerMessagesWhileAway;
         }
       });
-      unawaited(_enrichWebImDetails(older ? batch : ordered,
+      unawaited(_mutations.enrichWebImDetails(older ? batch : ordered,
           maxBoundary: boundary, force: userInitiated || afterSend));
-      await _persistMessages();
+      await _mutations.persistMessages();
     } catch (error) {
       if (mounted && current && threadIdentity == requestedThread) {
         if (!silent) change(() => readError = errorText(error));
-        if (messages.isNotEmpty)
-          unawaited(_enrichWebImDetails(messages, force: false));
+        if (messages.isNotEmpty) {
+          unawaited(_mutations.enrichWebImDetails(messages, force: false));
+        }
       }
     } finally {
-      if (mounted && threadIdentity == requestedThread)
+      if (mounted && threadIdentity == requestedThread) {
         change(() => loading = false);
+      }
     }
   }
 
-  final _groupMessageEnrichments = <String, List<ChatLink>>{};
-  final _groupMessageReactions = <String, List<ChatMessageReaction>>{};
-  final _dmEnrichAttempts = <(String?, String)>{};
-  final messageRowKeys = <String, GlobalKey>{};
-  Future<bool>? _webImRenewal;
-  bool webImNeedsSession = false;
-  bool reverifyingWebIm = false;
-  bool webImBannerDismissed = false;
-  final _groupEnrichAttempts = <(String?, String)>{};
-  final messageActions = <String>{};
-  final _locallyDeletedIds = <String>{};
-
-  List<ChatLink> effectiveLinks(ChatMessage message) => message.links.isNotEmpty
-      ? message.links
-      : (_groupMessageEnrichments[message.id] ?? const <ChatLink>[]);
+  List<ChatLink> effectiveLinks(ChatMessage message) =>
+      _mutations.effectiveLinks(message);
 
   List<ChatMessageReaction> effectiveReactions(ChatMessage message) =>
-      _groupMessageReactions[message.id] ?? message.reactions;
+      _mutations.effectiveReactions(message);
 
-  ChatMessage _withEnrichments(ChatMessage message,
-          {String? senderUid,
-          List<ChatMessageReaction>? reactions,
-          ChatReplyRef? reply}) =>
-      (
-        id: message.id,
-        sender: message.sender,
-        senderUid: senderUid ?? message.senderUid,
-        text: message.text,
-        mine: message.mine,
-        senderAvatar: message.senderAvatar,
-        showMemberAvatar: message.showMemberAvatar,
-        isNotice: message.isNotice,
-        deleted: message.deleted,
-        links: message.links,
-        image: message.image,
-        attachment: message.attachment,
-        sentAt: message.sentAt,
-        reply: message.deleted ? null : reply ?? message.reply,
-        reactions: reactions ?? message.reactions,
-      );
+  Future<void> reverifyWebIm() => _mutations.reverifyWebIm();
 
-  Future<void> _persistMessages() async {
-    await _snapshot?.write(messages.reversed.map((message) {
-      if (message.deleted) return message;
-      final reactions = _groupMessageReactions[message.id];
-      final reply = messageReplies[message.id];
-      return reactions == null && reply == null
-          ? message
-          : _withEnrichments(message, reactions: reactions, reply: reply);
-    }), contiguous: !explicitHistory && _cacheContiguous);
-  }
+  bool hasActiveMessage(String id) => _mutations.hasActiveMessage(id);
 
-  Future<void> reverifyWebIm() async {
-    if (reverifyingWebIm) return;
-    final thread = threadIdentity;
-    final action = config.onReverifyWebIm ?? config.onOpenSession;
-    if (action == null) return;
-    change(() => reverifyingWebIm = true);
-    try {
-      await action();
-      if (!mounted || !current || threadIdentity != thread) return;
-      await _enrichWebImDetails(messages, force: true, allowSilentRenew: false);
-    } finally {
-      if (mounted && threadIdentity == thread) {
-        change(() => reverifyingWebIm = false);
-      }
-    }
-  }
+  Future<void> removeMessage(ChatMessage message, {required bool recall}) =>
+      _mutations.removeMessage(message, recall: recall);
 
-  Future<void> _enrichWebImDetails(List<ChatMessage> items,
-      {String? maxBoundary,
-      bool force = false,
-      bool allowSilentRenew = true}) async {
-    final remote = config.remote;
-    if (remote == null || items.isEmpty || explicitHistory) return;
-    final thread = threadIdentity;
-    final group = config.chat.group;
-    final attempts = group ? _groupEnrichAttempts : _dmEnrichAttempts;
-    final key = (maxBoundary, items.last.id);
-    if (force) attempts.remove(key);
-    if (!attempts.add(key)) return;
-    if (attempts.length > 64) attempts.remove(attempts.first);
-    final previousReactions = Map.of(_groupMessageReactions);
-    try {
-      final fetched = group
-          ? await remote.queryGroupMessageDetails(config.chat.id,
-              maxMid: maxBoundary, count: 40)
-          : null;
-      final replies = fetched?.replies ??
-          await remote.queryDirectMessageReplies(config.chat.id,
-              maxId: maxBoundary, count: 40);
-      if (!mounted || !current || threadIdentity != thread) return;
-      final hasGroupDetails = fetched != null &&
-          (fetched.senderUids.isNotEmpty ||
-              fetched.links.isNotEmpty ||
-              fetched.reactions.isNotEmpty);
-      if (replies.isEmpty && !hasGroupDetails && !webImNeedsSession) return;
-      change(() {
-        webImNeedsSession = false;
-        for (final (index, message) in messages.indexed) {
-          if (message.deleted) continue;
-          final id = message.id;
-          if (replies[id] case final ref?) {
-            messageReplies[id] = mergeReplyRef(messageReplies[id], ref);
-          }
-          if (fetched == null) continue;
-          if (fetched.senderUids[id] case final senderUid?
-              when message.senderUid == null) {
-            messages[index] = _withEnrichments(message, senderUid: senderUid);
-          }
-          if (fetched.links[id] case final links? when message.links.isEmpty) {
-            _groupMessageEnrichments[id] = links;
-          }
-          if (fetched.reactions[id] case final reactions?
-              when identical(
-                  previousReactions[id], _groupMessageReactions[id])) {
-            _groupMessageReactions[id] = reactions;
-          }
-        }
-      });
-      if (hasGroupDetails || replies.isNotEmpty) await _persistMessages();
-    } catch (error) {
-      if (!mounted || !current || threadIdentity != thread) return;
-      attempts.remove(key);
-      if (error is FeedException && error.needsSession) {
-        final renew = config.onRenewWebIm;
-        if (allowSilentRenew && renew != null) {
-          final pending = _webImRenewal ??=
-              Future<bool>.sync(renew).catchError((Object _) => false);
-          final renewed = await pending;
-          if (identical(_webImRenewal, pending)) _webImRenewal = null;
-          if (!mounted || !current || threadIdentity != thread) return;
-          if (renewed) {
-            await _enrichWebImDetails(items,
-                maxBoundary: maxBoundary, force: true, allowSilentRenew: false);
-            return;
-          }
-        }
-        change(() => webImNeedsSession = true);
-      }
-    }
-  }
-
-  bool hasActiveMessage(String id) =>
-      messages.any((message) => message.id == id && !message.deleted);
-
-  Future<void> removeMessage(ChatMessage message,
-      {required bool recall}) async {
-    final remote = config.remote;
-    final id = message.id;
-    if (remote == null || !hasActiveMessage(id) || !messageActions.add(id))
-      return;
-    final thread = threadIdentity;
-    final chat = config.chat;
-    final owner = config.api.uid;
-    try {
-      if (recall) {
-        await remote.recallMessage(
-            group: chat.group, chatId: chat.id, messageId: id);
-      } else {
-        await remote.deleteMessage(
-            group: chat.group, chatId: chat.id, messageId: id);
-      }
-      AppMutationBus.instance
-          .markDirty(AppMutationDomain.chats, ownerUid: owner);
-      if (!mounted || !current || threadIdentity != thread) return;
-      change(() {
-        for (final item in messages.where((item) => item.id == id)) {
-          for (final link in effectiveLinks(item)) {
-            effects.forgetLink(link);
-          }
-        }
-        messageReplies.remove(id);
-        messageRowKeys.remove(id);
-        if (replyTarget?.id == id) replyTarget = null;
-        _groupMessageEnrichments.remove(id);
-        _groupMessageReactions.remove(id);
-        if (recall) {
-          messages = [
-            for (final item in messages)
-              if (item.id != id)
-                item
-              else
-                (
-                  id: item.id,
-                  sender: item.sender,
-                  senderUid: item.senderUid,
-                  text: '',
-                  mine: item.mine,
-                  senderAvatar: item.senderAvatar,
-                  showMemberAvatar: item.showMemberAvatar,
-                  isNotice: item.isNotice,
-                  deleted: true,
-                  links: const <ChatLink>[],
-                  reply: null,
-                  reactions: const <ChatMessageReaction>[],
-                  image: null,
-                  attachment: null,
-                  sentAt: item.sentAt,
-                ),
-          ];
-        } else {
-          _locallyDeletedIds.add(id);
-          messages = messages.where((item) => item.id != id).toList();
-        }
-      });
-      if (recall) {
-        effects.onRecalled();
-      }
-      await _persistMessages();
-    } finally {
-      if (threadIdentity == thread) messageActions.remove(id);
-    }
-  }
-
-  Future<void> toggleReaction(ChatMessage message, String name) async {
-    final remote = config.remote;
-    final id = message.id;
-    if (remote == null ||
-        !config.chat.group ||
-        !current ||
-        !hasActiveMessage(id) ||
-        !messageActions.add(id)) return;
-    final thread = threadIdentity;
-    try {
-      final currentMessage = messages.firstWhere((item) => item.id == id);
-      final reactions = effectiveReactions(currentMessage);
-      final existing = reactions.where((item) => item.name == name).firstOrNull;
-      final remove = existing?.selected == true;
-      await remote.setGroupMessageAttitude(
-          gid: config.chat.id, mid: id, attitude: name, remove: remove);
-      if (!mounted ||
-          !current ||
-          threadIdentity != thread ||
-          !hasActiveMessage(id)) return;
-      final latest = messages.firstWhere((item) => item.id == id);
-      final after = List<ChatMessageReaction>.of(effectiveReactions(latest));
-      final index = after.indexWhere((item) => item.name == name);
-      final previous = index < 0 ? null : after[index];
-      // An enrichment may already include the server's update.
-      final count = (previous?.count ?? 0) +
-          ((previous?.selected ?? false) == !remove ? 0 : (remove ? -1 : 1));
-      if (index >= 0 && count <= 0) {
-        after.removeAt(index);
-      } else if (count > 0) {
-        final reaction = (name: name, count: count, selected: !remove);
-        if (index < 0) {
-          after.add(reaction);
-        } else {
-          after[index] = reaction;
-        }
-      }
-      effects.onReacted();
-      final saved = List<ChatMessageReaction>.unmodifiable(after);
-      change(() {
-        _groupMessageReactions[id] = saved;
-        messages = [
-          for (final item in messages)
-            if (item.id == id)
-              _withEnrichments(item, reactions: saved)
-            else
-              item,
-        ];
-      });
-      await _persistMessages();
-    } catch (error) {
-      if (mounted && current && threadIdentity == thread) {
-        effects.onActionError(messageActionError(error, Copy.chatReactFailed));
-      }
-    } finally {
-      if (threadIdentity == thread) messageActions.remove(id);
-    }
-  }
+  Future<void> toggleReaction(ChatMessage message, String name) =>
+      _mutations.toggleReaction(message, name);
 }

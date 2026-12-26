@@ -1,15 +1,15 @@
-import '../reading/cached_image.dart';
-import '../reading/reading_text_settings.dart';
-import '../supertopics/supertopic_link.dart';
-import '../text/mention_links.dart';
-import '../text/topic_links.dart';
+import 'package:flutterweibo/reading/reading_text_settings.dart';
+import 'package:flutterweibo/supertopics/supertopic_link.dart';
+import 'package:flutterweibo/text/mention_links.dart';
+import 'package:flutterweibo/text/topic_links.dart';
+import 'package:flutterweibo/text/text_offsets.dart';
 import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'emoji_catalog.dart';
 import 'emoji_catalog_store.dart';
-import 'safe_emoji_text.dart';
+import 'emoji_text_spans.dart';
 import 'unicode_emoji_runs.dart';
 
 class EmojiScope extends InheritedNotifier<EmojiCatalogStore> {
@@ -78,9 +78,11 @@ class _EmojiTextState extends State<EmojiText> {
   final _recognizers = <TapGestureRecognizer>[];
 
   _ParsedLinkKey? _parsedLinkKey;
+  // Web-only actions carry no callback. Dispatch reads the current widget.
+  _ResolvedLinks? _webOnly;
   List<_ParsedLink> _parsedLinks = const [];
   _SegmentPlanKey? _planKey;
-  _SegmentPlan? _plan;
+  InlineSegmentPlan? _plan;
 
   ValueChanged<MentionTarget>? _onOpenMention;
   ValueChanged<String>? _onOpenTopic;
@@ -129,10 +131,7 @@ class _EmojiTextState extends State<EmojiText> {
     }
   }
 
-  ({
-    List<_LinkSignature> signatures,
-    List<({Uri uri, VoidCallback? imageTap})> actions,
-  }) _resolveLinks(int bodyEnd) {
+  _ResolvedLinks _resolveLinks(int bodyEnd) {
     final openWeb = widget.onOpenWeb;
     final imageLinkAction = widget.imageLinkAction;
     if ((openWeb == null && imageLinkAction == null) ||
@@ -148,16 +147,13 @@ class _EmojiTextState extends State<EmojiText> {
         true) {
       final parsed = <_ParsedLink>[];
       for (final entry in widget.webLinks.entries) {
-        final bounds = entry.key.split(':');
-        if (bounds.length != 2) continue;
-        final rawStart = int.tryParse(bounds.first);
-        final rawEnd = int.tryParse(bounds.last);
-        final start = rawStart == null ? null : rawStart + widget.linkOffset;
-        final end = rawEnd == null ? null : rawEnd + widget.linkOffset;
+        final bounds = parseTextLinkRange(entry.key);
+        if (bounds == null) continue;
+        final (rawStart, rawEnd) = bounds;
+        final start = rawStart + widget.linkOffset;
+        final end = rawEnd + widget.linkOffset;
         final uri = Uri.tryParse(entry.value);
-        if (start != null &&
-            end != null &&
-            start >= 0 &&
+        if (start >= 0 &&
             start < end &&
             end <= bodyEnd &&
             uri != null &&
@@ -173,6 +169,7 @@ class _EmojiTextState extends State<EmojiText> {
         }
       }
       parsed.sort((a, b) => a.start.compareTo(b.start));
+      _webOnly = null;
       _parsedLinks = parsed;
       _parsedLinkKey = _ParsedLinkKey(
         text: text,
@@ -181,16 +178,23 @@ class _EmojiTextState extends State<EmojiText> {
         bodyEnd: bodyEnd,
       );
     }
+    if (imageLinkAction == null && _webOnly != null) return _webOnly!;
     final signatures = <_LinkSignature>[];
     final actions = <({Uri uri, VoidCallback? imageTap})>[];
     for (final link in _parsedLinks) {
       final imageTap = imageLinkAction?.call(link.label, link.uri);
       if (imageTap == null && openWeb == null) continue;
-      signatures
-          .add((start: link.start, end: link.end, isImage: imageTap != null));
+      signatures.add((
+        start: link.start,
+        end: link.end,
+        label: link.label,
+        isImage: imageTap != null
+      ));
       actions.add((uri: link.uri, imageTap: imageTap));
     }
-    return (signatures: signatures, actions: actions);
+    final result = (signatures: signatures, actions: actions);
+    if (imageLinkAction == null) _webOnly = result;
+    return result;
   }
 
   String? _superTopicIdFor(String topic) {
@@ -213,7 +217,7 @@ class _EmojiTextState extends State<EmojiText> {
     return null;
   }
 
-  _SegmentPlan _ensurePlan({
+  InlineSegmentPlan _ensurePlan({
     required EmojiCatalog catalog,
     required ({int start, int end, VoidCallback? onTap})? trailing,
     required int bodyEnd,
@@ -255,7 +259,7 @@ class _EmojiTextState extends State<EmojiText> {
       return recognizer;
     }
 
-    final segments = <_TextSegment>[];
+    final segments = <InlineTextSegment>[];
     var hasRich = signatures.isNotEmpty || trailing != null;
 
     List<MentionSegment> segmentMentionsFor(String value, int start) =>
@@ -273,16 +277,17 @@ class _EmojiTextState extends State<EmojiText> {
           final recognizer = hasMentionHandler
               ? recognize(() => _onOpenMention?.call(target))
               : null;
-          segments.add(_MentionSegment(mention.text, recognizer));
+          segments.add(InlineMentionSegment(mention.text, recognizer));
         } else {
           for (final part
               in catalog.segment(mention.text, observed: observed)) {
             if (part.emoji case final emoji?) {
               hasRich = true;
-              segments.add(_EmojiSegment(part.text, emoji));
-            } else if (widget.highlightReferences ||
-                hasTopicHandler ||
-                hasSuperTopicHandler) {
+              segments.add(InlineEmojiSegment(part.text, emoji));
+            } else if ((widget.highlightReferences ||
+                    hasTopicHandler ||
+                    hasSuperTopicHandler) &&
+                part.text.contains('#')) {
               var cursorPos = 0;
               for (final topic in _topics.allMatches(part.text)) {
                 final topicText = topic[0]!;
@@ -301,17 +306,18 @@ class _EmojiTextState extends State<EmojiText> {
                 if (!highlighted) continue;
                 hasRich = true;
                 if (topic.start > cursorPos) {
-                  segments.add(_PlainSegment(
+                  segments.add(InlinePlainSegment(
                       part.text.substring(cursorPos, topic.start)));
                 }
-                segments.add(_TopicSegment(topicText, recognizer));
+                segments.add(InlineTopicSegment(topicText, recognizer));
                 cursorPos = topic.end;
               }
               if (cursorPos < part.text.length) {
-                segments.add(_PlainSegment(part.text.substring(cursorPos)));
+                segments
+                    .add(InlinePlainSegment(part.text.substring(cursorPos)));
               }
             } else if (part.text.isNotEmpty) {
-              segments.add(_PlainSegment(part.text));
+              segments.add(InlinePlainSegment(part.text));
             }
           }
         }
@@ -324,8 +330,8 @@ class _EmojiTextState extends State<EmojiText> {
       if (link.start < cursor) continue;
       appendText(cursor, link.start);
       hasRich = true;
-      segments.add(_LinkSegment(
-        text.substring(link.start, link.end),
+      segments.add(InlineLinkSegment(
+        link.label,
         tapIndex: i,
         isImage: link.isImage,
         recognizer: recognize(() => _dispatchLinkTap(i))!,
@@ -335,16 +341,16 @@ class _EmojiTextState extends State<EmojiText> {
     appendText(cursor, bodyEnd);
     if (trailing != null) {
       hasRich = true;
-      segments.add(_TrailingSegment(
+      segments.add(InlineTrailingSegment(
         text.substring(bodyEnd, trailing.end),
         hasTrailingTap ? recognize(() => _onTrailingTap?.call()) : null,
       ));
       appendText(trailing.end, text.length);
     }
 
-    final plan = _SegmentPlan(
+    final plan = InlineSegmentPlan(
       hasRich: hasRich || _recognizers.isNotEmpty,
-      segments: List.unmodifiable(segments),
+      segments: segments,
     );
     _plan = plan;
     _planKey = _SegmentPlanKey(
@@ -362,89 +368,9 @@ class _EmojiTextState extends State<EmojiText> {
       hasMentionHandler: hasMentionHandler,
       hasTopicHandler: hasTopicHandler,
       hasSuperTopicHandler: hasSuperTopicHandler,
-      signatures: List.unmodifiable(signatures),
+      signatures: signatures,
     );
     return plan;
-  }
-
-  List<InlineSpan> _buildSpans(
-    BuildContext context,
-    _SegmentPlan plan,
-    Color accent,
-    double size, {
-    required TextScaler? textScaler,
-    required bool needsIsolation,
-    required TextStyle? textStyle,
-  }) {
-    final linkStyle = TextStyle(color: accent);
-    final actionStyle = TextStyle(color: accent, fontWeight: FontWeight.w500);
-    final spans = <InlineSpan>[];
-    final fontStyles = needsIsolation
-        ? resolveEmojiSafeFontStyles(context, textStyle: textStyle)
-        : null;
-
-    void addStyledText(String text,
-        {TextStyle? style, GestureRecognizer? recognizer}) {
-      if (fontStyles == null) {
-        spans.add(TextSpan(text: text, style: style, recognizer: recognizer));
-        return;
-      }
-
-      spans.addAll(buildEmojiSafeInlineSpans(
-        context,
-        text,
-        styles: fontStyles,
-        rootStyle: textStyle,
-        textScaler: textScaler,
-        style: style,
-        recognizer: recognizer,
-      ));
-    }
-
-    for (final segment in plan.segments) {
-      switch (segment) {
-        case _PlainSegment(:final text):
-          addStyledText(text);
-        case _MentionSegment(:final text, :final recognizer):
-          addStyledText(text, style: linkStyle, recognizer: recognizer);
-        case _EmojiSegment(:final token, :final emoji):
-          spans.add(WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: widget.emojiBuilder?.call(token, emoji, size) ??
-                _icon(context, token, emoji, size),
-          ));
-        case _TopicSegment(:final text, :final recognizer):
-          addStyledText(text, style: linkStyle, recognizer: recognizer);
-        case _LinkSegment(
-            :final text,
-            :final tapIndex,
-            :final isImage,
-            :final recognizer
-          ):
-          if (isImage) {
-            spans.add(WidgetSpan(
-              alignment: PlaceholderAlignment.middle,
-              child: GestureDetector(
-                onTap: () => _dispatchLinkTap(tapIndex),
-                excludeFromSemantics: true,
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(end: 2),
-                  child: Icon(Icons.image_outlined,
-                      size: size * .75, color: accent),
-                ),
-              ),
-            ));
-          }
-          addStyledText(
-            text,
-            style: isImage ? actionStyle : linkStyle,
-            recognizer: recognizer,
-          );
-        case _TrailingSegment(:final text, :final recognizer):
-          addStyledText(text, style: actionStyle, recognizer: recognizer);
-      }
-    }
-    return spans;
   }
 
   @override
@@ -458,6 +384,7 @@ class _EmojiTextState extends State<EmojiText> {
     final store = EmojiScope.of(context);
     final catalog = store?.catalog ?? EmojiCatalog.empty;
     if (store != null &&
+        observed.isNotEmpty &&
         observed.keys.any((token) => !catalog.entries.containsKey(token))) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (context.mounted) store.observe(observed);
@@ -524,7 +451,10 @@ class _EmojiTextState extends State<EmojiText> {
     final accent = Theme.of(context).colorScheme.primary;
     return Text.rich(
       TextSpan(
-        children: _buildSpans(context, plan, accent, size,
+        children: buildEmojiTextSpans(context, plan, accent, size,
+            emojiBuilder: widget.emojiBuilder,
+            fallbackStyle: style,
+            dispatchLinkTap: _dispatchLinkTap,
             needsIsolation: needsIsolation,
             textStyle: textStyle,
             textScaler: scaler),
@@ -536,39 +466,17 @@ class _EmojiTextState extends State<EmojiText> {
       overflow: overflow,
     );
   }
-
-  Widget _icon(
-      BuildContext context, String token, EmojiEntry emoji, double size) {
-    final emojiCacheWidth =
-        (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(24, 128);
-    Widget fallback(BuildContext context, Object error, StackTrace? stack) =>
-        Text(token, style: style, textScaler: TextScaler.noScaling);
-    final asset = emoji.asset;
-    if (asset != null) {
-      return Image.asset(asset,
-          width: size,
-          height: size,
-          cacheWidth: emojiCacheWidth,
-          fit: BoxFit.contain,
-          semanticLabel: token,
-          errorBuilder: fallback);
-    }
-    return CachedImage(emoji.url,
-        width: size,
-        height: size,
-        cacheWidth: emojiCacheWidth,
-        thumbnail: true,
-        fit: BoxFit.contain,
-        semanticLabel: token,
-        errorBuilder: fallback);
-  }
 }
 
 Map<String, String> _snapshotMap(Map<String, String> source) =>
     source.isEmpty ? const {} : Map<String, String>.unmodifiable(source);
 
+typedef _ResolvedLinks = ({
+  List<_LinkSignature> signatures,
+  List<({Uri uri, VoidCallback? imageTap})> actions,
+});
 typedef _ParsedLink = ({int start, int end, String label, Uri uri});
-typedef _LinkSignature = ({int start, int end, bool isImage});
+typedef _LinkSignature = ({int start, int end, String label, bool isImage});
 
 class _ParsedLinkKey {
   const _ParsedLinkKey({
@@ -662,57 +570,4 @@ class _SegmentPlanKey {
       mapEquals(this.mentions, mentions) &&
       mapEquals(this.superTopicLinks, superTopicLinks) &&
       listEquals(this.signatures, signatures);
-}
-
-class _SegmentPlan {
-  const _SegmentPlan({required this.hasRich, required this.segments});
-
-  final bool hasRich;
-  final List<_TextSegment> segments;
-}
-
-sealed class _TextSegment {
-  const _TextSegment();
-}
-
-final class _PlainSegment extends _TextSegment {
-  const _PlainSegment(this.text);
-  final String text;
-}
-
-final class _MentionSegment extends _TextSegment {
-  const _MentionSegment(this.text, this.recognizer);
-  final String text;
-  final TapGestureRecognizer? recognizer;
-}
-
-final class _EmojiSegment extends _TextSegment {
-  const _EmojiSegment(this.token, this.emoji);
-  final String token;
-  final EmojiEntry emoji;
-}
-
-final class _TopicSegment extends _TextSegment {
-  const _TopicSegment(this.text, this.recognizer);
-  final String text;
-  final TapGestureRecognizer? recognizer;
-}
-
-final class _LinkSegment extends _TextSegment {
-  const _LinkSegment(
-    this.text, {
-    required this.tapIndex,
-    required this.isImage,
-    required this.recognizer,
-  });
-  final String text;
-  final int tapIndex;
-  final bool isImage;
-  final TapGestureRecognizer recognizer;
-}
-
-final class _TrailingSegment extends _TextSegment {
-  const _TrailingSegment(this.text, this.recognizer);
-  final String text;
-  final TapGestureRecognizer? recognizer;
 }

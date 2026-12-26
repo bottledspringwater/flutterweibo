@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,6 +16,7 @@ import '../chat_links.dart';
 import '../chat_remote_api.dart';
 import '../chat_voice_recorder.dart';
 import '../message_cache.dart';
+import 'chat_attachment_staging.dart';
 import 'chat_shared_helpers.dart';
 
 abstract interface class ChatThreadConfig {
@@ -57,7 +57,7 @@ abstract class ChatThreadActions extends ChangeNotifier {
   @protected
   void change(VoidCallback update) {
     update();
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   bool get loading;
@@ -83,10 +83,11 @@ abstract class ChatThreadActions extends ChangeNotifier {
   AppLifecycleListener? _draftLifecycle;
   int _draftRevision = 0;
   int _photoRevision = 0;
-  late final Future<void> _draftRestoration;
+  Future<void> _draftRestoration = Future<void>.value();
   bool _restoringDraft = false;
   bool draftReady = false;
   OriginalPostDraft? _loadedDraft;
+
   Future<void> _restoreDraft() async {
     final store = config.drafts;
     if (store == null) return;
@@ -98,8 +99,12 @@ abstract class ChatThreadActions extends ChangeNotifier {
       if (!mounted || !current) return;
       _restoringDraft = true;
       if (revision == _draftRevision) input.text = saved.text;
-      if (_photoRevision == 0) change(() => photos = List.of(saved.photos));
-      if (_photoRevision == 0) change(() => pickedFile = savedFile);
+      if (_photoRevision == 0) {
+        change(() {
+          photos = saved.photos.isEmpty ? const [] : List.of(saved.photos);
+          pickedFile = savedFile;
+        });
+      }
     } catch (_) {
       if (mounted) change(() => sendError = Copy.chatDraftSaveFailed);
     } finally {
@@ -107,14 +112,22 @@ abstract class ChatThreadActions extends ChangeNotifier {
     }
   }
 
+  void _cancelDraftTimer() {
+    _draftTimer?.cancel();
+    _draftTimer = null;
+  }
+
   void _draftChanged() {
     if (_restoringDraft || sending || !current) return;
-    if (_allToken != null && !input.text.contains(_allToken!))
+    if (_allToken != null && !input.text.contains(_allToken!)) {
       pendingAtAll = false;
+    }
     _draftRevision++;
-    _draftTimer?.cancel();
+    _cancelDraftTimer();
     _draftTimer = Timer(
-        const Duration(milliseconds: 300), () => unawaited(_persistDraft()));
+      const Duration(milliseconds: 300),
+      () => unawaited(_persistDraft()),
+    );
   }
 
   Future<void> _persistDraft() async {
@@ -123,7 +136,10 @@ abstract class ChatThreadActions extends ChangeNotifier {
     final thread = threadIdentity;
     await _draftRestoration;
     if (!mounted || sending || !current || threadIdentity != thread) return;
-    final draft = OriginalPostDraft(text: input.text, photos: List.of(photos));
+    final draft = OriginalPostDraft(
+      text: input.text,
+      photos: photos.isEmpty ? const [] : List.of(photos),
+    );
     try {
       await store.save(draft);
     } catch (_) {
@@ -131,9 +147,9 @@ abstract class ChatThreadActions extends ChangeNotifier {
     }
   }
 
-  List<File> photos = [];
+  List<File> photos = const [];
   File? get photo => photos.firstOrNull;
-  set photo(File? value) => photos = [if (value != null) value];
+  set photo(File? value) => photos = value == null ? const [] : [value];
 
   bool pendingAtAll = false;
   String? _allToken;
@@ -143,7 +159,7 @@ abstract class ChatThreadActions extends ChangeNotifier {
   }
 
   void insertMention(String name) {
-    if (sending || !current || name.trim().isEmpty) return;
+    if (!mounted || sending || !current || name.trim().isEmpty) return;
     final selection = input.selection;
     final start = selection.isValid ? selection.start : input.text.length;
     final end = selection.isValid ? selection.end : start;
@@ -151,7 +167,7 @@ abstract class ChatThreadActions extends ChangeNotifier {
     input.value = TextEditingValue(
         text: input.text.replaceRange(start, end, mention),
         selection: TextSelection.collapsed(offset: start + mention.length));
-    notifyListeners();
+    if (!_disposed) notifyListeners();
     inputFocus.requestFocus();
   }
 
@@ -166,9 +182,10 @@ abstract class ChatThreadActions extends ChangeNotifier {
     try {
       picked = await ChatFiles.pick();
       if (picked == null || !mounted || !current) return;
-      final next = config.drafts == null
+      final store = config.drafts;
+      final next = store == null
           ? picked
-          : await config.drafts!.stageFile(picked.file, picked.name);
+          : await store.stageFile(picked.file, picked.name);
       if (!mounted || !current) return;
       final oldPhotos = photos, oldFile = pickedFile;
       _photoRevision++;
@@ -178,16 +195,12 @@ abstract class ChatThreadActions extends ChangeNotifier {
       });
       _draftChanged();
       await _discardPhotos(oldPhotos);
-      if (config.drafts == null && oldFile != null) await oldFile.file.delete();
-      if (config.drafts == null) picked = null;
+      if (store == null && oldFile != null) await oldFile.file.delete();
+      if (store == null) picked = null;
     } catch (_) {
       if (mounted) change(() => sendError = Copy.composerPhotoPickFailed);
     } finally {
-      if (picked != null) {
-        try {
-          await picked.file.delete();
-        } catch (_) {}
-      }
+      await deleteChatFileQuietly(picked?.file);
       if (mounted) change(() => picking = false);
     }
   }
@@ -239,9 +252,11 @@ abstract class ChatThreadActions extends ChangeNotifier {
     if (sending || picking) return;
     final previous = pickedFile;
     try {
-      if (config.drafts != null)
+      if (config.drafts != null) {
         await config.drafts!.clearFile();
-      else if (previous != null) await previous.file.delete();
+      } else if (previous != null) {
+        await previous.file.delete();
+      }
       if (!mounted) return;
       _photoRevision++;
       change(() => pickedFile = null);
@@ -254,18 +269,11 @@ abstract class ChatThreadActions extends ChangeNotifier {
   bool picking = false;
   bool get current => config.api.isCurrent?.call() != false;
 
-  Future<void> _discardPhotos(Iterable<File> files) async {
-    for (final file in files) {
-      try {
-        final dir = _photoDirectories.remove(file.path);
-        if (dir != null) {
-          await dir.delete(recursive: true);
-        } else {
-          await config.drafts?.discardPhoto(file);
-        }
-      } catch (_) {}
-    }
-  }
+  Future<void> _discardPhotos(Iterable<File> files) => discardChatPhotoFiles(
+        files,
+        photoDirectories: _photoDirectories,
+        drafts: config.drafts,
+      );
 
   Future<void> removePhoto() => removePhotoAt(0);
 
@@ -281,29 +289,12 @@ abstract class ChatThreadActions extends ChangeNotifier {
   Future<void> pickPhoto() => _pickPhotos(ImageSource.gallery);
   Future<void> takePhoto() => _pickPhotos(ImageSource.camera);
 
-  Future<List<XFile>> _selectPhotos(ImageSource source, int limit) async {
-    final picker = config.picker ?? ImagePicker();
-    if (source == ImageSource.gallery && limit > 1) {
-      try {
-        return await picker.pickMultiImage(
-            limit: limit, requestFullMetadata: false);
-      } on MissingPluginException {
-        // Older platforms expose only the single-image picker.
-      } on UnimplementedError {
-        // Fall through to the single-image picker.
-      }
-    }
-    final selected =
-        await picker.pickImage(source: source, requestFullMetadata: false);
-    return [if (selected != null) selected];
-  }
-
   Future<void> _pickPhotos(ImageSource source) async {
     if (sending ||
         picking ||
         !draftReady ||
         !current ||
-        photos.length >= 9 ||
+        photos.length >= OriginalPostDraft.maxPhotos ||
         config.api.sendPhoto == null) return;
     final thread = threadIdentity;
     final store = config.drafts;
@@ -316,22 +307,20 @@ abstract class ChatThreadActions extends ChangeNotifier {
     final dirs = <Directory>[];
     var adopted = false;
     try {
-      final limit = 9 - photos.length;
-      final selected = await _selectPhotos(source, limit);
+      final limit = OriginalPostDraft.maxPhotos - photos.length;
+      final selected = await selectChatPickerPhotos(
+          config.picker ?? ImagePicker(), source, limit);
       if (selected.isEmpty || !active()) return;
       for (final picked in selected.take(limit)) {
-        if (store == null)
+        if (store == null) {
           dirs.add(await Directory.systemTemp.createTemp('weibo-chat-photo-'));
+        }
         final file = store == null
             ? await OriginalPostDraftStore.stagePhoto(picked, dirs.last,
                 preserveOriginal: true)
             : await store.savePhoto(picked);
         staged.add(file);
-        if (!const {'jpg', 'jpeg', 'png', 'gif'}
-            .contains(file.path.split('.').last))
-          throw const FeedException(Copy.chatPhotoUnsupported);
-        if (await file.length() >= 5 * 1024 * 1024)
-          throw const FeedException(Copy.chatPhotoTooLarge);
+        await validateStagedChatPhoto(file);
         if (!active()) return;
       }
       if (pickedFile case final old?) {
@@ -353,22 +342,15 @@ abstract class ChatThreadActions extends ChangeNotifier {
       });
       _draftChanged();
     } catch (error) {
-      if (active())
+      if (active()) {
         change(() => sendError = error is FeedException
             ? error.displayMessage
             : Copy.composerPhotoPickFailed);
+      }
     } finally {
       if (!adopted) {
-        for (final dir in dirs) {
-          try {
-            await dir.delete(recursive: true);
-          } catch (_) {}
-        }
-        for (final file in staged) {
-          try {
-            await store?.discardPhoto(file);
-          } catch (_) {}
-        }
+        await cleanupUnadoptedChatPhotos(
+            dirs: dirs, staged: staged, store: store);
       }
       if (mounted) change(() => picking = false);
     }
@@ -391,15 +373,19 @@ abstract class ChatThreadActions extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    _draftTimer?.cancel();
+    _cancelDraftTimer();
     _draftLifecycle?.dispose();
+    _draftLifecycle = null;
     input.removeListener(_draftChanged);
     final store = config.drafts;
     final textChanged = _draftRevision > 0, photoChanged = _photoRevision > 0;
     // Without any edit there is nothing to persist; saving could replace a
     // stored draft with an empty one when the restore failed transiently.
     if (store != null && !sending && (textChanged || photoChanged)) {
-      final text = input.text, savedPhotos = List.of(photos);
+      final text = input.text;
+      final savedPhotos = (photoChanged || _loadedDraft == null) && photos.isNotEmpty
+          ? List.of(photos)
+          : const <File>[];
       unawaited(() async {
         await _draftRestoration;
         await store.save(OriginalPostDraft(
@@ -413,9 +399,9 @@ abstract class ChatThreadActions extends ChangeNotifier {
     }
     input.dispose();
     inputFocus.dispose();
-    if (!sending) {
-      if (store == null) unawaited(_discardPhotos(photos));
-      if (pickedFile case final draft? when store == null) {
+    if (!sending && store == null) {
+      unawaited(_discardPhotos(photos));
+      if (pickedFile case final draft?) {
         unawaited(deleteChatRecording(draft.file));
       }
     }
@@ -430,7 +416,7 @@ abstract class ChatThreadActions extends ChangeNotifier {
     final drafts = config.drafts;
     final text = input.text.trim();
     final file = pickedFile;
-    final sendingPhotos = List.of(photos);
+    final sendingPhotos = photos.isEmpty ? const <File>[] : List.of(photos);
     final media = file != null || sendingPhotos.isNotEmpty;
     var replyConsumedByMedia = false;
     final atAll = config.chat.group &&
@@ -454,7 +440,7 @@ abstract class ChatThreadActions extends ChangeNotifier {
     });
     var sentDraft = OriginalPostDraft(text: input.text, photos: sendingPhotos);
     try {
-      _draftTimer?.cancel();
+      _cancelDraftTimer();
       if (drafts case final store?) {
         try {
           await store.save(sentDraft);
@@ -463,72 +449,55 @@ abstract class ChatThreadActions extends ChangeNotifier {
         }
       }
       if (!mounted || !current || threadIdentity != sendingThread) return;
-      final api = config.api, chat = config.chat;
       if (file != null) {
-        if (replyTarget != null &&
-            remote != null &&
-            api.sendFileWithReply != null) {
-          await api.sendFileWithReply!(
-              chat, file.file, file.name, text, replyTarget.id);
-          replyConsumedByMedia = true;
-        } else {
-          final send = api.sendFile;
-          if (send == null)
-            throw const FeedException(Copy.thisMessageTypeIsNotSupportedYet);
-          await send(chat, file.file, file.name, text);
-        }
+        replyConsumedByMedia = await sendChatPickedFile(
+          api: config.api,
+          chat: config.chat,
+          remote: remote,
+          file: file,
+          text: text,
+          replyTarget: replyTarget,
+        );
       } else if (sendingPhotos.isNotEmpty) {
-        for (var i = 0; i < sendingPhotos.length; i++) {
-          if (api.isCurrent?.call() == false || threadIdentity != sendingThread)
-            return;
-          if (i == 0 &&
-              replyTarget != null &&
-              remote != null &&
-              api.sendPhotoWithReply != null) {
-            await api.sendPhotoWithReply!(
-                chat, sendingPhotos[i], text, replyTarget.id);
-            replyConsumedByMedia = true;
-          } else {
-            final send = api.sendPhoto;
-            if (send == null)
-              throw const FeedException(Copy.composerPhotoUploadFailed);
-            await send(chat, sendingPhotos[i], i == 0 ? text : '');
-          }
-          if (i + 1 == sendingPhotos.length) break;
-          AppMutationBus.instance
-              .markDirty(AppMutationDomain.chats, ownerUid: owner);
-          final remaining =
-              OriginalPostDraft(photos: sendingPhotos.sublist(i + 1));
-          if (mounted && current && threadIdentity == sendingThread) {
-            _photoRevision++;
-            _draftRevision++;
-            _loadedDraft = remaining;
-            change(() {
-              photos = remaining.photos;
-              if (replyConsumedByMedia) this.replyTarget = null;
-              pendingAtAll = false;
-              input.clear();
-            });
-          }
-          if (drafts == null) {
-            await _discardPhotos([sendingPhotos[i]]);
-          } else if (!await drafts.advanceBatch(sentDraft, remaining)) {
-            throw const FeedException(Copy.chatDraftCleanupFailed);
-          }
-          sentDraft = remaining;
-        }
-      } else if (atAll || replyTarget != null) {
-        final sentId = atAll
-            ? await remote.sendGroupTextWithMentions(
-                gid: chat.id,
-                text: text,
-                atAll: true,
-                replyMessageId: replyTarget?.id)
-            : await remote!.sendStructuredReply(
-                group: chat.group,
-                chatId: chat.id,
-                text: text,
-                replyMessageId: replyTarget!.id);
+        final batchResult = await sendChatPhotoBatch(
+          api: config.api,
+          chat: config.chat,
+          remote: remote,
+          drafts: drafts,
+          sendingPhotos: sendingPhotos,
+          text: text,
+          replyTarget: replyTarget,
+          initialDraft: sentDraft,
+          isThreadCurrent: () =>
+              config.api.isCurrent?.call() != false &&
+              threadIdentity == sendingThread,
+          onBatchAdvanced: (remaining, replyConsumed) {
+            if (mounted && current && threadIdentity == sendingThread) {
+              _photoRevision++;
+              _draftRevision++;
+              _loadedDraft = remaining;
+              change(() {
+                photos = remaining.photos;
+                if (replyConsumed) this.replyTarget = null;
+                pendingAtAll = false;
+                input.clear();
+              });
+            }
+          },
+          onDiscardUnstoredPhoto: (photoFile) => _discardPhotos([photoFile]),
+        );
+        if (batchResult == null) return;
+        sentDraft = batchResult.draft;
+        replyConsumedByMedia = batchResult.replyConsumed;
+      } else {
+        final sentId = await sendChatTextMessage(
+          api: config.api,
+          chat: config.chat,
+          remote: remote,
+          text: text,
+          replyTarget: replyTarget,
+          atAll: atAll,
+        );
         if (sentId != null &&
             replyTarget != null &&
             mounted &&
@@ -536,11 +505,8 @@ abstract class ChatThreadActions extends ChangeNotifier {
             threadIdentity == sendingThread) {
           change(() => messageReplies[sentId] = replyTarget);
         }
-      } else {
-        await api.sendText(chat, text);
       }
-      AppMutationBus.instance
-          .markDirty(AppMutationDomain.chats, ownerUid: owner);
+      AppMutationBus.instance.markDirty(AppMutationDomain.chats, ownerUid: owner);
       // The store is bound to the sending account and conversation and only
       // clears when it still holds exactly the sent draft, so run the cleanup
       // even if the route was popped or the account changed mid-send. Otherwise
@@ -560,7 +526,6 @@ abstract class ChatThreadActions extends ChangeNotifier {
       if (media && !replyConsumedByMedia && replyTarget != null) {
         effects.onAttachmentSentWithReply();
       }
-
       _photoRevision++;
       // Neither the revision-based restore nor dispose() may resurrect the
       // text that was just sent.
@@ -572,13 +537,14 @@ abstract class ChatThreadActions extends ChangeNotifier {
           this.replyTarget = null;
         }
         pendingAtAll = false;
-        photos = [];
+        photos = const [];
         pickedFile = null;
       });
       input.clear();
-      _draftTimer?.cancel();
-      if (draftCleanupFailed)
+      _cancelDraftTimer();
+      if (draftCleanupFailed) {
         change(() => sendError = Copy.chatDraftCleanupFailed);
+      }
       if (drafts == null) await _discardPhotos(sendingPhotos);
       if (drafts == null && file != null) await file.file.delete();
       if (!mounted || !current || threadIdentity != sendingThread) return;
@@ -593,8 +559,9 @@ abstract class ChatThreadActions extends ChangeNotifier {
         change(() => sending = false);
       } else {
         if (drafts == null) await _discardPhotos(sendingPhotos);
-        if (drafts == null && file != null)
+        if (drafts == null && file != null) {
           await deleteChatRecording(file.file);
+        }
       }
     }
   }

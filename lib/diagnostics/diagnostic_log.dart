@@ -3,6 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import '../performance/fast_patterns.dart';
+
+final _signedNumber = RegExp(r'^-?\d{1,10}$');
+
+final _longHex = RegExp(r'^[0-9a-fA-F]{16,}$');
+
+final _safePath = RegExp(r'^/[a-zA-Z0-9_./!:-]{1,79}$');
+
+final _safeName = RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,40}$');
 
 enum DiagnosticEvent {
   startup,
@@ -130,7 +139,7 @@ class DiagnosticLog {
   Future<void> _writes = Future.value();
 
   static int? numericCode(Object? value) {
-    if (value is String && RegExp(r'^-?\d{1,10}$').hasMatch(value)) {
+    if (value is String && _signedNumber.hasMatch(value)) {
       value = int.tryParse(value);
     }
     return value is int && value >= -2147483648 && value <= 2147483647
@@ -156,13 +165,12 @@ class DiagnosticLog {
     if (!value.startsWith('/')) return null;
     final sanitized = value
         .split('/')
-        .map((segment) => RegExp(r'^\d{3,}$').hasMatch(segment) ||
-                RegExp(r'^[0-9a-fA-F]{16,}$').hasMatch(segment)
+        .map((segment) => (segment.length >= 3 && isAsciiDigits(segment)) ||
+                _longHex.hasMatch(segment)
             ? ':id'
             : segment)
         .join('/');
-    if (sanitized != '/' &&
-        !RegExp(r'^/[a-zA-Z0-9_./!:-]{1,79}$').hasMatch(sanitized)) {
+    if (sanitized != '/' && !_safePath.hasMatch(sanitized)) {
       return null;
     }
     return sanitized;
@@ -172,9 +180,7 @@ class DiagnosticLog {
   static String? sanitizeErrorType(String? raw) {
     if (raw == null) return null;
     final trimmed = raw.trim();
-    return RegExp(r'^[A-Za-z_][A-Za-z0-9_]{0,40}$').hasMatch(trimmed)
-        ? trimmed
-        : null;
+    return _safeName.hasMatch(trimmed) ? trimmed : null;
   }
 
   DiagnosticSpan begin(

@@ -15,6 +15,7 @@ import '../messages/messages_api.dart';
 import '../messages/webim_transport.dart';
 import '../navigation/client_shell.dart';
 import '../performance/background_work.dart';
+import '../performance/fast_patterns.dart';
 import '../profile/profile_api.dart';
 import '../profile/profile_cache.dart';
 import '../profile/subscription_store.dart';
@@ -28,6 +29,8 @@ import '../session/web_session.dart';
 import '../session/weibo_site.dart';
 import '../session/weibo_transport.dart';
 import 'feed_probe_page.dart';
+
+final _savedAccountPattern = RegExp(r'^([1-9]\d*):([a-f0-9]{64})$');
 
 const draftStorage = secure.FlutterSecureStorage(
   aOptions: secure.AndroidOptions(
@@ -109,9 +112,7 @@ abstract class FeedProbeState extends State<FeedProbePage>
                 : null;
             lastAccountConfig = (
               generation: generation,
-              serverUid: RegExp(r'^[1-9]\d*$').hasMatch(serverUid ?? '')
-                  ? serverUid
-                  : null,
+              serverUid: isPositiveNumericId(serverUid) ? serverUid : null,
               needsSession: ok == -100 || ok == '-100',
             );
           }
@@ -226,8 +227,7 @@ abstract class FeedProbeState extends State<FeedProbePage>
     try {
       await messageIdentityWrites;
       final saved = await draftStorage.read(key: _messageIdentity);
-      final owner =
-          RegExp(r'^([1-9]\d*):([a-f0-9]{64})$').firstMatch(saved ?? '');
+      final owner = _savedAccountPattern.firstMatch(saved ?? '');
       if (mounted &&
           attempt == restoreAttempt &&
           !changingSession &&

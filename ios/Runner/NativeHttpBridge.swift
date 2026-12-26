@@ -40,7 +40,6 @@ final class NativeHttpBridge: NSObject, URLSessionDataDelegate {
   private let lock = NSLock()
   private var pending: [Int: Pending] = [:]
   private var tasksById: [String: URLSessionTask] = [:]
-  private var channels: [FlutterMethodChannel] = []
 
   override init() {
     super.init()
@@ -49,6 +48,8 @@ final class NativeHttpBridge: NSObject, URLSessionDataDelegate {
   }
 
   func register(messenger: FlutterBinaryMessenger) {
+    // The messenger owns the handler by channel name. Re-registering replaces
+    // only this engine's handler without retaining messengers from old scenes.
     let channel = FlutterMethodChannel(name: "weibo/native_http", binaryMessenger: messenger)
     channel.setMethodCallHandler { [weak self] call, result in
       guard let self else {
@@ -64,7 +65,6 @@ final class NativeHttpBridge: NSObject, URLSessionDataDelegate {
       default: result(FlutterMethodNotImplemented)
       }
     }
-    channels.append(channel)
   }
 
   // MARK: - Requests

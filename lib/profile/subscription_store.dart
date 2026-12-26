@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../feed/feed_data.dart';
 import '../identity/user_identity.dart';
+import '../performance/fast_patterns.dart';
 import '../settings/app_preferences_store.dart';
 import 'subscriptions_api.dart';
 
@@ -40,7 +41,7 @@ class SubscriptionStore extends ChangeNotifier {
   bool get includeSpecial => _includeSpecial;
   bool contains(String target) => _users.any((user) => user.id == target);
 
-  static bool _validId(String id) => RegExp(r'^[1-9]\d*$').hasMatch(id);
+  static bool _validId(String id) => isPositiveNumericId(id);
 
   Future<void> initialize() =>
       _initialization ??= _restore().onError<Object>((error, stack) {

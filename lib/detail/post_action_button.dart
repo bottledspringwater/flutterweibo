@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../l10n/ui_text.dart';
+import '../performance/fast_patterns.dart';
 import '../ui/app_ui.dart';
 import '../ui/app_theme_data.dart' show appCapsuleRadius;
 import 'package:material_ui/material_ui.dart';
@@ -24,10 +25,10 @@ String formatInteractionCount(BuildContext context, int count) {
       (Localizations.maybeLocaleOf(context)?.languageCode ?? 'zh') == 'zh';
   if (!isZh) return uiCount(context, count);
   if (count >= 100000000) {
-    return '${(count / 100000000).toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')}亿';
+    return '${trimTrailingPointZero((count / 100000000).toStringAsFixed(1))}亿';
   }
   if (count >= 10000) {
-    return '${(count / 10000).toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '')}万';
+    return '${trimTrailingPointZero((count / 10000).toStringAsFixed(1))}万';
   }
   return uiCount(context, count);
 }

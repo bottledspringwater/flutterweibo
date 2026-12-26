@@ -62,8 +62,26 @@ mixin HomeFeedsCoordinator
     if (cursor != null && !cursor.parameters.containsKey('list_id')) {
       return weiboApi.fetchFeed(FeedKind.following, cursor);
     }
+    final uid = accountSession.uid;
+    final mobile = mobileSession.generation;
     try {
-      return await desktopApi.fetchFeed(latest: false, cursor: cursor);
+      try {
+        return await desktopApi.fetchFeed(latest: false, cursor: cursor);
+      } on FeedException catch (error) {
+        if (!error.needsSession ||
+            error.rateLimited ||
+            error.effectiveKind == FeedErrorKind.accountChanged ||
+            error.displayMessage == Copy.yourAccountHasChanged ||
+            !mounted ||
+            changingSession ||
+            !accountSession.isLoggedIn ||
+            uid == null ||
+            mobileSession.generation != mobile ||
+            !await renewDesktopSession(uid)) {
+          rethrow;
+        }
+        return await desktopApi.fetchFeed(latest: false, cursor: cursor);
+      }
     } catch (desktopError) {
       final isAccountChanged = desktopError is FeedException &&
           (desktopError.effectiveKind == FeedErrorKind.accountChanged ||
@@ -323,7 +341,11 @@ mixin HomeFeedsCoordinator
         pending.revision == feed.readingRevision) {
       return pending.future;
     }
-    final operation = feed.restoreTimeline(uid).catchError((Object _) {});
+    final newestFirst =
+        FeedRefreshSettings.refreshOrder.value == FeedRefreshOrder.newestFirst;
+    final operation = feed
+        .restoreTimeline(uid, snapToNewest: newestFirst)
+        .catchError((Object _) {});
     late final Future<void> tracked;
     tracked = operation.whenComplete(() {
       if (identical(_timelineRestores[index]?.future, tracked)) {
@@ -361,14 +383,12 @@ mixin HomeFeedsCoordinator
           return;
         }
         skippedColdStartFeed = null;
-        await feed.refresh(
-            snapToNewestIfAtTop: newestFirst && _isBoardNearTop(index));
+        await feed.refresh(snapToNewest: newestFirst);
       } else if (skippedColdStartFeed == index) {
         return;
       } else {
         skippedColdStartFeed = null;
-        await feed.refresh(
-            snapToNewestIfAtTop: newestFirst && _isBoardNearTop(index));
+        await feed.refresh(snapToNewest: newestFirst);
       }
     } else {
       if (skippedColdStartFeed == index) skippedColdStartFeed = null;

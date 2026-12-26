@@ -16,15 +16,18 @@ class ChatFileAttachment {
   final ChatAttachmentKind kind;
   final int? bytes, seconds;
   final String? mime;
+  static final _pathSeparator = RegExp(r'[/\\]');
+  static final _controlChars = RegExp(r'[\x00-\x1f\x7f]');
+  static final _extensionPattern = RegExp(r'^[a-z0-9]{1,12}$');
   static ChatFileAttachment? parse(Object? value) {
     final data = asMap(value);
     final url = webUrl(data['url']);
     final uri = url == null ? null : Uri.tryParse(url);
     if (uri == null || !MediaCache.allowed(uri)) return null;
     final name = '${data['filename'] ?? ''}'
-        .split(RegExp(r'[/\\]'))
+        .split(_pathSeparator)
         .last
-        .replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '')
+        .replaceAll(_controlChars, '')
         .trim();
     final mimeValue = data['mime_type'] ?? data['mime'] ?? data['content_type'];
     final mime = mimeValue is String
@@ -47,9 +50,7 @@ class ChatFileAttachment {
       _ => null,
     };
     final extension = detectedExtension ??
-        (RegExp(r'^[a-z0-9]{1,12}$').hasMatch(rawExtension)
-            ? rawExtension
-            : 'bin');
+        (_extensionPattern.hasMatch(rawExtension) ? rawExtension : 'bin');
     final kind = switch (mime.split('/').first) {
       'audio' => ChatAttachmentKind.voice,
       'video' => ChatAttachmentKind.video,

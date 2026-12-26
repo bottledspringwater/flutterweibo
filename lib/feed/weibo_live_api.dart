@@ -6,6 +6,9 @@ import '../l10n/app_localizations.dart';
 import '../session/weibo_site.dart';
 import 'feed_data.dart';
 
+final _rateLimitMessage = RegExp(r'请求过于频繁|访问频次超过限制|too many requests|rate[_ -]?limit',
+    caseSensitive: false);
+
 const weiboVideoTitleSentinel = '微博视频';
 const weiboLiveTitleSentinel = '微博直播';
 const _weiboLiveAuthorSuffix = '的微博直播';
@@ -192,8 +195,7 @@ class WeiboLiveApi {
         code == 10023 ||
         json['rate_limited'] == true ||
         json['rateLimited'] == true ||
-        RegExp(r'请求过于频繁|访问频次超过限制|too many requests|rate[_ -]?limit',
-                caseSensitive: false)
+        _rateLimitMessage
             .hasMatch(
                 '${json['msg'] ?? json['message'] ?? json['error'] ?? json['error_msg']}')) {
       throw _limited;

@@ -5,9 +5,14 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
+import '../performance/background_work.dart';
 import 'feed_data.dart';
 
 export 'feed_data.dart' show upgradeWeiboImageToLarge;
+
+Object? _decodeJson(String source) => jsonDecode(source);
+
+String _encodeJson(Object? value) => jsonEncode(value);
 
 String resolveOriginalImageUrl(PostImage image) {
   final resolved = image.withLargeFallback();
@@ -130,7 +135,12 @@ class SavedImageTracker {
       _pinnedDirectory = directory;
       final file = File('${directory.path}/saved_images_v1.json');
       if (!await file.exists()) return;
-      final data = jsonDecode(await file.readAsString());
+      final source = await file.readAsString();
+      final data = await decodeInBackground<String, Object?>(
+        source,
+        _decodeJson,
+        large: source.length >= largeJsonThreshold,
+      );
       if (data is List) {
         for (final key in data.whereType<String>()) {
           _remember(key);
@@ -156,7 +166,14 @@ class SavedImageTracker {
         await directory.create(recursive: true);
         final path = '${directory.path}/saved_images_v1.json';
         final temp = File('$path.tmp');
-        await temp.writeAsString(jsonEncode(_keys.toList()), flush: true);
+        final keys = _keys.toList();
+        final encoded = await decodeInBackground<Object?, String>(
+          keys,
+          _encodeJson,
+          // Keys average well over 16 bytes, so this crosses the 16KB mark.
+          large: keys.length * 24 >= largeJsonThreshold,
+        );
+        await temp.writeAsString(encoded, flush: true);
         await temp.rename(path);
       } catch (_) {
         // An album write remains successful even if history cannot be persisted.

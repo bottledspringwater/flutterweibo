@@ -1,6 +1,7 @@
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
+import '../performance/fast_patterns.dart';
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
 import 'post_actions.dart';
@@ -15,6 +16,26 @@ class PollVoteStateCache extends ChangeNotifier {
 
   static Set<String?> _selectedIds(PostPoll poll) =>
       {for (final o in poll.options) if (o.selected) o.id};
+
+  static bool _sameSelectedIds(PostPoll a, PostPoll b) {
+    final optionsA = a.options;
+    final optionsB = b.options;
+    if (optionsA.length == optionsB.length) {
+      var sameOrder = true;
+      var sameFlags = true;
+      for (var i = 0; i < optionsA.length; i++) {
+        if (optionsA[i].id != optionsB[i].id) {
+          sameOrder = false;
+          break;
+        }
+        if (optionsA[i].selected != optionsB[i].selected) {
+          sameFlags = false;
+        }
+      }
+      if (sameOrder && sameFlags) return true;
+    }
+    return setEquals(_selectedIds(a), _selectedIds(b));
+  }
 
   static bool _sameOptionCounts(PostPoll a, PostPoll b) {
     if (a.participants != b.participants ||
@@ -52,14 +73,14 @@ class PollVoteStateCache extends ChangeNotifier {
     final cached = lookup(id,
         mobileGeneration: mobileGeneration,
         desktopGeneration: desktopGeneration);
-    if (cached == null || id == null) return incoming;
+    if (cached == null) return incoming;
     final serverEnded = incoming.ended == true && cached.ended != true;
     final serverCaughtUpWithNewCounts = !identical(incoming, cached) &&
         incoming.parted == cached.parted &&
-        setEquals(_selectedIds(incoming), _selectedIds(cached)) &&
+        _sameSelectedIds(incoming, cached) &&
         !_sameOptionCounts(incoming, cached);
     if (serverEnded || serverCaughtUpWithNewCounts) {
-      _updates.remove((mobileGeneration, desktopGeneration, id));
+      _updates.remove((mobileGeneration, desktopGeneration, id!));
       return incoming;
     }
     return cached;
@@ -79,6 +100,7 @@ class PollVoteStateCache extends ChangeNotifier {
 
   @visibleForTesting
   void clear() {
+    if (_updates.isEmpty) return;
     _updates.clear();
     notifyListeners();
   }
@@ -94,7 +116,7 @@ extension PostPollActions on PostActionsApi {
         ids.length != optionIds.length ||
         ids.length < poll.minSelect ||
         ids.length > poll.maxSelect ||
-        !poll.options.map((o) => o.id).toSet().containsAll(ids)) {
+        !ids.every((id) => poll.options.any((o) => o.id == id))) {
       throw const FeedException(Copy.actionFailedCheckTheResultBeforeTrying);
     }
     return _writePoll(poll, postId, expectedUid, items: ids.join(','));
@@ -144,7 +166,8 @@ extension PostPollActions on PostActionsApi {
                   : '/ajax/statuses/setVote'),
           {
             'id': poll.id!,
-            if (items != null) ...{'vote_items': items, 'ext': '4'}
+            if (items != null) 'vote_items': items,
+            if (items != null) 'ext': '4',
           });
       ensureCurrent(submitted: true);
       if (desktopBefore != desktopGeneration?.call()) {
@@ -161,7 +184,7 @@ extension PostPollActions on PostActionsApi {
       }
       PollVoteStateCache.shared.record(updated,
           mobileGeneration: mobileBefore, desktopGeneration: desktopBefore);
-      if (postId != null && RegExp(r'^[1-9]\d*$').hasMatch(postId)) {
+      if (postId != null && isPositiveNumericId(postId)) {
         PostDetailCache.shared.invalidatePost(postId);
       }
       return updated;

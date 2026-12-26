@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 
 import '../diagnostics/diagnostic_log.dart';
 
+final _resultCodePattern = RegExp(r'^-?\d{1,10}$');
+
 enum DiagnosticMode { off, on, unconfirmed }
 
 class LoginDiagnosticSwitch extends ChangeNotifier {
@@ -79,7 +81,7 @@ class LoginDiagnostics extends ChangeNotifier {
           status is int && status >= 0 && status <= 599 ? status : null;
       final code = message['retcode'];
       final text = code is int || code is String ? '$code' : '';
-      resultCode = RegExp(r'^-?\d{1,10}$').hasMatch(text) ? text : null;
+      resultCode = _resultCodePattern.hasMatch(text) ? text : null;
       action = ['mfa_1', 'mfa_2', 'goto'].contains(message['act'])
           ? message['act'] as String
           : null;

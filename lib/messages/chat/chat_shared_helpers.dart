@@ -7,6 +7,9 @@ import '../chat_api.dart';
 import '../chat_links.dart';
 import '../chat_remote_api.dart';
 
+final _whitespace = RegExp(r'\s');
+final _whitespaceRun = RegExp(r'\s+');
+
 ChatReplyRef mergeReplyRef(ChatReplyRef? existing, ChatReplyRef incoming) {
   if (existing == null || existing.id != incoming.id) return incoming;
   return (
@@ -47,7 +50,7 @@ bool isRedundantCardText(String trimmed, List<ChatLink> links) {
   if (links.isEmpty) return false;
   if (strippedCardPlaceholders.contains(trimmed)) return true;
   final barePostId =
-      trimmed.contains(RegExp(r'\s')) ? null : sharedWeiboPostId(trimmed);
+      trimmed.contains(_whitespace) ? null : sharedWeiboPostId(trimmed);
   return links.any((link) {
     final target = unwrapWeiboRedirectUrl(link.url) ?? link.url;
     return trimmed == link.title.trim() ||
@@ -93,7 +96,7 @@ String messageSnippet(BuildContext context, ChatMessage message,
           : (link == null
               ? strings.chatQuoteAttachment
               : (link.title.isEmpty ? link.url : link.title)))
-      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll(_whitespaceRun, ' ')
       .trim();
   if (snippet.isEmpty) return strings.chatQuoteAttachment;
   final chars = snippet.characters;

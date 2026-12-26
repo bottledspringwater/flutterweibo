@@ -1,3 +1,4 @@
+import '../performance/fast_patterns.dart';
 import '../l10n/copy.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
@@ -191,7 +192,7 @@ class AccountSession extends ChangeNotifier {
         final login = data['login'];
         if (login == true || login == 1 || login == '1') {
           final id = '${data['uid'] ?? ''}';
-          if (!RegExp(r'^[1-9]\d*$').hasMatch(id))
+          if (!isPositiveNumericId(id))
             throw const FeedException(Copy.loginIdentityNotVerified);
           if ((expectedUid != null && expectedUid != id) ||
               (renewed && id != candidateUid)) {

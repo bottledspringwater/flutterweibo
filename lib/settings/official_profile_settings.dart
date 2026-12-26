@@ -4,6 +4,10 @@ import '../l10n/copy.dart';
 import '../messages/notifications/weibo_notification_settings.dart';
 import 'official_profile.dart';
 
+final _htmlTag = RegExp(r'<[^>]*>');
+final _datePattern = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+final _relationshipCode = RegExp(r'^(?:[0-9]|10)$');
+
 class _Rejected implements Exception {
   const _Rejected([this.message]);
   final String? message;
@@ -235,7 +239,7 @@ class OfficialProfileSettings extends ChangeNotifier {
     for (final key in ['msg', 'message', 'error']) {
       final raw = json[key];
       if (raw is String && raw.trim().isNotEmpty) {
-        final plain = raw.replaceAll(RegExp(r'<[^>]*>'), '').trim();
+        final plain = raw.replaceAll(_htmlTag, '').trim();
         return plain.length <= 300 ? plain : null;
       }
     }
@@ -299,7 +303,7 @@ class OfficialProfileSettings extends ChangeNotifier {
         if (value != 'm' && value != 'f')
           throw const FormatException('Unknown gender');
       case 'birthday':
-        if (value is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(value))
+        if (value is! String || !_datePattern.hasMatch(value))
           throw const FormatException('Invalid birthday');
         final date = DateTime.tryParse(value);
         if (date == null ||
@@ -311,7 +315,7 @@ class OfficialProfileSettings extends ChangeNotifier {
         if (value != 2 && value != 3)
           throw const FormatException('Unknown birthday visibility');
       case 'single':
-        if (value is! String || !RegExp(r'^(?:[0-9]|10)$').hasMatch(value))
+        if (value is! String || !_relationshipCode.hasMatch(value))
           throw const FormatException('Unknown relationship');
     }
   }

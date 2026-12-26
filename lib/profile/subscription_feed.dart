@@ -6,6 +6,7 @@ import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
 import '../performance/background_work.dart';
+import '../performance/fast_patterns.dart';
 
 /// Merges independent profile and Special Follow pages without dropping their
 /// unconsumed rows. Ordinary rows with numeric IDs or dates establish each
@@ -64,10 +65,7 @@ class SubscriptionFeedController extends ChangeNotifier {
 
   void configure(List<String> userIds, {required bool includeSpecial}) {
     if (_disposed) return;
-    final ids = userIds
-        .where((id) => RegExp(r'^[1-9]\d*$').hasMatch(id))
-        .toSet()
-        .toList();
+    final ids = userIds.where(isPositiveNumericId).toSet().toList();
     if (listEquals(ids, _userIds) &&
         includeSpecial == _includeSpecial &&
         _sources.isNotEmpty) return;
@@ -441,7 +439,7 @@ class SpecialFollowCache {
     final uid = uri.queryParameters['uid'];
     if (uri.path != '/ajax/profile/detail' ||
         uid == null ||
-        !RegExp(r'^[1-9]\d*$').hasMatch(uid)) return get(uri);
+        !isPositiveNumericId(uid)) return get(uri);
     final hit = cache._verified[uid];
     if (hit != null && _fresh(hit.$1)) return hit.$2;
     final members = await cache._resolve(get);
@@ -481,7 +479,7 @@ class SpecialFollowCache {
         if ((row['title'] ?? row['name']) != '特别关注') continue;
         final candidate =
             '${row['list_id'] ?? row['idstr'] ?? row['gid'] ?? ''}';
-        if (RegExp(r'^[1-9]\d*$').hasMatch(candidate)) id = candidate;
+        if (isPositiveNumericId(candidate)) id = candidate;
       }
     }
     if (id != _listId) {
@@ -531,7 +529,7 @@ class SpecialFollowCache {
       for (final raw in rows) {
         final row = asMap(raw);
         final uid = '${row['idstr'] ?? row['id'] ?? ''}';
-        if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) || !result.add(uid))
+        if (!isPositiveNumericId(uid) || !result.add(uid))
           return null;
       }
       final total = integer(data['total_number'] ?? json['total_number']);

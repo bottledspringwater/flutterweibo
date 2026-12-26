@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../performance/fast_patterns.dart';
+
 enum NotificationKind { comments, likes, mentions, followers, direct, groups }
 
 class NotificationIdentity {
@@ -11,7 +13,7 @@ class NotificationIdentity {
   static NotificationIdentity? fromJson(dynamic value) {
     if (value is! Map ||
         value['uid'] is! String ||
-        !RegExp(r'^[1-9]\d*$').hasMatch(value['uid']) ||
+        !isPositiveNumericId(value['uid'] as String) ||
         value['fingerprint'] is! String ||
         value['agent'] is! String) return null;
     return NotificationIdentity(
@@ -153,6 +155,7 @@ class NotificationTap {
   final String epoch;
   final NotificationKind kind;
   final int version;
+  static final _epochPattern = RegExp(r'^[a-f0-9]{32}$');
   String encode() => jsonEncode({
         'epoch': epoch,
         'kind': kind.name,
@@ -171,7 +174,7 @@ class NotificationTap {
           json['v'] < 1 ||
           json['v'] > 2147483647 ||
           json['epoch'] is! String ||
-          !RegExp(r'^[a-f0-9]{32}$').hasMatch(json['epoch'])) return null;
+          !_epochPattern.hasMatch(json['epoch'] as String)) return null;
       final kind = NotificationKind.values
           .where((k) => k.name == json['kind'])
           .firstOrNull;
@@ -179,7 +182,7 @@ class NotificationTap {
       if (kind == null ||
           (id != null &&
               (id is! String ||
-                  !RegExp(r'^[1-9]\d*$').hasMatch(id) ||
+                  !isPositiveNumericId(id) ||
                   (kind != NotificationKind.direct &&
                       kind != NotificationKind.groups))) ||
           (req != null && req is! bool) ||

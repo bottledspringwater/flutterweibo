@@ -102,6 +102,8 @@ class ChatDraftStore {
   String get _fileKey => 'weibo.drafts.$scope.$uid.file.v1';
   static final _attachmentName =
       RegExp(r'^attachment-[0-9a-f]{24}\.[a-z0-9]{1,12}$');
+  static final _controlChars = RegExp(r'[\x00-\x1f\x7f]');
+  static final _extensionPattern = RegExp(r'^[a-z0-9]{1,12}$');
   static final _random = Random.secure();
   Future<({File file, String name})?> _readFile() async {
     final value = await storage.read(key: _fileKey);
@@ -151,13 +153,13 @@ class ChatDraftStore {
             .replaceAll('\\', '/')
             .split('/')
             .last
-            .replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '')
+            .replaceAll(_controlChars, '')
             .trim();
         final display = clean.isEmpty || clean == '.' || clean == '..'
             ? 'attachment'
             : clean;
         final rawExtension = display.split('.').last.toLowerCase();
-        final extension = RegExp(r'^[a-z0-9]{1,12}$').hasMatch(rawExtension)
+        final extension = _extensionPattern.hasMatch(rawExtension)
             ? rawExtension
             : 'bin';
         final id = List.generate(12,

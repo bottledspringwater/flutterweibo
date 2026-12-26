@@ -33,7 +33,7 @@ class DiagnosticTagChip extends StatelessWidget {
       button: true,
       label: ui(context, Copy.copyErrorDetails),
       child: InkWell(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: const BorderRadius.all(Radius.circular(6)),
         onTap: () => _copyDiagnostic(context),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -140,7 +140,7 @@ class AppInlineBanner extends StatelessWidget {
         error ? colors.onErrorContainer : colors.onSecondaryContainer;
     return Material(
         color: error ? colors.errorContainer : colors.secondaryContainer,
-        borderRadius: BorderRadius.circular(appInputRadius),
+        borderRadius: const BorderRadius.all(Radius.circular(appInputRadius)),
         child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Row(children: [

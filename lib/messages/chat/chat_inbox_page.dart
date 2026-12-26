@@ -6,20 +6,18 @@ import 'package:material_ui/material_ui.dart';
 import '../../emoji/safe_emoji_text.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
-import '../../profile/profile_navigation.dart';
-import '../../reading/cached_image.dart';
-import '../../ui/app_ui.dart';
-import '../../widgets/auto_pagination.dart';
 import '../chat_api.dart';
 import '../chat_draft_store.dart';
 import '../chat_remote_api.dart';
 import '../message_cache.dart';
-import '../message_list_row.dart';
 import '../message_sync.dart';
 import 'chat_conversation_prefs.dart';
 import 'chat_inbox_sheets.dart';
+import 'chat_inbox_views.dart';
 import 'chat_shared_helpers.dart';
 import 'chat_thread_page.dart';
+
+export 'chat_inbox_views.dart';
 
 class ChatInbox extends StatefulWidget {
   const ChatInbox({
@@ -103,7 +101,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
   bool _retryReset = false;
   Timer? _onlineTimer;
   int _onlineRequest = 0;
-  List<ChatConversation> _online = [];
+  final List<ChatConversation> _online = [];
   bool _onlineLoading = false;
   bool _onlineFailed = false;
 
@@ -128,8 +126,9 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
   @override
   void didUpdateWidget(covariant ChatInbox oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.sessionListenable != widget.sessionListenable)
+    if (oldWidget.sessionListenable != widget.sessionListenable) {
       _watchSession();
+    }
     if (oldWidget.markReadRevision != widget.markReadRevision) {
       _zeroAllUnread();
     }
@@ -146,20 +145,9 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     if (mounted) setState(() {});
   }
 
-  ChatConversation _read(ChatConversation item) => (
-        id: item.id,
-        group: item.group,
-        request: item.request,
-        title: item.title,
-        preview: item.preview,
-        unread: 0,
-        avatar: item.avatar,
-        ext: item.ext,
-      );
-
   void _zeroAllUnread() {
     if (!_items.values.any((item) => item.unread > 0)) return;
-    setState(() => _items.updateAll((_, item) => _read(item)));
+    setState(() => _items.updateAll((_, item) => markChatConversationRead(item)));
     unawaited(_snapshot?.write(_items.values));
   }
 
@@ -170,13 +158,18 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     setState(() {
       if (delete) {
         _items.remove(key);
-        _online.removeWhere((item) => (item.group, item.id) == key);
+        if (_online.isNotEmpty) {
+          _online.removeWhere((item) => (item.group, item.id) == key);
+        }
       } else {
-        if (_items.containsKey(key)) _items[key] = _read(current);
-        _online = [
-          for (final item in _online)
-            if ((item.group, item.id) == key) _read(item) else item
-        ];
+        if (_items.containsKey(key)) {
+          _items[key] = markChatConversationRead(current);
+        }
+        for (var i = 0; i < _online.length; i++) {
+          if ((_online[i].group, _online[i].id) == key) {
+            _online[i] = markChatConversationRead(_online[i]);
+          }
+        }
       }
     });
     if (current.unread > 0 && (!delete || !current.group)) {
@@ -224,14 +217,19 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     // Reading the visibility subscribes this state to route/ticker changes,
     // which land here when a covering thread is popped.
     if (messageViewVisible && _syncAfterLoad) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _flushPendingSync());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _flushPendingSync();
+      });
     }
   }
 
   @override
   void dispose() {
     _onlineTimer?.cancel();
+    _onlineTimer = null;
     _onlineRequest++;
+    _request++;
+    _prefs.removeListener(_prefsChanged);
     _prefs.dispose();
     _search.dispose();
     super.dispose();
@@ -241,10 +239,11 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     final query = value.trim().toLowerCase();
     if (query == _query) return;
     _onlineTimer?.cancel();
+    _onlineTimer = null;
     _onlineRequest++;
     setState(() {
       _query = query;
-      _online = [];
+      _online.clear();
       _onlineLoading = false;
       _onlineFailed = false;
     });
@@ -254,9 +253,11 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
   }
 
   Future<void> _searchOnline() async {
+    _onlineTimer = null;
     final remote = widget.remote, query = _query, api = widget.api;
-    if (remote == null || query.isEmpty || api.isCurrent?.call() == false)
+    if (remote == null || query.isEmpty || api.isCurrent?.call() == false) {
       return;
+    }
     final request = ++_onlineRequest;
     bool current() => request == _onlineRequest && _isCurrentApi(api);
     setState(() {
@@ -266,47 +267,24 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     try {
       final results = await remote.search(query);
       if (!current()) return;
-      setState(() => _online =
-          results.where((c) => !widget._requests || !c.group).toList());
+      setState(() {
+        _online
+          ..clear()
+          ..addAll(results.where((c) => !widget._requests || !c.group));
+      });
     } catch (_) {
       if (current()) setState(() => _onlineFailed = true);
     } finally {
-      if (mounted && request == _onlineRequest)
+      if (mounted && request == _onlineRequest) {
         setState(() => _onlineLoading = false);
+      }
     }
   }
 
-  Widget _searchField(AppLocalizations strings) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-        child: Row(children: [
-          Expanded(
-              child: AppSearchField(
-                  controller: _search,
-                  onChanged: _filter,
-                  onSubmitted: (_) => FocusScope.of(context).unfocus(),
-                  hintText: widget._requests
-                      ? strings.chatSearchContacts
-                      : strings.chatSearchContactsAndGroups,
-                  clearTooltip: strings.chatClearSearch,
-                  clearIcon: Icons.close)),
-          if (!widget._requests &&
-              widget.onSelected == null &&
-              widget.remote != null)
-            IconButton(
-              key: const Key('chat-inbox-new-chat'),
-              tooltip: strings.chatStartNew,
-              icon: const Icon(Icons.add_comment_outlined),
-              onPressed: () => startNewChatFromInbox(context,
-                  remote: widget.remote!, openConversation: _openConversation),
-            ),
-        ]),
-      );
-
   void _observeGroupUnread(Iterable<ChatConversation> items) {
-    final groupUnread = items
-        .where((item) => item.group && item.unread > 0 && !_prefs.isMuted(item))
-        .fold<int>(0, (sum, item) => sum + item.unread);
-    widget.onGroupUnreadObserved?.call(groupUnread);
+    final observer = widget.onGroupUnreadObserved;
+    if (observer == null) return;
+    observer(computeGroupUnreadCount(items, _prefs));
   }
 
   Future<void> _openConversation(ChatConversation chat) async {
@@ -371,8 +349,9 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
 
   Future<void> _load({bool reset = false, bool silent = false}) async {
     final api = widget.api;
-    if (!_ready || !_isCurrentApi(api) || _loading || (!reset && !_more))
+    if (!_ready || !_isCurrentApi(api) || _loading || (!reset && !_more)) {
       return;
+    }
     final request = ++_request;
     bool current() => request == _request && _isCurrentApi(api);
     final page = reset ? 1 : _page;
@@ -391,18 +370,12 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
         _loadedOnline = true;
         _error = null;
         _retryReset = reset;
-        final incoming = <(bool, String), ChatConversation>{};
-        for (final item in result.items) {
-          if (widget._requests ? !item.group : item.group || !item.request) {
-            incoming[(item.group, item.id)] = item;
-          }
-        }
-        final added = incoming.keys.any((id) => !_items.containsKey(id));
-        final merged = reset ? {...incoming, ..._items} : {..._items};
-        merged.addAll(incoming);
-        _items
-          ..clear()
-          ..addAll(merged);
+        final added = mergeInboxConversations(
+          _items,
+          result.items,
+          requestsOnly: widget._requests,
+          reset: reset,
+        );
         _page = page + 1;
         _more = result.more && (reset || added);
       });
@@ -452,175 +425,80 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     if (_isCurrentApi(api)) _recover();
   }
 
+  void _openConversationMenu(ChatConversation chat) {
+    final api = widget.api;
+    showChatInboxConversationMenu(
+      context,
+      chat: chat,
+      prefs: _prefs,
+      remote: widget.remote,
+      onMarkedRead: () {
+        if (_isCurrentApi(api)) unawaited(_updateConversation(chat));
+      },
+      onDeleted: () {
+        if (_isCurrentApi(api)) {
+          unawaited(_updateConversation(chat, delete: true));
+        }
+      },
+      onMuteChanged: () {
+        if (_isCurrentApi(api)) _observeGroupUnread(_items.values);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
     final searching = _query.isNotEmpty;
-    final pinned = <ChatConversation>[], regular = <ChatConversation>[];
-    for (final chat in _items.values) {
-      if (searching) {
-        if (!chat.title.toLowerCase().contains(_query) &&
-            !localizeChatFallback(context, chat.title)
-                .toLowerCase()
-                .contains(_query) &&
-            chat.id != _query) continue;
-      } else if (_prefs.isHidden(chat)) {
-        continue;
-      }
-      (_prefs.isPinned(chat) ? pinned : regular).add(chat);
-    }
-    pinned.sort((a, b) => _prefs.pinnedAt(b)!.compareTo(_prefs.pinnedAt(a)!));
-    final conversations = [...pinned, ...regular];
-    final visible = {for (final c in conversations) (c.group, c.id)};
-    final online =
-        _online.where((c) => !visible.contains((c.group, c.id))).toList();
-    return AppRefreshIndicator(
+    final prepared = prepareInboxVisibleConversations(
+      context,
+      items: _items.values,
+      prefs: _prefs,
+      query: _query,
+      searching: searching,
+      hasRemote: widget.remote != null,
+      onlineResults: _online,
+    );
+    return ChatInboxBody(
+      strings: strings,
+      scroll: widget.scroll,
+      requests: widget._requests,
+      searching: searching,
+      ready: _ready,
+      loading: _loading,
+      hasMore: _more,
+      error: _error,
+      query: _query,
+      totalItems: _items.length,
+      conversations: prepared.conversations,
+      online: prepared.online,
+      onlineLoading: _onlineLoading,
+      onlineFailed: _onlineFailed,
+      hasRemote: widget.remote != null,
+      showRequestsRow:
+          !widget._requests && !searching && widget.onSelected == null,
+      showProfileTap: widget.onSelected == null,
+      leadingItems: widget.leadingItems,
+      searchController: _search,
+      prefs: _prefs,
+      getJson: widget.api.getJson,
       onRefresh: () => _load(reset: true),
-      child: AutoPagination(
-          enabled: !searching && _ready && !_loading && _error == null && _more,
-          progress: (_query, _items.length, conversations.length),
-          onLoadMore: _load,
-          child: ListView(
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            key: PageStorageKey(
-                widget._requests ? 'chat-requests' : 'chat-inbox'),
-            controller: widget.scroll,
-            physics: const AlwaysScrollableScrollPhysics(),
-            children: [
-              if (!searching) ...widget.leadingItems,
-              _searchField(strings),
-              for (final chat in conversations.take(2)) _conversationTile(chat),
-              if (!widget._requests && !searching && widget.onSelected == null)
-                MessageListRow(
-                  body: const SizedBox.shrink(),
-                  avatar: const CircleAvatar(child: Icon(Icons.person_outline)),
-                  title: const UiText(Copy.messageRequests),
-                  trailing: Icon(
-                    Icons.chevron_right,
-                    size: 20,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                  onTap: _openRequests,
-                ),
-              for (final chat in conversations.skip(2)) _conversationTile(chat),
-              if (searching && widget.remote != null) ...[
-                if (_onlineLoading)
-                  const Center(
-                      child: Padding(
-                          padding: EdgeInsets.all(12),
-                          child: CircularProgressIndicator())),
-                if (online.isNotEmpty) ...[
-                  Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(
-                      16,
-                      12,
-                      16,
-                      4,
-                    ),
-                    child: Semantics(
-                      header: true,
-                      child: Text(
-                        strings.chatOnlineResults,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                      ),
-                    ),
-                  ),
-                  for (final chat in online) _conversationTile(chat),
-                ],
-                if (_onlineFailed)
-                  AppStateView(title: strings.chatSearchOnlineFailed, actions: [
-                    IconButton(
-                        tooltip: strings.retry,
-                        onPressed: _searchOnline,
-                        icon: const Icon(Icons.refresh))
-                  ]),
-              ],
-              if (!_loading && _error == null && conversations.isEmpty)
-                AppStateView(
-                    title: searching
-                        ? (_more
-                            ? strings.chatSearchNoLoadedMatches
-                            : strings.chatSearchNoMatches)
-                        : (_more
-                            ? Copy.noConversationsOnThisPage
-                            : Copy.noConversationsYet)),
-              if (!searching)
-                PaginationFooter(
-                  loading: _loading,
-                  hasMore: _more,
-                  error: _error,
-                  onLoadMore: _load,
-                  onRetry: () => _load(reset: _retryReset),
-                ),
-            ],
-          )),
-    );
-  }
-
-  Widget _conversationTile(ChatConversation chat) {
-    final api = widget.api;
-    final avatar = CachedAvatar(
-      url: chat.avatar,
-      child: Icon(chat.group ? Icons.group_outlined : Icons.person_outline),
-    );
-    return MessageListRow(
-      avatar: !chat.group && widget.onSelected == null
-          ? GestureDetector(
-              key: ValueKey('chat-inbox-avatar-${chat.id}'),
-              behavior: HitTestBehavior.opaque,
-              onTap: profileTap(context,
-                  uid: chat.id,
-                  name: chat.title,
-                  avatar: chat.avatar,
-                  getJson: api.getJson),
-              child: avatar,
-            )
-          : avatar,
-      onLongPress: widget.onSelected != null
+      onLoadMore: _load,
+      onRetryLoad: () => _load(reset: _retryReset),
+      onQueryChanged: _filter,
+      onNewChat: widget.remote == null
           ? null
-          : () => showChatInboxConversationMenu(
+          : () => startNewChatFromInbox(
                 context,
-                chat: chat,
-                prefs: _prefs,
-                remote: widget.remote,
-                onMarkedRead: () {
-                  if (_isCurrentApi(api)) unawaited(_updateConversation(chat));
-                },
-                onDeleted: () {
-                  if (_isCurrentApi(api))
-                    unawaited(_updateConversation(chat, delete: true));
-                },
-                onMuteChanged: () {
-                  if (_isCurrentApi(api)) _observeGroupUnread(_items.values);
-                },
+                remote: widget.remote!,
+                openConversation: _openConversation,
               ),
-      badges: [
-        if (_prefs.isPinned(chat)) const Icon(Icons.push_pin_rounded, size: 14),
-        if (_prefs.isMuted(chat))
-          const Icon(Icons.notifications_off_outlined, size: 14),
-      ],
-      title: SafeEmojiText(localizeChatFallback(context, chat.title),
-          maxLines: 1, overflow: TextOverflow.ellipsis),
-      body: SafeEmojiText(
-        localizeChatFallback(context, chat.preview),
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      trailing: chat.unread > 0
-          ? Badge(
-              label: Text(
-                '${chat.unread}',
-                style: const TextStyle(
-                    fontFeatures: [FontFeature.tabularFigures()]),
-              ),
-            )
-          : null,
-      onTap: () => _openConversation(chat),
+      onRetryOnlineSearch: _searchOnline,
+      onOpenRequests: _openRequests,
+      onOpenConversation: _openConversation,
+      onLongPressConversation:
+          widget.onSelected == null ? _openConversationMenu : null,
     );
   }
 }

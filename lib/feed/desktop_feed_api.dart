@@ -1,3 +1,4 @@
+import '../performance/fast_patterns.dart';
 import '../l10n/copy.dart';
 import 'feed_data.dart';
 
@@ -16,7 +17,7 @@ class DesktopFeedApi {
             Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
         requireSuccess(identity);
         final uid = '${identity['data'] ?? ''}';
-        if (!RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
+        if (!isPositiveNumericId(uid)) {
           throw const FeedException(Copy.logInToViewYourFollowingFeed,
               needsSession: true);
         }

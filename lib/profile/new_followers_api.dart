@@ -1,6 +1,7 @@
 import '../feed/feed_data.dart';
 import '../identity/user_identity.dart';
 import '../l10n/copy.dart';
+import '../performance/fast_patterns.dart';
 
 typedef NewFollower = ({
   String id,
@@ -54,14 +55,14 @@ class NewFollowersApi {
     final requestedCount = firstPageUnreadCount ??
         (readUnreadCount == null ? newFollowerCount : readUnreadCount!());
     final count = requestedCount ?? 0;
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) || page < 1 || count < 0) {
+    if (!isPositiveNumericId(uid) || page < 1 || count < 0) {
       throw const FeedException(Copy.unableToLoadNewFollowers);
     }
     final account = await getJson(
         Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
     requireSuccess(account);
     final actual = '${account['data'] ?? ''}';
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(actual)) {
+    if (!isPositiveNumericId(actual)) {
       throw const FeedException(Copy.yourWebSessionHasExpiredPleaseLog,
           needsSession: true);
     }
@@ -93,7 +94,7 @@ class NewFollowersApi {
       final user = asMap(raw);
       final id = '${user['idstr'] ?? user['id'] ?? ''}';
       final name = user['screen_name'];
-      if (!RegExp(r'^[1-9]\d*$').hasMatch(id) ||
+      if (!isPositiveNumericId(id) ||
           name is! String ||
           plainText(name).trim().isEmpty) continue;
       final identity = UserIdentity.fromJson(user);

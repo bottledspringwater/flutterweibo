@@ -18,6 +18,7 @@ import '../messages/messages_page.dart';
 import '../messages/notifications/notification_types.dart';
 import '../messages/unread_counts.dart';
 import '../navigation/client_shell.dart';
+import '../performance/fast_patterns.dart';
 import '../profile/profile_people_page.dart';
 import '../session/account_session.dart';
 import '../sharing/chat_share_page.dart';
@@ -431,7 +432,7 @@ mixin MessagesCoordinator
       case NotificationKind.groups:
         openShellMessages(null);
         final id = tap.chatId;
-        if (id != null && RegExp(r'^[1-9]\d*$').hasMatch(id)) {
+        if (id != null && isPositiveNumericId(id)) {
           final group = tap.kind == NotificationKind.groups;
           unawaited(refreshUnread());
           return _openChat(context, (

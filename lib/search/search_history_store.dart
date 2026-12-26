@@ -19,25 +19,26 @@ class SearchHistoryStore extends ChangeNotifier {
 
   String _key(String? uid) => '$_prefix${uid == null ? 'guest' : 'uid.$uid'}';
 
-  Future<List<String>> _read(String? uid) async {
+  Future<List<String>> _read(String? uid, {String? first}) async {
     final saved =
         await AppPreferencesStore.instance.read(_key(uid), legacy: _storage);
-    if (saved == null) return const [];
+    if (saved == null) return first == null ? const [] : [first];
     try {
       final decoded = jsonDecode(saved);
       if (decoded is List) {
-        return decoded
-            .whereType<String>()
-            .map((term) => term.trim())
-            .where((term) => term.isNotEmpty)
-            .toSet()
-            .take(maxItems)
-            .toList(growable: false);
+        final terms = <String>{if (first != null) first};
+        for (final raw in decoded) {
+          if (raw is! String) continue;
+          final term = raw.trim();
+          if (term.isNotEmpty) terms.add(term);
+          if (terms.length == maxItems) break;
+        }
+        return terms.toList(growable: false);
       }
     } on FormatException {
-      return const [];
+      // Treat malformed history as empty, retaining any new query.
     }
-    return const [];
+    return first == null ? const [] : [first];
   }
 
   Future<List<String>> read(String? uid) async {
@@ -48,12 +49,7 @@ class SearchHistoryStore extends ChangeNotifier {
   Future<void> record(String? uid, String query) {
     final term = query.trim();
     if (term.isEmpty) return Future.value();
-    return _edit(
-        uid,
-        () async => [
-              term,
-              ...(await _read(uid)).where((value) => value != term),
-            ].take(maxItems).toList(growable: false));
+    return _edit(uid, () => _read(uid, first: term));
   }
 
   Future<void> remove(String? uid, String query) => _edit(uid,

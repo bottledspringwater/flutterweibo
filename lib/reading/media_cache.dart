@@ -6,6 +6,10 @@ import '../diagnostics/diagnostic_log.dart';
 import '../feed/stream_transfer.dart';
 import 'reading_store.dart';
 
+final _audioPath = RegExp(r'^/amrdata/[A-Za-z0-9_-]+$');
+final _imageExtension = RegExp(r'\.(?:jpg|jpeg|png|gif|webp|heic|avif|bmp)$');
+final _imageHashSuffix = RegExp(r'/[0-9a-f]{16,64}&\d+$', caseSensitive: false);
+
 final _mediaHostPrefix = RegExp(r'^(?:w[xw][1-4]|ss(?:[1-9]|1[0-6]))$');
 
 /// Emits only fixed media buckets so signed URLs and IDs stay out of logs.
@@ -139,13 +143,12 @@ class MediaCache {
                   .contains(uri.host) &&
               const {'/2/mss/msget', '/2/mss/msget_thumbnail'}
                   .contains(uri.path)) ||
-          (uri.host == 'api.weibo.com' &&
-              RegExp(r'^/amrdata/[A-Za-z0-9_-]+$').hasMatch(uri.path)));
+          (uri.host == 'api.weibo.com' && _audioPath.hasMatch(uri.path)));
   static bool allowed(Uri uri) =>
       uri.scheme == 'https' &&
       uri.userInfo.isEmpty &&
       (!uri.hasPort || uri.port == 443) &&
-      [
+      const [
         'sinaimg.cn',
         'sinajs.cn',
         'weibocdn.com',
@@ -200,7 +203,7 @@ class MediaCache {
         _MediaConsumer(isActive, progress, transferProgress, fractionProgress);
     if (job == null) {
       job = _MediaJob();
-      job.consumers.add(consumer);
+      job.add(consumer);
       _pending[key] = job;
       final current = job;
       Future<File?> download() => _download(
@@ -218,7 +221,7 @@ class MediaCache {
       job.future =
           !video && !attachment ? _queueThumbnail(download) : download();
     } else {
-      job.consumers.add(consumer);
+      job.add(consumer);
     }
     try {
       final file = await job.future;
@@ -234,11 +237,19 @@ class MediaCache {
         if (!video && !attachment) {
           store.rememberImageFile(uid, url, generation, file);
         }
-        if (onLease != null) onLease(store.retainMedia(file));
+        if (onLease != null) {
+          final lease = store.retainMedia(file);
+          try {
+            onLease(lease);
+          } catch (_) {
+            lease.release();
+            rethrow;
+          }
+        }
       }
       return file;
     } finally {
-      job.consumers.remove(consumer);
+      job.remove(consumer);
       if (job.consumers.isEmpty) {
         job.lease?.release();
         if (identical(_pending[key], job)) _pending.remove(key);
@@ -272,22 +283,23 @@ class MediaCache {
     try {
       temporary = await store.temporaryMedia(uid, job, generation);
       check();
-      final fetchFuture = isPrivateAttachment(uri)
+      final privateAttachment = isPrivateAttachment(uri);
+      final fetchFuture = privateAttachment
           ? (_attachmentFetch?.call(uri, uid) ??
               Future<MediaResponse>.error(
                   const HttpException('Private attachment login unavailable')))
           : _fetch(uri);
       response =
           await fetchFuture.timeout(const Duration(seconds: 30), onTimeout: () {
-        unawaited(
-            fetchFuture.then((r) => r.close?.call(), onError: (Object _) {}));
+        // The timeout already reports failure, including for a late close.
+        fetchFuture.then<void>((r) => r.close?.call()).ignore();
         throw TimeoutException(
             'Media fetch timed out', const Duration(seconds: 30));
       });
       check();
       if (video &&
           !attachment &&
-          !isPrivateAttachment(uri) &&
+          !privateAttachment &&
           StreamTransfer.isManifest(uri, response.contentType)) {
         final bytes = <int>[];
         await for (final chunk
@@ -300,8 +312,9 @@ class MediaCache {
         if (response.length >= 0 && bytes.length != response.length)
           throw const HttpException('Incomplete manifest');
         final source = response.uri ?? uri;
-        response.close?.call();
+        final close = response.close;
         response = null;
+        close?.call();
         StreamTransfer.validate(source);
         staging = await Directory.systemTemp.createTemp('weibo-stream-cache-');
         await _streamTransfer.run(source, staging,
@@ -315,37 +328,22 @@ class MediaCache {
         return await store.commitMedia(uid, url, temporary, job, generation,
             video: true, isActive: active, onCommit: retain);
       }
-      final mime = response.contentType.split(';').first.trim().toLowerCase();
+      final contentType = response.contentType;
+      final separator = contentType.indexOf(';');
+      final mime =
+          (separator < 0 ? contentType : contentType.substring(0, separator))
+              .trim()
+              .toLowerCase();
       final effectiveUri = response.uri ?? uri;
-      final lowerPath = effectiveUri.path.toLowerCase();
-      var hasVideoQueryHint = false;
-      try {
-        hasVideoQueryHint = effectiveUri.queryParameters.values.any((v) {
-          final lower = v.toLowerCase();
-          return lower.endsWith('.mov') || lower.endsWith('.mp4');
-        });
-      } on FormatException {
-        hasVideoQueryHint = false;
-      } on ArgumentError {
-        hasVideoQueryHint = false;
-      }
       final genericMime = mime.isEmpty ||
           mime == 'application/octet-stream' ||
           mime == 'binary/octet-stream';
-      final imageOctet = !video &&
-          !attachment &&
-          genericMime &&
-          (RegExp(r'\.(?:jpg|jpeg|png|gif|webp|heic|avif|bmp)$')
-                  .hasMatch(lowerPath) ||
-              ((effectiveUri.host == 'sinaimg.cn' ||
-                      effectiveUri.host.endsWith('.sinaimg.cn')) &&
-                  RegExp(r'/[0-9a-f]{16,64}&\d+$', caseSensitive: false)
-                      .hasMatch(lowerPath)));
+      final imageOctet =
+          !video && !attachment && genericMime && _hasImagePath(effectiveUri);
       final videoOctet = video &&
+          !attachment &&
           (genericMime || mime == 'application/mp4') &&
-          (lowerPath.endsWith('.mov') ||
-              lowerPath.endsWith('.mp4') ||
-              hasVideoQueryHint);
+          _hasVideoHint(effectiveUri);
       if (attachment
           ? mime.isEmpty ||
               const {
@@ -372,6 +370,9 @@ class MediaCache {
       if (reserved > 0)
         await store.reserveMedia(uid, job, reserved, generation);
       final output = temporary.openWrite();
+      // Observe early sink failures while awaiting network chunks. The
+      // awaited flush/close below still propagates write errors.
+      output.done.ignore();
       var received = 0;
       final total = response.length;
       try {
@@ -418,6 +419,29 @@ class MediaCache {
     }
   }
 
+  static bool _hasImagePath(Uri uri) {
+    final path = uri.path.toLowerCase();
+    return _imageExtension.hasMatch(path) ||
+        ((uri.host == 'sinaimg.cn' || uri.host.endsWith('.sinaimg.cn')) &&
+            _imageHashSuffix.hasMatch(path));
+  }
+
+  static bool _hasVideoHint(Uri uri) {
+    bool matches(String value) {
+      final lower = value.toLowerCase();
+      return lower.endsWith('.mov') || lower.endsWith('.mp4');
+    }
+
+    if (matches(uri.path)) return true;
+    try {
+      return uri.hasQuery && uri.queryParameters.values.any(matches);
+    } on FormatException {
+      return false;
+    } on ArgumentError {
+      return false;
+    }
+  }
+
   static Future<MediaResponse> _network(
       Uri uri, StreamTransfer transfer) async {
     final response = await transfer.fetch(uri);
@@ -448,11 +472,27 @@ class _MediaConsumer {
 
 class _MediaJob {
   final consumers = <_MediaConsumer>{};
+  List<_MediaConsumer>? _snapshot;
+
+  // A progress callback can synchronously join this download.
+  List<_MediaConsumer> get snapshot =>
+      _snapshot ??= consumers.toList(growable: false);
+
+  void add(_MediaConsumer consumer) {
+    consumers.add(consumer);
+    _snapshot = null;
+  }
+
+  void remove(_MediaConsumer consumer) {
+    consumers.remove(consumer);
+    _snapshot = null;
+  }
+
   late Future<File?> future;
   MediaFileLease? lease;
-  bool get active => consumers.any((consumer) => consumer.active);
+  bool get active => snapshot.any((consumer) => consumer.active);
   void reportTransfer(double value) {
-    for (final consumer in consumers.toList()) {
+    for (final consumer in snapshot) {
       if (!consumer.active) continue;
       consumer.transferProgress?.call(value);
       consumer.fraction?.call(value.clamp(0.0, 1.0).toDouble());
@@ -460,13 +500,13 @@ class _MediaJob {
   }
 
   void reportFraction(double? value) {
-    for (final consumer in consumers.toList()) {
+    for (final consumer in snapshot) {
       if (consumer.active) consumer.fraction?.call(value);
     }
   }
 
   void report(int received) {
-    for (final consumer in consumers.toList()) {
+    for (final consumer in snapshot) {
       if (consumer.active) consumer.progress?.call(received);
     }
   }

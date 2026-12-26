@@ -17,6 +17,8 @@ import 'chat_thread_controller.dart';
 import 'chat_thread_media.dart';
 import 'chat_thread_sheets.dart';
 
+final _whitespaceRun = RegExp(r'\s+');
+
 class ChatMessageTile extends StatelessWidget {
   const ChatMessageTile(
       {super.key,
@@ -105,7 +107,7 @@ class ChatMessageTile extends StatelessWidget {
           child: SafeEmojiText(
             localizeChatFallback(
               context,
-              message.text.replaceAll(RegExp(r'\s+'), ' ').trim(),
+              message.text.replaceAll(_whitespaceRun, ' ').trim(),
             ),
             textAlign: TextAlign.center,
             maxLines: 1,

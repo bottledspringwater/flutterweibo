@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
 import '../feed/feed_data.dart';
+import '../performance/background_work.dart';
+import '../performance/fast_patterns.dart';
 import 'chat_api.dart';
 import 'messages_api.dart';
 import '../reading/reading_store.dart';
@@ -48,7 +50,7 @@ class MessageCache {
     invalidate();
     return _enqueue(() async {
       final root = await _root();
-      if (owner != null && !RegExp(r'^[1-9]\d*$').hasMatch(owner)) {
+      if (owner != null && !isPositiveNumericId(owner)) {
         throw ArgumentError.value(owner, 'owner');
       }
       final folder = owner == null ? root : Directory('${root.path}/$owner');
@@ -83,6 +85,13 @@ Iterable<MessageEntry> _mergeCommentNotifications(
   return merged.values;
 }
 
+Object? _decodeJson(String content) => jsonDecode(content);
+
+(String, int) _encodeJson(Object? value) {
+  final encoded = jsonEncode(value);
+  return (encoded, utf8.encode(encoded).length);
+}
+
 typedef MessageSnapshotState<T> = ({List<T> items, bool contiguous});
 
 class MessageSnapshot<T> {
@@ -100,13 +109,15 @@ class MessageSnapshot<T> {
   final int _generation;
   static const limit = 300;
   static const _maxBytes = 4 * 1024 * 1024;
+  static const _largeRowCount = 80;
+  static final _keyPattern = RegExp(r'^[a-zA-Z0-9-]+$');
 
   bool _valid(int? readingGeneration) =>
       _generation == _store._generation &&
       (_store.reading == null ||
           _store.reading!.isCurrent(_uid, readingGeneration!)) &&
-      RegExp(r'^[1-9]\d*$').hasMatch(_uid) &&
-      RegExp(r'^[a-zA-Z0-9-]+$').hasMatch(_key);
+      isPositiveNumericId(_uid) &&
+      _keyPattern.hasMatch(_key);
 
   Future<File> _file() async =>
       File('${(await _store._root()).path}/$_uid/$_key.json');
@@ -135,7 +146,9 @@ class MessageSnapshot<T> {
       }
       final file = await _file();
       if (!await file.exists() || await file.length() > _maxBytes) return empty;
-      final json = jsonDecode(await file.readAsString());
+      final content = await file.readAsString();
+      final json = await decodeInBackground(content, _decodeJson,
+          large: content.length >= largeJsonThreshold);
       final rows = json is Map ? json['rows'] : json;
       final contiguous = json is Map && json['contiguous'] == true;
       if (!_valid(generation) || rows is! List) return empty;
@@ -185,8 +198,11 @@ class MessageSnapshot<T> {
           'rows': rows,
           if (contiguous) 'contiguous': true
         };
-        final encoded = jsonEncode(contiguous ? state : rows);
-        if (utf8.encode(encoded).length > _maxBytes) return;
+        final (encoded, byteLength) = await decodeInBackground(
+            contiguous ? state : rows, _encodeJson,
+            large: rows.length >= _largeRowCount);
+        if (byteLength > _maxBytes) return;
+        if (!_valid(generation)) return;
         if (_store.reading case final shared?) {
           await shared.saveSharedSnapshot(_uid, 'message:$_key', state,
               category: 'messages', expectedGeneration: generation);

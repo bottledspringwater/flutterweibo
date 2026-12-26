@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import '../../messages/chat_files.dart';
 import 'backup_payload.dart';
 
+final _timestampSeparator = RegExp(r'[-:.]');
+
 enum BackupAvailability { available, filesFallback, unavailable }
 
 class BackupSnapshot {
@@ -40,7 +42,7 @@ String _checkedId(Object? value) {
 BackupSnapshot _newSnapshot() {
   final now = DateTime.now().toUtc();
   final timestamp =
-      now.toIso8601String().substring(0, 23).replaceAll(RegExp(r'[-:.]'), '');
+      now.toIso8601String().substring(0, 23).replaceAll(_timestampSeparator, '');
   final suffix =
       Random.secure().nextInt(1 << 32).toRadixString(16).padLeft(8, '0');
   return BackupSnapshot('${timestamp}Z-$suffix', now);

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../emoji/safe_emoji_text.dart';
@@ -7,19 +8,20 @@ import '../../feed/ip_location_settings.dart';
 import '../../identity/user_identity.dart';
 import '../../identity/user_name.dart';
 import '../../l10n/ui_text.dart';
-import '../../reading/cached_image.dart';
 import '../../ui/app_ui.dart';
-import '../profile_api.dart';
 import '../profile_chrome.dart';
 import '../profile_cover_slideshow.dart';
 import '../profile_page.dart';
 import '../profile_people_page.dart';
 import 'profile_filter_and_menus.dart';
+import 'profile_header_sections.dart';
 import 'profile_page_controller.dart';
 import 'profile_pinned_sliver.dart';
 import 'profile_relationship_actions.dart';
 import 'profile_scroll_controller.dart';
 import 'profile_tab_body.dart';
+
+export 'profile_header_sections.dart';
 
 extension ProfileHeaderView on ProfilePageController {
   List<Widget> otherTopActions(BuildContext context) => [
@@ -48,6 +50,7 @@ extension ProfileHeaderView on ProfilePageController {
           ]),
         ),
       ];
+
   double _coverHeightOf(BuildContext context) =>
       coverBaseHeight + MediaQuery.paddingOf(context).top;
 
@@ -57,112 +60,32 @@ extension ProfileHeaderView on ProfilePageController {
     return PositionedDirectional(
       top: MediaQuery.paddingOf(context).top + 8,
       end: 10,
-      child: ValueListenableBuilder<double>(
-        valueListenable: selfChromeOpacity,
-        builder: (context, opacity, child) => IgnorePointer(
-          ignoring: opacity == 0,
-          child: Opacity(opacity: opacity, child: child),
-        ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
-          if (widget.onSwitchAccount != null) ...[
-            GlassPillButton(
-              key: const ValueKey('profile-switch-account'),
-              label: strings.switchAccount,
-              icon: Icons.arrow_drop_down_rounded,
-              onPressed: widget.onSwitchAccount,
-            ),
-            const SizedBox(width: 8),
-          ],
-          GlassActionGroup(actions: [
-            if (Theme.of(context).platform != TargetPlatform.iOS)
-              ProfileBackToTopAction(
-                canScroll: canScrollToTop,
-                tooltip: strings.profileBackToTop,
-                onPressed: scrollToTop,
-              ),
-            GlassTopAction(
-              key: const ValueKey('profile-search'),
-              tooltip: ui(context, Copy.searchProfilePosts),
-              onPressed: openProfileSearch,
-              icon: const Icon(Icons.search),
-            ),
-            if (widget.onOpenSettings != null)
-              GlassTopAction(
-                key: const ValueKey('profile-settings'),
-                tooltip: ui(context, Copy.settings),
-                onPressed: widget.onOpenSettings,
-                icon: const Icon(Icons.settings_outlined),
-              ),
-          ]),
-        ]),
+      child: ProfileSelfTopActionsBar(
+        selfChromeOpacity: selfChromeOpacity,
+        canScrollToTop: canScrollToTop,
+        switchAccountLabel: strings.switchAccount,
+        backToTopTooltip: strings.profileBackToTop,
+        onScrollToTop: scrollToTop,
+        onOpenSearch: openProfileSearch,
+        onSwitchAccount: widget.onSwitchAccount,
+        onOpenSettings: widget.onOpenSettings,
       ),
     );
   }
 
   /// Right-aligned controls across from the overlapping avatar.
   Widget _primaryActions(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
     final strings = profileStrings(context);
-    final label =
-        theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700);
-    const actionHeight = 36.0;
-    ButtonStyle tonalStyle(
-      OutlinedBorder shape, {
-      EdgeInsetsGeometry padding = EdgeInsets.zero,
-      bool square = false,
-    }) =>
-        FilledButton.styleFrom(
-          shape: shape,
-          backgroundColor: colors.surfaceContainerHigh,
-          foregroundColor: colors.onSurface,
-          side: BorderSide.none,
-          elevation: 0,
-          minimumSize: square
-              ? const Size.square(actionHeight)
-              : const Size(0, actionHeight),
-          fixedSize: square ? const Size.square(actionHeight) : null,
-          maximumSize: square
-              ? const Size.square(actionHeight)
-              : const Size(double.infinity, actionHeight),
-          padding: padding,
-          tapTargetSize: MaterialTapTargetSize.padded,
-          visualDensity: VisualDensity.standard,
-          textStyle: label,
-        );
     if (widget.embedded) {
       final offlineTabId = offlineSelfTabId;
-      final canOpenOffline =
-          widget.onOpenOfflineSaves != null || offlineTabId != null;
-      if (!canOpenOffline && widget.onEditProfile == null) {
-        return const SizedBox.shrink();
-      }
-      return Row(mainAxisSize: MainAxisSize.min, children: [
-        if (canOpenOffline)
-          FilledButton.tonalIcon(
-            key: const ValueKey('profile-offline-saves'),
-            style: tonalStyle(
-              const StadiumBorder(),
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-            ),
-            onPressed:
-                widget.onOpenOfflineSaves ?? () => selectSelfTab(offlineTabId!),
-            icon: const Icon(Icons.download_done_rounded, size: 16),
-            label: Text(strings.offlineLibrary),
-          ),
-        if (canOpenOffline && widget.onEditProfile != null)
-          const SizedBox(width: 8),
-        if (widget.onEditProfile != null)
-          FilledButton.tonal(
-            key: const ValueKey('profile-edit'),
-            style: tonalStyle(
-              const StadiumBorder(),
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-            ),
-            onPressed: widget.onEditProfile,
-            child: Text(strings.settingsEditProfileShort),
-          ),
-      ]);
+      final VoidCallback? onOpenOffline = widget.onOpenOfflineSaves ??
+          (offlineTabId == null ? null : () => selectSelfTab(offlineTabId));
+      return ProfileEmbeddedPrimaryActions(
+        offlineLabel: strings.offlineLibrary,
+        editLabel: strings.settingsEditProfileShort,
+        onOpenOffline: onOpenOffline,
+        onEditProfile: widget.onEditProfile,
+      );
     }
     final owner = blockState?.owner ?? currentFollowState?.owner;
     final follow = currentFollowState;
@@ -176,73 +99,30 @@ extension ProfileHeaderView on ProfilePageController {
     final following = follow?.profile.isFollowing == true;
     final showSetGroup = showFollow && following && canEditUserGroups(context);
     final followMe = followsViewer;
-    final isMutual = following && followMe == true;
-    final followsMeOnly = !following && followMe == true;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      if (showMessage)
-        Tooltip(
-          message: strings.chatTab,
-          child: FilledButton.tonal(
-            key: const ValueKey('profile-message'),
-            style: tonalStyle(const CircleBorder(), square: true),
-            onPressed: () => message.onOpen(
+    return ProfileVisitorPrimaryActions(
+      showMessage: showMessage,
+      showSetGroup: showSetGroup,
+      showFollow: showFollow,
+      following: following,
+      isMutual: following && followMe == true,
+      followsMeOnly: !following && followMe == true,
+      actionsDisabled: changingFollow || blocking || loading,
+      chatLabel: strings.chatTab,
+      setGroupLabel: strings.followGroupsSetGroup,
+      followBackLabel: strings.followBackUser,
+      onMessage: showMessage
+          ? () => message.onOpen(
                 context,
                 widget.uid,
                 userProfile?.name ??
                     widget.initialName ??
                     ui(context, Copy.weiboUser),
-                userProfile?.avatar ?? widget.initialAvatar),
-            child: const Icon(Icons.mail_outline, size: 18),
-          ),
-        ),
-      if (showSetGroup)
-        Tooltip(
-          message: strings.followGroupsSetGroup,
-          child: FilledButton.tonal(
-            key: const ValueKey('profile-set-group'),
-            style: tonalStyle(const CircleBorder(), square: true),
-            onPressed: changingFollow || blocking || loading
-                ? null
-                : openSetFollowGroups,
-            child: const Icon(Icons.folder_outlined, size: 18),
-          ),
-        ),
-      if ((showMessage || showSetGroup) && showFollow) const SizedBox(width: 4),
-      if (showFollow)
-        FilledButton(
-          key: const ValueKey('profile-follow'),
-          style: FilledButton.styleFrom(
-            shape: const StadiumBorder(),
-            backgroundColor:
-                following ? colors.surfaceContainerHigh : colors.onSurface,
-            foregroundColor: following ? colors.onSurface : colors.surface,
-            side: BorderSide.none,
-            elevation: 0,
-            minimumSize: const Size(0, actionHeight),
-            maximumSize: const Size(double.infinity, actionHeight),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            tapTargetSize: MaterialTapTargetSize.padded,
-            visualDensity: VisualDensity.standard,
-            textStyle: label,
-          ),
-          onPressed:
-              changingFollow || blocking || loading ? null : changeFollow,
-          child: isMutual
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.swap_horiz_rounded, size: 16),
-                    const SizedBox(width: 4),
-                    const UiText(Copy.mutualFollows),
-                  ],
-                )
-              : following
-                  ? const UiText(Copy.followingUser)
-                  : followsMeOnly
-                      ? Text(strings.followBackUser)
-                      : const UiText(Copy.followUser),
-        ),
-    ]);
+                userProfile?.avatar ?? widget.initialAvatar,
+              )
+          : null,
+      onSetGroup: openSetFollowGroups,
+      onChangeFollow: changeFollow,
+    );
   }
 
   Widget buildHeader(BuildContext context) {
@@ -255,17 +135,16 @@ extension ProfileHeaderView on ProfilePageController {
     const ringSize = profileAvatarSize + avatarRing * 2;
     final muted =
         theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant);
-    final placeholder = Icon(Icons.person_outline,
-        color: colors.onSurfaceVariant, size: profileAvatarSize * .5);
     final self = widget.embedded;
     final newFollowers = self && widget.newFollowers > 0;
     final owner = blockState?.owner ?? currentFollowState?.owner;
     final isOwnProfile = self || (owner != null && owner == widget.uid);
     final following =
         currentFollowState?.profile.isFollowing ?? userProfile?.isFollowing;
-    final followMe = followsViewer;
-    final showFollowsYou =
-        !isOwnProfile && !restricted && followMe == true && following != true;
+    final showFollowsYou = !isOwnProfile &&
+        !restricted &&
+        followsViewer == true &&
+        following != true;
     final relation = !isOwnProfile && !restricted ? detailRelation : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       SizedBox(
@@ -293,29 +172,9 @@ extension ProfileHeaderView on ProfilePageController {
           PositionedDirectional(
             start: 16,
             top: coverHeight - ringSize / 2,
-            child: GestureDetector(
-              onTap: avatar == null ? null : openAvatar,
-              child: Container(
-                key: const ValueKey('profile-avatar'),
-                width: ringSize,
-                height: ringSize,
-                padding: const EdgeInsets.all(avatarRing),
-                decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: theme.scaffoldBackgroundColor),
-                child: ClipOval(
-                  child: ColoredBox(
-                    color: colors.surfaceContainerHighest,
-                    child: avatar == null
-                        ? placeholder
-                        : CachedImage(avatar,
-                            width: profileAvatarSize,
-                            height: profileAvatarSize,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => placeholder),
-                  ),
-                ),
-              ),
+            child: ProfileHeaderAvatar(
+              avatarUrl: avatar,
+              onTap: openAvatar,
             ),
           ),
           PositionedDirectional(
@@ -357,24 +216,9 @@ extension ProfileHeaderView on ProfilePageController {
                     child: SafeEmojiText(profile.description,
                         style: theme.textTheme.bodyMedium))),
           if (ipLocation.isNotEmpty)
-            ValueListenableBuilder<bool>(
-                valueListenable: IpLocationSettings.enabled,
-                builder: (context, show, _) => show
-                    ? Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Row(children: [
-                          Icon(Icons.place_outlined,
-                              size: 15, color: colors.onSurfaceVariant),
-                          const SizedBox(width: 3),
-                          Flexible(
-                            child: Text(strings.profileIpLocation(ipLocation),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: colors.onSurfaceVariant)),
-                          ),
-                        ]))
-                    : const SizedBox.shrink()),
+            ProfileIpLocationRow(
+              locationText: strings.profileIpLocation(ipLocation),
+            ),
           const SizedBox(height: 4),
           Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             Expanded(
@@ -382,25 +226,32 @@ extension ProfileHeaderView on ProfilePageController {
                 separatorStyle: muted,
                 runSpacing: 2,
                 entries: [
-                  _metricEntry(
+                  buildProfileMetricEntry(
                     context,
                     Copy.following0,
                     profile?.following,
-                    () => _openPeople(ProfilePeopleKind.following),
+                    strings: strings,
+                    onTap: () => _openPeople(ProfilePeopleKind.following),
                   ),
-                  _metricEntry(
+                  buildProfileMetricEntry(
                     context,
                     Copy.followers0,
                     profile?.followersDisplay ?? profile?.followers,
-                    () => _openPeople(
+                    strings: strings,
+                    onTap: () => _openPeople(
                       newFollowers && widget.onOpenPeople != null
                           ? ProfilePeopleKind.newFollowers
                           : ProfilePeopleKind.fans,
                     ),
-                    newFollowers,
+                    badge: newFollowers,
                   ),
                   if (engagement case final total?)
-                    _metricEntry(context, Copy.interactions0, total),
+                    buildProfileMetricEntry(
+                      context,
+                      Copy.interactions0,
+                      total,
+                      strings: strings,
+                    ),
                 ],
               ),
             ),
@@ -426,180 +277,14 @@ extension ProfileHeaderView on ProfilePageController {
               ),
           ]),
           if (relation != null && relation.hasSummary)
-            _commonFollowsSummary(context, relation),
+            ProfileCommonFollowsSummary(
+              relation: relation,
+              strings: strings,
+              onTap: () => _openPeople(ProfilePeopleKind.common),
+            ),
         ]),
       ),
     ]);
-  }
-
-  Widget _commonFollowsSummary(
-      BuildContext context, ProfileDetailRelation relation) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final strings = profileStrings(context);
-    final group = relation.followedByFollowing;
-    final preview = group.users.take(3).toList();
-    final total = group.total ?? preview.length;
-    final separator =
-        Localizations.localeOf(context).languageCode == 'zh' ? '、' : ', ';
-    final names = preview.map((user) => '@${user.name}').join(separator);
-    final summary = preview.isNotEmpty
-        ? (total > preview.length
-            ? strings.followedByFollowingSummary(names, total)
-            : strings.followedByFollowingSummaryExact(names))
-        : relation.friendInfo;
-    if (summary.isEmpty) return const SizedBox.shrink();
-    const avatarSize = 20.0;
-    const overlap = 13.0;
-    final stackWidth =
-        preview.isEmpty ? 0.0 : avatarSize + (preview.length - 1) * overlap;
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: InkWell(
-        key: const ValueKey('profile-common-follows'),
-        borderRadius: BorderRadius.circular(8),
-        onTap: () => _openPeople(ProfilePeopleKind.common),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-          child: Row(
-            children: [
-              if (preview.isNotEmpty) ...[
-                SizedBox(
-                  width: stackWidth,
-                  height: avatarSize,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      for (var i = preview.length - 1; i >= 0; i--)
-                        PositionedDirectional(
-                          start: i * overlap,
-                          top: 0,
-                          child: Container(
-                            width: avatarSize,
-                            height: avatarSize,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: colors.surfaceContainerHighest,
-                              border: Border.all(
-                                color: theme.scaffoldBackgroundColor,
-                                width: 1.5,
-                              ),
-                            ),
-                            child: ClipOval(
-                              child: preview[i].avatar == null
-                                  ? Icon(Icons.person_outline,
-                                      size: 12, color: colors.onSurfaceVariant)
-                                  : CachedImage(
-                                      preview[i].avatar!,
-                                      width: avatarSize,
-                                      height: avatarSize,
-                                      fit: BoxFit.cover,
-                                      cacheWidth: 60,
-                                      errorBuilder: (_, __, ___) => Icon(
-                                        Icons.person_outline,
-                                        size: 12,
-                                        color: colors.onSurfaceVariant,
-                                      ),
-                                    ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ] else ...[
-                Icon(Icons.people_outline_rounded,
-                    size: 16, color: colors.onSurfaceVariant),
-                const SizedBox(width: 6),
-              ],
-              Expanded(
-                child: SafeEmojiText(
-                  summary,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 2),
-              Icon(Icons.chevron_right_rounded,
-                  size: 16, color: colors.onSurfaceVariant),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  ProfileMetricEntry _metricEntry(
-    BuildContext context,
-    Copy label,
-    Object? count, [
-    VoidCallback? onTap,
-    bool badge = false,
-  ]) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final value = uiCount(context, count);
-    final labelText = ui(context, label, ['']).trim();
-    final valueStyle = theme.textTheme.bodyMedium
-        ?.copyWith(color: colors.onSurface, fontWeight: FontWeight.w700);
-    final labelStyle =
-        theme.textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant);
-    final estimatedWidth = 4.0 +
-        ProfileStatsWrap.measureTextWidth(context, value, valueStyle) +
-        4.0 +
-        ProfileStatsWrap.measureTextWidth(context, labelText, labelStyle) +
-        (badge ? 12.0 : 0.0);
-    return ProfileMetricEntry(
-      estimatedWidth: estimatedWidth,
-      child: _metric(context, label, count, onTap, badge),
-    );
-  }
-
-  Widget _metric(BuildContext context, Copy label, Object? count,
-      [VoidCallback? onTap, bool badge = false]) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final value = uiCount(context, count);
-    final semantics = ui(context, label, [value]);
-    return Semantics(
-      label: badge
-          ? '$semantics, ${profileStrings(context).newFollowers}'
-          : semantics,
-      button: onTap != null,
-      onTap: onTap,
-      excludeSemantics: true,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(value,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurface, fontWeight: FontWeight.w700)),
-            const SizedBox(width: 4),
-            Text(ui(context, label, ['']).trim(),
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: colors.onSurfaceVariant)),
-            if (badge)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(start: 4),
-                child: Container(
-                  key: const ValueKey('profile-new-followers-dot'),
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                      color: colors.error, shape: BoxShape.circle),
-                ),
-              ),
-          ]),
-        ),
-      ),
-    );
   }
 
   void _openPeople(ProfilePeopleKind kind) {
@@ -619,5 +304,108 @@ extension ProfileHeaderView on ProfilePageController {
               initialRelation: detailRelation,
               cacheOwner: relationCacheOwner,
             )));
+  }
+}
+
+/// Self-profile cover overlay actions (account switch, back-to-top, search, settings).
+class ProfileSelfTopActionsBar extends StatelessWidget {
+  const ProfileSelfTopActionsBar({
+    super.key,
+    required this.selfChromeOpacity,
+    required this.canScrollToTop,
+    required this.switchAccountLabel,
+    required this.backToTopTooltip,
+    required this.onScrollToTop,
+    required this.onOpenSearch,
+    this.onSwitchAccount,
+    this.onOpenSettings,
+  });
+
+  final ValueListenable<double> selfChromeOpacity;
+  final ValueListenable<bool> canScrollToTop;
+  final String switchAccountLabel;
+  final String backToTopTooltip;
+  final VoidCallback onScrollToTop;
+  final VoidCallback onOpenSearch;
+  final VoidCallback? onSwitchAccount;
+  final VoidCallback? onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<double>(
+        valueListenable: selfChromeOpacity,
+        builder: (context, opacity, child) => IgnorePointer(
+          ignoring: opacity == 0,
+          child: Opacity(opacity: opacity, child: child),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (onSwitchAccount != null) ...[
+            GlassPillButton(
+              key: const ValueKey('profile-switch-account'),
+              label: switchAccountLabel,
+              icon: Icons.arrow_drop_down_rounded,
+              onPressed: onSwitchAccount,
+            ),
+            const SizedBox(width: 8),
+          ],
+          GlassActionGroup(actions: [
+            if (Theme.of(context).platform != TargetPlatform.iOS)
+              ProfileBackToTopAction(
+                canScroll: canScrollToTop,
+                tooltip: backToTopTooltip,
+                onPressed: onScrollToTop,
+              ),
+            GlassTopAction(
+              key: const ValueKey('profile-search'),
+              tooltip: ui(context, Copy.searchProfilePosts),
+              onPressed: onOpenSearch,
+              icon: const Icon(Icons.search),
+            ),
+            if (onOpenSettings != null)
+              GlassTopAction(
+                key: const ValueKey('profile-settings'),
+                tooltip: ui(context, Copy.settings),
+                onPressed: onOpenSettings,
+                icon: const Icon(Icons.settings_outlined),
+              ),
+          ]),
+        ]),
+      );
+}
+
+/// Conditionally displays the profile's IP location when the user setting is enabled.
+class ProfileIpLocationRow extends StatelessWidget {
+  const ProfileIpLocationRow({
+    super.key,
+    required this.locationText,
+  });
+
+  final String locationText;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return ValueListenableBuilder<bool>(
+      valueListenable: IpLocationSettings.enabled,
+      builder: (context, show, _) => show
+          ? Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(children: [
+                Icon(Icons.place_outlined,
+                    size: 15, color: colors.onSurfaceVariant),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: Text(
+                    locationText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+                ),
+              ]),
+            )
+          : const SizedBox.shrink(),
+    );
   }
 }

@@ -11,7 +11,11 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/main.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/feed_refresh_settings.dart';
+import 'package:flutterweibo/feed/post_snapshot.dart';
+import 'package:flutterweibo/reading/reading_position_settings.dart';
+import 'package:flutterweibo/reading/reading_store.dart';
 import 'package:flutterweibo/detail/action_composer.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
@@ -499,4 +503,144 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }, createHttpClient: (_) => _DraftTestClient(respond));
   });
+
+  testWidgets(
+      'cold start opens at newest top in newestFirst even with saved mid-feed anchor, and refreshes at top when enabled',
+      (tester) async {
+    addTearDown(FeedRefreshSettings.resetForTest);
+    FlutterSecureStorage.setMockInitialValues({});
+    await ReadingPositionSettings.load();
+
+    final cachedPosts = [
+      for (var id = 910; id >= 901; id--)
+        postToSnapshot(WeiboPost(
+          id: '$id',
+          author: 'Author',
+          text: 'Cached post $id\nline1\nline2\nline3\nline4',
+        )),
+    ];
+
+    ReadingStore createSeededStore() => _MemoryTimelineStore({
+          'posts': cachedPosts,
+          'anchor': '902',
+        });
+
+    var timelineRequests = 0;
+    Object? respond(Uri uri) {
+      switch (uri.path) {
+        case '/ajax/statuses/config':
+          return {'ok': 1, 'data': '123'};
+        case '/ajax/feed/friendstimeline':
+          timelineRequests++;
+          return {
+            'ok': 1,
+            'statuses': [
+              {
+                'idstr': '920',
+                'text_raw': 'Fresh top post 920',
+                'created_at': '2026-12-09T10:00:00+08:00',
+                'user': {'idstr': '2', 'screen_name': 'Tester'},
+              }
+            ],
+          };
+      }
+      return null;
+    }
+
+    // 1. newestFirst + autoRefreshOnColdStart=false: lands at top ('910'), no network request.
+    FeedRefreshSettings.resetForTest(
+      autoRefreshOnColdStart: false,
+      refreshOrder: FeedRefreshOrder.newestFirst,
+    );
+    final store1 = createSeededStore();
+    addTearDown(store1.dispose);
+    final s1 = WebSession(store: MemoryCookieStore());
+    final d1 = WebSession(store: MemoryCookieStore(), site: WeiboSite.desktop);
+    addTearDown(() {
+      s1.dispose();
+      d1.dispose();
+    });
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: FeedProbePage(session: s1, desktopSession: d1, reading: store1),
+      ));
+      await tester.pumpAndSettle();
+      expect(timelineRequests, 0);
+      expect(find.textContaining('Cached post 910'), findsOneWidget);
+      expect(find.text('查看新微博'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }, createHttpClient: (_) => _DraftTestClient(respond));
+
+    // 2. newestFirst + autoRefreshOnColdStart=true: refreshes automatically and shows '920' at top.
+    FeedRefreshSettings.resetForTest(
+      autoRefreshOnColdStart: true,
+      refreshOrder: FeedRefreshOrder.newestFirst,
+    );
+    final store2 = createSeededStore();
+    addTearDown(store2.dispose);
+    final s2 = WebSession(store: MemoryCookieStore());
+    final d2 = WebSession(store: MemoryCookieStore(), site: WeiboSite.desktop);
+    addTearDown(() {
+      s2.dispose();
+      d2.dispose();
+    });
+    await HttpOverrides.runZoned(() async {
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: FeedProbePage(session: s2, desktopSession: d2, reading: store2),
+      ));
+      await tester.pumpAndSettle();
+      expect(timelineRequests, 1);
+      expect(find.text('Fresh top post 920'), findsOneWidget);
+      expect(find.text('查看新微博'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }, createHttpClient: (_) => _DraftTestClient(respond));
+  });
+}
+
+class _MemoryTimelineStore extends ReadingStore {
+  _MemoryTimelineStore(this.saved);
+  Map<String, dynamic> saved;
+
+  @override
+  Future<Map<String, dynamic>> loadTimeline(String uid, String key) async =>
+      Map<String, dynamic>.of(saved);
+
+  @override
+  Future<void> saveTimeline(
+      String uid, String key, Map<String, dynamic> snapshot) async {
+    saved = Map<String, dynamic>.of(snapshot);
+  }
+
+  @override
+  Future<void> saveTimelineAnchor(String uid, String key, String id) async {
+    saved['anchor'] = id;
+  }
+
+  @override
+  Future<Map<String, dynamic>> loadSharedSnapshot(
+          String uid, String key) async =>
+      {};
+
+  @override
+  Future<void> saveSharedSnapshot(
+    String uid,
+    String key,
+    Map<String, dynamic> value, {
+    String category = 'reading',
+    bool protect = false,
+    bool authoritative = false,
+    int? expectedGeneration,
+  }) async {}
 }

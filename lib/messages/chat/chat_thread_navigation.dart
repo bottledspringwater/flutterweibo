@@ -13,7 +13,7 @@ class ChatThreadNavigation {
   final BuildContext context;
   final ChatThreadController controller;
   final VoidCallback onChanged;
-  bool get mounted => controller.mounted;
+  bool get mounted => context.mounted && controller.mounted;
   int _jumpRevision = 0;
   String? highlightedMessageId;
   Timer? _highlightTimer;
@@ -21,6 +21,7 @@ class ChatThreadNavigation {
   void reset() {
     _jumpRevision++;
     _highlightTimer?.cancel();
+    _highlightTimer = null;
     highlightedMessageId = null;
   }
 
@@ -34,10 +35,11 @@ class ChatThreadNavigation {
 
   void _highlightMessage(String id) {
     _highlightTimer?.cancel();
-    _setHighlight(id);
     _highlightTimer = Timer(const Duration(milliseconds: 1400), () {
-      if (mounted) _setHighlight(null);
+      _highlightTimer = null;
+      if (mounted && controller.current) _setHighlight(null);
     });
+    _setHighlight(id);
   }
 
   Future<void> _waitNextFrame() {
@@ -45,6 +47,7 @@ class ChatThreadNavigation {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!completer.isCompleted) completer.complete();
     });
+    WidgetsBinding.instance.ensureVisualUpdate();
     return completer.future;
   }
 
@@ -52,13 +55,19 @@ class ChatThreadNavigation {
     unawaited(_jumpToMessage(id));
   }
 
-  Future<void> locateAfterSearch(String id) async {
-    await _waitNextFrame();
-    if (!mounted || !controller.current) return;
-    await _jumpToMessage(id);
+  Future<void> locateAfterSearch(String id) =>
+      _jumpToMessage(id, afterFrame: true);
+
+  Future<void> _jumpToMessage(String id, {bool afterFrame = false}) async {
+    try {
+      if (!mounted || !controller.current) return;
+      await _locate(id, afterFrame);
+    } catch (_) {
+      // The thread or scroll position can detach during a jump.
+    }
   }
 
-  Future<void> _jumpToMessage(String id) async {
+  Future<void> _locate(String id, bool afterFrame) async {
     final thread = controller.threadIdentity;
     final jumpId = ++_jumpRevision;
     bool active() =>
@@ -67,17 +76,21 @@ class ChatThreadNavigation {
         controller.threadIdentity == thread &&
         _jumpRevision == jumpId;
 
+    if (afterFrame) {
+      await _waitNextFrame();
+      if (!active()) return;
+    }
     final immediate = controller.messageRowKeys[id]?.currentContext;
     if (immediate != null && immediate.mounted) {
-      unawaited(Scrollable.ensureVisible(
+      await Scrollable.ensureVisible(
         immediate,
         duration: appReduceMotion(context)
             ? Duration.zero
             : const Duration(milliseconds: 240),
         curve: Curves.easeOutCubic,
         alignment: 0.5,
-      ));
-      _highlightMessage(id);
+      );
+      if (active()) _highlightMessage(id);
       return;
     }
 

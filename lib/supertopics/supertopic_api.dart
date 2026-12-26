@@ -2,6 +2,12 @@ import 'supertopic_link.dart';
 export 'supertopic_link.dart' show isSuperTopicContainer, superTopicContainerId;
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
+import '../performance/fast_patterns.dart';
+
+final _superTopicRootPattern = RegExp(r'^100808[A-Za-z0-9]+$');
+final _oidPrefixPattern = RegExp(r'^1022:');
+final _flowControlChars = RegExp(r'[\x00-\x1f\x7f]');
+final _containerPattern = RegExp(r'^[A-Za-z0-9_=&%+.-]+$');
 
 class SuperTopicSummary {
   const SuperTopicSummary(
@@ -71,7 +77,7 @@ class SuperTopicApi {
       return _fetchDesktop(containerId, root: root, flow: flow, cursor: cursor);
     }
     final canFallback =
-        cursor == null && RegExp(r'^100808[A-Za-z0-9]+$').hasMatch(containerId);
+        cursor == null && _superTopicRootPattern.hasMatch(containerId);
     SuperTopicPage? mobile;
     try {
       mobile = await _fetchMobile(containerId, cursor: cursor);
@@ -227,7 +233,7 @@ class SuperTopicApi {
 
   Future<SuperTopicPage> _fetchDesktop(String target,
       {required String root, required String flow, FeedCursor? cursor}) async {
-    if (!RegExp(r'^100808[A-Za-z0-9]+$').hasMatch(root) || flow.isEmpty) {
+    if (!_superTopicRootPattern.hasMatch(root) || flow.isEmpty) {
       throw _unavailable;
     }
     const internalKeys = {'_source', '_target', '_root', '_flow'};
@@ -245,7 +251,7 @@ class SuperTopicApi {
     final header = asMap(json['header']);
     if (header['type'] == 'sgPageUnavailable') throw _unavailable;
     final info = asMap(header['data']);
-    final oid = '${info['oid'] ?? ''}'.replaceFirst(RegExp(r'^1022:'), '');
+    final oid = '${info['oid'] ?? ''}'.replaceFirst(_oidPrefixPattern, '');
     if (oid.isNotEmpty && oid != root) throw _malformed;
     final items = json['items'];
     if (items is! List && info.isEmpty) throw _malformed;
@@ -448,7 +454,7 @@ class SuperTopicApi {
     final candidates = categories.map(asMap);
     if (candidates.isEmpty) throw _unavailable;
     final id = '${candidates.first['id'] ?? ''}';
-    if (!RegExp(r'^\d+$').hasMatch(id)) throw _malformed;
+    if (!isAsciiDigits(id)) throw _malformed;
     return _desktopList(sortId: id, keyword: '', cursor: cursor);
   }
 
@@ -505,10 +511,10 @@ String _desktopTarget(String root, String flow) =>
   final delimiter = target.indexOf(':', 8);
   if (delimiter < 0) return null;
   final root = target.substring(8, delimiter);
-  if (!RegExp(r'^100808[A-Za-z0-9]+$').hasMatch(root)) return null;
+  if (!_superTopicRootPattern.hasMatch(root)) return null;
   try {
     final flow = Uri.decodeComponent(target.substring(delimiter + 1));
-    if (flow.isEmpty || RegExp(r'[\x00-\x1f\x7f]').hasMatch(flow)) return null;
+    if (flow.isEmpty || _flowControlChars.hasMatch(flow)) return null;
     return (root, flow);
   } on FormatException {
     return null;
@@ -539,7 +545,6 @@ List<String> _textList(Object? value) => value is List
       }).where((text) => text.isNotEmpty))
     : const [];
 String? _container(Object? value) {
-  if (value is! String || !RegExp(r'^[A-Za-z0-9_=&%+.-]+$').hasMatch(value))
-    return null;
+  if (value is! String || !_containerPattern.hasMatch(value)) return null;
   return value;
 }

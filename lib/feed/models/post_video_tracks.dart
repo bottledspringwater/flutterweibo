@@ -1,3 +1,9 @@
+import '../../performance/fast_patterns.dart';
+
+final _subtitleKey = RegExp(r'^zh_media_subtitle_(?!manual$)(.+)$');
+final _byteOrderMark = RegExp(r'^\uFEFF');
+final _subtitleSeparator = RegExp(r'\n[ \t]*\n+');
+
 enum VideoSubtitleMode { off, primary, translated }
 
 bool _validUrl(String value) {
@@ -103,7 +109,7 @@ class PostVideoSubtitleTrack {
   final bool isTranslated;
   final String? sourceLanguageCode;
   static String? translatedLanguageCodeForLabel(String label) =>
-      RegExp(r'^zh_media_subtitle_(?!manual$)(.+)$')
+      _subtitleKey
           .firstMatch(label.toLowerCase())?[1];
   Map<String, dynamic> toSnapshot() => {
         'label': label,
@@ -158,11 +164,11 @@ class SrtSubtitleCue {
   static List<SrtSubtitleCue> parse(String raw) {
     final cues = <SrtSubtitleCue>[];
     for (final block in raw
-        .replaceFirst(RegExp(r'^\uFEFF'), '')
+        .replaceFirst(_byteOrderMark, '')
         .replaceAll('\r\n', '\n')
-        .split(RegExp(r'\n[ \t]*\n+'))) {
+        .split(_subtitleSeparator)) {
       final lines = block.trim().split('\n');
-      final index = RegExp(r'^\d+$').hasMatch(lines.first.trim()) ? 1 : 0;
+      final index = isAsciiDigits(lines.first.trim()) ? 1 : 0;
       if (lines.length <= index + 1) continue;
       final m = _range.firstMatch(lines[index].trim());
       if (m == null) continue;

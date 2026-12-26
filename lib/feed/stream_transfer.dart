@@ -9,6 +9,9 @@ import 'stream_downloader.dart';
 import 'stream_manifest.dart';
 import 'stream_muxer.dart';
 
+final _manifestExtension = RegExp(r'\.(m3u8|mpd)$', caseSensitive: false);
+final _contentRange = RegExp(r'^bytes (\d+)-(\d+)/(\d+|\*)$');
+
 typedef StreamMux = Future<void> Function(
     List<String> inputs, File output, Duration duration,
     {bool Function()? isActive,
@@ -64,7 +67,7 @@ class StreamTransfer {
           'audio/x-mpegurl',
           'application/dash+xml',
         }.contains(type) ||
-        RegExp(r'\.(m3u8|mpd)$', caseSensitive: false).hasMatch(uri.path);
+        _manifestExtension.hasMatch(uri.path);
   }
 
   static void validate(Uri uri) {
@@ -208,7 +211,7 @@ class StreamTransfer {
 
   static bool _validRange(String? value, StreamByteRange range) {
     final match =
-        RegExp(r'^bytes (\d+)-(\d+)/(\d+|\*)$').firstMatch(value ?? '');
+        _contentRange.firstMatch(value ?? '');
     return match != null &&
         int.parse(match[1]!) == range.start &&
         int.parse(match[2]!) == range.end &&

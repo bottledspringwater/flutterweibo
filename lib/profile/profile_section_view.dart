@@ -27,6 +27,8 @@ import '../ui/app_ui.dart';
 
 enum _AlbumPreviewAction { original, fullImage }
 
+final _containerIdPattern = RegExp(r'^[A-Za-z0-9_-]{1,300}$');
+
 void _openAlbumPost(NavigatorState navigator, String id, ProfileJson getJson) {
   if (!navigator.mounted) return;
   unawaited(navigator.push<void>(MaterialPageRoute(
@@ -129,7 +131,7 @@ Future<void> openProfileSectionLink(BuildContext context, String uid,
         uri.userInfo.isEmpty &&
         (!uri.hasPort || uri.port == (uri.scheme == 'https' ? 443 : 80)) &&
         container != null &&
-        RegExp(r'^[A-Za-z0-9_-]{1,300}$').hasMatch(container)) {
+        _containerIdPattern.hasMatch(container)) {
       await Navigator.of(context).push<void>(MaterialPageRoute(
           builder: (_) => ProfileSectionPageView(
               uid: uid,

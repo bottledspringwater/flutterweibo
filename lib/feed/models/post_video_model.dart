@@ -6,6 +6,10 @@ import 'weibo_primitives_and_text.dart';
 
 export 'post_video_tracks.dart';
 
+final _videoObjectIdPattern = RegExp(r'^\d+:\d+$');
+final _videoUrlPattern = RegExp(r'https?://[^\s<>"\x27]+');
+final _resolutionPattern = RegExp(r'(\d{3,4})\s*p');
+
 class PostVideo {
   const PostVideo({
     required this.title,
@@ -53,7 +57,7 @@ class PostVideo {
   bool get hasSource =>
       pageUrl != null ||
       streamUrl != null ||
-      (objectId != null && RegExp(r'^\d+:\d+$').hasMatch(objectId!));
+      (objectId != null && _videoObjectIdPattern.hasMatch(objectId!));
 
   bool matchesCover(PostImage image) =>
       !image.isLivePhoto &&
@@ -186,7 +190,7 @@ List<PostVideo> parsePostVideos(Map<String, dynamic> json) {
     }
   }
   // Some responses provide only text_raw; recognize explicit video page URLs.
-  for (final match in RegExp(r'https?://[^\s<>"\x27]+').allMatches(rawText)) {
+  for (final match in _videoUrlPattern.allMatches(rawText)) {
     final url = webUrl(match[0]);
     if (url != null && isVideoPage(url)) {
       add(PostVideo(
@@ -197,7 +201,7 @@ List<PostVideo> parsePostVideos(Map<String, dynamic> json) {
       title: video.title,
       pageUrl: video.pageUrl ??
           (video.objectId != null &&
-                  RegExp(r'^\d+:\d+$').hasMatch(video.objectId!)
+                  _videoObjectIdPattern.hasMatch(video.objectId!)
               ? Uri.https('video.weibo.com', '/show', {'fid': video.objectId!})
                   .toString()
               : null),
@@ -457,7 +461,7 @@ PostVideoQualityOption? _qualityOption(Map<String, dynamic> meta,
           .toString()
           .trim()
           .toLowerCase();
-  final match = RegExp(r'(\d{3,4})\s*p').firstMatch(raw);
+  final match = _resolutionPattern.firstMatch(raw);
   final size = width == null
       ? height
       : height == null

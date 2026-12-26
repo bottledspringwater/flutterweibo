@@ -198,19 +198,21 @@ class ChatAttachmentLoader {
     }
   }
 
+  static final _cookieNameToken = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
+  // RFC 6265 cookie-octets: no controls, whitespace, quotes, commas,
+  // semicolons or backslashes.
+  static final _cookieValueOctets =
+      RegExp(r'^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$');
+
   /// Drops expired and malformed cookies, which must never be sent.
   static List<Cookie> _usableCookies(List<Cookie> cookies) {
     final now = DateTime.now().millisecondsSinceEpoch;
-    final token = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
-    // RFC 6265 cookie-octets: no controls, whitespace, quotes, commas,
-    // semicolons or backslashes.
-    final octets = RegExp(r'^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$');
     return [
       for (final cookie in cookies)
-        if (token.hasMatch(cookie.name) &&
+        if (_cookieNameToken.hasMatch(cookie.name) &&
             cookie.value is String &&
             WebSession.hasCookieValue(cookie) &&
-            octets.hasMatch(cookie.value as String) &&
+            _cookieValueOctets.hasMatch(cookie.value as String) &&
             !(cookie.isSessionOnly != true &&
                 cookie.expiresDate != null &&
                 cookie.expiresDate! > 0 &&

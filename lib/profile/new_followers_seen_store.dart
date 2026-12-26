@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../performance/fast_patterns.dart';
 import '../settings/app_preferences_store.dart';
 
 class NewFollowersSeenState {
@@ -30,7 +31,7 @@ class NewFollowersSeenStore {
   Future<void> _pending = Future.value();
 
   static String _key(String uid) {
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
+    if (!isPositiveNumericId(uid)) {
       throw ArgumentError.value(uid, 'uid');
     }
     return 'weibo.new_followers_seen.v1.$uid';

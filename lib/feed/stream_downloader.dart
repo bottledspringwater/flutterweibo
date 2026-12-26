@@ -3,6 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'stream_manifest.dart';
 
+final _contentRange = RegExp(r'^bytes (\d+)-(\d+)/(\d+|\*)$');
+final _segmentExtension =
+    RegExp(r'\.(ts|m4s|mp4|aac|mp3|ac3|vtt)$', caseSensitive: false);
+
 class StreamDownloadCancelled implements Exception {
   const StreamDownloadCancelled();
 }
@@ -124,7 +128,7 @@ class StreamDownloader {
         response = await fetch(uri, range).timeout(const Duration(seconds: 30));
         check();
         if (range != null) {
-          final match = RegExp(r'^bytes (\d+)-(\d+)/(\d+|\*)$')
+          final match = _contentRange
               .firstMatch(response.contentRange ?? '');
           if (response.statusCode != 206 ||
               match == null ||
@@ -285,7 +289,7 @@ class StreamDownloader {
 
   String _extension(String path) {
     final match =
-        RegExp(r'\.(ts|m4s|mp4|aac|mp3|ac3|vtt)$', caseSensitive: false)
+        _segmentExtension
             .firstMatch(path);
     return match?[1]?.toLowerCase() ?? 'bin';
   }

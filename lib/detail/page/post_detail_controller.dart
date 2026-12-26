@@ -1,65 +1,22 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
-import '../../diagnostics/diagnostic_log.dart';
-import '../../feed/feed_data.dart';
-import '../../feed/media_saver.dart';
-import '../../feed/post_snapshot.dart';
-import '../../l10n/ui_text.dart';
-import '../../reading/reading_history.dart';
-import '../../reading/reading_store.dart';
-import '../../ui/app_ui.dart';
-import '../edit_history.dart';
-import '../post_actions.dart';
-import '../post_detail_api.dart';
-import '../sub_comment_sheet.dart';
+import 'package:flutterweibo/detail/edit_history.dart';
+import 'package:flutterweibo/detail/page/detail_controller_paging.dart';
+import 'package:flutterweibo/detail/page/detail_controller_post_loader.dart';
+import 'package:flutterweibo/detail/page/detail_controller_state.dart';
+import 'package:flutterweibo/detail/post_actions.dart';
+import 'package:flutterweibo/detail/post_detail_api.dart';
+import 'package:flutterweibo/detail/sub_comment_sheet.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/l10n/ui_text.dart';
+import 'package:flutterweibo/reading/reading_history.dart';
+import 'package:flutterweibo/reading/reading_store.dart';
+import 'package:flutterweibo/ui/app_ui.dart';
 
-class DetailEntryState {
-  final entries = <DetailEntry>[];
-  bool loading = false, attempted = false, hasMore = true;
-  bool retryRefresh = false;
-  int page = 1;
-  DetailOrder order = DetailOrder.hot;
-  FeedCursor? cursor;
-  int requestVersion = 0;
-  double offset = 0;
-  Object? error;
-  String? diagnosticTag;
-  bool desktopTried = false;
-  String? lastDesktopMaxIdType;
-  String? lastMobileMaxIdType;
-  String? trendsText;
-  int? totalNumber;
-  bool foldedLoading = false;
-  bool foldedChecked = false;
-  int foldedAddedCount = 0;
-  Object? foldedError;
-  String? foldedDiagnosticTag;
-
-  void resetFoldedState() {
-    desktopTried = false;
-    lastDesktopMaxIdType = null;
-    lastMobileMaxIdType = null;
-    trendsText = null;
-    totalNumber = null;
-    foldedLoading = false;
-    foldedChecked = false;
-    foldedAddedCount = 0;
-    foldedError = null;
-    foldedDiagnosticTag = null;
-  }
-}
-
-typedef DetailInputs = ({
-  WeiboPost initial,
-  PostDetailApi api,
-  DetailTab? notificationTab,
-  String? focusParentCommentId,
-  MediaSaver Function({bool Function()? isActive})? mediaSaverFactory,
-});
+export 'detail_controller_state.dart' show DetailEntryState, DetailInputs;
 
 /// Owns the detail route's data, request lifetimes and scroll anchors.
 class PostDetailController extends ChangeNotifier {
@@ -123,29 +80,11 @@ class PostDetailController extends ChangeNotifier {
       likedOverride ?? detail?.liked ?? post.liked ?? inputs.initial.liked;
   Object? error;
   String? errorDiagnosticTag;
-  WeiboPost get post {
-    final post = detail?.post ?? inputs.initial;
-    final audience = localStore?.audiences.value[post.id];
-    var value = audience != null &&
-            audience.observedAt > (post.visibilityObservedAt ?? 0)
-        ? applyPostAudience(post, audience)
-        : post;
-    final pin = localStore?.pins.value[value.id];
-    if (pin != null && pin.observedAt > (value.pinnedObservedAt ?? 0)) {
-      value = applyPostPin(value, pin);
-    }
-    final favorite = localStore?.favorites.value[value.id];
-    if (favorite != null &&
-        favorite.observedAt > (value.favoritedObservedAt ?? 0)) {
-      value = applyPostFavorite(value, favorite);
-    }
-    if (_favoriteOverride case final override?
-        when value.favorited != override) {
-      value = applyPostFavorite(value,
-          (favorited: override, observedAt: value.favoritedObservedAt ?? 0));
-    }
-    return value;
-  }
+  WeiboPost get post => resolveDetailPostWithOverlays(
+        detail?.post ?? inputs.initial,
+        localStore,
+        _favoriteOverride,
+      );
 
   bool _historyRecorded = false;
   final ownerUidListenable = ValueNotifier<String?>(null);
@@ -186,24 +125,6 @@ class PostDetailController extends ChangeNotifier {
     }
   }
 
-  Future<void> _loadOwner(PostActionsApi actions) async {
-    final generation = actions.generation?.call();
-    try {
-      final json =
-          await actions.getJson(Uri.https('m.weibo.cn', '/api/config'));
-      final data = asMap(json['data']);
-      final uid = '${data['uid'] ?? ''}';
-      if (mounted &&
-          generation == actions.generation?.call() &&
-          weiboFlag(data['login']) == true &&
-          RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
-        update(() => ownerUid = uid);
-      }
-    } catch (_) {
-      // Read-only and unknown-identity views never offer ownership actions.
-    }
-  }
-
   void bindDependencies() {
     final local = ReadingScope.of(context);
     if (!identical(localStore, local)) {
@@ -218,15 +139,18 @@ class PostDetailController extends ChangeNotifier {
       final actions = PostActions.maybeOf(context);
       if (actions != null) {
         _ownerChecked = true;
-        unawaited(_loadOwner(actions));
+        unawaited(loadDetailOwnerUid(
+          actions,
+          isMounted: () => mounted,
+          onResolved: (uid) => update(() => ownerUid = uid),
+        ));
       }
     }
     if (!_historyRecorded) {
-      final store = ReadingScope.of(context);
-      if (store?.owner.value case final uid?) {
+      if (local?.owner.value case final uid?) {
         _historyRecorded = true;
         if (inputs.initial.authorUid?.trim() != uid) {
-          unawaited(store!.record(uid, inputs.initial));
+          unawaited(local!.record(uid, inputs.initial));
         }
       }
     }
@@ -243,7 +167,34 @@ class PostDetailController extends ChangeNotifier {
         () => loadPost(reuseFresh: true, useCache: true));
     final entries = loadEntries(selected, useCache: true);
     if (inputs.notificationTab case final target?) {
-      unawaited(_revealNotification(target, post, entries));
+      unawaited(revealDetailNotification(
+        targetTab: target,
+        post: post,
+        entries: entries,
+        userScrolls: userScrolls,
+        getSelected: () => selected,
+        notificationKey: notificationKey,
+        isMounted: () => mounted,
+        update: update,
+        deferTarget: (tab, jump) {
+          highlightNotification = false;
+          deferredTargetTab = tab;
+          deferredTargetJump = jump;
+        },
+        onJump: () => unawaited(jumpToDetailNotificationKey(
+          notificationKey: notificationKey,
+          isMounted: () => mounted,
+          update: update,
+          clearDeferredTarget: () {
+            deferredTargetJump = null;
+            deferredTargetTab = null;
+          },
+          setHighlight: (v) => highlightNotification = v,
+          setRevealing: (v) => revealingNotification = v,
+          getHighlightTimer: () => _notificationHighlight,
+          setHighlightTimer: (timer) => _notificationHighlight = timer,
+        )),
+      ));
     }
   }
 
@@ -264,64 +215,6 @@ class PostDetailController extends ChangeNotifier {
     super.dispose();
   }
 
-  Future<void> _jumpToNotificationKey() async {
-    final targetContext = notificationKey.currentContext;
-    if (!mounted || targetContext == null) return;
-    update(() {
-      deferredTargetJump = null;
-      deferredTargetTab = null;
-      highlightNotification = true;
-    });
-    revealingNotification = true;
-    try {
-      await Scrollable.ensureVisible(targetContext,
-          alignment: .12,
-          duration: appReduceMotion(targetContext)
-              ? Duration.zero
-              : const Duration(milliseconds: 240),
-          curve: Curves.easeOutCubic);
-    } finally {
-      revealingNotification = false;
-    }
-    if (!mounted) return;
-    _notificationHighlight?.cancel();
-    _notificationHighlight = Timer(const Duration(seconds: 2), () {
-      if (mounted) update(() => highlightNotification = false);
-    });
-  }
-
-  Future<void> _revealNotification(
-      DetailTab targetTab, Future<void> post, Future<void> entries) async {
-    final initialScrolls = userScrolls.value;
-    await Future.wait([post, entries]);
-    if (!mounted || selected != targetTab) return;
-    if (userScrolls.value != initialScrolls) {
-      update(() {
-        highlightNotification = false;
-        deferredTargetTab = targetTab;
-        deferredTargetJump = () => unawaited(_jumpToNotificationKey());
-      });
-      return;
-    }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted ||
-          notificationKey.currentContext == null ||
-          selected != targetTab) {
-        return;
-      }
-      if (userScrolls.value != initialScrolls) {
-        update(() {
-          highlightNotification = false;
-          deferredTargetTab = targetTab;
-          deferredTargetJump = () => unawaited(_jumpToNotificationKey());
-        });
-        return;
-      }
-      unawaited(_jumpToNotificationKey());
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-
   /// Account scope for [PostDetailCache]; null (no caching) when signed out.
   String? get _cacheScope {
     final uid = context
@@ -332,8 +225,10 @@ class PostDetailController extends ChangeNotifier {
     return uid == null || uid.isEmpty ? null : uid;
   }
 
-  Future<void> loadPost(
-      {bool reuseFresh = false, bool useCache = false}) async {
+  Future<void> loadPost({
+    bool reuseFresh = false,
+    bool useCache = false,
+  }) async {
     if (loading) return;
     final scope = _cacheScope;
     final cacheToken = PostDetailCache.shared.epoch(inputs.initial.id);
@@ -363,27 +258,18 @@ class PostDetailController extends ChangeNotifier {
           inputs.initial.id != postId ||
           !identical(localStore, store) ||
           store?.owner.value != requestOwner ||
-          store?.generation != storeGeneration) return;
-      if (store?.owner.value case final uid?) {
-        if (!identical(detail.post, inputs.initial) &&
-            detail.favorited != null &&
-            _favoriteWriteVersion == favoriteWriteVersion) {
-          store!.recordFavorite(uid, detail.post.id, detail.favorited!,
-              observedAt: fetchStartedAt);
-        }
-        if (!_historyRecorded) {
-          _historyRecorded = true;
-          if (detail.post.authorUid?.trim() != uid) {
-            unawaited(store!.record(uid, detail.post));
-          } else {
-            unawaited(
-                store!.updatePost(uid, detail.post).catchError((Object _) {}));
-          }
-        } else {
-          unawaited(
-              store!.updatePost(uid, detail.post).catchError((Object _) {}));
-        }
+          store?.generation != storeGeneration) {
+        return;
       }
+      syncFetchedDetailPostToStore(
+        store: store,
+        detail: detail,
+        initialPost: inputs.initial,
+        favoriteVersionMatches: _favoriteWriteVersion == favoriteWriteVersion,
+        fetchStartedAt: fetchStartedAt,
+        historyRecorded: _historyRecorded,
+        markHistoryRecorded: () => _historyRecorded = true,
+      );
       if (scope != null && scope == _cacheScope) {
         PostDetailCache.shared.putDetail(scope, postId, detail, cacheToken);
       }
@@ -403,11 +289,8 @@ class PostDetailController extends ChangeNotifier {
       });
     } catch (error) {
       if (mounted) {
-        final classified = classifyUnexpectedError(
-          error,
-          fallbackMessage: Copy.unableToLoadThisPostTryAgain,
-          diagnostics: DiagnosticLog.app,
-        );
+        final classified =
+            classifyDetailError(error, Copy.unableToLoadThisPostTryAgain);
         update(() {
           this.error = classified.displayMessage;
           errorDiagnosticTag = classified.diagnosticTag;
@@ -418,164 +301,42 @@ class PostDetailController extends ChangeNotifier {
     }
   }
 
-  Future<void> loadEntries(DetailTab tab,
-      {bool refresh = false, bool useCache = false}) async {
-    final state = lists[tab]!;
-    if (!refresh && (state.loading || !state.hasMore)) return;
-    // A refresh supersedes older pages, including a request started before a write.
-    final version = ++state.requestVersion;
-    update(() {
-      state.loading = true;
-      state.error = null;
-      state.diagnosticTag = null;
-      state.retryRefresh = refresh;
-    });
-    final page = refresh ? 1 : state.page;
-    final scope = _cacheScope;
-    final cacheToken = PostDetailCache.shared.epoch(inputs.initial.id);
-    final cacheable = scope != null &&
-        tab == DetailTab.comments &&
-        state.order == DetailOrder.hot &&
-        page == 1;
-    try {
-      final cached = useCache && cacheable
-          ? PostDetailCache.shared.comments(scope, inputs.initial.id)
-          : null;
-      final result = cached ??
-          await inputs.api.fetchEntries(inputs.initial.id, tab,
-              page: page,
-              order: tab == DetailTab.comments ? state.order : null,
-              cursor: refresh ? null : state.cursor,
-              authorUid: post.authorUid);
-      if (cached == null && cacheable && mounted) {
-        PostDetailCache.shared
-            .putComments(scope, inputs.initial.id, result, cacheToken);
-      }
-      if (!mounted || version != state.requestVersion) return;
-      update(() {
-        if (refresh) {
-          state.entries.clear();
-          state.resetFoldedState();
-        }
-        final ids = state.entries.map((e) => e.id).toSet();
-        final fresh = result.entries.where((e) => ids.add(e.id)).toList();
-        state.entries.addAll(fresh);
-        state.hasMore =
-            result.hasMore && (result.cursor != null || fresh.isNotEmpty);
-        state.cursor = result.cursor;
-        state.page = page + 1;
-        state.attempted = true;
-        if (result.source == 'desktop') {
-          state.desktopTried = true;
-          if (result.maxIdType != null) {
-            state.lastDesktopMaxIdType = result.maxIdType;
-          }
-        } else if (result.source == 'mobile' && result.maxIdType != null) {
-          state.lastMobileMaxIdType = result.maxIdType;
-        }
-        if (result.trendsText != null) state.trendsText = result.trendsText;
-        if (result.totalNumber != null) state.totalNumber = result.totalNumber;
-      });
-    } catch (error) {
-      if (mounted && version == state.requestVersion) {
-        final classified = classifyUnexpectedError(
-          error,
-          fallbackMessage: Copy.unableToLoadTheListTryAgain,
-          diagnostics: DiagnosticLog.app,
-        );
-        update(() {
-          state.error = classified.displayMessage;
-          state.diagnosticTag = classified.diagnosticTag;
-        });
-      }
-    } finally {
-      if (mounted && version == state.requestVersion)
-        update(() => state.loading = false);
-    }
-  }
-
-  int _loadedCommentCount(DetailEntryState state) {
-    var count = 0;
-    for (final entry in state.entries) {
-      count += 1 + (entry.replyCount ?? entry.replies.length);
-    }
-    return count;
-  }
-
-  bool hasPossibleFoldedComments(DetailEntryState state) {
-    if (selected != DetailTab.comments ||
-        !state.attempted ||
-        state.loading ||
-        state.hasMore ||
-        state.error != null) {
-      return false;
-    }
-    final expectedTotal = math.max(post.comments, state.totalNumber ?? 0);
-    if (expectedTotal <= 0) return false;
-    return state.entries.isEmpty || _loadedCommentCount(state) < expectedTotal;
-  }
-
-  String? meaningfulTrendsText(String? text) {
-    final trimmed = text?.trim() ?? '';
-    if (trimmed.isEmpty || trimmed == '已加载全部评论') return null;
-    return trimmed;
-  }
-
-  Future<void> loadFoldedComments() async {
-    final state = lists[DetailTab.comments]!;
-    if (state.loading ||
-        state.foldedLoading ||
-        state.foldedChecked ||
-        mutating) {
-      return;
-    }
-    final version = state.requestVersion;
-    update(() {
-      state.foldedLoading = true;
-      state.foldedError = null;
-      state.foldedDiagnosticTag = null;
-    });
-    try {
-      final result = await inputs.api.fetchFoldedComments(
-        inputs.initial.id,
+  Future<void> loadEntries(
+    DetailTab tab, {
+    bool refresh = false,
+    bool useCache = false,
+  }) =>
+      runLoadDetailEntries(
+        state: lists[tab]!,
+        tab: tab,
+        postId: inputs.initial.id,
         authorUid: post.authorUid,
-        order: state.order,
-        existingIds: state.entries.map((e) => e.id).toSet(),
-        desktopTried: state.desktopTried,
-        lastDesktopMaxIdType: state.lastDesktopMaxIdType,
-        lastMobileMaxIdType: state.lastMobileMaxIdType,
+        cacheScope: _cacheScope,
+        api: inputs.api,
+        refresh: refresh,
+        useCache: useCache,
+        isMounted: () => mounted,
+        update: update,
       );
-      if (!mounted || version != state.requestVersion) return;
-      update(() {
-        final ids = state.entries.map((e) => e.id).toSet();
-        final fresh = [
-          for (final entry in result.entries)
-            if (ids.add(entry.id)) entry.withFolded(true),
-        ];
-        state.entries.addAll(fresh);
-        state.foldedChecked = true;
-        state.foldedAddedCount = fresh.length;
-        if (result.trendsText != null) state.trendsText = result.trendsText;
-        if (result.totalNumber != null) state.totalNumber = result.totalNumber;
-      });
-    } catch (error) {
-      if (mounted && version == state.requestVersion) {
-        final classified = classifyUnexpectedError(
-          error,
-          fallbackMessage: Copy.unableToLoadTheListTryAgain,
-          diagnostics: DiagnosticLog.app,
-        );
-        update(() {
-          state.foldedError = classified.displayMessage;
-          state.foldedDiagnosticTag = classified.diagnosticTag;
-        });
-      }
-    } finally {
-      if (mounted && version == state.requestVersion) {
-        update(() => state.foldedLoading = false);
-      }
-    }
-  }
+
+  bool hasPossibleFoldedComments(DetailEntryState state) =>
+      hasUnloadedFoldedComments(
+        state,
+        selected: selected,
+        postComments: post.comments,
+      );
+
+  String? meaningfulTrendsText(String? text) => normalizeDetailTrendsText(text);
+
+  Future<void> loadFoldedComments() => runLoadDetailFoldedComments(
+        state: lists[DetailTab.comments]!,
+        postId: inputs.initial.id,
+        authorUid: post.authorUid,
+        api: inputs.api,
+        mutating: mutating,
+        isMounted: () => mounted,
+        update: update,
+      );
 
   Future<void> refresh() async {
     if (mutating) return;
@@ -593,15 +354,18 @@ class PostDetailController extends ChangeNotifier {
   }
 
   void actionError(Object error) {
-    if (mounted)
+    if (mounted) {
       showAppToast(
+        context,
+        ui(
           context,
-          ui(
-              context,
-              error is FeedException
-                  ? error.displayMessage
-                  : Copy.actionFailedCheckTheResultBeforeTrying),
-          tone: AppToastTone.error);
+          error is FeedException
+              ? error.displayMessage
+              : Copy.actionFailedCheckTheResultBeforeTrying,
+        ),
+        tone: AppToastTone.error,
+      );
+    }
   }
 
   void startMenuMutation({bool showProgress = true}) => update(() {
@@ -633,31 +397,12 @@ class PostDetailController extends ChangeNotifier {
         desktop == actions?.desktopGeneration?.call();
   }
 
-  double? _tabsTopOffset() {
-    final renderObject = tabsKey.currentContext?.findRenderObject();
-    final viewport = RenderAbstractViewport.maybeOf(renderObject);
-    if (renderObject == null || viewport == null) return null;
-    return math.max(0.0, viewport.getOffsetToReveal(renderObject, 0.0).offset);
-  }
-
   void changeOrder(DetailOrder order) {
     final tab = selected;
     final state = lists[tab]!;
     if (state.order == order || mutating) return;
-    double? targetOffset;
-    double? anchorSpacer;
-    if (scroll.hasClients) {
-      final currentOffset = scroll.offset;
-      final tabsTop = _tabsTopOffset();
-      targetOffset =
-          tabsTop != null ? math.min(currentOffset, tabsTop) : currentOffset;
-      if (targetOffset > 0) {
-        final viewportHeight = scroll.position.viewportDimension;
-        final anchorBase = tabsTop ?? targetOffset;
-        final neededSpacer = targetOffset + viewportHeight - anchorBase - 120;
-        if (neededSpacer > 0) anchorSpacer = neededSpacer;
-      }
-    }
+    final anchor = computeSortOrderScrollAnchor(scroll, tabsKey);
+    final targetOffset = anchor.targetOffset;
     update(() {
       state.order = order;
       state.entries.clear();
@@ -666,7 +411,7 @@ class PostDetailController extends ChangeNotifier {
       state.page = 1;
       state.hasMore = true;
       state.offset = targetOffset ?? 0;
-      sortAnchorSpacer = anchorSpacer;
+      sortAnchorSpacer = anchor.anchorSpacer;
     });
     if (targetOffset != null && scroll.hasClients) {
       final clamped = targetOffset.clamp(0.0, scroll.position.maxScrollExtent);

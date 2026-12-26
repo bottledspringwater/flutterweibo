@@ -1,3 +1,4 @@
+import '../performance/fast_patterns.dart';
 import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../feed/post_snapshot.dart';
@@ -28,7 +29,7 @@ extension PostPinActions on PostActionsApi {
   /// Only the unfiltered first profile page is a complete pin-set observation.
   /// Feed/detail flags can describe placement rather than profile pin state.
   Future<Set<String>> readProfilePins(String owner) async {
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(owner))
+    if (!isPositiveNumericId(owner))
       throw const FeedException(Copy.invalidUserId);
     final read = desktopGetJson;
     if (read == null) throw const FeedException(Copy.postPinNeedsDesktop);
@@ -45,7 +46,7 @@ extension PostPinActions on PostActionsApi {
     for (final row in rows) {
       final raw = asMap(row), user = asMap(asMap(row)['user']);
       final id = '${raw['idstr'] ?? raw['id'] ?? ''}';
-      if (!RegExp(r'^[1-9]\d*$').hasMatch(id) ||
+      if (!isPositiveNumericId(id) ||
           '${user['idstr'] ?? user['id']}' != owner)
         throw const FeedException(Copy.postPinUnavailable);
       for (final key in ['isTop', 'is_top']) {
@@ -116,7 +117,7 @@ extension PostPinActions on PostActionsApi {
 
   Future<PostPinResult> setPinned(String id, bool pinned,
       {required String expectedUid}) async {
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(id))
+    if (!isPositiveNumericId(id))
       throw const FeedException(Copy.invalidPostId);
     final mobile = generation?.call(), desktop = desktopGeneration?.call();
     final span = DiagnosticLog.app.begin(DiagnosticEvent.postPin,

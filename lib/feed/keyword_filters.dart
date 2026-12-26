@@ -2,49 +2,40 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
-import '../settings/app_preferences_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
 import '../detail/post_actions.dart';
 import '../detail/text_translation.dart';
 import '../emoji/safe_emoji_text.dart';
+import '../performance/fast_patterns.dart';
 import '../profile/blocked_users_page.dart';
 import '../profile/weibo_official_filters.dart';
 import '../profile/weibo_official_filters_view.dart';
+import '../settings/app_preferences_store.dart';
 import '../settings/official_blocking.dart';
 import '../settings/official_blocking_page.dart';
 import 'feed_data.dart';
 import '../ui/app_ui.dart';
 
+final RegExp _whitespacePattern = RegExp(r'\s+');
+
 enum ContentFilterType { reposts, images, videos, textOnly }
 
-enum FilterReason {
-  keyword,
-  account,
-  contentType,
-  officialKeyword,
-  officialPost
-}
+enum FilterReason { keyword, account, contentType, officialKeyword, officialPost }
 
 typedef FilterMatch = ({FilterReason reason, String value});
 
 class _FilterSettings {
   const _FilterSettings(
-      {this.words = const [],
-      this.accounts = const {},
-      this.types = const {},
-      this.showPlaceholder = true});
+      {this.words = const [], this.accounts = const {}, this.types = const {}, this.showPlaceholder = true});
   final List<String> words;
   final Map<String, String> accounts;
   final Set<ContentFilterType> types;
   final bool showPlaceholder;
 
   _FilterSettings copyWith(
-          {List<String>? words,
-          Map<String, String>? accounts,
-          Set<ContentFilterType>? types,
-          bool? showPlaceholder}) =>
+          {List<String>? words, Map<String, String>? accounts, Set<ContentFilterType>? types, bool? showPlaceholder}) =>
       _FilterSettings(
         words: words ?? this.words,
         accounts: accounts ?? this.accounts,
@@ -94,63 +85,81 @@ class KeywordFilters extends ValueNotifier<List<String>> {
   Set<ContentFilterType> get types => Set.unmodifiable(_settings.types);
   bool get showPlaceholder => _settings.showPlaceholder;
 
-  static String clean(String text) =>
-      text.trim().replaceAll(RegExp(r'\s+'), ' ');
+  static String clean(String text) {
+    final trimmed = text.trim();
+    for (var i = 0; i < trimmed.length; i++) {
+      final unit = trimmed.codeUnitAt(i);
+      if (unit == 0x20 && (i == 0 || trimmed.codeUnitAt(i - 1) != 0x20)) continue;
+      if (isWhitespaceChar(unit)) return trimmed.replaceAll(_whitespacePattern, ' ');
+    }
+    return trimmed;
+  }
+
   static String _normalize(String text) => clean(text).toLowerCase();
 
-  FilterMatch? matchText(String text) {
-    final normalized = _normalize(text);
-    for (final word in value) {
-      if (normalized.contains(word.toLowerCase())) {
-        return (reason: FilterReason.keyword, value: word);
+  List<String> _published = const [];
+  List<String> _needles = const [];
+  static final _officialNeedles = Expando<List<String>>();
+
+  FilterMatch? matchText(String text) => value.isEmpty ? null : _matchNormalized(_normalize(text));
+
+  FilterMatch? _matchNormalized(String text) {
+    final words = value;
+    // The inherited value setter also accepts externally mutable lists.
+    final cached = identical(words, _published);
+    for (var i = 0; i < words.length; i++) {
+      if (text.contains(cached ? _needles[i] : words[i].toLowerCase())) {
+        return (reason: FilterReason.keyword, value: words[i]);
       }
     }
     return null;
   }
 
-  FilterMatch? matchAccount(String? uid) => _settings.accounts.containsKey(uid)
-      ? (reason: FilterReason.account, value: _settings.accounts[uid]!)
-      : null;
+  FilterMatch? matchAccount(String? uid) {
+    final name = _settings.accounts[uid];
+    return name == null ? null : (reason: FilterReason.account, value: name);
+  }
 
   FilterMatch? match(WeiboPost post, {bool includeOfficial = true}) {
-    final account =
-        matchAccount(post.authorUid) ?? matchAccount(post.retweet?.authorUid);
-    if (account != null) return account;
-    final keyword = matchText(post.text) ?? matchText(post.retweet?.text ?? '');
-    if (keyword != null) return keyword;
     final original = post.retweet;
+    if (_settings.accounts.isNotEmpty) {
+      final account = matchAccount(post.authorUid) ?? (original == null ? null : matchAccount(original.authorUid));
+      if (account != null) return account;
+    }
+    late final body = _normalize(post.text);
+    late final quoted = _normalize(original!.text);
+    if (value.isNotEmpty) {
+      final keyword = _matchNormalized(body) ?? (original == null ? null : _matchNormalized(quoted));
+      if (keyword != null) return keyword;
+    }
     final official = includeOfficial ? _official : null;
     final snapshot = official?.snapshot;
     if (official != null && snapshot != null) {
-      if (snapshot.posts.containsKey(post.id) ||
-          snapshot.posts.containsKey(original?.id)) {
+      if (snapshot.posts.containsKey(post.id) || snapshot.posts.containsKey(original?.id)) {
         return (reason: FilterReason.officialPost, value: '');
       }
       final time = official.now();
-      final body = _normalize(post.text);
-      final quoted = _normalize(original?.text ?? '');
-      for (final word in snapshot.words) {
-        if (!word.appliesToFeed(time)) continue;
-        final normalized = _normalize(word.text);
-        if (normalized.isNotEmpty &&
-            (body.contains(normalized) || quoted.contains(normalized))) {
-          return (reason: FilterReason.officialKeyword, value: word.text);
+      final words = snapshot.words;
+      final needles = _officialNeedles[snapshot] ??= [for (final word in words) _normalize(word.text)];
+      for (var i = 0; i < words.length; i++) {
+        final needle = needles[i];
+        if (needle.isNotEmpty &&
+            words[i].appliesToFeed(time) &&
+            (body.contains(needle) || (original != null && quoted.contains(needle)))) {
+          return (reason: FilterReason.officialKeyword, value: words[i].text);
         }
       }
     }
-    final matched = <ContentFilterType>{
-      if (original != null) ContentFilterType.reposts,
-      if (post.images.isNotEmpty || (original?.images.isNotEmpty ?? false))
-        ContentFilterType.images,
-      if (post.videos.isNotEmpty || (original?.videos.isNotEmpty ?? false))
-        ContentFilterType.videos,
-      if (original == null && post.images.isEmpty && post.videos.isEmpty)
-        ContentFilterType.textOnly,
-    };
+    if (_settings.types.isEmpty) return null;
     for (final type in ContentFilterType.values) {
-      if (_settings.types.contains(type) && matched.contains(type)) {
-        return (reason: FilterReason.contentType, value: type.name);
-      }
+      if (!_settings.types.contains(type)) continue;
+      final matches = switch (type) {
+        ContentFilterType.reposts => original != null,
+        ContentFilterType.images => post.images.isNotEmpty || (original?.images.isNotEmpty ?? false),
+        ContentFilterType.videos => post.videos.isNotEmpty || (original?.videos.isNotEmpty ?? false),
+        ContentFilterType.textOnly => original == null && post.images.isEmpty && post.videos.isEmpty,
+      };
+      if (matches) return (reason: FilterReason.contentType, value: type.name);
     }
     return null;
   }
@@ -160,17 +169,14 @@ class KeywordFilters extends ValueNotifier<List<String>> {
 
   Future<void> _restore() async {
     try {
-      final saved =
-          await AppPreferencesStore.instance.read(_key, legacy: _storage);
+      final saved = await AppPreferencesStore.instance.read(_key, legacy: _storage);
       final decoded = saved == null ? null : jsonDecode(saved);
       if (saved != null && decoded is! Map<String, dynamic>) {
         throw const FormatException('Invalid filter preferences');
       }
       final json = decoded as Map<String, dynamic>?;
-      final words = json?['words'] ??
-          jsonDecode(await AppPreferencesStore.instance
-                  .read(_legacyKey, legacy: _storage) ??
-              '[]');
+      final words =
+          json?['words'] ?? jsonDecode(await AppPreferencesStore.instance.read(_legacyKey, legacy: _storage) ?? '[]');
       if (words is! List ||
           (json?['accounts'] != null && json!['accounts'] is! Map) ||
           (json?['types'] != null && json!['types'] is! List)) {
@@ -179,17 +185,10 @@ class KeywordFilters extends ValueNotifier<List<String>> {
       final accounts = asMap(json?['accounts']);
       final rawTypes = json?['types'];
       final settings = _FilterSettings(
-        words: words
-            .whereType<String>()
-            .map(clean)
-            .where((s) => s.isNotEmpty)
-            .toSet()
-            .toList(),
+        words: words.whereType<String>().map(clean).where((s) => s.isNotEmpty).toSet().toList(),
         accounts: {
           for (final entry in accounts.entries)
-            if (RegExp(r'^[1-9]\d*$').hasMatch(entry.key) &&
-                entry.value is String)
-              entry.key: clean(entry.value as String)
+            if (isPositiveNumericId(entry.key) && entry.value is String) entry.key: clean(entry.value as String)
         },
         types: {
           for (final type in ContentFilterType.values)
@@ -204,62 +203,50 @@ class KeywordFilters extends ValueNotifier<List<String>> {
   }
 
   void _apply(_FilterSettings settings) {
+    if (!identical(settings.words, _settings.words)) _needles = [for (final word in settings.words) word.toLowerCase()];
     _settings = settings;
     revision++;
-    value = List.unmodifiable(settings.words);
+    _published = List.unmodifiable(settings.words);
+    value = _published;
   }
 
   Future<void> add(String text) => _edit((settings) {
         final word = clean(text);
-        if (word.isEmpty ||
-            settings.words
-                .any((existing) => _normalize(existing) == _normalize(word)))
-          return settings;
+        if (word.isEmpty || _needles.contains(word.toLowerCase())) return settings;
         return settings.copyWith(words: [...settings.words, word]);
       });
 
   Future<void> rename(String previous, String text) => _edit((settings) {
         final word = clean(text);
-        if (word.isEmpty ||
-            !settings.words.contains(previous) ||
-            settings.words.any((other) =>
-                other != previous && _normalize(other) == _normalize(word))) {
-          return settings;
+        final index = settings.words.indexOf(previous);
+        if (word.isEmpty || index < 0) return settings;
+        final needle = word.toLowerCase();
+        for (var i = 0; i < _needles.length; i++) {
+          if (i != index && _needles[i] == needle) return settings;
         }
-        return settings.copyWith(
-          words: [
-            for (final old in settings.words) old == previous ? word : old
-          ],
-        );
+        return settings.copyWith(words: [...settings.words]..[index] = word);
       });
 
-  Future<void> remove(String word) => _edit((settings) =>
-      settings.copyWith(words: [...settings.words]..remove(word)));
+  Future<void> remove(String word) => _edit((settings) => settings.copyWith(words: [...settings.words]..remove(word)));
 
   Future<void> muteAccount(String uid, String name) {
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) || clean(name).isEmpty) {
+    final label = clean(name);
+    if (!isPositiveNumericId(uid) || label.isEmpty) {
       return Future.error(const FormatException('Invalid account'));
     }
-    return _edit((settings) =>
-        settings.copyWith(accounts: {...settings.accounts, uid: clean(name)}));
+    return _edit((settings) => settings.copyWith(accounts: {...settings.accounts, uid: label}));
   }
 
-  Future<void> unmuteAccount(String uid) => _edit((settings) =>
-      settings.copyWith(accounts: {...settings.accounts}..remove(uid)));
+  Future<void> unmuteAccount(String uid) =>
+      _edit((settings) => settings.copyWith(accounts: {...settings.accounts}..remove(uid)));
 
-  Future<void> setType(ContentFilterType type, bool enabled) =>
-      _edit((settings) {
+  Future<void> setType(ContentFilterType type, bool enabled) => _edit((settings) {
         final types = {...settings.types};
-        if (enabled) {
-          types.add(type);
-        } else {
-          types.remove(type);
-        }
+        enabled ? types.add(type) : types.remove(type);
         return settings.copyWith(types: types);
       });
 
-  Future<void> setShowPlaceholder(bool enabled) =>
-      _edit((settings) => settings.copyWith(showPlaceholder: enabled));
+  Future<void> setShowPlaceholder(bool enabled) => _edit((settings) => settings.copyWith(showPlaceholder: enabled));
 
   Future<void> restoreLocalRules({
     required List<String> words,
@@ -305,8 +292,7 @@ class KeywordFilters extends ValueNotifier<List<String>> {
   }
 }
 
-String contentFilterLabel(AppLocalizations strings, ContentFilterType type) =>
-    switch (type) {
+String contentFilterLabel(AppLocalizations strings, ContentFilterType type) => switch (type) {
       ContentFilterType.reposts => strings.filterReposts,
       ContentFilterType.images => strings.filterImages,
       ContentFilterType.videos => strings.filterVideos,
@@ -314,25 +300,17 @@ String contentFilterLabel(AppLocalizations strings, ContentFilterType type) =>
     };
 
 class KeywordFilterScope extends InheritedNotifier<KeywordFilters> {
-  const KeywordFilterScope(
-      {super.key, required KeywordFilters filters, required super.child})
+  const KeywordFilterScope({super.key, required KeywordFilters filters, required super.child})
       : super(notifier: filters);
 
-  static KeywordFilters? of(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<KeywordFilterScope>()
-      ?.notifier;
+  static KeywordFilters? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<KeywordFilterScope>()?.notifier;
 }
 
 enum _PostBlockAction { account, keyword }
 
-Future<void> showPostBlockMenu(
-        BuildContext context, KeywordFilters filters, WeiboPost post) =>
-    showEntryBlockMenu(
-      context,
-      filters,
-      uid: post.authorUid,
-      author: post.author,
-    );
+Future<void> showPostBlockMenu(BuildContext context, KeywordFilters filters, WeiboPost post) =>
+    showEntryBlockMenu(context, filters, uid: post.authorUid, author: post.author);
 
 Future<void> showEntryBlockMenu(
   BuildContext context,
@@ -340,16 +318,13 @@ Future<void> showEntryBlockMenu(
   String? uid,
   required String author,
 }) async {
-  final strings = AppLocalizations.of(context) ??
-      lookupAppLocalizations(const Locale('zh'));
+  final strings = AppLocalizations.of(context) ?? lookupAppLocalizations(const Locale('zh'));
   final choice = await showAppActionSheet<_PostBlockAction>(
     context,
     title: strings.feedBlock,
     subtitle: strings.feedBlockLocalHelp,
     actions: [
-      if (uid != null &&
-          RegExp(r'^[1-9]\d*$').hasMatch(uid) &&
-          author.trim().isNotEmpty)
+      if (uid != null && isPositiveNumericId(uid) && author.trim().isNotEmpty)
         AppSheetAction(
           value: _PostBlockAction.account,
           label: strings.filterMuteAccount,
@@ -380,15 +355,13 @@ Future<void> showEntryBlockMenu(
     }
   } catch (_) {
     if (toastContext.mounted) {
-      showAppToast(toastContext, strings.filterSaveFailed,
-          tone: AppToastTone.error);
+      showAppToast(toastContext, strings.filterSaveFailed, tone: AppToastTone.error);
     }
   }
 }
 
 class FilterableSelection extends StatefulWidget {
-  const FilterableSelection(
-      {super.key, required this.child, this.enableTranslation = false});
+  const FilterableSelection({super.key, required this.child, this.enableTranslation = false});
   final Widget child;
   final bool enableTranslation;
 
@@ -405,8 +378,7 @@ class _FilterableSelectionState extends State<FilterableSelection> {
     if (filters == null && !widget.enableTranslation) {
       return SelectionArea(child: widget.child);
     }
-    final strings = AppLocalizations.of(context) ??
-        lookupAppLocalizations(Localizations.localeOf(context));
+    final strings = AppLocalizations.of(context) ?? lookupAppLocalizations(Localizations.localeOf(context));
     return SelectionArea(
       onSelectionChanged: (selection) => _selected = selection?.plainText ?? '',
       contextMenuBuilder: (context, selection) {
@@ -432,13 +404,11 @@ class _FilterableSelectionState extends State<FilterableSelection> {
                   try {
                     await filters.add(filterText);
                     if (mounted) {
-                      showAppToast(this.context, strings.keywordFilterAdded,
-                          tone: AppToastTone.success);
+                      showAppToast(this.context, strings.keywordFilterAdded, tone: AppToastTone.success);
                     }
                   } catch (_) {
                     if (mounted) {
-                      showAppToast(this.context, strings.keywordFilterFailed,
-                          tone: AppToastTone.error);
+                      showAppToast(this.context, strings.keywordFilterFailed, tone: AppToastTone.error);
                     }
                   }
                 },
@@ -452,8 +422,7 @@ class _FilterableSelectionState extends State<FilterableSelection> {
 }
 
 class KeywordFiltersPage extends StatefulWidget {
-  const KeywordFiltersPage(
-      {super.key, required this.filters, this.officialBlocking});
+  const KeywordFiltersPage({super.key, required this.filters, this.officialBlocking});
   final KeywordFilters filters;
   final OfficialBlockingSettings? officialBlocking;
 
@@ -470,9 +439,7 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
     try {
       await action();
     } catch (_) {
-      if (mounted)
-        showAppToast(context, AppLocalizations.of(context)!.filterSaveFailed,
-            tone: AppToastTone.error);
+      if (mounted) showAppToast(context, AppLocalizations.of(context)!.filterSaveFailed, tone: AppToastTone.error);
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -482,9 +449,7 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
     final strings = AppLocalizations.of(context)!;
     final text = await _showKeywordDialog(context, strings, previous);
     if (mounted && text != null && text.trim().isNotEmpty) {
-      await _save(() => previous == null
-          ? widget.filters.add(text)
-          : widget.filters.rename(previous, text));
+      await _save(() => previous == null ? widget.filters.add(text) : widget.filters.rename(previous, text));
     }
   }
 
@@ -506,9 +471,7 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
                 title: strings.filterPlaceholder,
                 subtitle: strings.filterPlaceholderHelp,
                 value: filters.showPlaceholder,
-                onChanged: _saving
-                    ? null
-                    : (value) => _save(() => filters.setShowPlaceholder(value)),
+                onChanged: _saving ? null : (value) => _save(() => filters.setShowPlaceholder(value)),
               ),
             ]),
             const SizedBox(height: 18),
@@ -525,49 +488,32 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
                     trailing: IconButton(
                       tooltip: strings.removeKeywordFilter,
                       icon: const Icon(Icons.close),
-                      onPressed: _saving
-                          ? null
-                          : () => _save(() => filters.remove(word)),
+                      onPressed: _saving ? null : () => _save(() => filters.remove(word)),
                     )),
             ]),
             const SizedBox(height: 18),
-            if (widget.officialBlocking != null ||
-                (actions != null && actions.canBlock)) ...[
-              AppSection(
-                  title: strings.settingsOfficialBlockingGroup,
-                  children: [
-                    if (widget.officialBlocking case final blocking?) ...[
-                      AppRow(
-                        icon: Icons.filter_alt_outlined,
-                        title: strings.settingsOfficialBlockedKeywords,
-                        onTap: () =>
-                            Navigator.of(context).push(MaterialPageRoute<void>(
-                          builder: (_) => OfficialBlockingPage(
-                              settings: blocking,
-                              kind: OfficialBlockingKind.keywords),
-                        )),
-                      ),
-                      AppRow(
-                        icon: Icons.hide_source,
-                        title: strings.settingsOfficialBlockedPosts,
-                        onTap: () =>
-                            Navigator.of(context).push(MaterialPageRoute<void>(
-                          builder: (_) => OfficialBlockingPage(
-                              settings: blocking,
-                              kind: OfficialBlockingKind.posts),
-                        )),
-                      ),
-                    ],
-                    if (actions != null && actions.canBlock)
-                      AppRow(
-                        icon: Icons.block_outlined,
-                        title: strings.weiboBlockedUsers,
-                        onTap: () =>
-                            Navigator.of(context).push(MaterialPageRoute<void>(
-                          builder: (_) => BlockedUsersPage(actions: actions),
-                        )),
-                      ),
-                  ]),
+            if (widget.officialBlocking != null || (actions != null && actions.canBlock)) ...[
+              AppSection(title: strings.settingsOfficialBlockingGroup, children: [
+                if (widget.officialBlocking case final blocking?)
+                  for (final kind in OfficialBlockingKind.values)
+                    AppRow(
+                      icon: kind == OfficialBlockingKind.keywords ? Icons.filter_alt_outlined : Icons.hide_source,
+                      title: kind == OfficialBlockingKind.keywords
+                          ? strings.settingsOfficialBlockedKeywords
+                          : strings.settingsOfficialBlockedPosts,
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                        builder: (_) => OfficialBlockingPage(settings: blocking, kind: kind),
+                      )),
+                    ),
+                if (actions != null && actions.canBlock)
+                  AppRow(
+                    icon: Icons.block_outlined,
+                    title: strings.weiboBlockedUsers,
+                    onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+                      builder: (_) => BlockedUsersPage(actions: actions),
+                    )),
+                  ),
+              ]),
               const SizedBox(height: 18),
             ],
             if (official != null && widget.officialBlocking == null) ...[
@@ -575,33 +521,25 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
               const SizedBox(height: 18),
             ],
             AppSection(title: strings.filterAccounts, children: [
-              if (filters.accounts.isEmpty)
-                AppRow(title: strings.filterAccountsHelp),
+              if (filters.accounts.isEmpty) AppRow(title: strings.filterAccountsHelp),
               for (final entry in filters.accounts.entries)
                 AppRow(
                     title: entry.value,
                     trailing: IconButton(
                       tooltip: strings.filterUnmuteAccount,
                       icon: const Icon(Icons.close),
-                      onPressed: _saving
-                          ? null
-                          : () => _save(() => filters.unmuteAccount(entry.key)),
+                      onPressed: _saving ? null : () => _save(() => filters.unmuteAccount(entry.key)),
                     )),
             ]),
             const SizedBox(height: 18),
-            AppSection(
-                title: strings.settingsFilterHideContentTypes,
-                children: [
-                  for (final type in ContentFilterType.values)
-                    AppSwitchRow(
-                      title: contentFilterLabel(strings, type),
-                      value: filters.types.contains(type),
-                      onChanged: _saving
-                          ? null
-                          : (value) =>
-                              _save(() => filters.setType(type, value)),
-                    ),
-                ]),
+            AppSection(title: strings.settingsFilterHideContentTypes, children: [
+              for (final type in ContentFilterType.values)
+                AppSwitchRow(
+                  title: contentFilterLabel(strings, type),
+                  value: filters.types.contains(type),
+                  onChanged: _saving ? null : (value) => _save(() => filters.setType(type, value)),
+                ),
+            ]),
             SizedBox(height: MediaQuery.paddingOf(context).bottom),
           ],
         ),
@@ -610,14 +548,10 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
   }
 }
 
-Future<String?> _showKeywordDialog(
-        BuildContext context, AppLocalizations strings,
-        [String? previous]) =>
+Future<String?> _showKeywordDialog(BuildContext context, AppLocalizations strings, [String? previous]) =>
     showAppBottomSheet<String>(
       context,
-      title: previous == null
-          ? strings.filterAddKeyword
-          : strings.filterEditKeyword,
+      title: previous == null ? strings.filterAddKeyword : strings.filterEditKeyword,
       builder: (_) => _KeywordDialog(previous: previous, strings: strings),
     );
 
@@ -655,13 +589,8 @@ class _KeywordDialogState extends State<_KeywordDialog> {
           ),
           const SizedBox(height: 12),
           FilledButton(
-              onPressed: submit,
-              child: Text(widget.previous == null
-                  ? strings.filterAddKeyword
-                  : strings.saveChanges)),
-          TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(strings.cancel)),
+              onPressed: submit, child: Text(widget.previous == null ? strings.filterAddKeyword : strings.saveChanges)),
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(strings.cancel)),
         ],
       ),
     );

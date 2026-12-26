@@ -185,7 +185,9 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
               title: title,
               subtitle: value ?? label(key),
               onTap: available
-                  ? edit ?? () => unawaited(_edit(key, title, choices: choices))
+                  ? edit ??
+                      () => unawaited(_edit(key, title, choices: choices)
+                          .catchError((Object _) {}))
                   : null);
         }
 
@@ -266,7 +268,8 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
                                 row('province', strings.officialProfileLocation,
                                     value: profile.regionLabel() ?? unknown,
                                     edit: () => unawaited(_region(false,
-                                        strings.officialProfileLocation))),
+                                            strings.officialProfileLocation)
+                                        .catchError((Object _) {}))),
                                 row(
                                     'hometown_province',
                                     strings.officialProfileHometown,
@@ -274,7 +277,8 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
                                         profile.regionLabel(hometown: true) ??
                                             unknown,
                                     edit: () => unawaited(_region(true,
-                                        strings.officialProfileHometown))),
+                                            strings.officialProfileHometown)
+                                        .catchError((Object _) {}))),
                                 if (profile.hasField('single'))
                                   row('single',
                                       strings.officialProfileRelationship,

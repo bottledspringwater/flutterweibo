@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'emoji_catalog_codec.dart';
+
 class EmojiEntry {
   const EmojiEntry._(
     this.url,
@@ -40,8 +42,6 @@ class EmojiCatalog {
 
   static final empty = EmojiCatalog._({});
   static const maxEntries = 12000;
-  // The archived mobile picker inserts this one code without brackets.
-  static final _token = RegExp(r'\[[^\[\]\r\n]{1,32}\]|→_→');
   static final _asset = RegExp(r'^assets/weibo_emoji/[a-f0-9]{64}\.png$');
   final Map<String, EmojiEntry> entries;
   final DateTime? updatedAt;
@@ -220,42 +220,11 @@ class EmojiCatalog {
     return groups;
   }
 
-  static bool isToken(Object? value) {
-    if (value is! String) return false;
-    final match = _token.matchAsPrefix(value);
-    return match != null && match.end == value.length;
-  }
+  static bool isToken(Object? value) => EmojiCatalogCodec.isToken(value);
 
   /// Accept only CDN image paths used for Weibo emoji, with no URL credentials.
-  static String? allowedUrl(Object? value) {
-    if (value is! String) return null;
-    final trimmed = value.trim();
-    if (trimmed.isEmpty || trimmed.length > 512) return null;
-    final uri =
-        Uri.tryParse(trimmed.startsWith('//') ? 'https:$trimmed' : trimmed);
-    if (uri == null ||
-        !['https', 'http'].contains(uri.scheme) ||
-        uri.hasPort ||
-        uri.hasFragment ||
-        uri.userInfo.isNotEmpty ||
-        !RegExp(r'\.(png|gif|webp|jpe?g)$', caseSensitive: false)
-            .hasMatch(uri.path)) {
-      return null;
-    }
-    final host = uri.host;
-    final path = uri.path;
-    final hasEmojiSegment = path.contains('/emoticon/') ||
-        path.contains('/expression/') ||
-        path.contains('/face/');
-    final allowed = switch (host) {
-      'face.t.sinajs.cn' => true,
-      'h5.sinaimg.cn' => path.startsWith('/m/emoticon/') || hasEmojiSegment,
-      'img.t.sinajs.cn' => hasEmojiSegment,
-      _ => (host.endsWith('.sinaimg.cn') || host.endsWith('.sinajs.cn')) &&
-          hasEmojiSegment,
-    };
-    return allowed ? uri.replace(scheme: 'https').toString() : null;
-  }
+  static String? allowedUrl(Object? value) =>
+      EmojiCatalogCodec.allowedUrl(value);
 
   static EmojiCatalog? decode(String encoded) {
     try {
@@ -379,102 +348,29 @@ class EmojiCatalog {
         : EmojiCatalog._({...entries, ...additions}, updatedAt: updatedAt);
   }
 
-  static void _collectEmojiRows(
-    Object? node,
-    List<Map<Object?, Object?>> out, {
-    int depth = 0,
-  }) {
-    if (depth > 8 || node == null) return;
-    if (node is List) {
-      for (final item in node) {
-        _collectEmojiRows(item, out, depth: depth + 1);
-      }
-      return;
-    }
-    if (node is Map) {
-      if (isToken(node['phrase'] ?? node['value'])) {
-        out.add(node);
-        return;
-      }
-      for (final value in node.values) {
-        _collectEmojiRows(value, out, depth: depth + 1);
-      }
-    }
-  }
-
-  static String? _optionalCategoryName(Object? raw) {
-    if (raw is! String) return null;
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty) return null;
-    return trimmed.length <= 40 ? trimmed : trimmed.substring(0, 40);
-  }
-
   EmojiCatalog? updateDesktop(
     Map<String, dynamic> response,
     DateTime now, {
     String? languageCode,
   }) {
-    if (response['ok'] != 1 &&
-        response['ok'] != true &&
-        response['ok'] != '1') {
-      return null;
-    }
-    final data = response['data'];
-    final emoticon = data is Map ? data['emoticon'] : null;
-    if (emoticon is! Map || emoticon.isEmpty) return null;
-
-    final zhGroups = emoticon['ZH_CN'] ??
-        emoticon['zh_cn'] ??
-        emoticon['ZH_TW'] ??
-        emoticon['zh_tw'];
-    final enGroups = emoticon['EN'] ??
-        emoticon['en'] ??
-        emoticon['EN_US'] ??
-        emoticon['en_us'];
-    final preferEn =
-        languageCode != null && languageCode.toLowerCase().startsWith('en');
-
-    final enCategoryByToken = <String, String>{};
-    final enCategoryByUrl = <String, String>{};
-    if (enGroups is Map && enGroups.isNotEmpty) {
-      for (final group in enGroups.entries) {
-        if (group.key == '仅解析') continue;
-        final enCategory = _optionalCategoryName(group.key);
-        if (enCategory == null) continue;
-        final rows = <Map<Object?, Object?>>[];
-        _collectEmojiRows(group.value, rows);
-        for (final row in rows) {
-          final rawToken = row['phrase'] ?? row['value'];
-          if (isToken(rawToken)) {
-            enCategoryByToken.putIfAbsent(rawToken as String, () => enCategory);
-          }
-          final url = allowedUrl(row['url'] ?? row['icon']);
-          if (url != null) {
-            enCategoryByUrl.putIfAbsent(url, () => enCategory);
-          }
-        }
-      }
-    }
-
-    Object? rawGroups = preferEn && enGroups is Map && enGroups.isNotEmpty
-        ? enGroups
-        : (zhGroups ??
-            (enGroups is Map && enGroups.isNotEmpty ? enGroups : null));
-    if (rawGroups is! Map) {
-      if (emoticon.values.any((value) => value is List)) {
-        rawGroups = emoticon;
-      } else {
-        rawGroups = emoticon.values.whereType<Map>().firstOrNull;
-      }
-    }
-    if (rawGroups is! Map || rawGroups.isEmpty) return null;
-
+    final groups = EmojiCatalogCodec.desktopGroups(response, languageCode);
+    if (groups == null) return null;
+    final (
+      :rawGroups,
+      :zhGroups,
+      :enGroups,
+      :data,
+      :enCategoryByToken,
+      :enCategoryByUrl
+    ) = groups;
+    final rows = <Map<Object?, Object?>>[];
     final incoming = <String, EmojiEntry>{};
     for (final group in rawGroups.entries) {
       if (group.key == '仅解析') continue;
-      final category = _optionalCategoryName(group.key) ?? '常用';
-      final rows = <Map<Object?, Object?>>[];
-      _collectEmojiRows(group.value, rows);
+      final category =
+          EmojiCatalogCodec.optionalCategoryName(group.key) ?? '常用';
+      rows.clear();
+      EmojiCatalogCodec.collectEmojiRows(group.value, rows);
       for (final row in rows) {
         final rawToken = row['phrase'] ?? row['value'];
         if (!isToken(rawToken)) continue;
@@ -484,8 +380,8 @@ class EmojiCatalog {
         if (url == null) continue;
         final previous = incoming[token];
         if (previous == null && incoming.length >= maxEntries) continue;
-        final rowCatEn =
-            _optionalCategoryName(row['categoryEn'] ?? row['category_en']);
+        final rowCatEn = EmojiCatalogCodec.optionalCategoryName(
+            row['categoryEn'] ?? row['category_en']);
         final categoryEn = previous?.categoryEn ??
             (identical(rawGroups, enGroups)
                 ? category
@@ -501,9 +397,9 @@ class EmojiCatalog {
         );
       }
     }
-    if (!incoming.values.any((entry) => entry.visible)) return null;
+    if (incoming.isEmpty) return null;
 
-    final overrides = (data as Map)['emoticonRender'];
+    final overrides = data['emoticonRender'];
     if (overrides is Map) {
       for (final item in overrides.entries) {
         if (!isToken(item.key)) continue;
@@ -534,8 +430,8 @@ class EmojiCatalog {
         final isParseOnly =
             group.key == '仅解析' || !identical(sourceMap, rawGroups);
         if (!isParseOnly) continue;
-        final rows = <Map<Object?, Object?>>[];
-        _collectEmojiRows(group.value, rows);
+        rows.clear();
+        EmojiCatalogCodec.collectEmojiRows(group.value, rows);
         for (final row in rows) {
           if (incoming.length >= maxEntries) break;
           final rawToken = row['phrase'] ?? row['value'];
@@ -587,7 +483,7 @@ class EmojiCatalog {
     }
     final segments = <({String text, EmojiEntry? emoji})>[];
     var offset = 0;
-    for (final match in _token.allMatches(text)) {
+    for (final match in EmojiCatalogCodec.tokenPattern.allMatches(text)) {
       final token = match.group(0)!;
       final known = entries[token];
       final url = known == null ? allowedUrl(observed[token]) : null;

@@ -3,7 +3,18 @@ import 'package:html/parser.dart' as html;
 
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
+import '../performance/fast_patterns.dart';
 import 'search_api.dart';
+
+final _loginTitlePattern = RegExp(r'^登录\s*[-–—]\s*微博$');
+final _authorUidPathPattern = RegExp(r'^/(?:u/)?(\d+)/?$');
+final _absoluteTimePattern =
+    RegExp(r'^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$');
+final _todayTimePattern = RegExp(r'^(今天|昨天)\s*(\d{1,2}):(\d{2})$');
+final _olderTimePattern =
+    RegExp(r'^(\d{1,2})月(\d{1,2})日\s*(?:(\d{1,2}):(\d{2}))?$');
+final _minutesAgoPattern = RegExp(r'^(\d+)分钟前$');
+final _actionCountPattern = RegExp(r'(\d+(?:\.\d+)?)([万亿]?)');
 
 enum AdvancedSearchType {
   all,
@@ -168,10 +179,11 @@ SearchResult parseDesktopSearchHtml(String markup) {
   final document = html.parse(markup);
   final cards =
       document.querySelectorAll('[action-type="feed_list_item"][mid]');
+  late final lowerMarkup = markup.toLowerCase();
   if (cards.isEmpty &&
-      (markup.toLowerCase().contains('passport.weibo.com') ||
-          markup.toLowerCase().contains('sina visitor system') ||
-          RegExp(r'^登录\s*[-–—]\s*微博$')
+      (lowerMarkup.contains('passport.weibo.com') ||
+          lowerMarkup.contains('sina visitor system') ||
+          _loginTitlePattern
               .hasMatch(document.querySelector('title')?.text.trim() ?? ''))) {
     throw const FeedException(Copy.logInToContinue, needsSession: true);
   }
@@ -179,7 +191,7 @@ SearchResult parseDesktopSearchHtml(String markup) {
   final now = DateTime.now();
   for (final card in cards) {
     final id = card.attributes['mid']!;
-    if (!RegExp(r'^\d+$').hasMatch(id) || posts.containsKey(id)) continue;
+    if (!isAsciiDigits(id) || posts.containsKey(id)) continue;
     final post = _parseCard(card, id, now);
     if (post != null) posts[id] = post;
   }
@@ -209,20 +221,23 @@ WeiboPost? _parseCard(Element card, String id, DateTime now) {
   final name = author?.attributes['nick-name'] ??
       content.attributes['nick-name'] ??
       author?.text.trim();
-  final details = main('.from')?.querySelectorAll('a') ?? [];
+  final details = main('.from')?.querySelectorAll('a') ?? const <Element>[];
   final time = details.firstOrNull;
   final rawTime = time?.text.trim() ?? '';
   final avatar = main('.avator img, .avatar img');
-  final images = card
-      .querySelectorAll('.media-piclist img')
-      .map(_imageSource)
-      .whereType<String>()
-      .toSet();
+  final images = <String>{
+    for (final image in card.querySelectorAll('.media-piclist img'))
+      if (_imageSource(image) case final url?) url,
+  };
   final counts = _counts(main('.card-act'));
-  final textNode = content.clone(true);
-  for (final toggle in textNode.querySelectorAll(
-      '[action-type="fl_unfold"], [action-type="fl_fold"], [action-type="feed_list_unfold"], [action-type="feed_list_fold"]')) {
-    toggle.remove();
+  const toggles = '[action-type="fl_unfold"], [action-type="fl_fold"], '
+      '[action-type="feed_list_unfold"], [action-type="feed_list_fold"]';
+  final textNode =
+      content.querySelector(toggles) == null ? content : content.clone(true);
+  if (!identical(textNode, content)) {
+    for (final toggle in textNode.querySelectorAll(toggles)) {
+      toggle.remove();
+    }
   }
   final emoji = <String, String>{};
   final text = plainText(textNode.innerHtml, emojiImages: emoji);
@@ -236,7 +251,7 @@ WeiboPost? _parseCard(Element card, String id, DateTime now) {
     rawTime: rawTime,
     createdAt: _desktopTime(time?.attributes['title'] ?? '', now) ??
         _desktopTime(rawTime, now),
-    source: details.skip(1).firstOrNull?.text.trim() ?? '',
+    source: details.length > 1 ? details[1].text.trim() : '',
     images: [
       for (final url in images)
         PostImage(thumbnailUrl: url, fullUrl: url).withLargeFallback()
@@ -256,16 +271,15 @@ String? _authorUid(Element? author) {
   if (href == null) return null;
   final uri = Uri.https('weibo.com').resolveUri(Uri.tryParse(href) ?? Uri());
   if (!const {'weibo.com', 'www.weibo.com'}.contains(uri.host)) return null;
-  return RegExp(r'^/(?:u/)?(\d+)/?$').firstMatch(uri.path)?.group(1);
+  return _authorUidPathPattern.firstMatch(uri.path)?.group(1);
 }
 
 DateTime? _desktopTime(String value, DateTime now) {
-  final absolute = RegExp(r'^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?$');
-  if (absolute.hasMatch(value)) return DateTime.tryParse('$value+08:00');
-  final china = now.toUtc().add(const Duration(hours: 8));
-  final today = RegExp(r'^(今天|昨天)\s*(\d{1,2}):(\d{2})$').firstMatch(value);
-  final older = RegExp(r'^(\d{1,2})月(\d{1,2})日\s*(?:(\d{1,2}):(\d{2}))?$')
-      .firstMatch(value);
+  if (_absoluteTimePattern.hasMatch(value)) {
+    return DateTime.tryParse('$value+08:00');
+  }
+  late final china = now.toUtc().add(const Duration(hours: 8));
+  final today = _todayTimePattern.firstMatch(value);
   if (today != null) {
     return DateTime.utc(
         china.year,
@@ -274,6 +288,7 @@ DateTime? _desktopTime(String value, DateTime now) {
         int.parse(today[2]!) - 8,
         int.parse(today[3]!));
   }
+  final older = _olderTimePattern.firstMatch(value);
   if (older != null) {
     return DateTime.utc(
         china.year,
@@ -282,7 +297,7 @@ DateTime? _desktopTime(String value, DateTime now) {
         (int.tryParse(older[3] ?? '') ?? 0) - 8,
         int.tryParse(older[4] ?? '') ?? 0);
   }
-  final minutes = RegExp(r'^(\d+)分钟前$').firstMatch(value);
+  final minutes = _minutesAgoPattern.firstMatch(value);
   if (minutes != null) {
     return now.subtract(Duration(minutes: int.parse(minutes[1]!)));
   }
@@ -291,11 +306,11 @@ DateTime? _desktopTime(String value, DateTime now) {
 
 ({int reposts, int comments, int likes}) _counts(Element? card) {
   var reposts = 0, comments = 0, likes = 0;
-  for (final action in card?.querySelectorAll('a, button') ?? <Element>[]) {
+  for (final action
+      in card?.querySelectorAll('a, button') ?? const <Element>[]) {
     final kind = action.attributes['action-type'] ?? '';
     final label = action.text.trim();
-    final match =
-        RegExp(r'(\d+(?:\.\d+)?)([万亿]?)').firstMatch(label.replaceAll(',', ''));
+    final match = _actionCountPattern.firstMatch(label.replaceAll(',', ''));
     final number = double.tryParse(match?[1] ?? '') ?? 0;
     final count = (number *
             switch (match?[2]) {

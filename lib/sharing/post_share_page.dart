@@ -11,12 +11,19 @@ import 'package:share_plus/share_plus.dart';
 import '../detail/post_detail_api.dart';
 import '../feed/feed_data.dart';
 import '../feed/media_saver.dart';
-import '../feed/post_snapshot.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
 import '../ui/app_ui.dart';
 import 'post_share_poster.dart';
+import 'post_share_widgets.dart';
+
+export 'post_share_widgets.dart'
+    show
+        PostShareBottomBar,
+        PostShareExportAction,
+        PostShareOptionsSheet,
+        PostSharePreviewCanvas;
 
 typedef PosterGetJson = Future<Map<String, dynamic>> Function(Uri);
 
@@ -62,9 +69,13 @@ class PostSharePage extends StatefulWidget {
   State<PostSharePage> createState() => _PostSharePageState();
 }
 
-enum _ExportAction { save, share }
-
 class _PostSharePageState extends State<PostSharePage> {
+  static const _fallbackLocale = Locale('zh');
+  static const _requestTimeout = Duration(seconds: 6);
+  static const _closeIcon = Icon(Icons.close);
+  static const _moreIcon = Icon(Icons.more_horiz);
+  static const _actionsTrailingGap = SizedBox(width: 4);
+
   final _boundary = GlobalKey();
   final _canvas = GlobalKey();
   final _shareButton = GlobalKey();
@@ -76,24 +87,28 @@ class _PostSharePageState extends State<PostSharePage> {
   ModalRoute<void>? _route;
   Future<void>? _refresh;
   WeiboPost? _deferredPost;
-  _ExportAction? _exporting;
+  PostShareExportAction? _exporting;
   bool _capturing = false;
   late List<DetailEntry> _hotComments =
-      widget.initialHotComments.where(_hasCommentText).toList();
+      _nonEmptyComments(widget.initialHotComments);
   List<DetailEntry> _capturedComments = const [];
   Future<void>? _hotCommentsRequest;
   String? _hotCommentsNotice;
-
-  static bool _hasCommentText(DetailEntry entry) =>
-      entry.text.trim().isNotEmpty;
   bool _closing = false;
+
+  static List<DetailEntry> _nonEmptyComments(List<DetailEntry> entries) {
+    if (entries.isEmpty) return const [];
+    return [
+      for (final entry in entries)
+        if (entry.text.trim().isNotEmpty) entry,
+    ];
+  }
 
   bool get _active =>
       mounted && !_closing && _session.isCurrent && (_route?.isActive ?? true);
 
   AppLocalizations get _strings =>
-      AppLocalizations.of(context) ??
-      lookupAppLocalizations(const Locale('zh'));
+      AppLocalizations.of(context) ?? lookupAppLocalizations(_fallbackLocale);
 
   bool _hasMultipleImages(WeiboPost post) =>
       post.images.length > 1 || (post.retweet?.images.length ?? 0) > 1;
@@ -160,7 +175,7 @@ class _PostSharePageState extends State<PostSharePage> {
           final cached =
               history.where((post) => post.id == current.id).firstOrNull;
           if (cached == null || _incomplete(current) == 0) return;
-          final supplemented = _supplement(current, cached);
+          final supplemented = supplementSharePost(current, cached);
           if (_incomplete(supplemented) < _incomplete(current)) {
             _showPost(supplemented);
           }
@@ -177,70 +192,43 @@ class _PostSharePageState extends State<PostSharePage> {
         return result;
       }).fetchPost(widget.initial.id, initial: _deferredPost ?? _post);
       if (!_active) return;
-      _showPost(_supplement(detail.post, _deferredPost ?? _post));
+      _showPost(supplementSharePost(detail.post, _deferredPost ?? _post));
     } catch (_) {
       // Leave the current poster usable if the detail request fails.
     }
     if (_active && _incomplete(_deferredPost ?? _post) > 0) await cache;
   }
 
-  WeiboPost _supplement(WeiboPost detail, WeiboPost existing) {
-    if (detail.id != existing.id ||
-        (detail.authorUid != null &&
-            existing.authorUid != null &&
-            detail.authorUid != existing.authorUid)) {
-      return detail;
-    }
-    final text = (!existing.isLongText && detail.isLongText) ||
-            (detail.text.isEmpty && existing.text.isNotEmpty)
-        ? existing
-        : detail;
-    final media = reconcilePostMedia(detail, existing);
-    final quoted = media.retweet;
-    final previousQuote = existing.retweet;
-    return WeiboPost(
-      id: detail.id,
-      author: detail.authorUid == null && existing.author.isNotEmpty
-          ? existing.author
-          : detail.author,
-      authorUid: detail.authorUid ?? existing.authorUid,
-      identity: detail.identity.supplementFrom(existing.identity),
-      avatarUrl: detail.avatarUrl ?? existing.avatarUrl,
-      text: text.text,
-      isLongText: text.isLongText,
-      mentionLinks: text.mentionLinks,
-      shortLinks: text.shortLinks,
-      emojiImages: {...existing.emojiImages, ...detail.emojiImages},
-      superTopicLinks: text.superTopicLinks,
-      rawTime: detail.rawTime.isEmpty ? existing.rawTime : detail.rawTime,
-      createdAt: detail.createdAt ?? existing.createdAt,
-      source: detail.source.isEmpty ? existing.source : detail.source,
-      region: detail.region.isEmpty ? existing.region : detail.region,
-      mediaItems: media.mediaItems,
-      hasStructuredMedia: media.hasStructuredMedia,
-      retweet: switch ((quoted, previousQuote)) {
-        (final current?, final previous?) => _supplement(current, previous),
-        _ => quoted ?? previousQuote,
-      },
-      reposts: detail.reposts,
-      comments: detail.comments,
-      likes: detail.likes,
+  void _updateOption({
+    PosterBackground? background,
+    bool? stackImages,
+    bool? showImages,
+    bool? showCounts,
+    bool? showQr,
+    bool? includeHotComments,
+  }) {
+    if (!_active) return;
+    final current = _options.value;
+    _options.value = (
+      background: background ?? current.background,
+      stackImages: stackImages ?? current.stackImages,
+      showImages: showImages ?? current.showImages,
+      showCounts: showCounts ?? current.showCounts,
+      showQr: showQr ?? current.showQr,
+      includeHotComments: includeHotComments ?? current.includeHotComments,
     );
+    if (includeHotComments == true) _loadHotComments();
+    if (includeHotComments == false) _hotCommentsNotice = null;
   }
 
   Future<void> _showOptions() async {
     await showAppBottomSheet<void>(
       context,
-      builder: (context) => SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        child: ValueListenableBuilder<PosterOptions>(
-          valueListenable: _options,
-          builder: (context, options, _) => ValueListenableBuilder<bool>(
-            valueListenable: _multiImage,
-            builder: (context, multiImage, _) =>
-                _optionsPanel(context, options, multiImage),
-          ),
-        ),
+      builder: (_) => PostShareOptionsSheet(
+        optionsListenable: _options,
+        multiImageListenable: _multiImage,
+        strings: _strings,
+        onUpdate: _updateOption,
       ),
     );
     if (_hotCommentsNotice case final message? when _active) {
@@ -268,7 +256,7 @@ class _PostSharePageState extends State<PostSharePage> {
           order: DetailOrder.hot,
         );
         if (!_active) return;
-        final comments = result.entries.where(_hasCommentText).toList();
+        final comments = _nonEmptyComments(result.entries);
         if (comments.isNotEmpty) {
           setState(() => _hotComments = comments);
           return;
@@ -289,114 +277,6 @@ class _PostSharePageState extends State<PostSharePage> {
     }
   }
 
-  PosterBackground _defaultBackground(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark
-          ? PosterBackground.dark
-          : PosterBackground.white;
-
-  Widget _optionsPanel(
-      BuildContext context, PosterOptions options, bool multiImage) {
-    final strings = _strings;
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final background = options.background ?? _defaultBackground(context);
-    void update({
-      PosterBackground? background,
-      bool? stackImages,
-      bool? showImages,
-      bool? showCounts,
-      bool? showQr,
-      bool? includeHotComments,
-    }) {
-      if (!_active) return;
-      final current = _options.value;
-      _options.value = (
-        background: background ?? current.background,
-        stackImages: stackImages ?? current.stackImages,
-        showImages: showImages ?? current.showImages,
-        showCounts: showCounts ?? current.showCounts,
-        showQr: showQr ?? current.showQr,
-        includeHotComments: includeHotComments ?? current.includeHotComments,
-      );
-      setState(() {});
-      if (includeHotComments == true) _loadHotComments();
-      if (includeHotComments == false) _hotCommentsNotice = null;
-    }
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-          child:
-              Text(strings.posterBackground, style: theme.textTheme.titleSmall),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
-          child: Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              for (final choice in PosterBackground.values)
-                IconButton(
-                  tooltip: choice.label(strings),
-                  isSelected: choice == background,
-                  style: IconButton.styleFrom(
-                    backgroundColor: choice.color,
-                    foregroundColor: choice == PosterBackground.dark
-                        ? Colors.white
-                        : const Color(0xff25262b),
-                    side: BorderSide(
-                      color: choice == background
-                          ? scheme.primary
-                          : scheme.outlineVariant,
-                      width: choice == background ? 2 : 1,
-                    ),
-                  ),
-                  onPressed: () {
-                    unawaited(AppHaptics.selection(context));
-                    update(background: choice);
-                  },
-                  icon: const SizedBox(width: 20, height: 20),
-                  selectedIcon: const Icon(Icons.check, size: 20),
-                ),
-            ],
-          ),
-        ),
-        AppSection(children: [
-          AppSwitchRow(
-            title: strings.posterStackImages,
-            value: options.showImages && multiImage && options.stackImages,
-            onChanged: options.showImages && multiImage
-                ? (value) => update(stackImages: value)
-                : null,
-          ),
-          AppSwitchRow(
-            title: strings.posterShowImages,
-            value: options.showImages,
-            onChanged: (value) => update(showImages: value),
-          ),
-          AppSwitchRow(
-            title: strings.posterCounts,
-            value: options.showCounts,
-            onChanged: (value) => update(showCounts: value),
-          ),
-          AppSwitchRow(
-            title: strings.posterIncludeHotComments,
-            value: options.includeHotComments,
-            onChanged: (value) => update(includeHotComments: value),
-          ),
-          AppSwitchRow(
-            title: strings.posterQr,
-            value: options.showQr,
-            onChanged: (value) => update(showQr: value),
-          ),
-        ]),
-      ],
-    );
-  }
-
   Future<RenderRepaintBoundary> _paintedCanvas() async {
     await WidgetsBinding.instance.endOfFrame;
     _ensureActive();
@@ -408,7 +288,7 @@ class _PostSharePageState extends State<PostSharePage> {
         as RenderRepaintBoundary;
   }
 
-  Future<void> _export(_ExportAction action) async {
+  Future<void> _export(PostShareExportAction action) async {
     if (!_active || _exporting != null) return;
     final anchor = _shareButton.currentContext?.findRenderObject();
     final origin = anchor is RenderBox && anchor.hasSize
@@ -418,12 +298,11 @@ class _PostSharePageState extends State<PostSharePage> {
     Directory? temporary;
     try {
       // Let the same detail request finish when the user taps immediately.
-      await _refresh?.timeout(const Duration(seconds: 6), onTimeout: () {});
+      await _refresh?.timeout(_requestTimeout, onTimeout: () {});
       _ensureActive();
       // Hot comments requested from the options sheet may still be loading.
       if (_options.value.includeHotComments) {
-        await _hotCommentsRequest?.timeout(const Duration(seconds: 6),
-            onTimeout: () {});
+        await _hotCommentsRequest?.timeout(_requestTimeout, onTimeout: () {});
         _ensureActive();
       }
       _capturedComments = _hotComments;
@@ -466,7 +345,7 @@ class _PostSharePageState extends State<PostSharePage> {
       );
       _ensureActive();
       switch (action) {
-        case _ExportAction.save:
+        case PostShareExportAction.save:
           await MediaSaver(store: _session.store, isActive: () => _active)
               .publishLocalPng(file);
           if (_active) {
@@ -474,7 +353,7 @@ class _PostSharePageState extends State<PostSharePage> {
             showAppToast(context, _strings.posterSaved,
                 tone: AppToastTone.success);
           }
-        case _ExportAction.share:
+        case PostShareExportAction.share:
           await (widget.systemShare ?? SharePlus.instance.share)(ShareParams(
             files: [XFile(file.path, mimeType: 'image/png')],
             sharePositionOrigin: origin,
@@ -486,11 +365,12 @@ class _PostSharePageState extends State<PostSharePage> {
       if (_active) {
         debugPrint('Post poster export failed: ${error.runtimeType}');
         showAppToast(
-            context,
-            action == _ExportAction.save
-                ? _strings.mediaSaveFailed
-                : _strings.posterShareFailed,
-            tone: AppToastTone.error);
+          context,
+          action == PostShareExportAction.save
+              ? _strings.mediaSaveFailed
+              : _strings.posterShareFailed,
+          tone: AppToastTone.error,
+        );
       }
     } finally {
       try {
@@ -530,7 +410,7 @@ class _PostSharePageState extends State<PostSharePage> {
           backgroundColor: scheme.surface,
           leading: IconButton(
             tooltip: strings.posterClose,
-            icon: const Icon(Icons.close),
+            icon: _closeIcon,
             onPressed: () => Navigator.maybePop(context),
           ),
           title:
@@ -538,90 +418,34 @@ class _PostSharePageState extends State<PostSharePage> {
           actions: [
             IconButton(
               tooltip: strings.moreOptions,
-              icon: const Icon(Icons.more_horiz),
+              icon: _moreIcon,
               onPressed: current && _exporting == null ? _showOptions : null,
             ),
-            const SizedBox(width: 4),
+            _actionsTrailingGap,
           ],
         ),
         body: current
-            ? LayoutBuilder(builder: (context, constraints) {
-                final available = (constraints.maxWidth - 24).clamp(1.0, 510.0);
-                return ColoredBox(
-                  color: scheme.surfaceContainerLow,
-                  child: SizedBox.expand(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Center(
-                        child: SizedBox(
-                          width: available,
-                          child: FittedBox(
-                            fit: BoxFit.fitWidth,
-                            alignment: Alignment.topCenter,
-                            child: RepaintBoundary(
-                              key: _boundary,
-                              child: PostSharePoster(
-                                key: _canvas,
-                                post: _post,
-                                options: _options.value,
-                                hotComments: _capturing
-                                    ? _capturedComments
-                                    : _hotComments,
-                                exportPixelRatio: _ratio,
-                                store: _session.store,
-                                isActive: () => _active,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              })
+            ? PostSharePreviewCanvas(
+                boundaryKey: _boundary,
+                canvasKey: _canvas,
+                post: _post,
+                options: _options,
+                hotComments: _capturing ? _capturedComments : _hotComments,
+                exportPixelRatio: _ratio,
+                store: _session.store,
+                isActive: () => _active,
+              )
             : null,
-        bottomNavigationBar: SafeArea(
-          top: false,
-          minimum: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: FilledButton.tonal(
-                  style: FilledButton.styleFrom(
-                    backgroundColor:
-                        Theme.of(context).colorScheme.surfaceContainerHighest,
-                    foregroundColor: Theme.of(context).colorScheme.onSurface,
-                  ),
-                  onPressed: current && _exporting == null
-                      ? () => _export(_ExportAction.save)
-                      : null,
-                  child: _actionLabel(_ExportAction.save, strings.posterSave),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton(
-                  key: _shareButton,
-                  onPressed: current && _exporting == null
-                      ? () => _export(_ExportAction.share)
-                      : null,
-                  child: _actionLabel(_ExportAction.share, strings.share),
-                ),
-              ),
-            ],
-          ),
+        bottomNavigationBar: PostShareBottomBar(
+          shareButtonKey: _shareButton,
+          enabled: current && _exporting == null,
+          exporting: _exporting,
+          saveLabel: strings.posterSave,
+          shareLabel: strings.share,
+          onSave: () => _export(PostShareExportAction.save),
+          onShare: () => _export(PostShareExportAction.share),
         ),
       ),
     );
   }
-
-  Widget _actionLabel(_ExportAction action, String label) =>
-      _exporting == action
-          ? SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(
-                  strokeWidth: 2, semanticsLabel: label),
-            )
-          : Text(label, textAlign: TextAlign.center);
 }

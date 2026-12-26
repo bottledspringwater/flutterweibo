@@ -11,6 +11,9 @@ import 'stream_transfer.dart';
 /// Downloads complete resources before asking the platform to publish an asset.
 /// A failed Live Photo never falls back to a still-only success.
 class MediaSaver {
+  static const _connectTimeout = Duration(seconds: 20);
+  static const _ioTimeout = Duration(seconds: 30);
+
   MediaSaver(
       {HttpClient Function()? client,
       Future<Directory> Function()? directory,
@@ -122,7 +125,7 @@ class MediaSaver {
   Future<T> withDownloadedFile<T>(
       String url, Future<T> Function(File file, String mime) use,
       {bool video = false}) async {
-    final client = _client()..connectionTimeout = const Duration(seconds: 20);
+    final client = _client()..connectionTimeout = _connectTimeout;
     Directory? temporary;
     try {
       _ensureCurrent();
@@ -145,7 +148,7 @@ class MediaSaver {
   /// The complete pair/container is leased until the share sheet has closed.
   Future<T> withDownloadedLivePhoto<T>(String imageUrl, String videoUrl,
       Future<T> Function(LivePhotoShareAsset asset) use) async {
-    final client = _client()..connectionTimeout = const Duration(seconds: 20);
+    final client = _client()..connectionTimeout = _connectTimeout;
     Directory? temporary;
     try {
       _ensureCurrent();
@@ -164,6 +167,7 @@ class MediaSaver {
         'motionPhoto' => MediaSaveResult.motionPhoto,
         _ => throw PlatformException(code: 'live_photo_failed'),
       };
+      final tempPrefix = '${await temporary.resolveSymbolicLinks()}/';
       Future<File> resource(String key) async {
         final path = prepared?[key];
         if (path is! String || !path.startsWith('/')) {
@@ -172,8 +176,7 @@ class MediaSaver {
         final file = File(path);
         if (!await file.exists() ||
             await file.length() == 0 ||
-            !(await file.resolveSymbolicLinks())
-                .startsWith('${await temporary!.resolveSymbolicLinks()}/')) {
+            !(await file.resolveSymbolicLinks()).startsWith(tempPrefix)) {
           throw PlatformException(code: 'live_photo_failed');
         }
         return file;
@@ -217,7 +220,7 @@ class MediaSaver {
 
   Future<MediaSaveResult> save(String url,
       {bool video = false, String? livePhotoVideoUrl}) async {
-    final client = _client()..connectionTimeout = const Duration(seconds: 20);
+    final client = _client()..connectionTimeout = _connectTimeout;
     Directory? temporary;
     try {
       _ensureCurrent();
@@ -315,15 +318,13 @@ class MediaSaver {
         // Direct clips (e.g. Weibo Live Photo .mov/.mp4) can 302-redirect to
         // third-party edge CDN hosts or cleartext URLs rejected by the strict
         // manifest allowlist. Fall back to a direct download for non-manifests.
-        final request =
-            await client.getUrl(uri).timeout(const Duration(seconds: 30));
+        final request = await client.getUrl(uri).timeout(_ioTimeout);
         request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
         request.headers
             .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
         request.headers
             .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-        final response =
-            await request.close().timeout(const Duration(seconds: 30));
+        final response = await request.close().timeout(_ioTimeout);
         if (response.statusCode != HttpStatus.ok) {
           await cancelUnusedStreamBody(response);
           throw const HttpException('Media download failed');
@@ -332,15 +333,13 @@ class MediaSaver {
         body = response;
       }
     } else {
-      final request =
-          await client.getUrl(uri).timeout(const Duration(seconds: 30));
+      final request = await client.getUrl(uri).timeout(_ioTimeout);
       request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
       request.headers
           .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
       request.headers
           .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-      final response =
-          await request.close().timeout(const Duration(seconds: 30));
+      final response = await request.close().timeout(_ioTimeout);
       if (response.statusCode != HttpStatus.ok) {
         await cancelUnusedStreamBody(response);
         throw const HttpException('Media download failed');
@@ -369,7 +368,7 @@ class MediaSaver {
         StreamTransfer.validate(uri);
         final bytes = <int>[];
         readingBody = true;
-        await for (final chunk in body.timeout(const Duration(seconds: 30))) {
+        await for (final chunk in body.timeout(_ioTimeout)) {
           _ensureCurrent();
           if (bytes.length + chunk.length > 2 * 1024 * 1024)
             throw const FormatException('Manifest too large');
@@ -415,7 +414,7 @@ class MediaSaver {
       var bytes = 0;
       try {
         readingBody = true;
-        await for (final chunk in body.timeout(const Duration(seconds: 30))) {
+        await for (final chunk in body.timeout(_ioTimeout)) {
           _ensureCurrent();
           bytes += chunk.length;
           if (bytes > maximum) throw PlatformException(code: 'media_too_large');

@@ -1,30 +1,19 @@
 import 'dart:async';
 
-import '../ui/app_ui.dart';
-import '../navigation/tab_swipe_pages.dart';
-import '../reading/cached_image.dart';
-import '../widgets/auto_pagination.dart';
-import '../l10n/app_localizations.dart';
-import '../l10n/ui_text.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:material_ui/material_ui.dart';
 
-import '../emoji/safe_emoji_text.dart';
-import '../feed/feed_data.dart';
-import '../identity/user_identity.dart';
-import '../identity/user_name.dart';
-import 'profile_api.dart';
-import 'profile_page.dart';
+import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/l10n/ui_text.dart';
+import 'package:flutterweibo/navigation/tab_swipe_pages.dart';
+import 'package:flutterweibo/profile/people/people_list_views.dart';
+import 'package:flutterweibo/profile/people/people_models.dart';
+import 'package:flutterweibo/profile/people/people_parsers.dart';
+import 'package:flutterweibo/profile/profile_api.dart';
+import 'package:flutterweibo/ui/app_ui.dart';
 
-enum ProfilePeopleKind {
-  following(Copy.following),
-  fans(Copy.followers),
-  common(null),
-  newFollowers(Copy.newFollowers);
-
-  const ProfilePeopleKind(this.label);
-  final Copy? label;
-}
+export 'people/people_models.dart' show ProfilePeopleKind;
 
 class ProfilePeoplePage extends StatefulWidget {
   const ProfilePeoplePage({
@@ -52,60 +41,16 @@ class ProfilePeoplePage extends StatefulWidget {
   State<ProfilePeoplePage> createState() => _ProfilePeoplePageState();
 }
 
-typedef _ProfilePerson = ({
-  String name,
-  String? avatar,
-  UserIdentity identity,
-});
-
-class _PeopleList {
-  final users = <String, _ProfilePerson>{};
-  int nextPage = 1;
-  bool loading = false;
-  bool more = true;
-  bool retryRefresh = false;
-  Object? error;
-}
-
-class _CommonSectionState {
-  final users = <String, ProfileRelationUser>{};
-  int? total;
-  String? moreContainerId;
-  int nextPage = 2;
-  bool hasMore = false;
-  bool loadingMore = false;
-  Object? loadMoreError;
-
-  void apply(ProfileRelationGroup group, {required bool reset}) {
-    if (reset) users.clear();
-    for (final u in group.users) {
-      users.putIfAbsent(u.uid, () => u);
-    }
-    total = group.total;
-    moreContainerId = group.moreContainerId;
-    hasMore = group.moreContainerId != null && group.hasMore;
-    nextPage = 2;
-    loadMoreError = null;
-  }
-
-  ProfileRelationGroup toGroup() => ProfileRelationGroup(
-        users: List<ProfileRelationUser>.unmodifiable(users.values),
-        total: total,
-        moreContainerId: moreContainerId,
-        hasMore: hasMore,
-      );
-}
-
 class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
   late var _kind = widget.initialKind;
   final _tabPageProgress = ValueNotifier<double?>(null);
   final _lists = {
     for (final kind in [ProfilePeopleKind.following, ProfilePeopleKind.fans])
-      kind: _PeopleList(),
+      kind: PeopleListState(),
   };
 
-  final _mutualSection = _CommonSectionState();
-  final _knownFollowersSection = _CommonSectionState();
+  final _mutualSection = CommonSectionState();
+  final _knownFollowersSection = CommonSectionState();
   int _commonRequest = 0;
   bool _commonLoaded = false;
   bool _commonLoading = false;
@@ -153,7 +98,7 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
     );
   }
 
-  Future<void> _expandMore(_CommonSectionState section, int request) async {
+  Future<void> _expandMore(CommonSectionState section, int request) async {
     final cid = section.moreContainerId;
     if (cid == null) return;
     try {
@@ -233,9 +178,7 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
           freshMutual = group;
           return;
         }
-        setState(() {
-          _mutualSection.apply(group, reset: true);
-        });
+        setState(() => _mutualSection.apply(group, reset: true));
         if (group.moreContainerId != null) {
           unawaited(_expandMore(_mutualSection, request));
         }
@@ -279,18 +222,10 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
       if (!mounted || request != _commonRequest) return;
       if (refresh && succeeded > 0) {
         final mutual = freshMutual;
-        final detailKnown = freshDetailKnown;
-        final mobileKnown = freshMobileKnown;
-        ProfileRelationGroup? known;
-        if (detailKnown != null && mobileKnown != null) {
-          known = detailKnown.isEmpty
-              ? mobileKnown
-              : (mobileKnown.isEmpty && mobileKnown.moreContainerId == null)
-                  ? detailKnown
-                  : ProfileApi.mergeRelationGroups(detailKnown, mobileKnown);
-        } else {
-          known = detailKnown ?? mobileKnown;
-        }
+        final known = mergeDetailAndMobileKnownFollowers(
+          freshDetailKnown,
+          freshMobileKnown,
+        );
         setState(() {
           if (mutual != null) _mutualSection.apply(mutual, reset: true);
           if (known != null) _knownFollowersSection.apply(known, reset: true);
@@ -323,7 +258,7 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
     }
   }
 
-  Future<void> _loadMoreCommon(_CommonSectionState section) async {
+  Future<void> _loadMoreCommon(CommonSectionState section) async {
     final containerId = section.moreContainerId;
     if (containerId == null || section.loadingMore || !section.hasMore) return;
     final request = _commonRequest;
@@ -375,48 +310,32 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
       list.retryRefresh = refresh;
     });
     try {
-      final json = await widget
-          .getJson(Uri.https('weibo.com', '/ajax/friendships/friends', {
-        'uid': widget.uid,
-        'page': '$page',
-        if (kind == ProfilePeopleKind.fans) ...{
-          'relate': 'fans',
-          'type': page == 1 ? 'all' : 'fans',
-          'newFollowerCount': '0',
-        },
-      }));
-      requireSuccess(json);
-      final rows = json['users'];
-      if (rows is! List) throw const FeedException(Copy.unableToLoadUsers);
-      final users = <String, _ProfilePerson>{};
-      for (final raw in rows) {
-        final user = asMap(raw);
-        final uid = '${user['idstr'] ?? user['id'] ?? ''}';
-        final name = user['screen_name'];
-        if (RegExp(r'^[1-9]\d*$').hasMatch(uid) && name is String) {
-          users[uid] = (
-            name: plainText(name),
-            avatar: imageUrl(user['avatar_hd']) ??
-                imageUrl(user['profile_image_url']),
-            identity: UserIdentity.fromJson(user).supplementFrom(
-                users[uid]?.identity ??
-                    (refresh ? null : list.users[uid]?.identity)),
-          );
-        }
-      }
-      if (rows.isNotEmpty && users.isEmpty) {
-        throw const FeedException(Copy.unableToReadUserDetails);
-      }
+      final json = await widget.getJson(
+        Uri.https('weibo.com', '/ajax/friendships/friends', {
+          'uid': widget.uid,
+          'page': '$page',
+          if (kind == ProfilePeopleKind.fans) ...{
+            'relate': 'fans',
+            'type': page == 1 ? 'all' : 'fans',
+            'newFollowerCount': '0',
+          },
+        }),
+      );
+      final parsed = parsePeopleListResponse(
+        json,
+        page: page,
+        refresh: refresh,
+        existing: list.users,
+      );
       if (!mounted) return;
       setState(() {
         if (refresh) list.users.clear();
         final before = list.users.length;
-        list.users.addAll(users);
-        final next = integer(json['next_page']) ?? page + 1;
+        list.users.addAll(parsed.users);
         list.more = list.users.length > before &&
-            integer(json['next_cursor']) != 0 &&
-            next > page;
-        list.nextPage = next;
+            parsed.nextCursor != 0 &&
+            parsed.nextPage > page;
+        list.nextPage = parsed.nextPage;
       });
     } catch (error) {
       if (mounted) {
@@ -491,209 +410,34 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
             pageBuilder: (context, kind) => switch (kind) {
               ProfilePeopleKind.newFollowers =>
                 newFollowers!(context, _kind == kind),
-              ProfilePeopleKind.common => _commonFollowsView(context, strings),
-              _ => _peopleList(context, strings, kind, _lists[kind]!),
+              ProfilePeopleKind.common => CommonFollowsView(
+                  strings: strings,
+                  mutualSection: _mutualSection,
+                  knownFollowersSection: _knownFollowersSection,
+                  commonLoading: _commonLoading,
+                  commonLoaded: _commonLoaded,
+                  commonError: _commonError,
+                  getJson: widget.getJson,
+                  onRefresh: () => _loadCommon(refresh: true),
+                  onLoadMoreSection: _loadMoreCommon,
+                ),
+              _ => PeopleListView(
+                  strings: strings,
+                  kind: kind,
+                  activeKind: _kind,
+                  list: _lists[kind]!,
+                  getJson: widget.getJson,
+                  onRefresh: () => _load(kind, refresh: true),
+                  onLoadMore: () => _load(kind),
+                  onRetry: () => _load(
+                    kind,
+                    refresh: _lists[kind]!.retryRefresh,
+                  ),
+                ),
             },
           ),
         ),
       ]),
     );
   }
-
-  Widget _commonFollowsView(BuildContext context, AppLocalizations strings) {
-    final hasAny = _mutualSection.users.isNotEmpty ||
-        _knownFollowersSection.users.isNotEmpty;
-    return AppRefreshIndicator(
-      onRefresh: () => _loadCommon(refresh: true),
-      child: ListView(
-        key: const PageStorageKey(ProfilePeopleKind.common),
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: appPagePadding(context, top: 0),
-        children: [
-          if (_mutualSection.users.isNotEmpty)
-            _commonSection(
-              context,
-              title: strings.commonFollowsSectionMutual,
-              state: _mutualSection,
-            ),
-          if (_mutualSection.users.isNotEmpty &&
-              _knownFollowersSection.users.isNotEmpty)
-            const SizedBox(height: appSectionGap),
-          if (_knownFollowersSection.users.isNotEmpty)
-            _commonSection(
-              context,
-              title: strings.commonFollowsSectionKnownFollowers,
-              state: _knownFollowersSection,
-            ),
-          if (_commonLoading && !hasAny)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 20),
-              child: Center(
-                child: SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 1.8,
-                    color: Theme.of(context)
-                        .colorScheme
-                        .onSurfaceVariant
-                        .withValues(alpha: 0.55),
-                  ),
-                ),
-              ),
-            )
-          else if (_commonError != null)
-            PaginationFooter(
-              loading: false,
-              hasMore: false,
-              error: _commonError,
-              onLoadMore: () => _loadCommon(refresh: true),
-              onRetry: () => _loadCommon(refresh: true),
-              endLabel: strings.commonFollowsEmpty,
-            )
-          else if (_commonLoaded && !hasAny)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 32),
-              child: Center(
-                child: Text(
-                  strings.commonFollowsEmpty,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _commonSection(
-    BuildContext context, {
-    required String title,
-    required _CommonSectionState state,
-  }) {
-    final total = state.total ?? state.users.length;
-    final header = '$title ($total)';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AppSection(
-          title: header,
-          children: [
-            for (final user in state.users.values)
-              AppRow(
-                leading: CachedAvatar(
-                  url: user.avatar,
-                  child: const Icon(Icons.person_outline),
-                ),
-                titleWidget: UserName(name: user.name, identity: user.identity),
-                subtitleWidget: user.description.isEmpty
-                    ? null
-                    : SafeEmojiText(
-                        user.description,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                onTap: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) => ProfilePage(
-                      uid: user.uid,
-                      getJson: widget.getJson,
-                      initialName: user.name,
-                      initialAvatar: user.avatar,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        if (state.loadMoreError != null)
-          PaginationFooter(
-            loading: state.loadingMore,
-            hasMore: state.hasMore,
-            error: state.loadMoreError,
-            onLoadMore: () => _loadMoreCommon(state),
-            onRetry: () => _loadMoreCommon(state),
-            endLabel: Copy.youReAllCaughtUp,
-          )
-        else if (state.hasMore)
-          Center(
-            child: TextButton(
-              onPressed:
-                  state.loadingMore ? null : () => _loadMoreCommon(state),
-              child: state.loadingMore
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const UiText(Copy.loadMore),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _peopleList(
-    BuildContext context,
-    AppLocalizations strings,
-    ProfilePeopleKind kind,
-    _PeopleList list,
-  ) =>
-      AppRefreshIndicator(
-        onRefresh: () => _load(kind, refresh: true),
-        child: AutoPagination(
-            key: ValueKey(kind),
-            enabled: kind == _kind &&
-                !list.loading &&
-                list.error == null &&
-                list.more,
-            progress: list.users.length,
-            onLoadMore: () => _load(kind),
-            child: ListView(
-              key: PageStorageKey(kind),
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: appPagePadding(context, top: 0),
-              children: [
-                if (list.users.isNotEmpty)
-                  AppSection(children: [
-                    for (final entry in list.users.entries)
-                      AppRow(
-                        leading: CachedAvatar(
-                          url: entry.value.avatar,
-                          child: const Icon(Icons.person_outline),
-                        ),
-                        titleWidget: UserName(
-                            name: entry.value.name,
-                            identity: entry.value.identity),
-                        onTap: () => Navigator.of(context).push<void>(
-                          MaterialPageRoute(
-                              builder: (_) => ProfilePage(
-                                    uid: entry.key,
-                                    getJson: widget.getJson,
-                                    initialName: entry.value.name,
-                                    initialAvatar: entry.value.avatar,
-                                  )),
-                        ),
-                      ),
-                  ]),
-                PaginationFooter(
-                  loading: list.loading,
-                  hasMore: list.more,
-                  error: list.error,
-                  onLoadMore: () => _load(kind),
-                  onRetry: () => _load(kind, refresh: list.retryRefresh),
-                  endLabel: list.users.isEmpty
-                      ? switch (kind) {
-                          ProfilePeopleKind.following => strings.noFollowingYet,
-                          ProfilePeopleKind.fans => strings.noFollowersYet,
-                          ProfilePeopleKind.newFollowers =>
-                            strings.noNewFollowers,
-                          ProfilePeopleKind.common =>
-                            strings.commonFollowsEmpty,
-                        }
-                      : Copy.youReAllCaughtUp,
-                ),
-              ],
-            )),
-      );
 }

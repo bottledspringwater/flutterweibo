@@ -22,12 +22,15 @@ Map<String, String> parseSuperTopicLinks(String markup) {
   return Map.unmodifiable(links);
 }
 
+final _superTopicContainerPattern = RegExp(r'^100808[A-Za-z0-9_-]+$');
+final _unsafeLinkChars = RegExp(r'[\x00-\x20\\]');
+
 bool isSuperTopicContainer(String value) =>
-    RegExp(r'^100808[A-Za-z0-9_-]+$').hasMatch(value);
+    _superTopicContainerPattern.hasMatch(value);
 
 /// Recognizes explicit supertopic page links, never ordinary #topic# links.
 String? superTopicContainerId(Object? value) {
-  if (value is! String || RegExp(r'[\x00-\x20\\]').hasMatch(value)) return null;
+  if (value is! String || _unsafeLinkChars.hasMatch(value)) return null;
   final uri = Uri.tryParse(value.startsWith('//')
       ? 'https:$value'
       : value.startsWith('/')

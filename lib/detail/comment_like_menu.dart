@@ -17,6 +17,7 @@ import 'post_detail_api.dart';
 import '../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import '../ui/app_ui.dart';
 import 'post_action_button.dart' show animatedLikeIcon, formatInteractionCount;
+import 'page/numeric_id.dart';
 
 enum _CommentChoice {
   reply,
@@ -87,7 +88,7 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
   bool get _canMuteAuthor {
     final uid = widget.entry.uid;
     return uid != null &&
-        RegExp(r'^[1-9]\d*$').hasMatch(uid) &&
+        isPositiveDecimalId(uid) &&
         widget.entry.author.trim().isNotEmpty;
   }
 
@@ -285,8 +286,8 @@ Future<void> showCommentActionMenu(
   final generation = actions?.generation?.call();
   final liked = likedOverride ?? entry.liked ?? false;
   final hasText = entry.text.trim().isNotEmpty;
-  final canMuteAuthor = RegExp(r'^[1-9]\d*$').hasMatch(entry.uid ?? '') &&
-      entry.author.trim().isNotEmpty;
+  final canMuteAuthor =
+      isPositiveDecimalId(entry.uid ?? '') && entry.author.trim().isNotEmpty;
   final strings = AppLocalizations.of(context) ??
       lookupAppLocalizations(Localizations.localeOf(context));
   final items = <AppSheetAction<_CommentChoice>>[

@@ -1,5 +1,9 @@
 import 'package:flutter/widgets.dart';
 
+final _encodedBytes = RegExp(r'(?:%[0-9A-Fa-f]{2})+');
+
+final _containerQuery = RegExp(r'q=([^&]+)');
+
 class TopicLinkScope extends InheritedWidget {
   const TopicLinkScope({
     super.key,
@@ -33,14 +37,15 @@ String? weiboTopicQueryFromUri(Uri? uri) {
 String _safeDecodePercent(String value) {
   if (!value.contains('%')) return value;
   return value.replaceAllMapped(
-    RegExp(r'(?:%[0-9A-Fa-f]{2})+'),
+    _encodedBytes,
     (match) {
+      final encoded = match[0]!;
       try {
-        return Uri.decodeComponent(match[0]!);
+        return Uri.decodeComponent(encoded);
       } on ArgumentError {
-        return match[0]!;
+        return encoded;
       } on FormatException {
-        return match[0]!;
+        return encoded;
       }
     },
   );
@@ -54,7 +59,7 @@ String? _extractWeiboTopicQuery(Uri uri) {
   if (uri.hasPort && uri.port != (uri.scheme == 'https' ? 443 : 80)) {
     return null;
   }
-  final host = uri.host.toLowerCase();
+  final host = uri.host;
   if (host == 's.weibo.com' && uri.path.startsWith('/weibo')) {
     final q = uri.queryParameters['q']?.trim();
     if (q != null && q.isNotEmpty) return q;
@@ -66,20 +71,26 @@ String? _extractWeiboTopicQuery(Uri uri) {
     return null;
   }
   if (const {'m.weibo.cn', 'weibo.com', 'www.weibo.com'}.contains(host)) {
-    if (uri.path == '/k' || uri.path.startsWith('/k/')) {
-      final raw = uri.pathSegments.length >= 2
-          ? _safeDecodePercent(uri.pathSegments.sublist(1).join('/')).trim()
+    final path = uri.path;
+    if (path == '/k' || path.startsWith('/k/')) {
+      final segments = uri.pathSegments;
+      final raw = segments.length >= 2
+          ? _safeDecodePercent(segments.length == 2
+                  ? segments[1]
+                  : segments.skip(1).join('/'))
+              .trim()
           : '';
       if (raw.isNotEmpty) {
         return raw.startsWith('#') && raw.endsWith('#') ? raw : '#$raw#';
       }
     }
-    if (uri.path == '/search' || uri.path == '/n') {
-      final q = uri.queryParameters['q']?.trim();
+    if (path == '/search' || path == '/n') {
+      final parameters = uri.queryParameters;
+      final q = parameters['q']?.trim();
       if (q != null && q.isNotEmpty) return q;
-      final cid = uri.queryParameters['containerid'] ?? '';
+      final cid = parameters['containerid'] ?? '';
       if (cid.startsWith('231522')) {
-        final match = RegExp(r'q=([^&]+)').firstMatch(cid);
+        final match = _containerQuery.firstMatch(cid);
         if (match != null) {
           final decoded = _safeDecodePercent(match[1]!).trim();
           if (decoded.isNotEmpty) return decoded;

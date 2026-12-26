@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
 import 'jpeg_motion_photo.dart';
+import 'page/numeric_id.dart';
 import 'post_detail_api.dart' show DetailEntry;
 
 enum PostVisibility {
@@ -56,10 +57,12 @@ class OriginalPostDraft {
       );
 }
 
+final _scopePattern = RegExp(r'^[A-Za-z0-9_-]{1,120}$');
+
 class OriginalPostDraftStore {
   OriginalPostDraftStore(this.storage, this.uid, {this.scope = 'original'})
-      : assert(uid == 'guest' || RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
-    if (!RegExp(r'^[A-Za-z0-9_-]{1,120}$').hasMatch(scope)) {
+      : assert(uid == 'guest' || isPositiveDecimalId(uid)) {
+    if (!_scopePattern.hasMatch(scope)) {
       throw ArgumentError.value(scope, 'scope');
     }
   }
@@ -348,7 +351,7 @@ class DraftsBoxStore extends ChangeNotifier {
 
   String _owner(String? uid) {
     if (uid == null) return 'guest';
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
+    if (!isPositiveDecimalId(uid)) {
       throw ArgumentError.value(uid, 'uid');
     }
     return uid;

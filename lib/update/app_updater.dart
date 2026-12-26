@@ -9,6 +9,22 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../performance/fast_patterns.dart';
+
+final _versionPrefix = RegExp(r'^[vV]');
+final _zeroPatch = RegExp(r'^(\d+\.\d+)\.0(?=-|$)');
+final _checksumHeading =
+    RegExp(r'^###\s+SHA-256', multiLine: true, caseSensitive: false);
+final _markdownHeading = RegExp(r'^#{1,6}[ \t]+', multiLine: true);
+final _excessNewlines = RegExp(r'\n(?:[ \t]*\n){2,}');
+final _invalidMirrorCharacter = RegExp(r'[\s\x00-\x1f\x7f\\]');
+final _trailingSlashes = RegExp(r'/+$');
+final _apkAbi = RegExp(
+    r'(?:^|[-_])(arm64-v8a|armeabi-v7a|x86_64|universal)(?:[-_.]|\.apk$)',
+    caseSensitive: false);
+final _unsafeFileCharacter = RegExp(r'[^A-Za-z0-9_.-]');
+final _sha256Digest = RegExp(r'^sha256:([a-f0-9]{64})$', caseSensitive: false);
+
 final githubReleasesUri =
     Uri.parse('https://github.com/bottledspringwater/flutterweibo/releases');
 final _latest = Uri.parse(
@@ -16,10 +32,10 @@ final _latest = Uri.parse(
 const _timeout = Duration(seconds: 15);
 
 String _version(String input) =>
-    input.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first;
+    input.trim().replaceFirst(_versionPrefix, '').split('+').first;
 
 String formatDisplayAppVersion(String input) => _version(input)
-    .replaceFirstMapped(RegExp(r'^(\d+\.\d+)\.0(?=-|$)'), (m) => m[1]!);
+    .replaceFirstMapped(_zeroPatch, (m) => m[1]!);
 
 int compareAppVersions(String a, String b) {
   final left = _version(a).split('-'), right = _version(b).split('-');
@@ -40,11 +56,10 @@ int compareAppVersions(String a, String b) {
   // Only the first hyphen separates the core from the pre-release.
   final preA = left.skip(1).join('-').split('.');
   final preB = right.skip(1).join('-').split('.');
-  final digits = RegExp(r'^\d+$');
   for (var i = 0; i < preA.length && i < preB.length; i++) {
     final a = preA[i], b = preB[i];
     if (a == b) continue;
-    final numericA = digits.hasMatch(a), numericB = digits.hasMatch(b);
+    final numericA = isAsciiDigits(a), numericB = isAsciiDigits(b);
     if (numericA != numericB) return numericA ? -1 : 1;
     if (!numericA) return a.compareTo(b);
     final result = BigInt.parse(a).compareTo(BigInt.parse(b));
@@ -55,10 +70,10 @@ int compareAppVersions(String a, String b) {
 
 String cleanReleaseNotes(String rawBody) => rawBody
     .replaceAll('\r\n', '\n')
-    .split(RegExp(r'^###\s+SHA-256', multiLine: true, caseSensitive: false))
+    .split(_checksumHeading)
     .first
-    .replaceAll(RegExp(r'^#{1,6}[ \t]+', multiLine: true), '')
-    .replaceAll(RegExp(r'\n(?:[ \t]*\n){2,}'), '\n\n')
+    .replaceAll(_markdownHeading, '')
+    .replaceAll(_excessNewlines, '\n\n')
     .trim();
 
 bool _https(Uri uri) =>
@@ -71,10 +86,10 @@ String _normalizeMirror(String prefix) {
       uri.hasQuery ||
       uri.hasFragment ||
       uri.authority.contains('@') ||
-      RegExp(r'[\s\x00-\x1f\x7f\\]').hasMatch(prefix)) {
+      _invalidMirrorCharacter.hasMatch(prefix)) {
     throw const FormatException('Invalid HTTPS mirror');
   }
-  return prefix.replaceFirst(RegExp(r'/+$'), '');
+  return prefix.replaceFirst(_trailingSlashes, '');
 }
 
 Uri buildDownloadUri(String rawUrl, String? mirrorPrefix) {
@@ -90,13 +105,12 @@ class GitHubApkAsset {
   final int size;
   final String? sha256;
   String get abi =>
-      RegExp(r'(?:^|[-_])(arm64-v8a|armeabi-v7a|x86_64|universal)(?:[-_.]|\.apk$)',
-              caseSensitive: false)
+      _apkAbi
           .firstMatch(name)
           ?.group(1)
           ?.toLowerCase() ??
       'APK';
-  String get safeName => name.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '_');
+  String get safeName => name.replaceAll(_unsafeFileCharacter, '_');
 }
 
 class GitHubReleaseInfo {
@@ -113,7 +127,7 @@ class GitHubReleaseInfo {
           url is! String) continue;
       final uri = Uri.tryParse(url);
       if (uri == null || !_https(uri)) continue;
-      final digest = RegExp(r'^sha256:([a-f0-9]{64})$', caseSensitive: false)
+      final digest = _sha256Digest
               .firstMatch(entry['digest']?.toString() ?? '') ??
           RegExp(r'\b([a-fA-F0-9]{64})\s+\*?' +
                   RegExp.escape(name) +

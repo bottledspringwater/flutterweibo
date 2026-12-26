@@ -7,6 +7,7 @@ import 'package:flutterweibo/feed/feed_controller.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/feed/feed_refresh_settings.dart';
+import 'package:flutterweibo/feed/latest_timeline.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/reading/reading_position_settings.dart';
@@ -515,5 +516,179 @@ void main() {
     final anchorId = feed.readingAnchor!;
     final anchorBottom = tester.getBottomLeft(row(int.parse(anchorId))).dy;
     expect(anchorBottom, greaterThan(108));
+  });
+
+  test('restoreTimeline(snapToNewest: true) anchors cold start at newest post',
+      () async {
+    final seed = _Store();
+    addTearDown(seed.dispose);
+    final writer = FeedController(readingStore: seed, load: (_) async => _page(20));
+    await writer.restoreTimeline('1');
+    await writer.refresh();
+    writer.rememberPost('10');
+    expect(writer.readingAnchor, '10');
+    writer.dispose();
+
+    final oldestController = FeedController(
+        readingStore: _Store(Map<String, dynamic>.of(seed.saved)),
+        load: (_) async => _page(20));
+    addTearDown(oldestController.dispose);
+    await oldestController.restoreTimeline('1', snapToNewest: false);
+    expect(oldestController.readingAnchor, '10');
+
+    final newestController = FeedController(
+        readingStore: _Store(Map<String, dynamic>.of(seed.saved)),
+        load: (_) async => _page(20));
+    addTearDown(newestController.dispose);
+    await newestController.restoreTimeline('1', snapToNewest: true);
+    expect(newestController.readingAnchor, '20');
+  });
+
+  testWidgets(
+      'Non-persistent FeedList resets scroll to top on newest-first refresh',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    addTearDown(FeedRefreshSettings.resetForTest);
+    FeedRefreshSettings.resetForTest(
+        refreshOrder: FeedRefreshOrder.newestFirst);
+    var head = 30;
+    final standardFeed = FeedController(load: (_) async => _page(head));
+    final stdScroll = ScrollController();
+    addTearDown(() {
+      standardFeed.dispose();
+      stdScroll.dispose();
+    });
+    await standardFeed.refresh();
+
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('zh'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates
+      ],
+      home: MediaQuery(
+        data: const MediaQueryData(size: Size(800, 600)),
+        child: Scaffold(
+          body: FeedList(
+            controller: standardFeed,
+            storageKey: 'standard-scroll-top-test',
+            hasSession: true,
+            onOpenSession: () {},
+            scrollController: stdScroll,
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    stdScroll.jumpTo(400);
+    await tester.pumpAndSettle();
+    expect(stdScroll.offset, 400);
+
+    head = 40;
+    await tester
+        .widget<AppRefreshIndicator>(find.byType(AppRefreshIndicator))
+        .onRefresh();
+    await tester.pumpAndSettle();
+
+    expect(stdScroll.offset, 0);
+    expect(tester.getTopLeft(row(40)).dy, closeTo(12, 1));
+    expect(find.text('回到刚才'), findsNothing);
+  });
+
+  testWidgets(
+      'Persistent newest-first pull refresh from mid-feed snaps to top and offers 回到刚才',
+      (tester) async {
+    await mount(tester, reverse: false, center: 20);
+    FeedRefreshSettings.resetForTest(
+        refreshOrder: FeedRefreshOrder.newestFirst);
+
+    scroll.jumpTo(450);
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 450);
+
+    await refresh(tester);
+
+    expect(scroll.offset, 0);
+    expect(tester.getTopLeft(row(25)).dy, closeTo(0, 1));
+    expect(find.text('回到刚才'), findsOneWidget);
+
+    await tester.tap(find.text('回到刚才'));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(200));
+    expect(find.text('回到刚才'), findsNothing);
+  });
+
+  test(
+      'Leading pinned post preserves chronological gap boundary and catch-up fill',
+      () async {
+    const pinned = WeiboPost(
+      id: '999',
+      author: 'Pinned',
+      text: 'Pinned top post',
+      pinned: true,
+      pinnedObservedAt: 1,
+    );
+    final timeline = LatestTimeline()
+      ..refresh(FeedPage(posts: [pinned, ..._page(20, end: 1).posts]));
+    expect(timeline.chronologicalHeadId, '20');
+
+    // Server returns pinned post + newer un-overlapped batch 45..26 with next cursor.
+    timeline.refresh(FeedPage(
+      posts: [pinned, ..._page(45, end: 26).posts],
+      next: const FeedCursor({'max_id': 'after-26'}),
+    ));
+    expect(timeline.gaps.containsKey('999'), isFalse);
+    expect(timeline.gaps.containsKey('20'), isTrue);
+    expect(timeline.posts.first.id, '999');
+    expect(timeline.posts[1].id, '45');
+    expect(timeline.posts.contains(pinned), isTrue);
+
+    // Full controller catch-up bridges past the pinned head using chronologicalHeadId.
+    final store = _Store();
+    addTearDown(store.dispose);
+    var stage = 'init';
+    final controller = FeedController(
+      readingStore: store,
+      load: (cursor) async {
+        final maxId = cursor?.parameters['max_id'];
+        if (stage == 'init') {
+          return FeedPage(posts: [pinned, ..._page(20, end: 1).posts]);
+        }
+        if (maxId == null) {
+          return FeedPage(
+            posts: [pinned, ..._page(30, end: 26).posts],
+            next: const FeedCursor({'max_id': '26'}),
+          );
+        }
+        expect(maxId, '26');
+        return FeedPage(posts: _page(25, end: 19).posts);
+      },
+    )..timelineRefreshPageLimit = 2;
+    addTearDown(controller.dispose);
+
+    await controller.restoreTimeline('1');
+    await controller.refresh();
+    stage = 'later';
+    await controller.refresh(snapToNewest: true);
+
+    expect(controller.hasGapBefore('20'), isFalse);
+    expect(controller.posts.map((p) => p.id).take(14).toList(), [
+      '999',
+      '30',
+      '29',
+      '28',
+      '27',
+      '26',
+      '25',
+      '24',
+      '23',
+      '22',
+      '21',
+      '20',
+      '19',
+      '18',
+    ]);
   });
 }

@@ -50,11 +50,10 @@ class _DiagnosticReportPageState extends State<DiagnosticReportPage> {
     try {
       final package =
           await PackageInfo.fromPlatform().timeout(const Duration(seconds: 2));
-      final version =
-          RegExp(r'^\d{1,10}(?:\.\d{1,10}){0,3}$').hasMatch(package.version)
-              ? package.version
-              : '未知';
-      return RegExp(r'^\d{1,12}$').hasMatch(package.buildNumber)
+      final version = diagnosticVersionPattern.hasMatch(package.version)
+          ? package.version
+          : '未知';
+      return diagnosticBuildPattern.hasMatch(package.buildNumber)
           ? '$version+${package.buildNumber}'
           : version;
     } catch (_) {
@@ -87,10 +86,9 @@ class _DiagnosticReportPageState extends State<DiagnosticReportPage> {
     final version = await _version();
     if (!mounted) return;
     try {
-      final osVersion =
-          RegExp(r'^(?:Version |Android )?(\d+(?:\.\d+){0,3})(?:\s|$)')
-              .firstMatch(Platform.operatingSystemVersion)
-              ?.group(1);
+      final osVersion = diagnosticOsVersionPattern
+          .firstMatch(Platform.operatingSystemVersion)
+          ?.group(1);
       try {
         if (widget.loadBackground case final load?) {
           await load(widget.log);

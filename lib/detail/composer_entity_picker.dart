@@ -8,6 +8,11 @@ import '../feed/feed_data.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 
+final _leadingAt = RegExp(r'^@');
+final _edgeHashes = RegExp(r'^#+|#+$');
+final _mentionInvalid = RegExp(r'[@#\s]');
+final _topicInvalid = RegExp(r'[#\r\n]');
+
 enum ComposerEntity {
   mention,
   topic;
@@ -17,12 +22,11 @@ enum ComposerEntity {
 
   String? name(String text) {
     final value = (this == mention
-            ? text.trim().replaceFirst(RegExp(r'^@'), '')
-            : text.trim().replaceAll(RegExp(r'^#+|#+$'), ''))
+            ? text.trim().replaceFirst(_leadingAt, '')
+            : text.trim().replaceAll(_edgeHashes, ''))
         .trim();
     if (value.isEmpty ||
-        value.contains(
-            this == mention ? RegExp(r'[@#\s]') : RegExp(r'[#\r\n]'))) {
+        value.contains(this == mention ? _mentionInvalid : _topicInvalid)) {
       return null;
     }
     return value;

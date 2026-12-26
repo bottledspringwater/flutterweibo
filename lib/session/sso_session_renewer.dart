@@ -6,12 +6,15 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart'
     hide AndroidOptions;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../performance/fast_patterns.dart';
 import '../diagnostics/diagnostic_log.dart';
 import '../performance/background_work.dart';
 import 'cookie_backup.dart';
 import 'saved_accounts_store.dart';
 import 'web_session.dart';
 import 'weibo_site.dart';
+
+final _trailingSlashes = RegExp(r'/+$');
 
 abstract interface class CookiePort {
   Future<List<Cookie>> getAll(String origin);
@@ -224,7 +227,7 @@ class SilentSsoRenewer {
     if (_disposed ||
         (!useBackgroundWork && _attempt == null && !_allowInTests) ||
         !target.canOpenContent ||
-        !RegExp(r'^[1-9]\d*$').hasMatch(uid)) return Future.value(false);
+        !isPositiveNumericId(uid)) return Future.value(false);
     final key = (site, uid);
     final last = _failures[key];
     if (last != null && _now().difference(last) < const Duration(minutes: 10))
@@ -318,7 +321,7 @@ class SilentSsoRenewer {
         'passport.weibo.cn/sso/signin',
         'weibo.com/newlogin',
         'passport.weibo.com/sso/signin',
-      }.contains('${url.host}${url.path}'.replaceFirst(RegExp(r'/+$'), ''));
+      }.contains('${url.host}${url.path}'.replaceFirst(_trailingSlashes, ''));
 
   Future<bool> _visit(
       WebSession target, String uid, bool Function() current) async {

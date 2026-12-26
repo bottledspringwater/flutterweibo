@@ -30,6 +30,8 @@ import 'client_shell_preferences.dart';
 import 'shell_board_controller.dart';
 import 'shell_support_widgets.dart';
 
+final _settingsSearchSeparator = RegExp(r'\s+');
+
 extension ShellSettingsSheets on ClientShellController {
   Widget _navigationSwitch(NavigationOption option, {String? title}) =>
       ValueListenableBuilder<Set<NavigationOption>>(
@@ -75,6 +77,85 @@ extension ShellSettingsSheets on ClientShellController {
         ),
       );
 
+  Widget _listenableSwitch(
+    Listenable listenable,
+    String title,
+    bool Function() value,
+    Future<void> Function(bool) write, {
+    IconData? icon,
+    String? failure,
+  }) =>
+      ListenableBuilder(
+        listenable: listenable,
+        builder: (context, _) => AppSwitchRow(
+          icon: icon,
+          title: title,
+          value: value(),
+          onChanged: (next) => saveSettings(
+            context,
+            () => write(next),
+            failure ?? shellStrings(context).settingsSaveFailed,
+          ),
+        ),
+      );
+
+  Widget _choiceRow<T>(
+    BuildContext context, {
+    required IconData icon,
+    required String title,
+    required Map<T, String> choices,
+    required T current,
+    bool haptic = true,
+    bool skipUnchanged = true,
+    bool selectionFeedback = true,
+    required Future<void> Function(T next) onPick,
+  }) =>
+      AppRow(
+        icon: icon,
+        title: title,
+        value: choices[current],
+        haptic: haptic,
+        onTap: () async {
+          final next = await chooseSetting(context, title, choices, current,
+              selectionFeedback: selectionFeedback);
+          if (!context.mounted ||
+              next == null ||
+              (skipUnchanged && next == current)) {
+            return;
+          }
+          await onPick(next);
+        },
+      );
+
+  Widget _valueChoiceSetting<T>({
+    required ValueListenable<T> listenable,
+    required IconData icon,
+    required String Function(AppLocalizations) title,
+    required Map<T, String> Function(AppLocalizations) choices,
+    required Future<void> Function(T) write,
+    bool selectionFeedback = true,
+  }) =>
+      ValueListenableBuilder<T>(
+        valueListenable: listenable,
+        builder: (context, current, _) {
+          final strings = shellStrings(context);
+          return _choiceRow<T>(
+            context,
+            icon: icon,
+            title: title(strings),
+            choices: choices(strings),
+            current: current,
+            haptic: false,
+            selectionFeedback: selectionFeedback,
+            onPick: (next) => saveSettings(
+              context,
+              () => write(next),
+              strings.settingsSaveFailed,
+            ),
+          );
+        },
+      );
+
   Widget _bottomTabTapSetting() =>
       ValueListenableBuilder<Set<NavigationOption>>(
         valueListenable: navigationOptions,
@@ -82,126 +163,60 @@ extension ShellSettingsSheets on ClientShellController {
           final strings = shellStrings(context);
           final doubleTapTopOnly =
               options.contains(NavigationOption.bottomDoubleTapTopOnly);
-          final title = strings.bottomTabCurrentIconTap;
-          final choices = {
-            false: strings.bottomTabTapSingleTopDoubleRefresh,
-            true: strings.bottomTabTapDoubleTopOnly,
-          };
-          return AppRow(
+          return _choiceRow<bool>(
+            context,
             icon: Icons.touch_app_outlined,
-            title: title,
-            value: choices[doubleTapTopOnly],
-            haptic: false,
-            onTap: () async {
-              final next = await chooseSetting(
-                  context, title, choices, doubleTapTopOnly);
-              if (!context.mounted ||
-                  next == null ||
-                  next == doubleTapTopOnly) {
-                return;
-              }
-              setNavigationOption(
-                  NavigationOption.bottomDoubleTapTopOnly, next);
+            title: strings.bottomTabCurrentIconTap,
+            choices: {
+              false: strings.bottomTabTapSingleTopDoubleRefresh,
+              true: strings.bottomTabTapDoubleTopOnly,
             },
+            current: doubleTapTopOnly,
+            haptic: false,
+            onPick: (next) async => setNavigationOption(
+                NavigationOption.bottomDoubleTapTopOnly, next),
           );
         },
       );
 
-  Widget _topTabDoubleTapSetting() =>
-      ValueListenableBuilder<TopTabDoubleTapMode>(
-        valueListenable: TopTabDoubleTapSettings.mode,
-        builder: (context, mode, _) {
-          final strings = shellStrings(context);
-          final title = strings.topTabDoubleTapSetting;
-          final choices = {
-            TopTabDoubleTapMode.scrollAndRefresh:
-                strings.topTabDoubleTapScrollAndRefresh,
-            TopTabDoubleTapMode.refreshAtTopOnly:
-                strings.topTabDoubleTapRefreshAtTop,
-            TopTabDoubleTapMode.scrollOnly: strings.topTabDoubleTapScrollOnly,
-            TopTabDoubleTapMode.off: strings.topTabDoubleTapOff,
-          };
-          return AppRow(
-            icon: Icons.vertical_align_top_rounded,
-            title: title,
-            value: choices[mode],
-            haptic: false,
-            onTap: () async {
-              final next = await chooseSetting(context, title, choices, mode);
-              if (!context.mounted || next == null || next == mode) return;
-              await saveSettings(
-                context,
-                () => TopTabDoubleTapSettings.setMode(next),
-                strings.settingsSaveFailed,
-              );
-            },
-          );
+  Widget _topTabDoubleTapSetting() => _valueChoiceSetting<TopTabDoubleTapMode>(
+        listenable: TopTabDoubleTapSettings.mode,
+        icon: Icons.vertical_align_top_rounded,
+        title: (strings) => strings.topTabDoubleTapSetting,
+        choices: (strings) => {
+          TopTabDoubleTapMode.scrollAndRefresh:
+              strings.topTabDoubleTapScrollAndRefresh,
+          TopTabDoubleTapMode.refreshAtTopOnly:
+              strings.topTabDoubleTapRefreshAtTop,
+          TopTabDoubleTapMode.scrollOnly: strings.topTabDoubleTapScrollOnly,
+          TopTabDoubleTapMode.off: strings.topTabDoubleTapOff,
         },
+        write: TopTabDoubleTapSettings.setMode,
       );
 
-  Widget _detailActionBarSetting() =>
-      ValueListenableBuilder<DetailActionBarSide>(
-        valueListenable: DetailActionBarSettings.side,
-        builder: (context, side, _) {
-          final strings = shellStrings(context);
-          final title = strings.detailActionBarPosition;
-          final choices = {
-            DetailActionBarSide.right: strings.detailActionBarBottomRight,
-            DetailActionBarSide.left: strings.detailActionBarBottomLeft,
-          };
-          return AppRow(
-            icon: Icons.dock_outlined,
-            title: title,
-            value: choices[side],
-            haptic: false,
-            onTap: () async {
-              final next = await chooseSetting(context, title, choices, side);
-              if (!context.mounted || next == null || next == side) return;
-              await saveSettings(
-                context,
-                () => DetailActionBarSettings.setSide(next),
-                strings.settingsSaveFailed,
-              );
-            },
-          );
+  Widget _detailActionBarSetting() => _valueChoiceSetting<DetailActionBarSide>(
+        listenable: DetailActionBarSettings.side,
+        icon: Icons.dock_outlined,
+        title: (strings) => strings.detailActionBarPosition,
+        choices: (strings) => {
+          DetailActionBarSide.right: strings.detailActionBarBottomRight,
+          DetailActionBarSide.left: strings.detailActionBarBottomLeft,
         },
+        write: DetailActionBarSettings.setSide,
       );
 
-  Widget hapticsSetting() => ValueListenableBuilder<AppHapticMode>(
-        valueListenable: AppHaptics.mode,
-        builder: (context, mode, _) {
-          final strings = shellStrings(context);
-          final labels = {
-            AppHapticMode.tiered: strings.hapticTiered,
-            AppHapticMode.all: strings.hapticAll,
-            AppHapticMode.minimal: strings.hapticMinimal,
-            AppHapticMode.off: strings.hapticOff,
-          };
-          return AppRow(
-            icon: Icons.vibration_rounded,
-            title: strings.settingsHaptics,
-            value: labels[mode],
-            haptic: false,
-            onTap: () async {
-              final next = await showAppActionSheet<AppHapticMode>(
-                context,
-                title: strings.settingsHaptics,
-                actions: [
-                  for (final entry in labels.entries)
-                    AppSheetAction(
-                      value: entry.key,
-                      label: entry.value,
-                      selected: entry.key == mode,
-                    ),
-                ],
-              );
-              if (context.mounted && next != null && next != mode) {
-                await saveSettings(context, () => AppHaptics.setMode(next),
-                    strings.settingsSaveFailed);
-              }
-            },
-          );
+  Widget hapticsSetting() => _valueChoiceSetting<AppHapticMode>(
+        listenable: AppHaptics.mode,
+        icon: Icons.vibration_rounded,
+        title: (strings) => strings.settingsHaptics,
+        choices: (strings) => {
+          AppHapticMode.tiered: strings.hapticTiered,
+          AppHapticMode.all: strings.hapticAll,
+          AppHapticMode.minimal: strings.hapticMinimal,
+          AppHapticMode.off: strings.hapticOff,
         },
+        write: AppHaptics.setMode,
+        selectionFeedback: false,
       );
 
   Widget textSizeSettings(ReadingTextSettings settings) =>
@@ -261,75 +276,57 @@ extension ShellSettingsSheets on ClientShellController {
         listenable: settings,
         builder: (context, _) {
           final strings = shellStrings(context);
-          final choices = {
-            TimelineImageLoading.always: strings.settingsImagesAlways,
-            TimelineImageLoading.wifiOnly: strings.settingsImagesWifi,
-            TimelineImageLoading.off: strings.settingsOff,
-          };
-          return AppRow(
+          return _choiceRow<TimelineImageLoading>(
+            context,
             icon: Icons.image_outlined,
             title: strings.settingsImageLoading,
-            value: choices[settings.loading],
-            onTap: () async {
-              final next = await chooseSetting(
-                context,
-                strings.settingsImageLoading,
-                choices,
-                settings.loading,
-              );
-              if (context.mounted && next != null) {
-                await saveSettings(context, () => settings.setLoading(next),
-                    strings.timelineImagePreferenceFailed);
-              }
+            choices: {
+              TimelineImageLoading.always: strings.settingsImagesAlways,
+              TimelineImageLoading.wifiOnly: strings.settingsImagesWifi,
+              TimelineImageLoading.off: strings.settingsOff,
             },
+            current: settings.loading,
+            skipUnchanged: false,
+            onPick: (next) => saveSettings(
+              context,
+              () => settings.setLoading(next),
+              strings.timelineImagePreferenceFailed,
+            ),
           );
         },
       );
 
-  Widget _timelineImageLayout(TimelineImageSettings settings) =>
-      ListenableBuilder(
-        listenable: settings,
-        builder: (context, _) {
-          final strings = shellStrings(context);
-          return AppSwitchRow(
-            icon: Icons.crop_square_rounded,
-            title: strings.settingsSquareSingleImage,
-            value: settings.squareSingleImage,
-            onChanged: (value) => saveSettings(
-                context,
-                () => settings.setSquareSingleImage(value),
-                strings.timelineImageLayoutSaveFailed),
-          );
-        },
+  Widget _timelineImageLayout(TimelineImageSettings settings,
+          AppLocalizations strings) =>
+      _listenableSwitch(
+        settings,
+        strings.settingsSquareSingleImage,
+        () => settings.squareSingleImage,
+        settings.setSquareSingleImage,
+        icon: Icons.crop_square_rounded,
+        failure: strings.timelineImageLayoutSaveFailed,
       );
 
   Widget languageSetting(BuildContext context) {
     final strings = shellStrings(context);
     return ListenableBuilder(
       listenable: AppLanguage.instance,
-      builder: (context, _) {
-        final choices = {
+      builder: (context, _) => _choiceRow<String>(
+        context,
+        icon: Icons.language,
+        title: strings.settingsInterfaceLanguage,
+        choices: {
           'system': ui(context, Copy.systemDefault),
           'zh': ui(context, Copy.languageChinese),
           'en': ui(context, Copy.languageEnglish),
-        };
-        final current = AppLanguage.instance.selection;
-        return AppRow(
-          icon: Icons.language,
-          title: strings.settingsInterfaceLanguage,
-          value: choices[current],
-          onTap: () async {
-            final value = await chooseSetting(
-                context, strings.settingsInterfaceLanguage, choices, current);
-            if (context.mounted && value != null && value != current) {
-              await saveSettings(
-                  context,
-                  () => AppLanguage.instance.select(value),
-                  ui(context, Copy.couldNotSaveLanguagePreferencePleaseTry));
-            }
-          },
-        );
-      },
+        },
+        current: AppLanguage.instance.selection,
+        onPick: (value) => saveSettings(
+          context,
+          () => AppLanguage.instance.select(value),
+          ui(context, Copy.couldNotSaveLanguagePreferencePleaseTry),
+        ),
+      ),
     );
   }
 
@@ -382,19 +379,22 @@ extension ShellSettingsSheets on ClientShellController {
   List<Widget> settingsSections(AppLocalizations strings, String query,
       List<(String?, List<(String, Widget)>)> sections) {
     final needle = query.trim().toLowerCase();
-    final tokens = needle.split(RegExp(r'\s+'));
+    final tokens = needle.isEmpty
+        ? const <String>[]
+        : needle.split(_settingsSearchSeparator);
     bool matchesSettingsSearch(String keys) {
-      if (needle.isEmpty) return true;
       final haystack = keys.toLowerCase();
       return tokens.every(haystack.contains);
     }
 
     final result = <Widget>[];
     for (final (title, items) in sections) {
-      final visible = [
-        for (final (keys, row) in items)
-          if (matchesSettingsSearch('${title ?? ''} $keys')) row,
-      ];
+      final visible = tokens.isEmpty
+          ? [for (final (_, row) in items) row]
+          : [
+              for (final (keys, row) in items)
+                if (matchesSettingsSearch('${title ?? ''} $keys')) row,
+            ];
       if (visible.isEmpty) continue;
       if (result.isNotEmpty) result.add(const SizedBox(height: 18));
       result.add(AppSection(title: title, children: visible));
@@ -421,10 +421,11 @@ extension ShellSettingsSheets on ClientShellController {
   }
 
   Future<T?> chooseSetting<T>(BuildContext context, String title,
-          Map<T, String> choices, T current) =>
+          Map<T, String> choices, T current,
+          {bool selectionFeedback = true}) =>
       showAppActionSheet(context,
           title: title,
-          selectionFeedback: true,
+          selectionFeedback: selectionFeedback,
           actions: [
             for (final entry in choices.entries)
               AppSheetAction(
@@ -433,66 +434,46 @@ extension ShellSettingsSheets on ClientShellController {
                   selected: entry.key == current),
           ]);
 
+  (String, Widget) _deviceSettingRow(
+    String title,
+    String keywords,
+    ValueListenable<bool> setting,
+    Future<void> Function(bool) write,
+    IconData icon,
+  ) =>
+      ('$title $keywords', deviceSwitch(title, setting, write, icon: icon));
+
   List<(String, Widget)> feedSettingsRows(
       BuildContext context, AppLocalizations strings) {
     final imageSettings = TimelineImageScope.of(context);
     final identity = IdentityDisplayScope.of(context);
-    return <(String, Widget)>[
-      (
-        '${strings.settingsAutoRefreshOnColdStart} 冷启动 启动 打开 自动 刷新 不自动刷新 手动 cold start auto refresh',
-        deviceSwitch(
-          strings.settingsAutoRefreshOnColdStart,
+    return [
+      _deviceSettingRow(strings.settingsAutoRefreshOnColdStart,
+          '冷启动 启动 打开 自动 刷新 不自动刷新 手动 cold start auto refresh',
           FeedRefreshSettings.autoRefreshOnColdStart,
-          FeedRefreshSettings.setAutoRefreshOnColdStart,
-          icon: Icons.refresh_rounded,
-        )
-      ),
-      (
-        '${strings.settingsGroupReposts} repost group 转发 合并 分组',
-        deviceSwitch(
-          strings.settingsGroupReposts,
+          FeedRefreshSettings.setAutoRefreshOnColdStart, Icons.refresh_rounded),
+      _deviceSettingRow(strings.settingsGroupReposts,
+          'repost group 转发 合并 分组',
           RepostGroupingSettings.enabled,
-          RepostGroupingSettings.setEnabled,
-          icon: Icons.repeat_rounded,
-        )
-      ),
-      (
-        '${strings.settingsShowFeedActions} 转评赞 转发 评论 点赞 actions buttons',
-        deviceSwitch(
-          strings.settingsShowFeedActions,
+          RepostGroupingSettings.setEnabled, Icons.repeat_rounded),
+      _deviceSettingRow(strings.settingsShowFeedActions,
+          '转评赞 转发 评论 点赞 actions buttons',
           FeedActionsSettings.enabled,
-          FeedActionsSettings.setEnabled,
-          icon: Icons.favorite_border_rounded,
-        )
-      ),
-      (
-        '${strings.settingsShowIpLocation} ip location 属地 归属地',
-        deviceSwitch(
-          strings.settingsShowIpLocation,
+          FeedActionsSettings.setEnabled, Icons.favorite_border_rounded),
+      _deviceSettingRow(strings.settingsShowIpLocation,
+          'ip location 属地 归属地',
           IpLocationSettings.enabled,
-          IpLocationSettings.setEnabled,
-          icon: Icons.location_on_outlined,
-        )
-      ),
+          IpLocationSettings.setEnabled, Icons.location_on_outlined),
       (
         '${strings.showMembershipBadges} member badge vip 会员 徽章',
-        ListenableBuilder(
-          listenable: identity,
-          builder: (context, _) => AppSwitchRow(
-            icon: Icons.workspace_premium_outlined,
-            title: strings.showMembershipBadges,
-            value: identity.showMembership,
-            onChanged: (show) => saveSettings(
-                context,
-                () => identity.setShowMembership(show),
-                strings.settingsSaveFailed),
-          ),
-        )
+        _listenableSwitch(identity, strings.showMembershipBadges,
+            () => identity.showMembership, identity.setShowMembership,
+            icon: Icons.workspace_premium_outlined),
       ),
       if (imageSettings != null)
         (
           '${strings.settingsSquareSingleImage} square single image 图片 单图 方形',
-          _timelineImageLayout(imageSettings)
+          _timelineImageLayout(imageSettings, strings)
         ),
       (
         '${strings.settingsShowTrending} trending hot search 热搜 热门 趋势',
@@ -510,24 +491,14 @@ extension ShellSettingsSheets on ClientShellController {
             builder: (_) => SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 for (final (option, label) in [
-                  (
-                    ReadingPositionOption.home,
-                    strings.settingsHomeReadingPosition
-                  ),
-                  (
-                    ReadingPositionOption.profileRecording,
-                    strings.settingsProfileRecording
-                  ),
-                  (
-                    ReadingPositionOption.profilePrompt,
-                    strings.settingsProfilePrompt
-                  ),
+                  (ReadingPositionOption.home, strings.settingsHomeReadingPosition),
+                  (ReadingPositionOption.profileRecording, strings.settingsProfileRecording),
+                  (ReadingPositionOption.profilePrompt, strings.settingsProfilePrompt),
                 ])
                   deviceSwitch(
                       label,
                       ReadingPositionSettings.enabled(option),
-                      (value) =>
-                          ReadingPositionSettings.setEnabled(option, value)),
+                      (value) => ReadingPositionSettings.setEnabled(option, value)),
               ]),
             ),
           ),
@@ -536,106 +507,57 @@ extension ShellSettingsSheets on ClientShellController {
     ];
   }
 
-  List<(String, Widget)> videoSettingsRows(AppLocalizations strings) {
-    return <(String, Widget)>[
-      (
-        '${strings.settingsAutoPlayVideo} video autoplay auto play start 点进 打开 视频 自动 播放 不自动播放 手动',
-        deviceSwitch(
-          strings.settingsAutoPlayVideo,
-          VideoPlaybackSettings.autoPlayVideo,
-          VideoPlaybackSettings.setAutoPlayVideo,
-          icon: Icons.play_arrow_rounded,
-        )
-      ),
-      (
-        '${strings.settingsMuteVideo} video mute silent 视频 静音 播放',
-        deviceSwitch(
-          strings.settingsMuteVideo,
-          VideoPlaybackSettings.muteVideo,
-          VideoPlaybackSettings.setMuteVideo,
-          icon: Icons.volume_off_outlined,
-        )
-      ),
-      (
-        '${strings.settingsMuteLiveStream} live stream mute silent sound audio 直播 静音 默认 声音 播放',
-        deviceSwitch(
-          strings.settingsMuteLiveStream,
-          VideoPlaybackSettings.muteLiveStream,
-          VideoPlaybackSettings.setMuteLiveStream,
-          icon: Icons.live_tv_rounded,
-        )
-      ),
-      (
-        '${strings.settingsLoopVideo} video loop repeat 视频 循环 重复 播放',
-        deviceSwitch(
-          strings.settingsLoopVideo,
-          VideoPlaybackSettings.loopVideo,
-          VideoPlaybackSettings.setLoopVideo,
-          icon: Icons.loop_rounded,
-        )
-      ),
-      (
-        '${strings.settingsMuteLivePhoto} live photo mute silent 实况 照片 动态图 静音',
-        deviceSwitch(
-          strings.settingsMuteLivePhoto,
-          VideoPlaybackSettings.muteLivePhoto,
-          VideoPlaybackSettings.setMuteLivePhoto,
-          icon: Icons.motion_photos_off_outlined,
-        )
-      ),
-      (
-        '${strings.settingsVideoGestures} video gesture brightness volume seek 视频 手势 亮度 音量 快进 倍速',
-        deviceSwitch(
-          strings.settingsVideoGestures,
-          VideoPlaybackSettings.gesturesEnabled,
-          VideoPlaybackSettings.setGesturesEnabled,
-          icon: Icons.gesture_rounded,
-        )
-      ),
-    ];
-  }
+  List<(String, Widget)> videoSettingsRows(AppLocalizations strings) => [
+        _deviceSettingRow(strings.settingsAutoPlayVideo,
+            'video autoplay auto play start 点进 打开 视频 自动 播放 不自动播放 手动',
+            VideoPlaybackSettings.autoPlayVideo,
+            VideoPlaybackSettings.setAutoPlayVideo, Icons.play_arrow_rounded),
+        _deviceSettingRow(strings.settingsMuteVideo,
+            'video mute silent 视频 静音 播放',
+            VideoPlaybackSettings.muteVideo,
+            VideoPlaybackSettings.setMuteVideo, Icons.volume_off_outlined),
+        _deviceSettingRow(strings.settingsMuteLiveStream,
+            'live stream mute silent sound audio 直播 静音 默认 声音 播放',
+            VideoPlaybackSettings.muteLiveStream,
+            VideoPlaybackSettings.setMuteLiveStream, Icons.live_tv_rounded),
+        _deviceSettingRow(strings.settingsLoopVideo,
+            'video loop repeat 视频 循环 重复 播放',
+            VideoPlaybackSettings.loopVideo,
+            VideoPlaybackSettings.setLoopVideo, Icons.loop_rounded),
+        _deviceSettingRow(strings.settingsMuteLivePhoto,
+            'live photo mute silent 实况 照片 动态图 静音',
+            VideoPlaybackSettings.muteLivePhoto,
+            VideoPlaybackSettings.setMuteLivePhoto,
+            Icons.motion_photos_off_outlined),
+        _deviceSettingRow(strings.settingsVideoGestures,
+            'video gesture brightness volume seek 视频 手势 亮度 音量 快进 倍速',
+            VideoPlaybackSettings.gesturesEnabled,
+            VideoPlaybackSettings.setGesturesEnabled, Icons.gesture_rounded),
+      ];
 
-  List<(String, Widget)> navigationSettingsRows(AppLocalizations strings) {
-    return <(String, Widget)>[
-      (
-        '${strings.tabHorizontalSwipe} home messages profile me search detail tab horizontal swipe 首页 消息 个人主页 我的 搜索 详情 标签 横滑 滑动切换',
-        deviceSwitch(
-          strings.tabHorizontalSwipe,
-          TabSwipeSettings.enabled,
-          TabSwipeSettings.setEnabled,
-          icon: Icons.swipe_rounded,
-        )
-      ),
-      (
-        '${strings.bottomTabCurrentIconTap} ${strings.bottomTabTapSingleTopDoubleRefresh} ${strings.bottomTabTapDoubleTopOnly} bottom tab tap double top refresh 底栏 图标 单击 双击 返回 顶部 刷新',
-        _bottomTabTapSetting()
-      ),
-      (
-        '${strings.topTabDoubleTapSetting} top bar tab double tap scroll refresh 顶栏 顶部 导航栏 标签 tab 双击 返回 顶部 回顶 刷新',
-        _topTabDoubleTapSetting()
-      ),
-      (
-        '${strings.detailActionBarPosition} detail action bar side 详情 操作栏 左右 位置',
-        _detailActionBarSetting()
-      ),
-      (
-        '${strings.longPressToCompose} long press compose 长按 发帖 发布 长按才打开新微博',
-        deviceSwitch(
-          strings.longPressToCompose,
-          composeGuard,
-          setLongPressToCompose,
-          icon: Icons.edit_outlined,
-        )
-      ),
-      (
-        '${strings.longPressToRepostAndComment} long press repost comment like feed 长按 转发 评论 点赞 转评赞 信息流 误触',
-        deviceSwitch(
-          strings.longPressToRepostAndComment,
-          FeedActionsSettings.longPressActions,
-          FeedActionsSettings.setLongPressActions,
-          icon: Icons.comment_outlined,
-        )
-      ),
-    ];
-  }
+  List<(String, Widget)> navigationSettingsRows(AppLocalizations strings) => [
+        _deviceSettingRow(strings.tabHorizontalSwipe,
+            'home messages profile me search detail tab horizontal swipe 首页 消息 个人主页 我的 搜索 详情 标签 横滑 滑动切换',
+            TabSwipeSettings.enabled,
+            TabSwipeSettings.setEnabled, Icons.swipe_rounded),
+        (
+          '${strings.bottomTabCurrentIconTap} ${strings.bottomTabTapSingleTopDoubleRefresh} ${strings.bottomTabTapDoubleTopOnly} bottom tab tap double top refresh 底栏 图标 单击 双击 返回 顶部 刷新',
+          _bottomTabTapSetting()
+        ),
+        (
+          '${strings.topTabDoubleTapSetting} top bar tab double tap scroll refresh 顶栏 顶部 导航栏 标签 tab 双击 返回 顶部 回顶 刷新',
+          _topTabDoubleTapSetting()
+        ),
+        (
+          '${strings.detailActionBarPosition} detail action bar side 详情 操作栏 左右 位置',
+          _detailActionBarSetting()
+        ),
+        _deviceSettingRow(strings.longPressToCompose,
+            'long press compose 长按 发帖 发布 长按才打开新微博',
+            composeGuard, setLongPressToCompose, Icons.edit_outlined),
+        _deviceSettingRow(strings.longPressToRepostAndComment,
+            'long press repost comment like feed 长按 转发 评论 点赞 转评赞 信息流 误触',
+            FeedActionsSettings.longPressActions,
+            FeedActionsSettings.setLongPressActions, Icons.comment_outlined),
+      ];
 }

@@ -1,9 +1,14 @@
+import '../performance/fast_patterns.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/copy.dart';
 import 'feed_data.dart';
 import 'post_snapshot.dart';
 
 export 'feed_data.dart' show FavoriteTag;
+
+final RegExp _tagNamePattern = RegExp(r'^[一-龥\w:]+$');
+final RegExp _tagSeparatorPattern = RegExp(r'[,\r\n]');
+final RegExp _tagIdPattern = RegExp(r'^(?:0|-1|[1-9]\d*)$');
 
 enum AccountLibraryError implements CopyMessage {
   unableToLoadBookmarks,
@@ -41,7 +46,7 @@ FavoriteTagNameError? favoriteTagNameError(String name) {
   final length =
       name.codeUnits.fold(0, (total, unit) => total + (unit > 255 ? 2 : 1));
   if (length > 24) return FavoriteTagNameError.tooLong;
-  if (!RegExp(r'^[一-龥\w:]+$').hasMatch(name)) {
+  if (!_tagNamePattern.hasMatch(name)) {
     return FavoriteTagNameError.characters;
   }
   return null;
@@ -96,7 +101,7 @@ class AccountLibraryApi {
   }
 
   int _page(String uid, String scope, FeedCursor? cursor) {
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(uid))
+    if (!isPositiveNumericId(uid))
       throw const FeedException(Copy.invalidUserId);
     if (cursor == null) return 1;
     final page = integer(cursor.parameters['page']);
@@ -123,8 +128,8 @@ class AccountLibraryApi {
       String id, Map<String, String> fields) async {
     final post = postForm;
     if (post == null ||
-        !RegExp(r'^[1-9]\d*$').hasMatch(uid) ||
-        !RegExp(r'^[1-9]\d*$').hasMatch(id)) {
+        !isPositiveNumericId(uid) ||
+        !isPositiveNumericId(id)) {
       throw const FeedException(Copy.favoriteTagsUnavailable);
     }
     final before = generation?.call();
@@ -151,7 +156,7 @@ class AccountLibraryApi {
     }
     final result = await _writeTag(uid, 'update_batch', id, {'tag': name});
     final newId = '${asMap(result['data'])['id'] ?? ''}';
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(newId)) {
+    if (!isPositiveNumericId(newId)) {
       throw const FeedException(Copy.unableToConfirmTheResultRefreshBefore);
     }
     return newId;
@@ -168,7 +173,7 @@ class AccountLibraryApi {
     if (names.length > 2 ||
         names.toSet().length != names.length ||
         names
-            .any((name) => name.isEmpty || name.contains(RegExp(r'[,\r\n]')))) {
+            .any((name) => name.isEmpty || name.contains(_tagSeparatorPattern))) {
       throw const FeedException(Copy.favoriteTagsUnavailable);
     }
     final result = await _writeTag(uid, 'update', postId, {
@@ -227,7 +232,7 @@ class AccountLibraryApi {
 
   Future<FeedPage> fetch(AccountLibraryTab tab, String uid, FeedCursor? cursor,
       {String tagId = '0'}) async {
-    if (!RegExp(r'^(?:0|-1|[1-9]\d*)$').hasMatch(tagId) ||
+    if (!_tagIdPattern.hasMatch(tagId) ||
         tab == AccountLibraryTab.likes && tagId != '0')
       throw const FeedException(Copy.favoriteTagsUnavailable);
     final scope = '${tab.name}:$tagId';
@@ -254,8 +259,7 @@ class AccountLibraryApi {
       for (final row in rows) {
         final raw = asMap(row);
         if (integer(raw['deleted']) == 1) continue;
-        if (!RegExp(r'^[1-9]\d*$')
-                .hasMatch('${raw['idstr'] ?? raw['id'] ?? ''}') ||
+        if (!isPositiveNumericId('${raw['idstr'] ?? raw['id'] ?? ''}') ||
             (raw['text_raw'] is! String && raw['text'] is! String)) {
           throw FeedException(tab.readError);
         }

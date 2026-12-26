@@ -35,8 +35,10 @@ class FeedController extends ChangeNotifier {
   String? _lastPrependBoundaryId;
   String? get lastPrependBoundaryId => _lastPrependBoundaryId;
   int _restoreRevision = 0;
+  int _sessionRestoreRevision = 0;
   String? get readingOwner => _owner;
   int get readingRevision => _restoreRevision;
+  int get sessionRestoreRevision => _sessionRestoreRevision;
   String? get readingAnchor => _timeline.anchor;
   bool hasGapBefore(String id) => _timeline.gaps.containsKey(id);
   bool canFillGap(String id) => _timeline.gaps[id] != null;
@@ -49,9 +51,12 @@ class FeedController extends ChangeNotifier {
   Set<String> _timelineGapIds = const {};
   Set<String> get timelineGapIds => _timelineGapIds;
 
+  Set<String> _timelinePostIds = const {};
+
   void _publishTimelinePosts() {
     if (!listEquals(_posts, _timeline.posts)) {
       _posts = List.unmodifiable(_timeline.posts);
+      _timelinePostIds = {for (final post in _posts) post.id};
     }
     final gaps = _timeline.gaps.keys.toSet();
     if (!setEquals(gaps, _timelineGapIds)) {
@@ -60,7 +65,7 @@ class FeedController extends ChangeNotifier {
     _gapErrors.removeWhere((id, _) => !_timeline.gaps.containsKey(id));
   }
 
-  Future<void> restoreTimeline(String? uid) async {
+  Future<void> restoreTimeline(String? uid, {bool snapToNewest = false}) async {
     if (_disposed ||
         readingStore == null ||
         (uid == _owner && _pendingRestoreOwner == null)) {
@@ -80,7 +85,11 @@ class FeedController extends ChangeNotifier {
       if (_disposed || revision != _restoreRevision) return;
       _owner = uid;
       _pendingRestoreOwner = null;
+      _sessionRestoreRevision++;
       _timeline.restore(data, decodedPosts: posts);
+      if (snapToNewest && _timeline.posts.isNotEmpty) {
+        _timeline.anchor = _timeline.posts.first.id;
+      }
       _publishTimelinePosts();
       _next = _timeline.older;
       notifyListeners();
@@ -94,7 +103,7 @@ class FeedController extends ChangeNotifier {
         id == _timeline.anchor ||
         !ReadingPositionSettings.enabled(ReadingPositionOption.home).value)
       return;
-    if (!_posts.any((post) => post.id == id)) return;
+    if (!_timelinePostIds.contains(id)) return;
     _timeline.anchor = id;
     unawaited(readingStore!.saveTimelineAnchor(_owner!, readingKey, id));
   }
@@ -201,6 +210,7 @@ class FeedController extends ChangeNotifier {
     }
     final cursor = refresh ? null : (gap == null ? _next : _timeline.gaps[gap]);
     var activeGap = gap;
+    var timelineChanged = false;
     _lastGap = gap;
     _lastWasRefresh = refresh;
     _loadingGapId = gap;
@@ -228,6 +238,7 @@ class FeedController extends ChangeNotifier {
             ? FeedPage(posts: result.posts)
             : result;
         final previousHead = _timeline.posts.firstOrNull?.id;
+        final catchUpBoundary = _timeline.chronologicalHeadId;
         final previousSecond =
             _timeline.posts.length > 1 ? _timeline.posts[1].id : null;
         final previousAnchor = _timeline.anchor ?? previousHead;
@@ -292,30 +303,29 @@ class FeedController extends ChangeNotifier {
         _next = _timeline.older;
         loadedPages = refresh ? 1 : loadedPages + 1;
         if (refresh) lastRefreshedAt = DateTime.now();
-        _persist();
+        timelineChanged = true;
         // Only follow the new boundary, leaving older gaps for manual loading.
-        if (refresh && previousHead != null) {
+        if (refresh && catchUpBoundary != null) {
           final pageLimit = timelineRefreshPageLimit;
           final seen = <String>{};
           for (var count = 1; count < pageLimit; count++) {
-            final next = _timeline.gaps[previousHead];
+            final next = _timeline.gaps[catchUpBoundary];
             if (next == null || !seen.add(next.parameters.toString())) break;
             _lastWasRefresh = false;
-            _lastGap = previousHead;
-            activeGap = previousHead;
-            _loadingGapId = previousHead;
-            _gapErrors.remove(previousHead);
+            _lastGap = catchUpBoundary;
+            activeGap = catchUpBoundary;
+            _loadingGapId = catchUpBoundary;
+            _gapErrors.remove(catchUpBoundary);
             final extra = await load(next);
             if (_disposed || generation != _generation) return;
             _timeline.fill(
-                previousHead,
+                catchUpBoundary,
                 extra.next?.sameAs(next) == true
                     ? FeedPage(posts: extra.posts)
                     : extra);
             _publishTimelinePosts();
             _next = _timeline.older;
             loadedPages++;
-            _persist();
           }
         }
         return;
@@ -382,6 +392,8 @@ class FeedController extends ChangeNotifier {
     } finally {
       span?.finish(DiagnosticOutcome.cancelled);
       if (!_disposed && generation == _generation) {
+        // A failed catch-up still leaves the earlier pages worth keeping.
+        if (timelineChanged) _persist();
         loading = false;
         refreshing = false;
         _loadingGapId = null;
@@ -417,6 +429,7 @@ class FeedController extends ChangeNotifier {
     _generation++;
     _completeActiveRefresh();
     _restoreRevision++;
+    _sessionRestoreRevision++;
     _standardRefreshRevision++;
     _owner = null;
     _pendingRestoreOwner = null;
@@ -427,6 +440,7 @@ class FeedController extends ChangeNotifier {
     _loadingGapId = null;
     _gapErrors.clear();
     _posts = const [];
+    _timelinePostIds = const {};
     _timelineGapIds = const {};
     _next = null;
     error = null;

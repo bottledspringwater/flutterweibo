@@ -264,7 +264,7 @@ mixin AccountSwitchingHelper
           returnToHome: switched, reuseAccount: accountSession.isLoggedIn);
     }
     if (mounted && pendingWelcomeCheck && !changingSession) {
-      unawaited(maybeShowWelcome());
+      unawaited(maybeShowWelcome().catchError((Object _) {}));
     }
   }
 
@@ -381,11 +381,11 @@ mixin AccountSwitchingHelper
       if (completedLogin &&
           uid != null &&
           desktopSession.loginFingerprint == null) {
-        unawaited(renewDesktopSession(uid));
+        unawaited(renewDesktopSession(uid).catchError((Object _) => false));
       }
     }
     if (mounted && pendingWelcomeCheck && !changingSession) {
-      unawaited(maybeShowWelcome());
+      unawaited(maybeShowWelcome().catchError((Object _) {}));
     }
   }
 
@@ -441,7 +441,7 @@ mixin AccountSwitchingHelper
     }
     if (mounted && handoffStarted) await restore();
     if (mounted && pendingWelcomeCheck && !changingSession) {
-      unawaited(maybeShowWelcome());
+      unawaited(maybeShowWelcome().catchError((Object _) {}));
     }
   }
 

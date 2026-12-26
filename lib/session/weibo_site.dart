@@ -2,6 +2,8 @@ import 'dart:io' show HttpHeaders;
 
 import 'package:flutter/foundation.dart' show TargetPlatform;
 
+final _leadingDot = RegExp(r'^\.');
+
 enum WeiboSite {
   mobile('m.weibo.cn', 'weibo.cn', '移动微博'),
   desktop('weibo.com', 'weibo.com', '桌面微博');
@@ -12,7 +14,7 @@ enum WeiboSite {
   final String label;
   String get origin => 'https://$host/';
   bool acceptsDomain(String? domain) {
-    final value = domain?.replaceFirst(RegExp(r'^\.'), '') ?? host;
+    final value = domain?.replaceFirst(_leadingDot, '') ?? host;
     return value == host || value == cookieDomain;
   }
 

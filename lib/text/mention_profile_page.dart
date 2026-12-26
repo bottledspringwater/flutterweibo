@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../detail/post_detail_api.dart';
 import '../feed/feed_data.dart';
 import '../l10n/ui_text.dart';
+import '../performance/fast_patterns.dart';
 import '../profile/profile_page.dart';
 import '../search/search_api.dart';
 import '../search/search_page.dart';
@@ -18,8 +19,7 @@ class MentionUserResolver {
     final result = await api.search(name, SearchKind.users);
     final exact = <String, SearchUser>{
       for (final user in result.users)
-        if (user.name == name && RegExp(r'^[1-9]\d*$').hasMatch(user.uid))
-          user.uid: user,
+        if (user.name == name && isPositiveNumericId(user.uid)) user.uid: user,
     };
     return exact.length == 1 ? exact.values.single : null;
   }

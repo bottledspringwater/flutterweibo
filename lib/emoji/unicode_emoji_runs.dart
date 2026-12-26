@@ -8,18 +8,20 @@ typedef UnicodeTextRun = ({String text, UnicodeTextRunKind kind});
 /// that would otherwise be shaped in the same font as the base.
 List<String> splitUnicodeClusters(String text) {
   if (text.isEmpty) return const [];
-  final raw = text.characters.toList(growable: false);
+  final clusters = text.characters.iterator;
   final merged = <String>[];
-  var i = 0;
-  while (i < raw.length) {
-    var current = raw[i];
-    while (i + 1 < raw.length && _shouldJoinEmojiCluster(current, raw[i + 1])) {
-      current += raw[i + 1];
-      i++;
+  if (!clusters.moveNext()) return merged;
+  var current = clusters.current;
+  while (clusters.moveNext()) {
+    final next = clusters.current;
+    if (_shouldJoinEmojiCluster(current, next)) {
+      current += next;
+    } else {
+      _splitTrailingCrossScriptMarks(current, merged);
+      current = next;
     }
-    _splitTrailingCrossScriptMarks(current, merged);
-    i++;
   }
+  _splitTrailingCrossScriptMarks(current, merged);
   return merged;
 }
 
@@ -135,12 +137,14 @@ void _splitTrailingCrossScriptMarks(String cluster, List<String> out) {
 
 bool _shouldJoinEmojiCluster(String left, String right) {
   if (left.isEmpty || right.isEmpty) return false;
-  if (!left.runes.any(_isEmojiOrFuturePictograph)) return false;
-  if (left.endsWith('\u200D')) {
-    return _isEmojiOrFuturePictograph(right.runes.first) ||
-        _isZwjTrailingSymbol(right.runes.first);
-  }
+  if (left.length == 1
+      ? !_isEmojiOrFuturePictograph(left.codeUnitAt(0))
+      : !left.runes.any(_isEmojiOrFuturePictograph)) return false;
   final nextFirst = right.runes.first;
+  if (left.endsWith('\u200D')) {
+    return _isEmojiOrFuturePictograph(nextFirst) ||
+        _isZwjTrailingSymbol(nextFirst);
+  }
   if (_isEmojiModifier(nextFirst) ||
       nextFirst == 0xFE0F ||
       nextFirst == 0x20E3) {
@@ -158,15 +162,16 @@ bool _shouldJoinEmojiCluster(String left, String right) {
 /// Whether [text] contains a grapheme that needs a separate font run.
 bool needsEmojiFontIsolation(String text) {
   if (!_mayNeedEmojiFontIsolation(text)) return false;
-  return splitUnicodeClusters(text).any(
-    (cluster) => classifyUnicodeCluster(cluster) != UnicodeTextRunKind.ordinary,
+  return cachedUnicodeTextRuns(text).any(
+    (run) => run.kind != UnicodeTextRunKind.ordinary,
   );
 }
 
 /// Whether [text] contains a grapheme with emoji presentation.
 bool hasUnicodeEmoji(String text) {
   if (!_mayNeedEmojiFontIsolation(text)) return false;
-  return splitUnicodeClusters(text).any(_isColorEmojiCluster);
+  return cachedUnicodeTextRuns(text)
+      .any((run) => run.kind == UnicodeTextRunKind.colorEmoji);
 }
 
 bool _mayNeedEmojiFontIsolation(String text) {
@@ -194,7 +199,28 @@ List<({String text, bool isEmoji})> splitUnicodeEmojiRuns(String text) => [
 
 /// Groups adjacent graphemes that use the same font treatment.
 List<UnicodeTextRun> splitUnicodeTextRuns(String text) =>
-    _splitRuns(text, classifyUnicodeCluster, UnicodeTextRunKind.ordinary);
+    List.of(cachedUnicodeTextRuns(text));
+
+// Keep only short labels and post snippets. No styles, contexts or callbacks.
+final _runCache = <String, List<UnicodeTextRun>>{};
+
+/// Immutable runs shared by isolation checks and span builders.
+List<UnicodeTextRun> cachedUnicodeTextRuns(String text) {
+  if (text.isEmpty) return const [];
+  final cacheable = text.length <= 512;
+  if (cacheable) {
+    final hit = _runCache[text];
+    if (hit != null) return hit;
+  }
+  final runs = List<UnicodeTextRun>.unmodifiable(
+    _splitRuns(text, classifyUnicodeCluster, UnicodeTextRunKind.ordinary),
+  );
+  if (cacheable) {
+    if (_runCache.length >= 128) _runCache.remove(_runCache.keys.first);
+    _runCache[text] = runs;
+  }
+  return runs;
+}
 
 List<({String text, T kind})> _splitRuns<T>(
   String text,
@@ -228,7 +254,12 @@ bool _isColorEmojiCluster(String cluster) =>
 UnicodeTextRunKind classifyUnicodeCluster(String cluster) {
   if (cluster.isEmpty) return UnicodeTextRunKind.ordinary;
 
-  final first = cluster.runes.first;
+  final first =
+      cluster.length == 1 ? cluster.codeUnitAt(0) : cluster.runes.first;
+  if (cluster.length == 1 &&
+      (first < 0x300 || (first >= 0x4E00 && first <= 0x9FFF))) {
+    return UnicodeTextRunKind.ordinary;
+  }
   if (_isNonEmojiCombiningMark(first) && !cluster.contains('\u20E3')) {
     return UnicodeTextRunKind.combiningMarks;
   }
@@ -239,7 +270,7 @@ UnicodeTextRunKind classifyUnicodeCluster(String cluster) {
   }
   if (cluster.contains('\u20E3') ||
       cluster.contains('\uFE0F') ||
-      _hasEmojiModifier(cluster) ||
+      (cluster.length > 1 && _hasEmojiModifier(cluster)) ||
       _hasEmojiPresentation(first) ||
       _isSmpEmoji(first) ||
       (cluster.contains('\u200D') &&

@@ -9,6 +9,8 @@ import '../../l10n/ui_text.dart';
 
 import 'weibo_primitives_and_text.dart';
 
+final _frequentRequestMessage = RegExp(r'请求(过于|太)?频繁|操作(过于|太)频繁');
+
 enum FeedKind { following, recommended, hot }
 
 enum FeedErrorKind {
@@ -49,7 +51,7 @@ bool restrictedResponse(Map<String, dynamic> json, {bool webIm = false}) {
                   data['url'] is String &&
                   (data['url'] as String).isNotEmpty) ||
               message is String &&
-                  RegExp(r'请求(过于|太)?频繁|操作(过于|太)频繁').hasMatch(message));
+                  _frequentRequestMessage.hasMatch(message));
 }
 
 class FeedException implements Exception {

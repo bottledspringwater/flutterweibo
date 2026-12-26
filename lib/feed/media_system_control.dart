@@ -65,6 +65,7 @@ abstract final class MediaSystemControl {
 
   static final Set<String> _orientationSensorOwners = <String>{};
   static String? _fullscreenOrientationOwner;
+  static int _orientationRevision = 0;
 
   static Future<void> setOrientationSensorFor(
       String owner, bool enabled) async {
@@ -101,6 +102,7 @@ abstract final class MediaSystemControl {
     } else {
       _fullscreenOrientationOwner = owner;
     }
+    final revision = ++_orientationRevision;
     final wire = switch (mode) {
       VideoFullscreenOrientation.systemDefault => 'default',
       VideoFullscreenOrientation.portrait => 'portrait',
@@ -114,6 +116,7 @@ abstract final class MediaSystemControl {
         'immersive': immersive,
       });
     } catch (_) {}
+    if (revision != _orientationRevision) return;
     try {
       await SystemChrome.setEnabledSystemUIMode(
         immersive ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
@@ -237,6 +240,7 @@ abstract final class MediaSystemControl {
     _nowPlayingOwner = null;
     _autoPipOwner = null;
     _orientationSensorOwners.clear();
+    _orientationRevision++;
     _fullscreenOrientationOwner = null;
     physicalOrientation.value = null;
   }
@@ -245,8 +249,12 @@ abstract final class MediaSystemControl {
 
   static void ensureInitialized() {
     if (_initialized) return;
-    _initialized = true;
-    channel.setMethodCallHandler(_handlePlatformCall);
+    try {
+      channel.setMethodCallHandler(_handlePlatformCall);
+      _initialized = true;
+    } catch (_) {
+      // Binding unavailable during startup or shutdown. Retry on next use.
+    }
   }
 
   static Future<dynamic> _handlePlatformCall(MethodCall call) async {
@@ -257,13 +265,11 @@ abstract final class MediaSystemControl {
         return null;
       case 'onRemoteCommand':
         final args = call.arguments;
-        final String? actionName = args is String
-            ? args
-            : args is Map
-                ? args['action'] as String?
-                : null;
-        final pos = args is Map ? (args['positionMs'] as num?)?.toInt() : null;
-        final playing = args is Map ? args['isPlaying'] as bool? : null;
+        final actionName = args is Map ? args['action'] : args;
+        final position = args is Map ? args['positionMs'] : null;
+        final pos =
+            position is num && position.isFinite ? position.toInt() : null;
+        final playing = args is Map ? args['isPlaying'] : null;
         final action = switch (actionName) {
           'play' => MediaRemoteAction.play,
           'pause' => MediaRemoteAction.pause,
@@ -278,7 +284,7 @@ abstract final class MediaSystemControl {
           _commands.add(MediaRemoteCommand(
             action,
             positionMs: pos,
-            isPlaying: playing,
+            isPlaying: playing is bool ? playing : null,
           ));
         }
         return null;

@@ -9,6 +9,16 @@ import 'package:flutter/widgets.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
+final _dartLocation = RegExp(
+    r'\((package:flutterweibo/[A-Za-z0-9_./-]+\.dart|dart:[A-Za-z0-9_./-]+):(\d+):(\d+)\)');
+
+final diagnosticOsVersionPattern =
+    RegExp(r'^(?:Version |Android )?(\d+(?:\.\d+){0,3})(?:\s|$)');
+
+final diagnosticVersionPattern = RegExp(r'^\d{1,10}(?:\.\d{1,10}){0,3}$');
+
+final diagnosticBuildPattern = RegExp(r'^\d{1,12}$');
+
 /// A separate, longer-lived archive. Business events keep their existing ring.
 /// Unknown fields and raw error descriptions never cross this boundary.
 class NativeDiagnosticArchive {
@@ -24,8 +34,6 @@ class NativeDiagnosticArchive {
   Future<void>? _writing;
   bool _dirty = false;
 
-  static final _version = RegExp(r'^\d{1,10}(?:\.\d{1,10}){0,3}$');
-  static final _build = RegExp(r'^\d{1,12}$');
   static final _id = RegExp(r'^[a-fA-F0-9-]{1,80}$');
   static final _frame = RegExp(
       r'^(?:java:[A-Za-z_$][A-Za-z0-9_.$<>]{0,180}:-?\d{1,10}|image:[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}:\d{1,20}|dart:(?:package:flutterweibo/[A-Za-z0-9_./-]+\.dart|dart:[A-Za-z0-9_./-]+):\d{1,10}:\d{1,10})$');
@@ -71,12 +79,14 @@ class NativeDiagnosticArchive {
       return null;
     for (final field in ['version', 'osVersion']) {
       final value = raw[field];
-      safe[field] =
-          value is String && _version.hasMatch(value) ? value : 'unknown';
+      safe[field] = value is String && diagnosticVersionPattern.hasMatch(value)
+          ? value
+          : 'unknown';
     }
     final build = raw['build'];
-    safe['build'] =
-        build is String && _build.hasMatch(build) ? build : 'unknown';
+    safe['build'] = build is String && diagnosticBuildPattern.hasMatch(build)
+        ? build
+        : 'unknown';
     for (final entry in <String, Set<String>>{
       'buildMode': {'debug', 'profile', 'release', 'unknown'},
       'versionSource': {'process', 'diagnostic', 'unknown'},
@@ -278,10 +288,10 @@ class RuntimeDiagnostics with WidgetsBindingObserver {
     try {
       final info =
           await PackageInfo.fromPlatform().timeout(const Duration(seconds: 2));
-      _version = NativeDiagnosticArchive._version.hasMatch(info.version)
+      _version = diagnosticVersionPattern.hasMatch(info.version)
           ? info.version
           : 'unknown';
-      _build = NativeDiagnosticArchive._build.hasMatch(info.buildNumber)
+      _build = diagnosticBuildPattern.hasMatch(info.buildNumber)
           ? info.buildNumber
           : 'unknown';
     } catch (_) {/* Early errors can still be retained with unknown version. */}
@@ -290,13 +300,12 @@ class RuntimeDiagnostics with WidgetsBindingObserver {
   void _record(String kind, StackTrace? stack) {
     try {
       final now = DateTime.now();
-      final locations = RegExp(
-              r'\((package:flutterweibo/[A-Za-z0-9_./-]+\.dart|dart:[A-Za-z0-9_./-]+):(\d+):(\d+)\)')
+      final locations = _dartLocation
           .allMatches(stack?.toString() ?? '')
           .take(16)
           .map((m) => 'dart:${m[1]}:${m[2]}:${m[3]}')
           .toList();
-      final os = RegExp(r'^(?:Version |Android )?(\d+(?:\.\d+){0,3})(?:\s|$)')
+      final os = diagnosticOsVersionPattern
               .firstMatch(Platform.operatingSystemVersion)
               ?.group(1) ??
           'unknown';

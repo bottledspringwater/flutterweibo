@@ -201,4 +201,34 @@ void main() {
     final saved = (await db.read('1', 'saved'))!['posts'][0];
     expect(saved['retweet']?['text'], 'quoted body');
   });
+
+  test('authoritative write retains cached negativeFeedback metadata',
+      () async {
+    await db.write('1', 'following', {
+      'posts': [
+        postToSnapshot(const WeiboPost(
+          id: '17',
+          author: 'A',
+          text: 'feed item',
+          negativeFeedback: PostNegativeFeedback(
+            kind: PostNegativeFeedbackKind.throwBatch,
+            actionlog: {'act_code': 4778, 'mid': '17'},
+            label: '对此条不感兴趣',
+          ),
+        ))
+      ]
+    });
+    await db.write(
+      '1',
+      'detail',
+      {
+        'posts': [post('feed item')..['id'] = '17']
+      },
+      authoritative: true,
+    );
+    final saved = (await db.read('1', 'following'))!['posts'][0];
+    final feedback = PostNegativeFeedback.fromSnapshot(saved['negativeFeedback']);
+    expect(feedback?.kind, PostNegativeFeedbackKind.throwBatch);
+    expect(feedback?.label, '对此条不感兴趣');
+  });
 }

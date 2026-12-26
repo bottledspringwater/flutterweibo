@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 abstract final class ChatFiles {
   static const _channel = MethodChannel('weibo/chat_files');
   static const _maximumBytes = 100 * 1024 * 1024;
+  static final _controlChars = RegExp(r'[\x00-\x1f]');
+  static final _nameControlChars = RegExp(r'[\x00-\x1f\x7f]');
 
   static Future<({File file, String name})?> pick(
       {bool jsonOnly = false}) async {
@@ -18,7 +20,7 @@ abstract final class ChatFiles {
       throw PlatformException(code: 'invalid_document');
     }
     final path = response['path'] as String;
-    if (!path.startsWith('/') || path.contains(RegExp(r'[\x00-\x1f]'))) {
+    if (!path.startsWith('/') || path.contains(_controlChars)) {
       throw PlatformException(code: 'invalid_document');
     }
     final file = File(path);
@@ -66,7 +68,7 @@ abstract final class ChatFiles {
         .replaceAll('\\', '/')
         .split('/')
         .last
-        .replaceAll(RegExp(r'[\x00-\x1f\x7f]'), '')
+        .replaceAll(_nameControlChars, '')
         .trim();
     return clean.isEmpty || clean == '.' || clean == '..'
         ? 'attachment'

@@ -18,6 +18,8 @@ AppLocalizations _strings(BuildContext context) =>
     AppLocalizations.of(context) ??
     lookupAppLocalizations(Localizations.localeOf(context));
 
+final _playbackExtensionPattern = RegExp(r'^[a-z0-9]{1,12}$');
+
 /// The download cache stores private attachments as .bin. Give native media
 /// players a temporary typed URL without renaming or exposing the cache entry.
 Future<MediaFileLease> prepareChatPlaybackFile(
@@ -37,7 +39,7 @@ Future<MediaFileLease> prepareChatPlaybackFile(
 
   try {
     if (!isActive()) throw const MediaCacheCancelled();
-    if (!RegExp(r'^[a-z0-9]{1,12}$').hasMatch(extension)) {
+    if (!_playbackExtensionPattern.hasMatch(extension)) {
       throw const FormatException('Invalid playback extension');
     }
     if (source.file.path.endsWith('.$extension')) {

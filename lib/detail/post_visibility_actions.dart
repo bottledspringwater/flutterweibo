@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import '../performance/fast_patterns.dart';
 import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
@@ -43,7 +44,7 @@ extension PostVisibilityActions on PostActionsApi {
 
   Future<PostVisibilityState> _visibilitySnapshot(String id, String owner,
       int? mobile, int? desktop, void Function() check) async {
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(id))
+    if (!isPositiveNumericId(id))
       throw const FeedException(Copy.invalidPostId);
     final original =
         await getJson(Uri.https('m.weibo.cn', '/statuses/show', {'id': id}));
@@ -186,7 +187,7 @@ extension PostVisibilityActions on PostActionsApi {
       requireSuccess(config);
       owner = '${asMap(config['data'])['uid'] ?? ''}';
     }
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(owner))
+    if (!isPositiveNumericId(owner))
       throw const FeedException(Copy.logInToContinue, needsSession: true);
     late String verifiedOwner;
     await withPostingSession((token, uid, ensureMobile) async {
@@ -240,7 +241,7 @@ extension PostVisibilityActions on PostActionsApi {
       if (weiboFlag(response['ok']) != true ||
           response['error'] != null && response['error'] != false ||
           created['verify'] == true ||
-          !RegExp(r'^[1-9]\d*$').hasMatch(id))
+          !isPositiveNumericId(id))
         throw const FeedException(Copy.postVisibilityUnconfirmed);
       try {
         final after =

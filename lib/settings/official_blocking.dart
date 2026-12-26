@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 
+import '../performance/fast_patterns.dart';
 import '../feed/feed_data.dart';
 
 typedef OfficialBlockingOwner = (String, int, int);
@@ -20,7 +21,7 @@ class OfficialBlockingEntry {
     final id = rawId is String || rawId is int ? '$rawId' : '';
     if (id.trim().isEmpty ||
         (kind == OfficialBlockingKind.posts &&
-            !RegExp(r'^[1-9]\d*$').hasMatch(id))) {
+            !isPositiveNumericId(id))) {
       throw const FormatException('Invalid official blocking entry');
     }
     final title = json['title_sub'];
@@ -316,7 +317,7 @@ class OfficialBlockingSettings extends ChangeNotifier {
 
   Future<void> blockPost(String id,
       {required OfficialBlockingOwner expectedOwner}) async {
-    if (!RegExp(r'^[1-9]\d*$').hasMatch(id)) {
+    if (!isPositiveNumericId(id)) {
       throw const FormatException('Invalid post ID');
     }
     await _create(OfficialBlockingKind.posts, id, '/ajax/statuses/filterWeibo',

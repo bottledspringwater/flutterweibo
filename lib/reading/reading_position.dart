@@ -3,6 +3,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+final _whitespace = RegExp(r'\s+');
+
 /// Identity and viewport-relative position; pixels are only a lazy-layout hint.
 class ReadingPosition {
   const ReadingPosition(
@@ -48,7 +50,7 @@ class LatestSeenPost {
   static LatestSeenPost? fromPost(WeiboPost post) {
     final date = post.createdAt;
     if (post.id.isEmpty || post.pinned == true || date == null) return null;
-    final text = post.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final text = post.text.replaceAll(_whitespace, ' ').trim();
     return LatestSeenPost(post.id, date, text.characters.take(90).toString());
   }
 

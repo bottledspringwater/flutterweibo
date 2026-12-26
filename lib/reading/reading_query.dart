@@ -1,11 +1,13 @@
 import '../feed/feed_data.dart';
 
+final _whitespace = RegExp(r'\s+');
+
 class ReadingQuery {
   ReadingQuery([String text = '', this.mediaOnly = false])
       : _terms = text
             .trim()
             .toLowerCase()
-            .split(RegExp(r'\s+'))
+            .split(_whitespace)
             .where((term) => term.isNotEmpty)
             .toList();
 

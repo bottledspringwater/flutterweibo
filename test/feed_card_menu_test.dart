@@ -331,4 +331,102 @@ void main() {
     expect(find.text('这条微博保留在列表里'), findsOneWidget);
     expect(find.text('已反馈'), findsOneWidget);
   });
+
+  testWidgets(
+      'desktop following feed parses mblog_feed_back_menus_format 对此条不感兴趣 and handles session rejection',
+      (tester) async {
+    final multiOptionPost = WeiboPost.fromJson({
+      'idstr': '99101',
+      'text_raw': '桌面全部关注微博内容',
+      'user': {'id': '102', 'screen_name': '关注博主'},
+      'mblog_feed_back_menus_format': [
+        {
+          'type': 'mblog_menus_favorite',
+          'name': '收藏',
+        },
+        {
+          'type': 'mblog_menus_no_interst',
+          'name': '今日不看此类推荐',
+          'actionlog': {'act_code': 4778, 'ext': 'unLike_type:today_not_see'},
+        },
+        {
+          'type': 'mblog_menus_no_interst',
+          'name': '对此条不感兴趣',
+          'actionlog': {'act_code': 4778, 'ext': 'unLike_type:not_interest|mid:99101'},
+        },
+      ],
+    });
+    expect(multiOptionPost.negativeFeedback, isNotNull);
+    expect(multiOptionPost.negativeFeedback!.kind,
+        PostNegativeFeedbackKind.throwBatch);
+    expect(multiOptionPost.negativeFeedback!.label, '对此条不感兴趣');
+    expect(
+      (multiOptionPost.negativeFeedback!.actionlog as Map)['ext'],
+      'unLike_type:not_interest|mid:99101',
+    );
+
+    final restored = postFromSnapshot(postToSnapshot(multiOptionPost));
+    expect(restored.negativeFeedback?.label, '对此条不感兴趣');
+    expect(restored.negativeFeedback?.kind, PostNegativeFeedbackKind.throwBatch);
+
+    var failAuth = true;
+    final submitted = <(Uri, Map<String, dynamic>)>[];
+    final controller = FeedController(
+      load: (_) async => FeedPage(posts: [restored]),
+    );
+    addTearDown(controller.dispose);
+    await controller.refresh();
+
+    final api = PostActionsApi(
+      getJson: (_) async => const {},
+      postForm: (_, __) async => const {'ok': 1},
+      desktopPostJson: (uri, json) async {
+        submitted.add((uri, json));
+        return failAuth ? const {'ok': -100} : const {'ok': 1};
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        home: PostActions(
+          api: api,
+          child: Scaffold(
+            body: FeedList(
+              controller: controller,
+              storageKey: 'following',
+              hasSession: true,
+              onOpenSession: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.text('桌面全部关注微博内容'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('不感兴趣'));
+    await tester.pumpAndSettle();
+
+    expect(submitted, hasLength(1));
+    expect(submitted.single.$1.path, '/ajax/feed/throwbatch');
+    expect(controller.posts, hasLength(1));
+    expect(find.text('桌面全部关注微博内容'), findsOneWidget);
+
+    failAuth = false;
+    await tester.longPress(find.text('桌面全部关注微博内容'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('不感兴趣'));
+    await tester.pumpAndSettle();
+
+    expect(submitted, hasLength(2));
+    expect(controller.posts, isEmpty);
+    expect(find.text('已反馈'), findsOneWidget);
+  });
 }

@@ -2,6 +2,7 @@ import '../session/request_scheduler.dart';
 import '../feed/feed_data.dart';
 import '../identity/user_identity.dart';
 import '../l10n/copy.dart';
+import '../performance/fast_patterns.dart';
 import '../reading/reading_query.dart';
 import '../supertopics/supertopic_api.dart';
 import 'advanced_search.dart';
@@ -77,22 +78,21 @@ class SearchSuggestions {
         final row = asMap(raw);
         final uid = '${row['idstr'] ?? row['id'] ?? ''}';
         final rawName = row['screen_name'];
-        if (!RegExp(r'^[1-9]\d*$').hasMatch(uid) || rawName is! String)
-          continue;
+        if (!isPositiveNumericId(uid) || rawName is! String) continue;
         final name = plainText(rawName).trim();
         if (name.isEmpty) continue;
         final identity = UserIdentity.fromJson(row);
-        users.update(uid, (previous) => previous.withIdentity(identity),
-            ifAbsent: () => SearchUser(
-                  uid: uid,
-                  name: name,
-                  description: plainText(
-                    '${row['description'] ?? row['verified_reason'] ?? ''}',
-                  ).trim(),
-                  avatar: imageUrl(row['profile_image_url']) ??
-                      imageUrl(row['avatar_hd']),
-                  identity: identity,
-                ));
+        users[uid] = users[uid]?.withIdentity(identity) ??
+            SearchUser(
+              uid: uid,
+              name: name,
+              description: plainText(
+                '${row['description'] ?? row['verified_reason'] ?? ''}',
+              ).trim(),
+              avatar: imageUrl(row['profile_image_url']) ??
+                  imageUrl(row['avatar_hd']),
+              identity: identity,
+            );
       }
     }
     return SearchSuggestions(
@@ -142,7 +142,7 @@ class SearchApi {
       {bool Function()? isCurrent}) async {
     final query = keyword.trim();
     if (query.isEmpty) return const SearchSuggestions();
-    for (final desktop in [true, false]) {
+    for (final desktop in const [true, false]) {
       if (isCurrent?.call() == false) break;
       final uri = desktop
           ? Uri.https('weibo.com', '/ajax/side/search', {'q': query})
@@ -176,11 +176,12 @@ class SearchApi {
       final reference = now ?? DateTime.now();
       return SearchResult(
         hasMore: false,
-        posts: history
-            .where((post) =>
-                readingQuery.matches(post) &&
+        posts: [
+          for (final post in history)
+            if (readingQuery.matches(post) &&
                 advancedFilter.matchesLocal(post, now: reference))
-            .toList(),
+              post,
+        ],
       );
     }
     if (kind != SearchKind.profile &&
@@ -190,7 +191,7 @@ class SearchApi {
     }
     final profile = kind == SearchKind.profile;
     final uid = profileUid;
-    if (profile && (uid == null || !RegExp(r'^\d+$').hasMatch(uid))) {
+    if (profile && (uid == null || !isAsciiDigits(uid))) {
       throw const FeedException(Copy.searchFailedCheckYourConnectionAndTry);
     }
     final response = await getJson(Uri.https(
@@ -355,16 +356,16 @@ class SearchApi {
         final item = asMap(value);
         final user = asMap(item['user']);
         final uid = '${user['idstr'] ?? user['id'] ?? ''}';
-        if (RegExp(r'^\d+$').hasMatch(uid) && user['screen_name'] is String) {
+        if (isAsciiDigits(uid) && user['screen_name'] is String) {
           final identity = UserIdentity.fromJson(user);
-          users.update(uid, (previous) => previous.withIdentity(identity),
-              ifAbsent: () => SearchUser(
+          users[uid] = users[uid]?.withIdentity(identity) ??
+              SearchUser(
                   uid: uid,
                   name: plainText(user['screen_name'] as String),
                   description: plainText('${user['description'] ?? ''}'),
                   avatar: imageUrl(user['profile_image_url']) ??
                       imageUrl(user['avatar_hd']),
-                  identity: identity));
+                  identity: identity);
         }
         collect(item['card_group']);
       }
@@ -383,12 +384,17 @@ class SearchApi {
         if (card['card_group'] case final List nested) collect(nested);
         if (integer(card['card_type']) != 8) continue;
         final name = plainText('${card['title_sub'] ?? card['title'] ?? ''}');
-        final scheme = card['scheme'];
-        final container = '${card['containerid'] ?? card['page_id'] ?? ''}';
-        final superId = superTopicContainerId(scheme) ??
-            (isSuperTopicContainer(container) ? container : null);
-        final id = superTopics ? superId : name;
-        if (id == null || name.isEmpty) continue;
+        if (name.isEmpty) continue;
+        var id = name;
+        if (superTopics) {
+          final superId = superTopicContainerId(card['scheme']);
+          if (superId != null) {
+            id = superId;
+          } else {
+            id = '${card['containerid'] ?? card['page_id'] ?? ''}';
+            if (!isSuperTopicContainer(id)) continue;
+          }
+        }
         topics.putIfAbsent(
             id,
             () => SuperTopicSummary(

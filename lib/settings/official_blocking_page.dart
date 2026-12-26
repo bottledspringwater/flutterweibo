@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../performance/fast_patterns.dart';
 import '../ui/app_ui.dart';
 
 import '../l10n/app_localizations.dart';
@@ -186,7 +187,7 @@ class _AddBlockDialogState extends State<_AddBlockDialog> {
     final text = _controller.text.trim();
     return widget.words
         ? text.isNotEmpty && text.length <= 10 && (_statuses || _interactions)
-        : RegExp(r'^[1-9]\d*$').hasMatch(text);
+        : isPositiveNumericId(text);
   }
 
   @override

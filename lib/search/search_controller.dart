@@ -184,15 +184,13 @@ class WeiboSearchController extends ChangeNotifier {
           };
       final before = count();
       for (final post in result.posts) {
-        posts.putIfAbsent(post.id, () => post);
+        posts[post.id] ??= post;
       }
       for (final user in result.users) {
-        users.update(
-            user.uid, (previous) => previous.withIdentity(user.identity),
-            ifAbsent: () => user);
+        users[user.uid] = users[user.uid]?.withIdentity(user.identity) ?? user;
       }
       for (final topic in result.topics) {
-        topics.putIfAbsent(topic.id, () => topic);
+        topics[topic.id] ??= topic;
       }
       state.posts = posts.values.toList();
       state.users = users.values.toList();
