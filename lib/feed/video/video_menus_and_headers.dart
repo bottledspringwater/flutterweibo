@@ -235,10 +235,14 @@ Future<void> showVideoMoreOptionsSheet(
   VoidCallback? onOpenOriginal,
   String? originalLabel,
   bool isLive = false,
+  List<MediaShareExtraAction> Function(BuildContext)? extraActionsBuilder,
 }) async {
   final strings = AppLocalizations.of(context) ??
       lookupAppLocalizations(Localizations.localeOf(context));
-  final extras = buildVideoPlaybackMenuActions(context, isLive: isLive);
+  final extras = [
+    ...buildVideoPlaybackMenuActions(context, isLive: isLive),
+    if (extraActionsBuilder != null) ...extraActionsBuilder(context),
+  ];
   final choice = await showAppActionSheet<Object>(
     context,
     title: strings.moreOptions,
@@ -271,6 +275,7 @@ List<Widget> videoViewerActions(
   MediaViewerController chrome,
   PostVideo video, {
   Future<void> Function(BuildContext)? onOpenWebFallback,
+  List<MediaShareExtraAction> Function(BuildContext)? extraActionsBuilder,
 }) {
   final url = webUrl(video.streamUrl);
   final strings = AppLocalizations.of(context) ??
@@ -280,6 +285,10 @@ List<Widget> videoViewerActions(
       : webUrl(video.pageUrl) == null
           ? null
           : () => _openOriginal(context, video);
+  List<MediaShareExtraAction> combinedExtras(BuildContext ctx) => [
+        ...buildVideoPlaybackMenuActions(ctx, isLive: video.isLive),
+        if (extraActionsBuilder != null) ...extraActionsBuilder(ctx),
+      ];
   if (video.isLive) {
     return [
       if (original != null)
@@ -296,6 +305,7 @@ List<Widget> videoViewerActions(
           onOpenOriginal: original,
           originalLabel: strings.liveOpenWebRoom,
           isLive: true,
+          extraActionsBuilder: extraActionsBuilder,
         )),
       ),
     ];
@@ -308,7 +318,7 @@ List<Widget> videoViewerActions(
           url: url,
           video: true,
           onOpenOriginal: original,
-          extraActionsBuilder: buildVideoPlaybackMenuActions),
+          extraActionsBuilder: combinedExtras),
     ] else ...[
       if (original != null)
         GlassTopAction(
@@ -321,6 +331,7 @@ List<Widget> videoViewerActions(
         onPressed: () => unawaited(showVideoMoreOptionsSheet(
           context,
           onOpenOriginal: original,
+          extraActionsBuilder: extraActionsBuilder,
         )),
       ),
     ],

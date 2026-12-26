@@ -24,6 +24,7 @@ import '../reading/media_cache.dart';
 import '../reading/reading_history.dart';
 import '../reading/reading_store.dart';
 import '../sharing/media_share_menu.dart';
+import 'batch_media_saver.dart';
 import 'feed_data.dart';
 import 'floating_video_overlay.dart';
 import 'image_vision.dart';
@@ -271,11 +272,28 @@ class _ImageViewerState extends State<ImageViewer> {
     return _viewer(context);
   }
 
+  List<MediaShareExtraAction> _batchSaveActions(BuildContext context) {
+    final galleryImages = collectGalleryOriginalImages(_media);
+    if (galleryImages.length < 2) return const [];
+    final strings = _strings(context);
+    return [
+      MediaShareExtraAction(
+        label: strings.mediaSaveAllOriginalsCount(galleryImages.length),
+        icon: Icons.collections_outlined,
+        onSelected: () => saveAllOriginalImages(context, galleryImages),
+      ),
+    ];
+  }
+
   Widget _viewer(BuildContext context) {
     final actions = switch (_media[_index]) {
       PostMediaImage(:final image) => _imageActions(image),
-      PostMediaVideo(:final video) =>
-        videoViewerActions(context, _chrome, _refreshedVideos[_index] ?? video),
+      PostMediaVideo(:final video) => videoViewerActions(
+          context,
+          _chrome,
+          _refreshedVideos[_index] ?? video,
+          extraActionsBuilder: _batchSaveActions,
+        ),
     };
     return MediaViewerScaffold(
         controller: _chrome,
@@ -368,6 +386,7 @@ class _ImageViewerState extends State<ImageViewer> {
           originalLabel: label,
           onScan: () => _recognize(image, ImageVisionOperation.barcodes),
           onRecognize: () => _recognize(image, ImageVisionOperation.text),
+          extraActionsBuilder: _batchSaveActions,
         ),
     ];
   }

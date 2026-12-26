@@ -47,6 +47,20 @@ abstract class VideoPlaybackCore extends ChangeNotifier
     super.dispose();
   }
 
+  List<String> resolvePlaybackCandidates() =>
+      currentVideo.effectiveStreamCandidates;
+  void onPlaybackQualityExhausted() {}
+  bool get manualQualityActive => false;
+  void syncInitialTrackState() {}
+  void applyRefreshedVideo(PostVideo fresh) {
+    resolved = fresh.withFallback(currentVideo);
+    widget.onVideoRefreshed?.call(resolved!);
+  }
+
+  bool get autoPlayAfterSwitch => VideoPlaybackSettings.autoPlayVideo.value;
+  void clearAutoPlayOverride() {}
+  Future<void> reloadQuality(Duration? position);
+
   void syncKeepScreenOn({bool? force});
   void syncAutoPip();
   void syncNowPlaying({bool force = false});

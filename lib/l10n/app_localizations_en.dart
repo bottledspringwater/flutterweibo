@@ -5591,4 +5591,114 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get notificationHideDetailsSubtitle =>
       'Show unread counts only without sender names or message previews';
+
+  @override
+  String get mediaSaveAllOriginals => 'Save all originals';
+
+  @override
+  String mediaSaveAllOriginalsCount(int count) {
+    return 'Save all originals ($count)';
+  }
+
+  @override
+  String mediaSaveUnsavedOnlyCount(int count) {
+    return 'Save unsaved only ($count)';
+  }
+
+  @override
+  String mediaResaveAllCount(int count) {
+    return 'Save all again ($count)';
+  }
+
+  @override
+  String mediaBatchAlreadySavedMessage(int count) {
+    return 'All $count original images are already saved to Photos. Save them again?';
+  }
+
+  @override
+  String mediaBatchSavingProgress(int current, int total) {
+    return 'Saving originals ($current/$total)';
+  }
+
+  @override
+  String mediaBatchSavedAll(int count) {
+    return 'Saved all $count original images';
+  }
+
+  @override
+  String mediaBatchSavedPartial(int saved, int total, int failed) {
+    return 'Saved $saved of $total; $failed failed';
+  }
+
+  @override
+  String get videoQuality => 'Quality';
+
+  @override
+  String get videoQualityAuto => 'Auto';
+
+  @override
+  String videoQualitySwitched(String quality) {
+    return 'Quality: $quality';
+  }
+
+  @override
+  String get videoQualityUnavailable => 'No other quality options available';
+
+  @override
+  String get videoQualityFailedFallback =>
+      'Selected quality unavailable; switched back to Auto';
+
+  @override
+  String get videoSubtitles => 'Subtitles';
+
+  @override
+  String get videoSubtitlesOff => 'Subtitles off';
+
+  @override
+  String get videoSubtitlesOriginal => 'Original subtitles';
+
+  @override
+  String get videoSubtitlesTranslated => 'Translated subtitles';
+
+  @override
+  String videoSubtitlesTranslatedLang(String language) {
+    return 'Translated subtitles ($language to Chinese)';
+  }
+
+  @override
+  String get videoSubtitlesEnabledToast => 'Subtitles enabled';
+
+  @override
+  String get videoSubtitlesDisabledToast => 'Subtitles disabled';
+
+  @override
+  String get videoSubtitlesLoadFailed => 'Failed to load subtitles';
+
+  @override
+  String get pollVoteAction => 'Vote';
+
+  @override
+  String get pollVoteSubmitted => 'Vote submitted';
+
+  @override
+  String get pollVoteCancel => 'Withdraw vote';
+
+  @override
+  String get pollVoteCancelConfirm => 'Withdraw your vote from this poll?';
+
+  @override
+  String get pollVoteCancelled => 'Vote withdrawn';
+
+  @override
+  String pollSelectAtLeast(int count) {
+    return 'Select at least $count options';
+  }
+
+  @override
+  String pollSelectAtMost(int count) {
+    return 'Select at most $count options';
+  }
+
+  @override
+  String get pollVotedSelectionBadge => 'Voted';
 }

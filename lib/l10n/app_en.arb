@@ -2537,5 +2537,120 @@
   "chatTakePhoto": "Take photo",
   "chatForwardImage": "Forward image",
   "notificationHideDetails": "Hide message details in notifications",
-  "notificationHideDetailsSubtitle": "Show unread counts only without sender names or message previews"
+  "notificationHideDetailsSubtitle": "Show unread counts only without sender names or message previews",
+  "mediaSaveAllOriginals": "Save all originals",
+  "mediaSaveAllOriginalsCount": "Save all originals ({count})",
+  "@mediaSaveAllOriginalsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaSaveUnsavedOnlyCount": "Save unsaved only ({count})",
+  "@mediaSaveUnsavedOnlyCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaResaveAllCount": "Save all again ({count})",
+  "@mediaResaveAllCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaBatchAlreadySavedMessage": "All {count} original images are already saved to Photos. Save them again?",
+  "@mediaBatchAlreadySavedMessage": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaBatchSavingProgress": "Saving originals ({current}/{total})",
+  "@mediaBatchSavingProgress": {
+    "placeholders": {
+      "current": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaBatchSavedAll": "Saved all {count} original images",
+  "@mediaBatchSavedAll": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "mediaBatchSavedPartial": "Saved {saved} of {total}; {failed} failed",
+  "@mediaBatchSavedPartial": {
+    "placeholders": {
+      "saved": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "videoQuality": "Quality",
+  "videoQualityAuto": "Auto",
+  "videoQualitySwitched": "Quality: {quality}",
+  "@videoQualitySwitched": {
+    "placeholders": {
+      "quality": {
+        "type": "String"
+      }
+    }
+  },
+  "videoQualityUnavailable": "No other quality options available",
+  "videoQualityFailedFallback": "Selected quality unavailable; switched back to Auto",
+  "videoSubtitles": "Subtitles",
+  "videoSubtitlesOff": "Subtitles off",
+  "videoSubtitlesOriginal": "Original subtitles",
+  "videoSubtitlesTranslated": "Translated subtitles",
+  "videoSubtitlesTranslatedLang": "Translated subtitles ({language} to Chinese)",
+  "@videoSubtitlesTranslatedLang": {
+    "placeholders": {
+      "language": {
+        "type": "String"
+      }
+    }
+  },
+  "videoSubtitlesEnabledToast": "Subtitles enabled",
+  "videoSubtitlesDisabledToast": "Subtitles disabled",
+  "videoSubtitlesLoadFailed": "Failed to load subtitles",
+  "pollVoteAction": "Vote",
+  "pollVoteSubmitted": "Vote submitted",
+  "pollVoteCancel": "Withdraw vote",
+  "pollVoteCancelConfirm": "Withdraw your vote from this poll?",
+  "pollVoteCancelled": "Vote withdrawn",
+  "pollSelectAtLeast": "Select at least {count} options",
+  "@pollSelectAtLeast": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pollSelectAtMost": "Select at most {count} options",
+  "@pollSelectAtMost": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "pollVotedSelectionBadge": "Voted"
 }

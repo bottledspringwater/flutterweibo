@@ -17,10 +17,15 @@ import 'video_playback_core.dart';
 import 'video_orientation.dart';
 import 'video_gesture_layer.dart';
 import 'video_stream_loading.dart';
+import 'video_quality_and_subtitles.dart';
 
 /// Coordinates one viewer session, including transitions to and from floating playback.
 class VideoPlaybackController extends VideoPlaybackCore
-    with VideoOrientation, VideoGestureLayer, VideoStreamLoading {
+    with
+        VideoOrientation,
+        VideoGestureLayer,
+        VideoStreamLoading,
+        VideoQualityAndSubtitles {
   VideoPlaybackController(super.readConfig, super.readContext);
 
   bool _started = false;
@@ -35,8 +40,8 @@ class VideoPlaybackController extends VideoPlaybackCore
 
   bool get _controlsEligibleForAutoHide {
     final value = playerController?.value;
-    final accessible = mounted &&
-        (MediaQuery.maybeAccessibleNavigationOf(context) ?? false);
+    final accessible =
+        mounted && (MediaQuery.maybeAccessibleNavigationOf(context) ?? false);
     return mounted &&
         !accessible &&
         canPlay &&
@@ -46,6 +51,7 @@ class VideoPlaybackController extends VideoPlaybackCore
         !webFallbackOpen &&
         !handedOffToFloating &&
         !_speedSheetOpen &&
+        !trackMenuOpen &&
         !isGestureActive &&
         viewerChrome.showsControls &&
         !viewerChrome.hasActiveControlPointers &&
@@ -78,6 +84,7 @@ class VideoPlaybackController extends VideoPlaybackCore
       }
     });
   }
+
   bool get _effectiveBackgroundAudio =>
       !muted &&
       VideoPlaybackSettings.backgroundExitBehavior.value ==
@@ -252,6 +259,8 @@ class VideoPlaybackController extends VideoPlaybackCore
         audioOnly: audioOnly,
         mediaOwner: mediaOwner,
         mediaGeneration: mediaGeneration,
+        qualityId: selectedQualityId,
+        subtitleMode: subtitleMode,
         candidateIndex: activeCandidateIndex,
         runtimeRecoveries: runtimeRecoveries,
         lastPosition: lastPosition,
@@ -273,7 +282,8 @@ class VideoPlaybackController extends VideoPlaybackCore
   }
 
   void _chromeChanged() {
-    final interacted = viewerChrome.interactionRevision != _lastChromeInteraction;
+    final interacted =
+        viewerChrome.interactionRevision != _lastChromeInteraction;
     _lastChromeInteraction = viewerChrome.interactionRevision;
     final visible = viewerChrome.showsControls;
     final becameVisible = visible && !_lastChromeVisible;
@@ -572,6 +582,8 @@ class VideoPlaybackController extends VideoPlaybackCore
       _invalidateMedia();
       return;
     }
+    resolved = session.video;
+    syncInitialTrackState();
     playerController = session.controller;
     localLease = session.localLease;
     baseSpeed = session.speed;
@@ -604,8 +616,10 @@ class VideoPlaybackController extends VideoPlaybackCore
           .removeListener(_chromeChanged);
       viewerChrome.addListener(_chromeChanged);
     }
-    if (oldWidget.video != widget.video) {
+    final changed = oldWidget.video != widget.video && widget.video != resolved;
+    if (changed) {
       resetCandidates();
+      syncInitialTrackState();
       if (widget.initialSession == null) {
         muted =
             VideoPlaybackSettings.initialMutedFor(isLive: currentVideo.isLive);
@@ -613,8 +627,7 @@ class VideoPlaybackController extends VideoPlaybackCore
     }
     if (oldWidget.active && !widget.active) {
       stop();
-    } else if ((!oldWidget.active && widget.active) ||
-        oldWidget.video != widget.video) {
+    } else if ((!oldWidget.active && widget.active) || changed) {
       startNewPlayback();
     }
   }

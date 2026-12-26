@@ -248,6 +248,8 @@ class NotificationStore {
                 groupsCounter: counters[NotificationKind.groups.name],
                 lastRawDirect: prefs.lastRawDirect,
                 lastRawGroups: prefs.lastRawGroups,
+                clock: _now,
+                mutedSignature: prefs.lastMutedSignature,
                 lastInboxReadAtMs: prefs.lastInboxReadAtMs);
           }));
 
@@ -517,9 +519,11 @@ class NotificationStore {
       for (final entries in increases.values) entries.first,
       for (final entries in increases.values) ...entries.skip(1),
     ];
+    final emittedCounts = <NotificationKind, int>{};
     for (final e in selected.take(4)) {
       final s = e.value;
       final kind = s.group ? NotificationKind.groups : NotificationKind.direct;
+      emittedCounts[kind] = (emittedCounts[kind] ?? 0) + 1;
       await tx.insert(
           'outbox',
           {
@@ -537,7 +541,7 @@ class NotificationStore {
     }
     return {
       for (final e in increases.entries)
-        if (e.value.length <= 4) e.key
+        if ((emittedCounts[e.key] ?? 0) == e.value.length) e.key
     };
   }
 
@@ -546,6 +550,7 @@ class NotificationStore {
       {List<ChatUnreadSummary>? chatSummaries,
       int? rawDirect,
       int? rawGroups,
+      String? mutedSignature,
       required bool notify,
       bool Function()? isActive}) async {
     void check() {
@@ -600,7 +605,9 @@ class NotificationStore {
                   prefs.copy(
                       lastInboxReadAtMs: _now().millisecondsSinceEpoch,
                       lastRawDirect: direct,
-                      lastRawGroups: groups));
+                      lastRawGroups: groups,
+                      lastMutedSignature: mutedSignature,
+                      clearMutedSignature: mutedSignature == null));
             } else if (prefs.lastInboxReadAtMs > 0 &&
                 ((direct == 0 && prefs.lastRawDirect != 0) ||
                     (groups == 0 && prefs.lastRawGroups != 0))) {

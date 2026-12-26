@@ -77,6 +77,11 @@ Map<String, dynamic> postToSnapshot(WeiboPost post) => {
       if (post.poll case final poll?)
         'poll': {
           'title': poll.title,
+          if (poll.id != null) 'id': poll.id,
+          if (poll.parted) 'parted': true,
+          if (poll.minSelect != 1) 'minSelect': poll.minSelect,
+          if (poll.maxSelect != 1) 'maxSelect': poll.maxSelect,
+          if (poll.voteType != null) 'voteType': poll.voteType,
           'participants': poll.participants,
           'multiple': poll.multiple,
           'ended': poll.ended,
@@ -87,6 +92,8 @@ Map<String, dynamic> postToSnapshot(WeiboPost post) => {
             for (final option in poll.options)
               {
                 'text': option.text,
+                if (option.id != null) 'id': option.id,
+                if (option.selected) 'selected': true,
                 'votes': option.votes,
                 'fraction': option.fraction
               },
@@ -181,6 +188,14 @@ Map<String, dynamic> _mediaToSnapshot(_Media media) => {
             'duration': video.duration?.inMilliseconds,
             'object': video.objectId,
             if (video.coverPicId != null) 'pid': video.coverPicId,
+            if (video.qualities.isNotEmpty)
+              'qualities': [
+                for (final quality in video.qualities) quality.toSnapshot(),
+              ],
+            if (video.subtitles.isNotEmpty)
+              'subtitles': [
+                for (final track in video.subtitles) track.toSnapshot(),
+              ],
           },
       ],
       'images': [
@@ -232,6 +247,18 @@ _Media _mediaFromSnapshot(Map<String, dynamic> row) {
             : null,
         objectId: video['object'] as String?,
         coverPicId: video['pid'] as String?,
+        qualities: List.unmodifiable(
+          ((video['qualities'] as List?) ?? const [])
+              .map(asMap)
+              .map(PostVideoQualityOption.fromSnapshot)
+              .whereType<PostVideoQualityOption>(),
+        ),
+        subtitles: List.unmodifiable(
+          ((video['subtitles'] as List?) ?? const [])
+              .map(asMap)
+              .map(PostVideoSubtitleTrack.fromSnapshot)
+              .whereType<PostVideoSubtitleTrack>(),
+        ),
       ),
   ];
   final order = row['mediaOrder'];
@@ -359,23 +386,34 @@ PostArticle? _articleFromSnapshot(Map<String, dynamic> row) {
 
 PostPoll? _pollFromSnapshot(Map<String, dynamic> row) {
   if (row['title'] case final String title) {
+    final options = List<PostPollOption>.unmodifiable([
+      for (final option in ((row['options'] as List?) ?? []).map(asMap))
+        if (option['text'] case final String text)
+          PostPollOption(
+            text: text,
+            id: option['id'] as String?,
+            selected: option['selected'] == true,
+            votes: integer(option['votes']),
+            fraction: (option['fraction'] as num?)?.toDouble(),
+          ),
+    ]);
+    final minSelect = (integer(row['minSelect']) ?? 1).clamp(1, 99);
+    final maxSelect =
+        (integer(row['maxSelect']) ?? minSelect).clamp(minSelect, 99);
     return PostPoll(
       title: title,
+      id: row['id'] as String?,
+      parted: row['parted'] == true || options.any((o) => o.selected),
+      minSelect: minSelect,
+      maxSelect: maxSelect,
+      voteType: integer(row['voteType']),
       participants: integer(row['participants']),
       multiple: row['multiple'] as bool?,
       ended: row['ended'] as bool?,
       expiresAt: DateTime.tryParse('${row['expiresAt']}'),
       remaining: row['remaining'] as String?,
       url: webUrl(row['url']),
-      options: List.unmodifiable([
-        for (final option in ((row['options'] as List?) ?? []).map(asMap))
-          if (option['text'] case final String text)
-            PostPollOption(
-              text: text,
-              votes: integer(option['votes']),
-              fraction: (option['fraction'] as num?)?.toDouble(),
-            ),
-      ]),
+      options: options,
     );
   }
   return null;

@@ -11,6 +11,7 @@ import 'photo_upload_processor.dart';
 import 'post_visibility_actions.dart';
 export 'post_visibility_actions.dart';
 export 'post_pin_actions.dart';
+export 'post_poll_actions.dart';
 
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/widgets.dart';

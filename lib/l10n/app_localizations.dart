@@ -9842,6 +9842,180 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Show unread counts only without sender names or message previews'**
   String get notificationHideDetailsSubtitle;
+
+  /// No description provided for @mediaSaveAllOriginals.
+  ///
+  /// In en, this message translates to:
+  /// **'Save all originals'**
+  String get mediaSaveAllOriginals;
+
+  /// No description provided for @mediaSaveAllOriginalsCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Save all originals ({count})'**
+  String mediaSaveAllOriginalsCount(int count);
+
+  /// No description provided for @mediaSaveUnsavedOnlyCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Save unsaved only ({count})'**
+  String mediaSaveUnsavedOnlyCount(int count);
+
+  /// No description provided for @mediaResaveAllCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Save all again ({count})'**
+  String mediaResaveAllCount(int count);
+
+  /// No description provided for @mediaBatchAlreadySavedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'All {count} original images are already saved to Photos. Save them again?'**
+  String mediaBatchAlreadySavedMessage(int count);
+
+  /// No description provided for @mediaBatchSavingProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Saving originals ({current}/{total})'**
+  String mediaBatchSavingProgress(int current, int total);
+
+  /// No description provided for @mediaBatchSavedAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved all {count} original images'**
+  String mediaBatchSavedAll(int count);
+
+  /// No description provided for @mediaBatchSavedPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved {saved} of {total}; {failed} failed'**
+  String mediaBatchSavedPartial(int saved, int total, int failed);
+
+  /// No description provided for @videoQuality.
+  ///
+  /// In en, this message translates to:
+  /// **'Quality'**
+  String get videoQuality;
+
+  /// No description provided for @videoQualityAuto.
+  ///
+  /// In en, this message translates to:
+  /// **'Auto'**
+  String get videoQualityAuto;
+
+  /// No description provided for @videoQualitySwitched.
+  ///
+  /// In en, this message translates to:
+  /// **'Quality: {quality}'**
+  String videoQualitySwitched(String quality);
+
+  /// No description provided for @videoQualityUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'No other quality options available'**
+  String get videoQualityUnavailable;
+
+  /// No description provided for @videoQualityFailedFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Selected quality unavailable; switched back to Auto'**
+  String get videoQualityFailedFallback;
+
+  /// No description provided for @videoSubtitles.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitles'**
+  String get videoSubtitles;
+
+  /// No description provided for @videoSubtitlesOff.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitles off'**
+  String get videoSubtitlesOff;
+
+  /// No description provided for @videoSubtitlesOriginal.
+  ///
+  /// In en, this message translates to:
+  /// **'Original subtitles'**
+  String get videoSubtitlesOriginal;
+
+  /// No description provided for @videoSubtitlesTranslated.
+  ///
+  /// In en, this message translates to:
+  /// **'Translated subtitles'**
+  String get videoSubtitlesTranslated;
+
+  /// No description provided for @videoSubtitlesTranslatedLang.
+  ///
+  /// In en, this message translates to:
+  /// **'Translated subtitles ({language} to Chinese)'**
+  String videoSubtitlesTranslatedLang(String language);
+
+  /// No description provided for @videoSubtitlesEnabledToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitles enabled'**
+  String get videoSubtitlesEnabledToast;
+
+  /// No description provided for @videoSubtitlesDisabledToast.
+  ///
+  /// In en, this message translates to:
+  /// **'Subtitles disabled'**
+  String get videoSubtitlesDisabledToast;
+
+  /// No description provided for @videoSubtitlesLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load subtitles'**
+  String get videoSubtitlesLoadFailed;
+
+  /// No description provided for @pollVoteAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Vote'**
+  String get pollVoteAction;
+
+  /// No description provided for @pollVoteSubmitted.
+  ///
+  /// In en, this message translates to:
+  /// **'Vote submitted'**
+  String get pollVoteSubmitted;
+
+  /// No description provided for @pollVoteCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw vote'**
+  String get pollVoteCancel;
+
+  /// No description provided for @pollVoteCancelConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw your vote from this poll?'**
+  String get pollVoteCancelConfirm;
+
+  /// No description provided for @pollVoteCancelled.
+  ///
+  /// In en, this message translates to:
+  /// **'Vote withdrawn'**
+  String get pollVoteCancelled;
+
+  /// No description provided for @pollSelectAtLeast.
+  ///
+  /// In en, this message translates to:
+  /// **'Select at least {count} options'**
+  String pollSelectAtLeast(int count);
+
+  /// No description provided for @pollSelectAtMost.
+  ///
+  /// In en, this message translates to:
+  /// **'Select at most {count} options'**
+  String pollSelectAtMost(int count);
+
+  /// No description provided for @pollVotedSelectionBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Voted'**
+  String get pollVotedSelectionBadge;
 }
 
 class _AppLocalizationsDelegate

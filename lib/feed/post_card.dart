@@ -30,7 +30,9 @@ import '../session/weibo_site.dart';
 import '../ui/app_theme_data.dart'
     show appCardDividerColor, appCardDividerThickness, appInputRadius;
 import 'package:material_ui/material_ui.dart';
+import 'batch_media_saver.dart';
 import 'feed_data.dart';
+import 'saved_image_tracker.dart';
 import 'feed_actions_settings.dart';
 import 'ip_location_settings.dart';
 import 'post_snapshot.dart';
@@ -42,7 +44,7 @@ import 'post_videos.dart';
 import 'post_embed_cards.dart';
 import '../ui/app_ui.dart';
 
-enum _FeedCardAction { notInterested, bookmark, share, block }
+enum _FeedCardAction { notInterested, bookmark, saveAllImages, share, block }
 
 class PostCard extends StatefulWidget {
   const PostCard(
@@ -765,6 +767,7 @@ class _PostCardState extends State<PostCard> {
       }
       final filters = KeywordFilterScope.of(context);
       final favorited = _favoritedFor(target);
+      final targetImages = collectPostOriginalImages(target);
       final onNotInterested =
           target.id == cardId ? widget.onNotInterested : null;
 
@@ -786,6 +789,12 @@ class _PostCardState extends State<PostCard> {
             highlighted: favorited,
             enabled: api != null && widget.canBookmark,
           ),
+          if (targetImages.length >= 2)
+            AppSheetAction(
+              value: _FeedCardAction.saveAllImages,
+              label: strings.mediaSaveAllOriginalsCount(targetImages.length),
+              icon: Icons.collections_outlined,
+            ),
           AppSheetAction(
             value: _FeedCardAction.share,
             label: strings.share,
@@ -853,6 +862,8 @@ class _PostCardState extends State<PostCard> {
               );
             }
           }
+        case _FeedCardAction.saveAllImages:
+          await saveAllOriginalImages(context, targetImages);
         case _FeedCardAction.share:
           await showShareMenu(context, ShareContent.post(target),
               getJson: getJson);
@@ -1138,7 +1149,9 @@ class _PostCardState extends State<PostCard> {
                                 PostArticleCard(article: article),
                               if (ownPoll case final poll?)
                                 PostPollCard(
-                                    poll: poll, compact: !widget.detailLayout),
+                                    poll: poll,
+                                    postId: post.id,
+                                    compact: !widget.detailLayout),
                               if (ownLive case final live?)
                                 PostLiveCard(live: live),
                               if (ownMedia.isNotEmpty)
@@ -1188,6 +1201,7 @@ class _PostCardState extends State<PostCard> {
                                             if (quotedPoll case final poll?)
                                               PostPollCard(
                                                   poll: poll,
+                                                  postId: retweet.id,
                                                   compact:
                                                       !widget.detailLayout),
                                             if (quotedLive case final live?)

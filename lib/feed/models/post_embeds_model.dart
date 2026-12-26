@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:html/dom.dart' as dom;
 
@@ -192,6 +193,11 @@ Map<String, dynamic> vplusPayreadData(dom.Document document) {
 class PostPoll {
   const PostPoll({
     required this.title,
+    this.id,
+    this.parted = false,
+    this.minSelect = 1,
+    this.maxSelect = 1,
+    this.voteType,
     this.options = const [],
     this.participants,
     this.multiple,
@@ -202,13 +208,24 @@ class PostPoll {
   });
 
   final String title;
+  final String? id;
+  final bool parted;
+  final int minSelect, maxSelect;
+  final int? voteType;
   final List<PostPollOption> options;
   final int? participants;
   final bool? multiple, ended;
   final DateTime? expiresAt;
   final String? remaining, url;
 
+  bool get canVoteNatively =>
+      id != null &&
+      options.isNotEmpty &&
+      options.every((o) => o.id != null) &&
+      (voteType == null || const {0, 1, 4, 5}.contains(voteType));
+
   bool matches(PostPoll other) {
+    if (id != null && other.id != null) return id == other.id;
     final ownUrl = _normalizedEmbedUrl(url);
     return ownUrl != null && ownUrl == _normalizedEmbedUrl(other.url) ||
         title.trim().toLowerCase() == other.title.trim().toLowerCase();
@@ -216,7 +233,18 @@ class PostPoll {
 
   PostPoll withFallback(PostPoll other) => PostPoll(
         title: _nonEmptyEmbedValue(title) ?? other.title,
-        options: options.isNotEmpty ? options : other.options,
+        id: id ?? other.id,
+        parted: parted || other.parted,
+        minSelect: (options.isEmpty || id == null) && maxSelect == 1
+            ? other.minSelect
+            : minSelect,
+        maxSelect: (options.isEmpty || id == null) && maxSelect == 1
+            ? other.maxSelect
+            : maxSelect,
+        voteType: voteType ?? other.voteType,
+        options: options.isEmpty || (!canVoteNatively && other.canVoteNatively)
+            ? other.options
+            : options,
         participants: participants ?? other.participants,
         multiple: multiple ?? other.multiple,
         ended: ended ?? other.ended,
@@ -238,35 +266,64 @@ class PostPoll {
         : direct.isNotEmpty
             ? direct
             : page;
-    final title = embedText(page['page_title']) ?? embedText(vote['content']);
+    return fromVoteObject({
+      ...vote,
+      'content': page['page_title'] ?? vote['content'],
+      'target_url': webUrl(vote['target_url']) ?? page['page_url'],
+    }, postId: postId);
+  }
+
+  static PostPoll? fromVoteObject(Map<String, dynamic> vote,
+      {PostPoll? fallback, String? postId}) {
+    final title = embedText(vote['content']) ?? fallback?.title;
     if (title == null) return null;
     final rawOptions = vote['vote_list'];
+    final options = rawOptions is List && rawOptions.isNotEmpty
+        ? List<PostPollOption>.unmodifiable([
+            for (final option in rawOptions.map(asMap))
+              if (embedText(option['content']) case final label?)
+                PostPollOption(
+                  text: label,
+                  id: _nonEmptyEmbedValue('${option['id'] ?? ''}'),
+                  selected: weiboFlag(option['selected']) == true ||
+                      integer(option['selected']) == 1,
+                  votes: _nonNegative(option['part_num']),
+                  fraction: _pollFraction(option['part_ratio']),
+                ),
+          ])
+        : fallback?.options ?? const <PostPollOption>[];
+    final multiple = weiboFlag(vote['is_multi_select']) ?? fallback?.multiple;
+    final minSelect =
+        (integer(vote['minimum']) ?? fallback?.minSelect ?? 1).clamp(1, 99);
+    final maxSelect = (integer(vote['maximum']) ??
+            (multiple == true
+                ? math.max(minSelect, options.length)
+                : minSelect))
+        .clamp(minSelect, 99);
     final expires = integer(vote['expire_date']);
     return PostPoll(
       title: title,
-      options: List.unmodifiable([
-        if (rawOptions is List)
-          for (final option in rawOptions.map(asMap))
-            if (embedText(option['content']) case final label?)
-              PostPollOption(
-                text: label,
-                votes: _nonNegative(option['part_num']),
-                fraction: _pollFraction(option['part_ratio']),
-              ),
-      ]),
-      participants: _nonNegative(vote['part_info']),
-      multiple: weiboFlag(vote['is_multi_select']),
+      id: _nonEmptyEmbedValue('${vote['id'] ?? ''}') ?? fallback?.id,
+      options: options,
+      multiple: multiple,
+      minSelect: minSelect,
+      maxSelect: maxSelect,
+      parted: weiboFlag(vote['parted']) == true ||
+          (integer(vote['parted']) ?? 0) > 0 ||
+          options.any((o) => o.selected),
+      voteType: integer(vote['vote_type']) ?? fallback?.voteType,
+      participants: _nonNegative(vote['part_info']) ?? fallback?.participants,
       ended: switch (integer(vote['state'])) {
         0 => true,
         1 => false,
-        _ => null,
+        _ => fallback?.ended,
       },
       expiresAt: expires != null && expires > 0 && expires < 253402300800
           ? DateTime.fromMillisecondsSinceEpoch(expires * 1000, isUtc: true)
-          : null,
-      remaining: embedText(vote['remaining_time']),
+          : fallback?.expiresAt,
+      remaining: embedText(vote['remaining_time']) ?? fallback?.remaining,
       url: webUrl(vote['target_url']) ??
-          webUrl(page['page_url']) ??
+          fallback?.url ??
           (postId != null && RegExp(r'^[1-9][0-9]*$').hasMatch(postId)
               ? 'https://m.weibo.cn/detail/$postId'
               : null),
@@ -275,7 +332,15 @@ class PostPoll {
 }
 
 class PostPollOption {
-  const PostPollOption({required this.text, this.votes, this.fraction});
+  const PostPollOption(
+      {required this.text,
+      this.votes,
+      this.fraction,
+      this.id,
+      this.selected = false});
+
+  final String? id;
+  final bool selected;
 
   final String text;
   final int? votes;

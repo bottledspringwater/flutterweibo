@@ -38,6 +38,21 @@ mixin VideoStreamLoading on VideoPlaybackCore {
     _recoveryTimer = null;
   }
 
+  @override
+  Future<void> reloadQuality(Duration? position) {
+    final video = resolved;
+    resetCandidates();
+    resolved = video;
+    playbackStartedAt = null;
+    return _start(resumePosition: position);
+  }
+
+  Future<void> _fallbackToAuto(Duration? position) {
+    onPlaybackQualityExhausted();
+    runtimeRecoveries = 0;
+    return _start(refreshed: _refreshed, resumePosition: position);
+  }
+
   void onControllerTick() {
     syncKeepScreenOn();
     final player = playerController;
@@ -49,10 +64,8 @@ mixin VideoStreamLoading on VideoPlaybackCore {
       final resumePos = isLive
           ? null
           : (lastPosition > Duration.zero ? lastPosition : value.position);
-      final candidates = currentVideo.effectiveStreamCandidates
-          .map(webUrl)
-          .whereType<String>()
-          .toList();
+      final candidates =
+          resolvePlaybackCandidates().map(webUrl).whereType<String>().toList();
       final url =
           candidates.isNotEmpty && activeCandidateIndex < candidates.length
               ? candidates[activeCandidateIndex]
@@ -99,17 +112,17 @@ mixin VideoStreamLoading on VideoPlaybackCore {
                     milliseconds: runtimeRecoveries == 1 ? 400 : 1200,
                   );
 
+        final attempt = playbackAttempt;
         Future<void> recover() async {
-          if (!mounted || !canPlay) return;
+          if (!isCurrentAttempt(attempt)) return;
           if (shouldRefresh) {
             try {
               final fresh = await widget.refresh!();
-              if (!mounted || !canPlay) return;
+              if (!isCurrentAttempt(attempt)) return;
               if (fresh != null &&
                   fresh.effectiveStreamCandidates
                       .any((u) => webUrl(u) != null)) {
-                resolved = fresh.withFallback(currentVideo);
-                widget.onVideoRefreshed?.call(resolved!);
+                applyRefreshedVideo(fresh);
                 _skipCacheUrls.clear();
                 await _start(
                   refreshed: true,
@@ -119,7 +132,7 @@ mixin VideoStreamLoading on VideoPlaybackCore {
                 return;
               }
             } catch (_) {
-              if (!mounted || !canPlay) return;
+              if (!isCurrentAttempt(attempt)) return;
             }
           }
           await _start(
@@ -139,6 +152,10 @@ mixin VideoStreamLoading on VideoPlaybackCore {
             unawaited(recover());
           });
         }
+        return;
+      }
+      if (manualQualityActive) {
+        unawaited(_fallbackToAuto(resumePos));
         return;
       }
       player.removeListener(onControllerTick);
@@ -243,10 +260,8 @@ mixin VideoStreamLoading on VideoPlaybackCore {
       disposeVideo(previous, previousLease);
     }
     if (!isCurrentAttempt(attempt)) return;
-    var candidates = currentVideo.effectiveStreamCandidates
-        .map(webUrl)
-        .whereType<String>()
-        .toList();
+    var candidates =
+        resolvePlaybackCandidates().map(webUrl).whereType<String>().toList();
     final source = widget.localSource;
     if (source == null &&
         !refreshed &&
@@ -266,14 +281,13 @@ mixin VideoStreamLoading on VideoPlaybackCore {
         if (!isCurrentAttempt(attempt)) return;
         if (fresh != null &&
             fresh.effectiveStreamCandidates.any((u) => webUrl(u) != null)) {
-          resolved = fresh.withFallback(currentVideo);
-          widget.onVideoRefreshed?.call(resolved!);
+          applyRefreshedVideo(fresh);
           refreshed = true;
           _refreshed = true;
           _skipCacheUrls.clear();
           candidateIndex = 0;
           activeCandidateIndex = 0;
-          candidates = currentVideo.effectiveStreamCandidates
+          candidates = resolvePlaybackCandidates()
               .map(webUrl)
               .whereType<String>()
               .toList();
@@ -283,6 +297,7 @@ mixin VideoStreamLoading on VideoPlaybackCore {
       }
     }
     if (candidates.isEmpty && source == null) {
+      if (manualQualityActive) return _fallbackToAuto(resumePosition);
       update(() => playbackError = Copy.thisVideoCanOnlyBeViewedOn);
       return;
     }
@@ -309,7 +324,7 @@ mixin VideoStreamLoading on VideoPlaybackCore {
         update(() => playbackError = Copy.unableToPlayThisVideoTryAgain);
         return;
       }
-      final autoPlay = VideoPlaybackSettings.autoPlayVideo.value;
+      final autoPlay = autoPlayAfterSwitch;
       if (autoPlay || muted) {
         await MediaSystemControl.setAudioMixWithOthers(muted);
         if (!isCurrentAttempt(attempt)) {
@@ -368,6 +383,8 @@ mixin VideoStreamLoading on VideoPlaybackCore {
         playbackStartedAt = clock.now();
         clearedQuickMuteStreak = false;
       }
+      if (!isCurrentAttempt(attempt)) return;
+      clearAutoPlayOverride();
       syncKeepScreenOn();
       syncAutoPip();
       syncControlsAutoHide(reset: true);
@@ -433,8 +450,7 @@ mixin VideoStreamLoading on VideoPlaybackCore {
           if (!isCurrentAttempt(attempt)) return;
           if (fresh != null &&
               fresh.effectiveStreamCandidates.any((u) => webUrl(u) != null)) {
-            resolved = fresh.withFallback(currentVideo);
-            widget.onVideoRefreshed?.call(resolved!);
+            applyRefreshedVideo(fresh);
             _skipCacheUrls.clear();
             await _start(
               refreshed: true,
@@ -446,6 +462,8 @@ mixin VideoStreamLoading on VideoPlaybackCore {
         } catch (_) {/* Keep the existing retry and original-page actions. */}
       }
       if (isCurrentAttempt(attempt)) {
+        if (manualQualityActive) return _fallbackToAuto(resumePosition);
+        clearAutoPlayOverride();
         update(() => playbackError = Copy.unableToPlayThisVideoTryAgain);
         viewerChrome.showControls();
         syncControlsAutoHide();
@@ -463,6 +481,7 @@ mixin VideoStreamLoading on VideoPlaybackCore {
   }
 
   void stop() {
+    clearAutoPlayOverride();
     cancelControlsAutoHide();
     teardownFullscreenAndSensor();
     syncKeepScreenOn(force: false);

@@ -184,16 +184,31 @@ class NotificationUnreadReader {
     final wantGroups = enabledKinds?.contains(NotificationKind.groups) == true;
     final wantDirect = enabledKinds?.contains(NotificationKind.direct) == true;
     if (!wantGroups && !wantDirect) return counts;
+    final currentSig =
+        NotificationInboxBaseline.signatureForMutedKeys(mutedConversationKeys);
     if (!forceInbox && baseline != null && baseline.lastInboxReadAtMs > 0) {
+      final ageMs = (now ?? baseline.clock?.call() ?? DateTime.now())
+              .millisecondsSinceEpoch -
+          baseline.lastInboxReadAtMs;
+      final expired = ageMs >= groupPollInterval.inMilliseconds;
+      final mutedChanged = baseline.mutedSignature != null &&
+          baseline.mutedSignature != currentSig;
+      final hasMutedDm = mutedConversationKeys.any((k) => k.startsWith('dm:'));
+      final hasMutedGroup =
+          mutedConversationKeys.any((k) => k.startsWith('group:'));
       final needsDirect = wantDirect &&
           (rawDirect == null ||
-              (rawDirect > 0 && rawDirect != baseline.lastRawDirect));
+              mutedChanged ||
+              (rawDirect > 0 &&
+                  (rawDirect != baseline.lastRawDirect ||
+                      (hasMutedDm && expired))));
       final needsGroups = wantGroups &&
-          (rawGroups != null
-              ? rawGroups > 0 && rawGroups != baseline.lastRawGroups
-              : (now ?? DateTime.now()).millisecondsSinceEpoch -
-                      baseline.lastInboxReadAtMs >=
-                  groupPollInterval.inMilliseconds);
+          (mutedChanged ||
+              (rawGroups != null
+                  ? rawGroups > 0 &&
+                      (rawGroups != baseline.lastRawGroups ||
+                          (hasMutedGroup && expired))
+                  : expired));
       if (!needsDirect && !needsGroups) {
         // The saved counters already exclude muted conversations.
         if (wantDirect &&
@@ -212,6 +227,7 @@ class NotificationUnreadReader {
         }
         return counts.withInboxMetadata(
             inboxFetched: false,
+            mutedSignature: (currentSig,),
             rawDirect: (rawDirect,),
             rawGroups: (rawGroups,));
       }
@@ -248,6 +264,7 @@ class NotificationUnreadReader {
             includeGroups: wantGroups, includeDirect: wantDirect)
         .withChatPreviews(summaries,
             inboxFetched: true,
+            mutedSignature: (currentSig,),
             rawDirect: (rawDirect,),
             rawGroups: (rawGroups,));
   }

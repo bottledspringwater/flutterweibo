@@ -139,6 +139,7 @@ class NotificationSync {
           chatSummaries: counts.inboxFetched ? counts.chatPreviews : null,
           rawDirect: counts.rawDirect,
           rawGroups: counts.rawGroups,
+          mutedSignature: counts.mutedSignature,
           notify: background && permitted,
           isActive: current);
       if (!current()) return result(BackgroundCheckReason.sessionChanged);

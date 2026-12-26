@@ -1,13 +1,18 @@
 import 'package:html/parser.dart' as html;
 
 import 'post_image_media.dart';
+import 'post_video_tracks.dart';
 import 'weibo_primitives_and_text.dart';
+
+export 'post_video_tracks.dart';
 
 class PostVideo {
   const PostVideo({
     required this.title,
     this.pageUrl,
     this.streamUrl,
+    this.qualities = const [],
+    this.subtitles = const [],
     this.streamCandidates = const [],
     this.coverUrl,
     this.duration,
@@ -21,6 +26,8 @@ class PostVideo {
   final String? pageUrl;
   final String? streamUrl;
   final List<String> streamCandidates;
+  final List<PostVideoQualityOption> qualities;
+  final List<PostVideoSubtitleTrack> subtitles;
   final String? coverUrl;
   final Duration? duration;
   final String? objectId;
@@ -81,6 +88,9 @@ class PostVideo {
       pageUrl: pageUrl ?? other.pageUrl,
       streamUrl: merged.firstOrNull,
       streamCandidates: List.unmodifiable(merged),
+      qualities: PostVideoQualityOption.mergeAll(qualities, other.qualities),
+      subtitles:
+          PostVideoSubtitleTrack.mergeAll([...subtitles, ...other.subtitles]),
       coverUrl: coverUrl ?? other.coverUrl,
       duration: duration ?? other.duration,
       objectId: objectId ?? other.objectId,
@@ -193,6 +203,8 @@ List<PostVideo> parsePostVideos(Map<String, dynamic> json) {
               : null),
       streamUrl: video.streamUrl,
       streamCandidates: video.streamCandidates,
+      qualities: video.qualities,
+      subtitles: video.subtitles,
       coverUrl: video.coverUrl,
       duration: video.duration,
       objectId: video.objectId,
@@ -205,6 +217,8 @@ PostVideo parsePageVideo(Map<String, dynamic> page) {
   final media = asMap(page['media_info']);
   final goto =
       media['goto'] == true || media['goto'] == 1 || media['goto'] == '1';
+  final options = <PostVideoQualityOption>[];
+  final subtitles = <PostVideoSubtitleTrack>[];
   final candidates = <String>[];
   final seenCandidates = <String>{};
   void addCandidate(Object? raw, {List<String>? into}) {
@@ -244,6 +258,25 @@ PostVideo parsePageVideo(Map<String, dynamic> page) {
         final playInfo = asMap(asMap(raw)['play_info']);
         if (playInfo.isEmpty) continue;
         final mime = '${playInfo['mime'] ?? ''}'.trim().toLowerCase();
+        final url = mediaUrl(playInfo['url']);
+        if (url == null) continue;
+        final label = (playInfo['label'] ?? '').toString().trim().toLowerCase();
+        if (label.startsWith('zh_media_subtitle') ||
+            mime.contains('srt') ||
+            mime.contains('subrip') ||
+            Uri.parse(url).path.toLowerCase().endsWith('.srt')) {
+          final code =
+              PostVideoSubtitleTrack.translatedLanguageCodeForLabel(label);
+          subtitles.add(PostVideoSubtitleTrack(
+              label: label.isEmpty ? 'zh_media_subtitle' : label,
+              url: url,
+              isTranslated: code != null,
+              sourceLanguageCode: code));
+          continue;
+        }
+        final meta = {...asMap(asMap(raw)['meta']), ...asMap(playInfo['meta'])};
+        if (meta['type'].toString() == '3' || isFlvUrl(url) || isVideoPage(url))
+          continue;
         if (mime.isNotEmpty &&
             !mime.startsWith('video/') &&
             !mime.contains('mpegurl')) {
@@ -256,6 +289,10 @@ PostVideo parsePageVideo(Map<String, dynamic> page) {
         final isHevc = codecMeta.contains('hev') ||
             codecMeta.contains('hvc') ||
             codecMeta.contains('265');
+        if (mime.isNotEmpty) {
+          final option = _qualityOption(meta, playInfo, url, isHevc);
+          if (option != null) options.add(option);
+        }
         addCandidate(
           playInfo['url'],
           into: isHevc ? hevcCandidates : avcCandidates,
@@ -263,6 +300,25 @@ PostVideo parsePageVideo(Map<String, dynamic> page) {
       }
       candidates.addAll(avcCandidates);
       candidates.addAll(hevcCandidates);
+    }
+    if (options.map((q) => q.id).toSet().length <= 1) {
+      final used = options.expand((q) => q.urls).toSet();
+      for (final (id, key, nested) in const [
+        ('720p', 'mp4_720p_mp4', 'mp4_720p_mp4'),
+        ('480p', 'mp4_hd_url', 'mp4_hd_mp4'),
+        ('360p', 'mp4_sd_url', 'mp4_ld_mp4'),
+      ]) {
+        for (final raw in [media[key], urlsMap[nested]]) {
+          final url = mediaUrl(raw);
+          if (url == null || !seenCandidates.contains(url) || !used.add(url))
+            continue;
+          options.add(PostVideoQualityOption(
+              id: id,
+              label: id.toUpperCase(),
+              displayLabel: id.toUpperCase(),
+              urls: [url]));
+        }
+      }
     }
   }
   final stream = candidates.firstOrNull;
@@ -290,6 +346,8 @@ PostVideo parsePageVideo(Map<String, dynamic> page) {
     pageUrl: pageUrl,
     streamUrl: stream,
     streamCandidates: List.unmodifiable(candidates),
+    qualities: PostVideoQualityOption.mergeAll(options, const []),
+    subtitles: PostVideoSubtitleTrack.mergeAll(subtitles),
     coverUrl: imageUrl(pic is String ? pic : asMap(pic)['url']) ??
         imageUrl(asMap(picInfo['pic_middle'])['url']) ??
         imageUrl(asMap(picInfo['pic_small'])['url']) ??
@@ -388,4 +446,40 @@ String? _videoObjectId(String? url) {
   } on ArgumentError {
     return null;
   }
+}
+
+PostVideoQualityOption? _qualityOption(Map<String, dynamic> meta,
+    Map<String, dynamic> info, String url, bool hevc) {
+  int? number(String key) => int.tryParse((meta[key] ?? info[key]).toString());
+  final width = number('width'), height = number('height');
+  final raw =
+      (meta['quality_label'] ?? info['quality_label'] ?? info['label'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
+  final match = RegExp(r'(\d{3,4})\s*p').firstMatch(raw);
+  final size = width == null
+      ? height
+      : height == null
+          ? width
+          : width < height
+              ? width
+              : height;
+  final resolution =
+      int.tryParse(match?[1] ?? raw) ?? (raw == '4k' ? 2160 : size);
+  if (resolution == null || resolution <= 0) return null;
+  final id = '${resolution}p', label = id.toUpperCase();
+  final desc =
+      (meta['quality_desc'] ?? info['quality_desc'] ?? '').toString().trim();
+  return PostVideoQualityOption(
+      id: id,
+      label: label,
+      displayLabel:
+          desc.isEmpty || desc.toLowerCase() == id ? label : '$desc $label',
+      urls: [url],
+      hevcUrls: hevc ? [url] : const [],
+      qualityIndex: number('quality_index'),
+      width: width,
+      height: height,
+      bitrate: number('bitrate'));
 }

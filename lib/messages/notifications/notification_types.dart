@@ -27,7 +27,14 @@ class NotificationInboxBaseline {
       this.groupsCounter,
       this.lastRawDirect,
       this.lastRawGroups,
+      this.mutedSignature,
+      this.clock,
       this.lastInboxReadAtMs = 0});
+  final String? mutedSignature;
+  // Use the same time source that stamped the persisted poll.
+  final DateTime Function()? clock;
+  static String signatureForMutedKeys(Set<String> keys) =>
+      keys.isEmpty ? '' : (keys.toList()..sort()).join(',');
   final int? directCounter, groupsCounter, lastRawDirect, lastRawGroups;
   final int lastInboxReadAtMs;
 }
@@ -47,9 +54,11 @@ class NotificationPreferences {
       this.lastInboxReadAtMs = 0,
       this.lastRawDirect,
       this.lastRawGroups,
+      this.lastMutedSignature,
       this.language = 'system'});
   final String epoch;
   final String language;
+  final String? lastMutedSignature;
   final int idBase, foregroundUntil, lastInboxReadAtMs;
   final int? lastRawDirect, lastRawGroups;
   final bool enabled, wifiOnly, keepAlive, quietHours, hideDetails;
@@ -71,6 +80,7 @@ class NotificationPreferences {
         if (lastInboxReadAtMs > 0) 'inboxAtMs': lastInboxReadAtMs,
         if (lastRawDirect != null) 'rawDirect': lastRawDirect,
         if (lastRawGroups != null) 'rawGroups': lastRawGroups,
+        if (lastMutedSignature != null) 'mutedSig': lastMutedSignature,
         'language': language
       };
   factory NotificationPreferences.fromJson(Map<String, dynamic> row) =>
@@ -91,6 +101,7 @@ class NotificationPreferences {
           lastInboxReadAtMs: row['inboxAtMs'] as int? ?? 0,
           lastRawDirect: row['rawDirect'] as int?,
           lastRawGroups: row['rawGroups'] as int?,
+          lastMutedSignature: row['mutedSig'] as String?,
           language: row['language'] as String? ?? 'system');
   NotificationPreferences copy(
           {String? epoch,
@@ -107,6 +118,8 @@ class NotificationPreferences {
           int? lastInboxReadAtMs,
           int? lastRawDirect,
           int? lastRawGroups,
+          String? lastMutedSignature,
+          bool clearMutedSignature = false,
           bool clearInboxPoll = false,
           String? language}) =>
       NotificationPreferences(
@@ -126,6 +139,9 @@ class NotificationPreferences {
               clearInboxPoll ? null : lastRawDirect ?? this.lastRawDirect,
           lastRawGroups:
               clearInboxPoll ? null : lastRawGroups ?? this.lastRawGroups,
+          lastMutedSignature: clearInboxPoll || clearMutedSignature
+              ? null
+              : lastMutedSignature ?? this.lastMutedSignature,
           language: language ?? this.language);
 }
 

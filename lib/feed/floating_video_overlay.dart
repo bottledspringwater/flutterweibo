@@ -49,6 +49,8 @@ class FloatingVideoSession {
     this.audioOnly = false,
     this.mediaOwner,
     this.mediaGeneration,
+    this.qualityId,
+    this.subtitleMode = VideoSubtitleMode.off,
     this.candidateIndex = 0,
     this.runtimeRecoveries = 0,
     this.lastPosition = Duration.zero,
@@ -66,6 +68,11 @@ class FloatingVideoSession {
   bool audioOnly;
   final String? mediaOwner;
   final int? mediaGeneration;
+  String? qualityId;
+  final VideoSubtitleMode subtitleMode;
+  List<String> candidatesFor(PostVideo source) =>
+      source.qualities.where((q) => q.id == qualityId).firstOrNull?.urls ??
+      source.effectiveStreamCandidates;
   int candidateIndex;
   int runtimeRecoveries;
   Duration lastPosition;
@@ -385,10 +392,8 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
     if (value.hasError) {
       if (_recoveringError) return;
       _recoveringError = true;
-      final candidates = s.video.effectiveStreamCandidates
-          .map(webUrl)
-          .whereType<String>()
-          .toList();
+      final candidates =
+          s.candidatesFor(s.video).map(webUrl).whereType<String>().toList();
       final currentUrl =
           candidates.isNotEmpty && s.candidateIndex < candidates.length
               ? candidates[s.candidateIndex]
@@ -444,10 +449,8 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
             ? s.lastPosition
             : s.controller.value.position);
     var nextVideo = s.video;
-    var candidates = nextVideo.effectiveStreamCandidates
-        .map(webUrl)
-        .whereType<String>()
-        .toList();
+    var candidates =
+        s.candidatesFor(nextVideo).map(webUrl).whereType<String>().toList();
     var nextIndex = s.candidateIndex + 1;
     String? nextUrl =
         nextIndex < candidates.length ? candidates[nextIndex] : null;
@@ -460,7 +463,8 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
         if (fresh != null &&
             fresh.effectiveStreamCandidates.any((u) => webUrl(u) != null)) {
           nextVideo = fresh.withFallback(s.video);
-          candidates = nextVideo.effectiveStreamCandidates
+          candidates = s
+              .candidatesFor(nextVideo)
               .map(webUrl)
               .whereType<String>()
               .toList();
@@ -472,6 +476,14 @@ class FloatingVideoManager extends ChangeNotifier with WidgetsBindingObserver {
           return;
         }
       }
+    }
+    if (nextUrl == null && s.qualityId != null) {
+      s.qualityId = null;
+      nextIndex = 0;
+      nextUrl = nextVideo.effectiveStreamCandidates
+          .map(webUrl)
+          .whereType<String>()
+          .firstOrNull;
     }
     if (nextUrl == null) {
       _recoveringError = false;

@@ -9,6 +9,7 @@ import '../../l10n/ui_text.dart';
 import '../../reading/cached_image.dart';
 import '../../ui/app_ui.dart';
 import '../live_stream_badge.dart';
+import '../feed_data.dart' show VideoSubtitleMode;
 import '../media_system_control.dart';
 import '../media_viewer_surface.dart';
 import '../video_playback_settings.dart';
@@ -216,15 +217,46 @@ class VideoControlsOverlay extends StatelessWidget {
     if (!ready || player == null) {
       return Stack(fit: StackFit.expand, children: [_cover(), spinner]);
     }
-    return Center(
-      child: AspectRatio(
-        aspectRatio: value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
-        child: Stack(fit: StackFit.expand, children: [
-          VideoPlayer(player),
-          if (value.isBuffering) spinner,
-        ]),
+    final subtitle = playback.activeSubtitleText(value.position);
+    return Stack(fit: StackFit.expand, children: [
+      Center(
+        child: AspectRatio(
+          aspectRatio: value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
+          child: Stack(fit: StackFit.expand, children: [
+            VideoPlayer(player),
+            if (value.isBuffering) spinner,
+          ]),
+        ),
       ),
-    );
+      if (subtitle != null && subtitle.isNotEmpty)
+        IgnorePointer(
+            child: ListenableBuilder(
+                listenable: playback.viewerChrome,
+                builder: (context, child) => Align(
+                    alignment: Alignment.bottomCenter,
+                    child: Padding(
+                        padding: EdgeInsets.only(
+                            left: 20,
+                            right: 20,
+                            bottom: (playback.viewerChrome.showsControls
+                                    ? 104.0
+                                    : 24.0) +
+                                MediaQuery.paddingOf(context).bottom),
+                        child: child)),
+                child: Container(
+                    decoration: BoxDecoration(
+                        color: const Color(0xB3000000),
+                        borderRadius: BorderRadius.circular(8)),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: SafeEmojiText(subtitle,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            height: 1.3,
+                            decoration: TextDecoration.none))))),
+    ]);
   }
 
   Widget _controlIcon({
@@ -270,113 +302,158 @@ class VideoControlsOverlay extends StatelessWidget {
                         playedColor: Colors.white,
                         bufferedColor: Colors.white38,
                         backgroundColor: Colors.white12)),
-              Row(children: [
-                Tooltip(
-                  message:
-                      ui(context, value.isPlaying ? Copy.pause : Copy.play),
-                  child: AppPressable(
-                    borderRadius: BorderRadius.circular(20),
-                    onPressed: playback.toggle,
-                    child: SizedBox(
-                      width: 40,
-                      height: 40,
-                      child: Icon(
-                        value.isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: playback.isLive
-                      ? Align(
-                          alignment: AlignmentDirectional.centerStart,
-                          child: LiveStreamBadge(
-                              key: const ValueKey('video-live-badge'),
-                              label: playback.strings.liveStatusLive),
-                        )
-                      : Text(
-                          '${videoTime(value.position)} / ${videoTime(value.duration)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                              color: Colors.white70,
-                              fontFeatures: [FontFeature.tabularFigures()],
-                              fontSize: 12),
-                        ),
-                ),
-                _controlIcon(
-                  tooltip: playback.muted
-                      ? playback.strings.videoUnmute
-                      : playback.strings.videoMute,
-                  icon: playback.muted
-                      ? Icons.volume_off_rounded
-                      : Icons.volume_up_rounded,
-                  active: !playback.muted,
-                  onPressed: () => unawaited(playback.toggleMute()),
-                ),
-                if (!playback.isLive)
-                  _controlIcon(
-                    tooltip: VideoPlaybackSettings.loopVideo.value
-                        ? playback.strings.videoLoopOn
-                        : playback.strings.videoLoopOff,
-                    icon: VideoPlaybackSettings.loopVideo.value
-                        ? Icons.repeat_one_rounded
-                        : Icons.repeat_rounded,
-                    active: VideoPlaybackSettings.loopVideo.value,
-                    onPressed: () => unawaited(playback.toggleLoop()),
-                  ),
-                if (!playback.isLive) ...[
-                  const SizedBox(width: 4),
+              LayoutBuilder(builder: (context, constraints) {
+                // Preserve a readable time counter on compact portrait screens.
+                final minWidth = 230.0 +
+                    (playback.hasSubtitles ? 36 : 0) +
+                    (playback.shouldShowQualityButton ? 56 : 0);
+                final row = Row(children: [
                   Tooltip(
-                    message: playback.strings.videoPlaybackSpeed,
+                    message:
+                        ui(context, value.isPlaying ? Copy.pause : Copy.play),
                     child: AppPressable(
-                      borderRadius: BorderRadius.circular(8),
-                      onPressed: playback.chooseSpeed,
-                      child: Container(
-                        constraints:
-                            const BoxConstraints(minWidth: 48, minHeight: 36),
-                        padding: const EdgeInsets.symmetric(horizontal: 10),
-                        decoration: BoxDecoration(
-                          color: playback.baseSpeed != 1.0
-                              ? Theme.of(context)
-                                  .colorScheme
-                                  .primary
-                                  .withValues(alpha: .35)
-                              : Colors.white12,
-                          borderRadius: BorderRadius.circular(8),
-                          border: playback.baseSpeed != 1.0
-                              ? Border.all(color: Colors.white24, width: 1)
-                              : null,
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          playback.speedLabel(playback.baseSpeed),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                          ),
+                      borderRadius: BorderRadius.circular(20),
+                      onPressed: playback.toggle,
+                      child: SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: Icon(
+                          value.isPlaying
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                          color: Colors.white,
                         ),
                       ),
                     ),
                   ),
-                ],
-                const SizedBox(width: 2),
-                _controlIcon(
-                  key: const ValueKey('video-fullscreen-button'),
-                  tooltip: playback.isEffectiveLandscape
-                      ? playback.strings.videoExitFullscreen
-                      : playback.strings.videoEnterFullscreen,
-                  icon: playback.isEffectiveLandscape
-                      ? Icons.fullscreen_exit_rounded
-                      : Icons.fullscreen_rounded,
-                  active: playback.isEffectiveLandscape,
-                  onPressed: playback.toggleFullscreen,
-                ),
-              ]),
+                  Expanded(
+                    child: playback.isLive
+                        ? Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: LiveStreamBadge(
+                                key: const ValueKey('video-live-badge'),
+                                label: playback.strings.liveStatusLive),
+                          )
+                        : Text(
+                            '${videoTime(value.position)} / ${videoTime(value.duration)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: Colors.white70,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                                fontSize: 12),
+                          ),
+                  ),
+                  _controlIcon(
+                    tooltip: playback.muted
+                        ? playback.strings.videoUnmute
+                        : playback.strings.videoMute,
+                    icon: playback.muted
+                        ? Icons.volume_off_rounded
+                        : Icons.volume_up_rounded,
+                    active: !playback.muted,
+                    onPressed: () => unawaited(playback.toggleMute()),
+                  ),
+                  if (!playback.isLive)
+                    _controlIcon(
+                      tooltip: VideoPlaybackSettings.loopVideo.value
+                          ? playback.strings.videoLoopOn
+                          : playback.strings.videoLoopOff,
+                      icon: VideoPlaybackSettings.loopVideo.value
+                          ? Icons.repeat_one_rounded
+                          : Icons.repeat_rounded,
+                      active: VideoPlaybackSettings.loopVideo.value,
+                      onPressed: () => unawaited(playback.toggleLoop()),
+                    ),
+                  if (playback.hasSubtitles)
+                    _controlIcon(
+                        key: const ValueKey('video-subtitle-button'),
+                        tooltip: playback.strings.videoSubtitles,
+                        icon: playback.subtitleMode == VideoSubtitleMode.off
+                            ? Icons.closed_caption_off_rounded
+                            : Icons.closed_caption_rounded,
+                        active: playback.subtitleMode != VideoSubtitleMode.off,
+                        onPressed: playback.chooseSubtitles),
+                  if (playback.shouldShowQualityButton)
+                    Tooltip(
+                        message: playback.strings.videoQuality,
+                        child: AppPressable(
+                            key: const ValueKey('video-quality-button'),
+                            borderRadius: BorderRadius.circular(8),
+                            onPressed: playback.chooseQuality,
+                            child: Container(
+                                width: 56,
+                                height: 36,
+                                alignment: Alignment.center,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 5),
+                                decoration: BoxDecoration(
+                                    color: Colors.white12,
+                                    borderRadius: BorderRadius.circular(8)),
+                                child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                        playback.currentQualityBadgeLabel,
+                                        style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w500)))))),
+                  if (!playback.isLive) ...[
+                    const SizedBox(width: 4),
+                    Tooltip(
+                      message: playback.strings.videoPlaybackSpeed,
+                      child: AppPressable(
+                        borderRadius: BorderRadius.circular(8),
+                        onPressed: playback.chooseSpeed,
+                        child: Container(
+                          width: 48,
+                          height: 36,
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          decoration: BoxDecoration(
+                            color: playback.baseSpeed != 1.0
+                                ? Theme.of(context)
+                                    .colorScheme
+                                    .primary
+                                    .withValues(alpha: .35)
+                                : Colors.white12,
+                            borderRadius: BorderRadius.circular(8),
+                            border: playback.baseSpeed != 1.0
+                                ? Border.all(color: Colors.white24, width: 1)
+                                : null,
+                          ),
+                          alignment: Alignment.center,
+                          child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                playback.speedLabel(playback.baseSpeed),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              )),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 2),
+                  _controlIcon(
+                    key: const ValueKey('video-fullscreen-button'),
+                    tooltip: playback.isEffectiveLandscape
+                        ? playback.strings.videoExitFullscreen
+                        : playback.strings.videoEnterFullscreen,
+                    icon: playback.isEffectiveLandscape
+                        ? Icons.fullscreen_exit_rounded
+                        : Icons.fullscreen_rounded,
+                    active: playback.isEffectiveLandscape,
+                    onPressed: playback.toggleFullscreen,
+                  ),
+                ]);
+                if (constraints.maxWidth >= minWidth) return row;
+                return FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: SizedBox(width: minWidth, child: row));
+              }),
             ]),
           ),
         ),
