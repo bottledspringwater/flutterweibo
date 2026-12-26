@@ -1392,19 +1392,23 @@ class _PostMediaGridState extends State<_PostMediaGrid> {
     final squarePreview = widget.squarePreview;
     if (media.isEmpty) return const SizedBox.shrink();
     return LayoutBuilder(builder: (context, constraints) {
-      final settings =
-          widget.timelineImages ? TimelineImageScope.of(context) : null;
+      final settings = (widget.timelineImages || detailLayout)
+          ? TimelineImageScope.of(context)
+          : null;
       final count = media.length;
       const spacing = 4.0;
-      final squareSingle =
-          count == 1 && !detailLayout && settings?.squareSingleImage == true;
+      final squareSingle = count == 1 &&
+          !detailLayout &&
+          widget.timelineImages &&
+          settings?.squareSingleImage == true;
       final columns = switch (count) {
         1 => squareSingle ? 2 : 1,
         2 || 4 => 2,
         _ => 3,
       };
-      final cellWidth =
-          ((constraints.maxWidth - (columns - 1) * spacing) / columns)
+      final cellWidth = columns == 1
+          ? constraints.maxWidth.clamp(1.0, double.infinity).toDouble()
+          : ((constraints.maxWidth - (columns - 1) * spacing) / columns)
               .floorToDouble()
               .clamp(1.0, double.infinity);
       final first = switch (media.first) {
@@ -1415,9 +1419,7 @@ class _PostMediaGridState extends State<_PostMediaGrid> {
       final ratio = hasDimensions ? first!.width! / first.height! : 1.3;
       final detailSingle = detailLayout && count == 1;
       final longImage = count == 1 && first != null && _isLongImage(first);
-      final width = detailSingle
-          ? (longImage ? 180.0 : 320 * ratio).clamp(0.0, cellWidth).toDouble()
-          : cellWidth;
+      final width = cellWidth;
       final height = count != 1 || squareSingle || squarePreview || longImage
           ? width
           : detailSingle
@@ -1489,9 +1491,7 @@ class _PostMediaGridState extends State<_PostMediaGrid> {
                           index,
                           image,
                           settings?.imageUrl(image) ?? image.thumbnailUrl,
-                          detailSingle && !longImage && !squarePreview
-                              ? BoxFit.contain
-                              : BoxFit.cover,
+                          BoxFit.cover,
                           _isLongImage(image)
                               ? Alignment.topCenter
                               : Alignment.center,

@@ -99,9 +99,128 @@ void main() {
       'detail tall previews also use a top square without an extra label',
       (tester) async {
     await tester.pumpWidget(host([photo(1)], detail: true));
-    expect(tester.getSize(find.byType(ClipRRect)), const Size(180, 180));
-    expect(tester.widget<CachedImage>(find.byType(CachedImage)).alignment,
-        Alignment.topCenter);
+    expect(tester.getSize(find.byType(ClipRRect)), const Size(300, 300));
+    final preview = tester.widget<CachedImage>(find.byType(CachedImage));
+    expect(preview.alignment, Alignment.topCenter);
+    expect(preview.fit, BoxFit.cover);
     expect(find.text('长图'), findsNothing);
+  });
+
+  testWidgets(
+      'detail ordinary and dimensionless single images span full width',
+      (tester) async {
+    void expectAllImagesCenteredCover() {
+      final previews =
+          tester.widgetList<CachedImage>(find.byType(CachedImage)).toList();
+      expect(previews, isNotEmpty);
+      for (final preview in previews) {
+        expect(preview.alignment, Alignment.center);
+        expect(preview.fit, BoxFit.cover);
+      }
+    }
+
+    for (final (:width, :height, :expectedSize) in [
+      (width: 100, height: 100, expectedSize: const Size(300, 300)),
+      (width: 300, height: 400, expectedSize: const Size(300, 400)),
+      (width: 400, height: 200, expectedSize: const Size(300, 150)),
+    ]) {
+      final image = photo(1, width: width, height: height);
+      await tester.pumpWidget(host([image], detail: true));
+      expect(tester.getSize(find.byType(ClipRRect)), expectedSize);
+      expectAllImagesCenteredCover();
+    }
+
+    const noDimensions = PostImage(
+      thumbnailUrl: 'https://example.invalid/nodim.jpg',
+      fullUrl: 'https://example.invalid/full-nodim.jpg',
+    );
+    await tester.pumpWidget(host([noDimensions], detail: true));
+    final noDimSize = tester.getSize(find.byType(ClipRRect));
+    expect(noDimSize.width, 300);
+    expect(noDimSize.height, closeTo(300 / 1.3, 0.01));
+    expectAllImagesCenteredCover();
+  });
+
+  testWidgets(
+      'detail keeps full width even when timeline squareSingleImage is on',
+      (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final settings = TimelineImageSettings();
+    addTearDown(settings.dispose);
+    await settings.setSquareSingleImage(true);
+    await tester
+        .pumpWidget(host([photo(1, width: 400, height: 200)], detail: true, settings: settings));
+    expect(tester.getSize(find.byType(ClipRRect)), const Size(300, 150));
+    await tester.pumpWidget(host([photo(1)], detail: false, settings: settings));
+    expect(tester.getSize(find.byType(ClipRRect)), const Size(148, 148));
+  });
+
+  testWidgets(
+      'fractional container width and PostCard main/quoted single images stay full width',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SizedBox(
+          width: 360.75,
+          child: PostImages(
+            images: [photo(1, width: 300, height: 200)],
+          ),
+        ),
+      ),
+    ));
+    expect(tester.getSize(find.byType(ClipRRect)).width, 360.75);
+    expect(tester.getSize(find.byType(ClipRRect)).height, closeTo(240.5, 0.01));
+
+    const post = WeiboPost(
+      id: '101',
+      author: 'Main',
+      text: 'Main post',
+      images: [
+        PostImage(
+          thumbnailUrl: 'https://example.invalid/main.jpg',
+          fullUrl: 'https://example.invalid/full-main.jpg',
+          width: 400,
+          height: 300,
+        ),
+      ],
+      retweet: WeiboPost(
+        id: '102',
+        author: 'Orig',
+        text: 'Quoted post',
+        images: [
+          PostImage(
+            thumbnailUrl: 'https://example.invalid/quoted.jpg',
+            fullUrl: 'https://example.invalid/full-quoted.jpg',
+            width: 300,
+            height: 400,
+          ),
+        ],
+      ),
+    );
+    for (final detail in [false, true]) {
+      await tester.pumpWidget(MaterialApp(
+        key: ValueKey(detail),
+        home: Scaffold(
+          body: SizedBox(
+            width: 390,
+            child: SingleChildScrollView(
+              child: PostCard(post: post, detailLayout: detail),
+            ),
+          ),
+        ),
+      ));
+      final grids = tester
+          .widgetList<PostImages>(find.byType(PostImages))
+          .toList();
+      expect(grids, hasLength(2));
+      for (var i = 0; i < 2; i++) {
+        final gridFinder = find.byType(PostImages).at(i);
+        final clipFinder =
+            find.descendant(of: gridFinder, matching: find.byType(ClipRRect));
+        expect(tester.getSize(clipFinder).width,
+            tester.getSize(gridFinder).width);
+      }
+      expect(tester.getSize(find.byType(PostImages).first).width, 358);
+    }
   });
 }
