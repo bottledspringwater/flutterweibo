@@ -257,6 +257,7 @@ void main() {
       ...legacy,
       'preferences': {
         ...legacy['preferences'] as Map,
+        'videoSubtitleMode': 'translated',
         'homeHorizontalSwipe': false,
         'messagesHorizontalSwipe': true,
         'profileHorizontalSwipe': true,
@@ -279,6 +280,8 @@ void main() {
     await service.restore(
         BackupPayload.fromJson(legacy), BackupRestoreMode.merge);
     expect(TabSwipeSettings.enabled.value, isFalse);
+    expect((await service.capture()).preferences.videoSubtitleMode?.name,
+        'translated');
     await service.restore(incoming, BackupRestoreMode.overwrite);
     expect((await service.capture()).toJson(), {
       ...incoming.toJson(),

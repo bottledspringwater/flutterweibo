@@ -110,6 +110,9 @@ class DetailReplyPreviewRow extends StatelessWidget {
       match: (filters) =>
           filters.matchAccount(reply.uid) ?? filters.matchText(reply.text),
       child: InkWell(
+        splashFactory: NoSplash.splashFactory,
+        highlightColor: Colors.transparent,
+        hoverColor: Colors.transparent,
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 2),
@@ -221,7 +224,8 @@ class DetailInlineThreadPreview extends StatelessWidget {
               key: ValueKey(reply.id),
               reply: reply,
               postAuthorUid: postAuthorUid,
-              onTap: hasOverflow ? onOpenThread : () => onOpenPreviewMenu(reply),
+              onTap:
+                  hasOverflow ? onOpenThread : () => onOpenPreviewMenu(reply),
             ),
           if (hasOverflow)
             totalCount > inlineSubCommentLimit
@@ -495,33 +499,31 @@ class DetailInteractionEntryBody extends StatelessWidget {
                         padding: EdgeInsets.only(top: isComment ? 3 : 4),
                         child: FilterableSelection(
                           enableTranslation: true,
-                          child: GestureDetector(
-                            onTap: onTap,
-                            child: Builder(builder: (linkContext) {
-                              final scope = entry.webLinks.isEmpty
+                          onTap: onTap,
+                          child: Builder(builder: (linkContext) {
+                            final scope = entry.webLinks.isEmpty
+                                ? null
+                                : PostEmbedScope.of(linkContext);
+                            return EmojiText(
+                              entry.text,
+                              mentions: entry.mentionLinks,
+                              superTopicLinks: entry.superTopicLinks,
+                              observed: entry.emojiImages,
+                              webLinks: entry.webLinks,
+                              onOpenWeb: scope == null
                                   ? null
-                                  : PostEmbedScope.of(linkContext);
-                              return EmojiText(
-                                entry.text,
-                                mentions: entry.mentionLinks,
-                                superTopicLinks: entry.superTopicLinks,
-                                observed: entry.emojiImages,
-                                webLinks: entry.webLinks,
-                                onOpenWeb: scope == null
-                                    ? null
-                                    : (uri) =>
-                                        scope.onOpenWeb(linkContext, uri),
-                                imageLinkAction: (label, uri) => label ==
-                                            postImageLinkLabel &&
-                                        isPostImageLink(uri)
-                                    ? () => unawaited(
-                                        openInlineImageLink(linkContext, uri))
-                                    : null,
-                                style: theme.textTheme.bodyMedium
-                                    ?.copyWith(height: 1.45),
-                              );
-                            }),
-                          ),
+                                  : (uri) =>
+                                      scope.onOpenWeb(linkContext, uri),
+                              imageLinkAction: (label, uri) =>
+                                  isInlinePostImageLabel(label) &&
+                                          isPostImageLink(uri)
+                                      ? () => unawaited(openInlineImageLink(
+                                          linkContext, uri))
+                                      : null,
+                              style: theme.textTheme.bodyMedium
+                                  ?.copyWith(height: 1.45),
+                            );
+                          }),
                         ),
                       ),
                     if (entry.images.isNotEmpty)

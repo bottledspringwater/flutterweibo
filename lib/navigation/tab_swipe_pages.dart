@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/app_ui.dart';
+import '../ui/smooth_text_selection.dart';
 import 'home_board_navigation.dart'
     show SnappyPageScrollPhysics, snappySpringDuration, snappySpringCurve;
 import 'tab_swipe_settings.dart';
@@ -185,11 +186,16 @@ class _SwipeableTabPagesState<T> extends State<SwipeableTabPages<T>> {
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-        valueListenable: TabSwipeSettings.enabled,
-        builder: (context, setting, _) {
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([
+          TabSwipeSettings.enabled,
+          ActiveTextSelectionTracker.hasActiveSelection,
+        ]),
+        builder: (context, _) {
           final enabled =
-              (widget.swipeEnabled ?? setting) && widget.tabs.length > 1;
+              (widget.swipeEnabled ?? TabSwipeSettings.enabled.value) &&
+              !ActiveTextSelectionTracker.hasActiveSelection.value &&
+              widget.tabs.length > 1;
           return NotificationListener<ScrollEndNotification>(
             onNotification: enabled ? _commitSettledPage : null,
             child: PageView.builder(

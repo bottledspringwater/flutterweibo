@@ -356,6 +356,25 @@ void main() {
   });
 
   test('content navigation accepts only approved HTTPS origins', () {
+    for (final host in [
+      'photo.weibo.com',
+      'lottery.media.weibo.com',
+      'event.weibo.com',
+      'shop.sc.weibo.com',
+      'shop.e.weibo.com',
+      'media.weibo.cn',
+      'zhibo.weibo.com'
+    ]) {
+      expect(isWeiboContentUri(Uri.https(host, '/')), isTrue);
+      for (final url in [
+        'http://$host/',
+        'https://$host:8443/',
+        'https://u@$host/',
+        'https://$host.invalid/'
+      ]) {
+        expect(isWeiboContentUri(Uri.parse(url)), isFalse, reason: url);
+      }
+    }
     expect(isWeiboContentUri(Uri.https('weibo.com', '/p/1')), isTrue);
     expect(isWeiboContentUri(Uri.https('card.weibo.com', '/article/m/show')),
         isTrue);

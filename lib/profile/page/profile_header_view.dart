@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 
 import '../../emoji/safe_emoji_text.dart';
+import '../../feed/filterable_selection.dart';
 import '../../feed/ip_location_settings.dart';
 import '../../identity/user_identity.dart';
 import '../../identity/user_name.dart';
@@ -212,7 +213,8 @@ extension ProfileHeaderView on ProfilePageController {
           if (profile != null && profile.description.isNotEmpty)
             Padding(
                 padding: const EdgeInsets.only(top: 5),
-                child: SelectionArea(
+                child: FilterableSelection(
+                    enableTranslation: true,
                     child: SafeEmojiText(profile.description,
                         style: theme.textTheme.bodyMedium))),
           if (ipLocation.isNotEmpty)

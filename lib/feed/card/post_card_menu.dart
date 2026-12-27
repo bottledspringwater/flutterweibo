@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -22,6 +23,7 @@ enum _FeedCardAction { notInterested, bookmark, saveAllImages, share, block }
 mixin PostCardBookmarks on State<PostCard> {
   /// The card's resolved post (audience, pin and favorite applied).
   WeiboPost get post;
+  Future<WeiboPost?> hydrateTargetMedia(WeiboPost target);
 
   /// The reading store the card currently listens to.
   ReadingStore? get audienceStore;
@@ -96,7 +98,10 @@ mixin PostCardBookmarks on State<PostCard> {
       }
       final filters = KeywordFilterScope.of(context);
       final favorited = favoritedFor(target);
-      final targetImages = collectPostOriginalImages(target);
+      var targetImages = collectPostOriginalImages(target);
+      final expectedImageCount = target.videos.isEmpty
+          ? math.max(targetImages.length, target.totalMediaCount)
+          : targetImages.length;
       final onNotInterested =
           target.id == cardId ? widget.onNotInterested : null;
 
@@ -118,10 +123,10 @@ mixin PostCardBookmarks on State<PostCard> {
             highlighted: favorited,
             enabled: api != null && widget.canBookmark,
           ),
-          if (targetImages.length >= 2)
+          if (expectedImageCount >= 2)
             AppSheetAction(
               value: _FeedCardAction.saveAllImages,
-              label: strings.mediaSaveAllOriginalsCount(targetImages.length),
+              label: strings.mediaSaveAllOriginalsCount(expectedImageCount),
               icon: Icons.collections_outlined,
             ),
           AppSheetAction(
@@ -192,6 +197,16 @@ mixin PostCardBookmarks on State<PostCard> {
             }
           }
         case _FeedCardAction.saveAllImages:
+          if (target.hasTruncatedMedia) {
+            final hydrated = await hydrateTargetMedia(target);
+            if (!mounted ||
+                !current() ||
+                !identical(audienceStore, store) ||
+                store?.owner.value != owner ||
+                store?.generation != storeGeneration) return;
+            if (hydrated != null)
+              targetImages = collectPostOriginalImages(hydrated);
+          }
           await saveAllOriginalImages(context, targetImages);
         case _FeedCardAction.share:
           await showShareMenu(context, ShareContent.post(target),

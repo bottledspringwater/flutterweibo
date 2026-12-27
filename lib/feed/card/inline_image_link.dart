@@ -42,26 +42,13 @@ Future<void> openInlineImageLink(
   bool Function()? stillActive,
 }) async {
   final route = ModalRoute.of(context);
-  PostImage? resolvedImage = _directInlinePostImage(uri);
-  if (resolvedImage == null) {
-    final unwrapped = unwrapWeiboInlineRedirectUrl(uri.toString());
-    final initial = unwrapped != null ? (Uri.tryParse(unwrapped) ?? uri) : uri;
-    resolvedImage = _directInlinePostImage(initial);
-    if (resolvedImage == null &&
-        (initial.host == 't.cn' || isPostImageLink(initial))) {
-      resolvedImage = await _resolveImageLinkRedirect(initial);
-    } else if (resolvedImage == null) {
-      final url = initial.toString();
-      resolvedImage =
-          PostImage(thumbnailUrl: url, fullUrl: url).withLargeFallback();
-    }
-  }
+  final images = await resolveInlinePostImages(uri);
   if (!context.mounted ||
       route?.isCurrent == false ||
       stillActive?.call() == false) {
     return;
   }
-  if (resolvedImage == null) {
+  if (images.isEmpty) {
     final embed = PostEmbedScope.of(context);
     if (embed != null) {
       embed.onOpenWeb(context, uri);
@@ -73,31 +60,29 @@ Future<void> openInlineImageLink(
     }
     return;
   }
-  final image = resolvedImage;
   unawaited(Navigator.of(context).push(MediaViewerRoute<void>(
     builder: (_) => ImageViewer(
-      images: [image],
+      images: images,
       initialIndex: 0,
     ),
   )));
 }
 
-PostImage? _directInlinePostImage(Uri uri) {
-  final unwrapped = unwrapWeiboInlineRedirectUrl(uri.toString());
-  final target = unwrapped != null ? (Uri.tryParse(unwrapped) ?? uri) : uri;
-  if (isPostImageUrl(target) && target.host != 't.cn') {
-    final url = target.toString();
-    return PostImage(thumbnailUrl: url, fullUrl: url).withLargeFallback();
-  }
-  final picId = extractWeiboPicIdFromUri(target);
-  if (picId != null) {
-    return weiboImageFromPicId(picId);
-  }
-  return null;
+Future<List<PostImage>> resolveInlinePostImages(Uri uri) async {
+  final images = weiboImagesFromInlineUri(uri);
+  if (images.isNotEmpty) return images;
+  final raw = unwrapWeiboInlineRedirectUrl(uri.toString());
+  if (raw == null) return const [];
+  final target = Uri.parse(raw);
+  if (!_isAllowedInlineRedirectHost(target) || !isPostImageLink(target))
+    return const [];
+  return _resolveImageLinkRedirect(target);
 }
 
 bool _isAllowedInlineRedirectHost(Uri uri) {
-  if (uri.hasPort) return false;
+  if (uri.hasPort ||
+      uri.userInfo.isNotEmpty ||
+      !const {'http', 'https'}.contains(uri.scheme)) return false;
   final host = uri.host.toLowerCase();
   return host == 't.cn' ||
       host == 'weibo.cn' ||
@@ -136,7 +121,7 @@ Future<String> _readInlineHtmlSnippet(HttpClientResponse response) async {
   return utf8.decode(builder.takeBytes(), allowMalformed: true);
 }
 
-({PostImage? image, Uri? nextUri}) _extractImageOrRedirectFromHtml(
+({List<PostImage> images, Uri? nextUri}) _extractImagesOrRedirectFromHtml(
   String body,
   Uri baseUri,
 ) {
@@ -148,46 +133,37 @@ Future<String> _readInlineHtmlSnippet(HttpClientResponse response) async {
     final cleaned = raw.replaceAll(r'\/', '/').replaceAll('&amp;', '&');
     final resolved = baseUri.resolve(cleaned);
     if (webUrl(resolved.toString()) == null) continue;
-    final direct = _directInlinePostImage(resolved);
-    if (direct != null) return (image: direct, nextUri: null);
+    final direct = weiboImagesFromInlineUri(resolved);
+    if (direct.isNotEmpty) return (images: direct, nextUri: null);
     if (_isAllowedInlineRedirectHost(resolved)) {
-      return (image: null, nextUri: resolved);
+      return (images: const <PostImage>[], nextUri: resolved);
     }
   }
 
-  // 2. Check og:image / sinaimg.cn image assets in HTML (skipping icons/avatars).
-  final ogImage = _ogImagePattern.firstMatch(body);
-  if (ogImage != null) {
-    final candidate = imageUrl(ogImage.group(1)?.replaceAll('&amp;', '&'));
-    if (candidate != null && !_isUiAssetImageUrl(candidate)) {
-      return (
-        image: PostImage(thumbnailUrl: candidate, fullUrl: candidate)
-            .withLargeFallback(),
-        nextUri: null,
-      );
+  // Avoid mistaking previews or video posters on ordinary posts for albums.
+  if (baseUri.host != 'photo.weibo.com' && baseUri.host != 't.cn') {
+    return (images: const <PostImage>[], nextUri: null);
+  }
+  final images = <String, PostImage>{};
+  void add(PostImage image) => images.putIfAbsent(image.viewerUrl, () => image);
+  for (final match
+      in _sinaImagePattern.allMatches(body.replaceAll(r'\/', '/'))) {
+    final url = imageUrl(match[0]);
+    if (url == null || _isUiAssetImageUrl(url)) continue;
+    weiboImagesFromInlineUri(Uri.parse(url)).forEach(add);
+  }
+  for (final match in _embeddedPicIdPattern.allMatches(body)) {
+    final url = encodeWeiboMultiPicUri([match[1]!]);
+    if (url != null) weiboImagesFromInlineUri(Uri.parse(url)).forEach(add);
+  }
+  if (images.isEmpty) {
+    final og = _ogImagePattern.firstMatch(body);
+    final url = imageUrl(og?.group(1)?.replaceAll('&amp;', '&'));
+    if (url != null && !_isUiAssetImageUrl(url)) {
+      weiboImagesFromInlineUri(Uri.parse(url)).forEach(add);
     }
   }
-
-  final sinaImgMatches =
-      _sinaImagePattern.allMatches(body.replaceAll(r'\/', '/'));
-  for (final m in sinaImgMatches) {
-    final candidate = imageUrl(m[0]);
-    if (candidate != null && !_isUiAssetImageUrl(candidate)) {
-      return (
-        image: PostImage(thumbnailUrl: candidate, fullUrl: candidate)
-            .withLargeFallback(),
-        nextUri: null,
-      );
-    }
-  }
-
-  // 3. Check embedded pic_id / pid in JSON blobs on photo.weibo.com pages.
-  final picIdMatch = _embeddedPicIdPattern.firstMatch(body);
-  if (picIdMatch != null) {
-    final direct = weiboImageFromPicId(picIdMatch.group(1)!);
-    if (direct != null) return (image: direct, nextUri: null);
-  }
-  return (image: null, nextUri: null);
+  return (images: images.values.toList(), nextUri: null);
 }
 
 bool _isUiAssetImageUrl(String url) {
@@ -200,16 +176,16 @@ bool _isUiAssetImageUrl(String url) {
       lower.contains('timeline_card_small');
 }
 
-Future<PostImage?> _resolveImageLinkRedirect(Uri uri) async {
+Future<List<PostImage>> _resolveImageLinkRedirect(Uri uri) async {
   const timeout = Duration(seconds: 8);
   final client = HttpClient()..connectionTimeout = timeout;
   try {
     var current = uri.replace(scheme: 'https');
     final seen = <Uri>{};
     for (var hop = 0; hop < 5; hop++) {
-      final direct = _directInlinePostImage(current);
-      if (direct != null) return direct;
-      if (!seen.add(current)) return null;
+      final direct = weiboImagesFromInlineUri(current);
+      if (direct.isNotEmpty) return direct;
+      if (!seen.add(current)) return const [];
       final request = await client.getUrl(current).timeout(timeout);
       request.followRedirects = false;
       request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
@@ -224,44 +200,46 @@ Future<PostImage?> _resolveImageLinkRedirect(Uri uri) async {
         if (response.headers.contentType?.primaryType == 'image') {
           unawaited(discard());
           final url = current.toString();
-          return PostImage(thumbnailUrl: url, fullUrl: url).withLargeFallback();
+          return [
+            PostImage(thumbnailUrl: url, fullUrl: url).withLargeFallback()
+          ];
         }
         final subtype = response.headers.contentType?.subType.toLowerCase();
         if (subtype == null || subtype == 'html' || subtype == 'plain') {
           final body = await _readInlineHtmlSnippet(response);
-          final extracted = _extractImageOrRedirectFromHtml(body, current);
-          if (extracted.image != null) return extracted.image;
+          final extracted = _extractImagesOrRedirectFromHtml(body, current);
+          if (extracted.images.isNotEmpty) return extracted.images;
           if (extracted.nextUri != null) {
             current = extracted.nextUri!.replace(scheme: 'https');
             continue;
           }
-          return null;
+          return const [];
         }
         unawaited(discard());
-        return null;
+        return const [];
       }
       if (!_redirectStatusCodes.contains(response.statusCode)) {
         unawaited(discard());
-        return null;
+        return const [];
       }
       final location = response.headers.value(HttpHeaders.locationHeader);
       unawaited(discard());
-      if (location == null) return null;
+      if (location == null) return const [];
       final resolvedNext = current.resolve(location);
-      if (webUrl(resolvedNext.toString()) == null) return null;
+      if (webUrl(resolvedNext.toString()) == null) return const [];
       final unwrapped = unwrapWeiboInlineRedirectUrl(resolvedNext.toString());
       final next = unwrapped != null
           ? (Uri.tryParse(unwrapped) ?? resolvedNext)
           : resolvedNext;
-      final directNext = _directInlinePostImage(next);
-      if (directNext != null) return directNext;
-      if (!_isAllowedInlineRedirectHost(next)) return null;
+      final directNext = weiboImagesFromInlineUri(next);
+      if (directNext.isNotEmpty) return directNext;
+      if (!_isAllowedInlineRedirectHost(next)) return const [];
       current = next.replace(scheme: 'https');
     }
   } on Exception {
-    return null;
+    return const [];
   } finally {
     client.close(force: true);
   }
-  return null;
+  return const [];
 }

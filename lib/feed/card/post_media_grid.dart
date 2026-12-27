@@ -17,10 +17,14 @@ class PostImages extends StatelessWidget {
   const PostImages(
       {super.key,
       required this.images,
+      this.totalCount,
+      this.loadFullMedia,
       this.detailLayout = false,
       this.squarePreview = false,
       this.timelineImages = false});
   final List<PostImage> images;
+  final int? totalCount;
+  final Future<List<PostMedia>?> Function()? loadFullMedia;
   final bool detailLayout;
   final bool squarePreview;
   final bool timelineImages;
@@ -29,6 +33,8 @@ class PostImages extends StatelessWidget {
   Widget build(BuildContext context) => PostMediaGrid(
         media: [for (final image in images) PostMediaImage(image)],
         images: images,
+        totalCount: totalCount,
+        loadFullMedia: loadFullMedia,
         detailLayout: detailLayout,
         squarePreview: squarePreview,
         timelineImages: timelineImages,
@@ -42,6 +48,8 @@ class PostMediaGrid extends StatefulWidget {
     super.key,
     required this.media,
     this.images,
+    this.totalCount,
+    this.loadFullMedia,
     this.detailLayout = false,
     this.squarePreview = false,
     this.timelineImages = false,
@@ -50,6 +58,8 @@ class PostMediaGrid extends StatefulWidget {
 
   final List<PostMedia> media;
   final List<PostImage>? images;
+  final int? totalCount;
+  final Future<List<PostMedia>?> Function()? loadFullMedia;
   final bool detailLayout, squarePreview, timelineImages;
   final Future<PostVideo?> Function(PostVideo)? refresh;
 
@@ -69,6 +79,30 @@ class _PostMediaGridState extends State<PostMediaGrid> {
       _failedCells.removeWhere((index) => index >= count);
       _cellRetryGenerations.removeWhere((index, _) => index >= count);
     }
+  }
+
+  Widget _withOverflow(int extraCount, Widget child) {
+    if (extraCount <= 0) return child;
+    return Stack(fit: StackFit.expand, children: [
+      child,
+      Positioned.fill(
+        child: IgnorePointer(
+          child: ColoredBox(
+            key: const ValueKey('post-media-overflow-badge'),
+            color: Colors.black.withValues(alpha: 0.45),
+            child: Center(
+              child: Text('+$extraCount',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  )),
+            ),
+          ),
+        ),
+      ),
+    ]);
   }
 
   bool _isLongImage(PostImage image) =>
@@ -151,7 +185,12 @@ class _PostMediaGridState extends State<PostMediaGrid> {
       final settings = (widget.timelineImages || detailLayout)
           ? TimelineImageScope.of(context)
           : null;
-      final count = media.length;
+      final visibleMedia =
+          !detailLayout && media.length > 9 ? media.sublist(0, 9) : media;
+      final count = visibleMedia.length;
+      final total = math.max(widget.totalCount ?? 0, media.length);
+      final extraCount = total - count;
+      final loader = total > media.length ? widget.loadFullMedia : null;
       const spacing = 4.0;
       final squareSingle = count == 1 &&
           !detailLayout &&
@@ -200,7 +239,7 @@ class _PostMediaGridState extends State<PostMediaGrid> {
         spacing: spacing,
         runSpacing: spacing,
         children: [
-          for (final (index, item) in media.indexed)
+          for (final (index, item) in visibleMedia.indexed)
             SizedBox(
               key: switch (item) {
                 PostMediaImage(:final image) => ValueKey((
@@ -225,9 +264,15 @@ class _PostMediaGridState extends State<PostMediaGrid> {
                       builder: (_) => images == null
                           ? ImageViewer.mixed(
                               media: media,
+                              totalCount: total,
+                              loadFullMedia: loader,
                               initialIndex: index,
                               refresh: refresh)
-                          : ImageViewer(images: images, initialIndex: index),
+                          : ImageViewer(
+                              images: images,
+                              initialIndex: index,
+                              totalCount: total,
+                              loadFullMedia: loader),
                     ))
                         .whenComplete(() {
                       if (mounted && _failedCells.remove(index)) {
@@ -238,34 +283,41 @@ class _PostMediaGridState extends State<PostMediaGrid> {
                       }
                     });
                   },
-                  child: switch (item) {
-                    PostMediaImage(:final image) => LivePhotoIndicator(
-                        image: image,
-                        showGif: true,
-                        child: _image(
-                          context,
-                          index,
-                          image,
-                          settings?.imageUrl(image) ?? image.thumbnailUrl,
-                          BoxFit.cover,
-                          _isLongImage(image)
-                              ? Alignment.topCenter
-                              : Alignment.center,
-                          imageCacheWidth(image),
-                        ),
-                      ),
-                    PostMediaVideo(:final video) => Tooltip(
-                        message: ui(context, Copy.playVideo),
-                        child: PostVideoCover(
-                          video: video,
-                          compact: true,
-                          cover: video.coverUrl == null
-                              ? null
-                              : _thumbnail(context, index, video.coverUrl!,
-                                  BoxFit.cover, Alignment.center, cacheWidth),
-                        ),
-                      ),
-                  },
+                  child: _withOverflow(
+                      index == count - 1 ? extraCount : 0,
+                      switch (item) {
+                        PostMediaImage(:final image) => LivePhotoIndicator(
+                            image: image,
+                            showGif: true,
+                            child: _image(
+                              context,
+                              index,
+                              image,
+                              settings?.imageUrl(image) ?? image.thumbnailUrl,
+                              BoxFit.cover,
+                              _isLongImage(image)
+                                  ? Alignment.topCenter
+                                  : Alignment.center,
+                              imageCacheWidth(image),
+                            ),
+                          ),
+                        PostMediaVideo(:final video) => Tooltip(
+                            message: ui(context, Copy.playVideo),
+                            child: PostVideoCover(
+                              video: video,
+                              compact: true,
+                              cover: video.coverUrl == null
+                                  ? null
+                                  : _thumbnail(
+                                      context,
+                                      index,
+                                      video.coverUrl!,
+                                      BoxFit.cover,
+                                      Alignment.center,
+                                      cacheWidth),
+                            ),
+                          ),
+                      }),
                 ),
               ),
             ),

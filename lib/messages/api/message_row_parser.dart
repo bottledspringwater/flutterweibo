@@ -5,6 +5,7 @@ import '../../detail/post_detail_api.dart'
         stripInheritedCommentImages;
 import '../../diagnostics/diagnostic_log.dart';
 import '../../feed/feed_data.dart';
+import '../../feed/models/weibo_rich_text.dart' show labelRowLinks;
 import '../../identity/user_identity.dart';
 import '../../l10n/copy.dart';
 import '../../performance/fast_patterns.dart';
@@ -111,18 +112,15 @@ MessagePage parseMessageSourcePage({
       final emojiImages = <String, String>{};
       final imageAnchors = <(int, int), String>{};
       final webAnchors = <(int, int), String>{};
-      final rawBody = '${row['text'] ?? ''}';
-      final text = plainText(
+      final rawBody = '${row['text'] ?? row['text_raw'] ?? ''}';
+      final parsed = plainText(
         rawBody,
         emojiImages: emojiImages,
         imageAnchors: imageAnchors,
         webAnchors: webAnchors,
       );
-      final webLinks = combineTextLinks(
-        text,
-        imageAnchors: imageAnchors,
-        webAnchors: webAnchors,
-      );
+      final (value: text, links: webLinks) =
+          labelRowLinks(parsed, rawBody, row, imageAnchors, webAnchors);
       final replyTarget = likedComment.isNotEmpty
           ? likedComment
           : readJsonMap(row['reply_comment']);

@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
 import '../detail/post_actions.dart';
-import '../detail/text_translation.dart';
 import '../emoji/safe_emoji_text.dart';
 import '../performance/fast_patterns.dart';
 import '../profile/blocked_users_page.dart';
@@ -17,6 +16,8 @@ import '../settings/official_blocking.dart';
 import '../settings/official_blocking_page.dart';
 import 'feed_data.dart';
 import '../ui/app_ui.dart';
+
+export 'filterable_selection.dart';
 
 final RegExp _whitespacePattern = RegExp(r'\s+');
 
@@ -357,67 +358,6 @@ Future<void> showEntryBlockMenu(
     if (toastContext.mounted) {
       showAppToast(toastContext, strings.filterSaveFailed, tone: AppToastTone.error);
     }
-  }
-}
-
-class FilterableSelection extends StatefulWidget {
-  const FilterableSelection({super.key, required this.child, this.enableTranslation = false});
-  final Widget child;
-  final bool enableTranslation;
-
-  @override
-  State<FilterableSelection> createState() => _FilterableSelectionState();
-}
-
-class _FilterableSelectionState extends State<FilterableSelection> {
-  String _selected = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final filters = KeywordFilterScope.of(context);
-    if (filters == null && !widget.enableTranslation) {
-      return SelectionArea(child: widget.child);
-    }
-    final strings = AppLocalizations.of(context) ?? lookupAppLocalizations(Localizations.localeOf(context));
-    return SelectionArea(
-      onSelectionChanged: (selection) => _selected = selection?.plainText ?? '',
-      contextMenuBuilder: (context, selection) {
-        final selected = _selected;
-        final filterText = KeywordFilters.clean(selected);
-        return AdaptiveTextSelectionToolbar.buttonItems(
-          anchors: selection.contextMenuAnchors,
-          buttonItems: [
-            ...selection.contextMenuButtonItems,
-            if (widget.enableTranslation && selected.trim().isNotEmpty)
-              ContextMenuButtonItem(
-                label: strings.translateText,
-                onPressed: () {
-                  selection.hideToolbar();
-                  unawaited(showTextTranslation(this.context, selected));
-                },
-              ),
-            if (filters != null && filterText.isNotEmpty)
-              ContextMenuButtonItem(
-                label: strings.filterSelectedText,
-                onPressed: () async {
-                  selection.hideToolbar();
-                  try {
-                    await filters.add(filterText);
-                    if (mounted) {
-                      showAppToast(this.context, strings.keywordFilterAdded, tone: AppToastTone.success);
-                    }
-                  } catch (_) {
-                    if (mounted) {
-                      showAppToast(this.context, strings.keywordFilterFailed, tone: AppToastTone.error);
-                    }
-                  }
-                },
-              ),
-          ],
-        );
-      },
-      child: widget.child,
-    );
   }
 }
 

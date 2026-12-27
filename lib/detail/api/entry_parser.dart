@@ -1,4 +1,6 @@
 import '../../feed/feed_data.dart';
+import '../../feed/models/weibo_rich_text.dart'
+    show entitySuperTopicLinks, labelRowLinks;
 import '../../identity/user_identity.dart';
 import '../../l10n/copy.dart';
 import '../../performance/fast_patterns.dart';
@@ -6,6 +8,37 @@ import '../../supertopics/supertopic_link.dart';
 import '../../text/mention_links.dart';
 import 'comment_images.dart';
 import 'detail_models.dart';
+
+({String value, Map<String, String> links}) _commentLinks(
+    String markup,
+    Map<String, dynamic> row,
+    Map<String, String> emojiImages,
+    List<PostImage> images) {
+  final imageAnchors = <(int, int), String>{};
+  final webAnchors = <(int, int), String>{};
+  final text = plainText(markup,
+      emojiImages: emojiImages,
+      imageAnchors: imageAnchors,
+      webAnchors: webAnchors);
+  final labeled = labelRowLinks(text, markup, row, imageAnchors, webAnchors);
+  if (images.isEmpty) return labeled;
+  final stripped = stripBareCommentLabel(labeled.value);
+  if (stripped == labeled.value) return labeled;
+  return (
+    value: stripped,
+    links: Map<String, String>.unmodifiable({
+      for (final entry in labeled.links.entries)
+        if (int.parse(entry.key.split(':').last) <= stripped.length)
+          entry.key: entry.value,
+    })
+  );
+}
+
+Map<String, String> _topics(String markup, Map<String, dynamic> row) =>
+    Map.unmodifiable({
+      ...entitySuperTopicLinks(row['url_struct']),
+      ...parseSuperTopicLinks(markup)
+    });
 
 final _replyTargetPrefix = RegExp(r'^回复\s*@([^\s:：]+)\s*[:：]');
 
@@ -157,25 +190,13 @@ List<DetailEntry> parseDetailEntries(
             : rawImages;
     // The photo is rendered below the text, so drop its link placeholder.
     final markup = images.isEmpty
-        ? '${row['text'] ?? ''}'
-        : stripCommentImageLabel('${row['text'] ?? ''}');
-    final imageAnchors = <(int, int), String>{};
-    final webAnchors = <(int, int), String>{};
-    var text = plainText(
-      markup,
-      emojiImages: emojiImages,
-      imageAnchors: imageAnchors,
-      webAnchors: webAnchors,
-    );
-    if (images.isNotEmpty) text = stripBareCommentLabel(text);
-    final webLinks = combineTextLinks(
-      text,
-      imageAnchors: imageAnchors,
-      webAnchors: webAnchors,
-    );
+        ? '${row['text'] ?? row['text_raw'] ?? ''}'
+        : stripCommentImageLabel('${row['text'] ?? row['text_raw'] ?? ''}');
+    final (value: text, links: webLinks) =
+        _commentLinks(markup, row, emojiImages, images);
     final author = '${user['screen_name'] ?? '微博用户'}';
     final post = tab == DetailTab.reposts ? WeiboPost.fromJson(row) : null;
-    final parsedSuperTopicLinks = parseSuperTopicLinks(markup);
+    final parsedSuperTopicLinks = _topics(markup, row);
     final superTopicLinks = post != null && post.superTopicLinks.isNotEmpty
         ? Map<String, String>.unmodifiable({
             ...parsedSuperTopicLinks,
@@ -263,7 +284,8 @@ List<DetailEntry> _parseSubCommentEntries(
         plainText('${replyCommentUser['screen_name'] ?? ''}').trim();
     final replyTargetAuthor = replyTargetUserName.isNotEmpty
         ? replyTargetUserName
-        : _extractReplyTargetAuthor(plainText('${row['text'] ?? ''}'));
+        : _extractReplyTargetAuthor(
+            plainText('${row['text'] ?? row['text_raw'] ?? ''}'));
     final replyCommentImages = replyComment.isNotEmpty
         ? parseCommentImages(replyComment)
         : const <PostImage>[];
@@ -328,22 +350,10 @@ List<DetailEntry> _parseSubCommentEntries(
     final row = item.row;
     final user = item.user;
     final emojiImages = <String, String>{};
-    final rawText = '${row['text'] ?? ''}';
+    final rawText = '${row['text'] ?? row['text_raw'] ?? ''}';
     final markup = images.isEmpty ? rawText : stripCommentImageLabel(rawText);
-    final imageAnchors = <(int, int), String>{};
-    final webAnchors = <(int, int), String>{};
-    var text = plainText(
-      markup,
-      emojiImages: emojiImages,
-      imageAnchors: imageAnchors,
-      webAnchors: webAnchors,
-    );
-    if (images.isNotEmpty) text = stripBareCommentLabel(text);
-    final webLinks = combineTextLinks(
-      text,
-      imageAnchors: imageAnchors,
-      webAnchors: webAnchors,
-    );
+    final (value: text, links: webLinks) =
+        _commentLinks(markup, row, emojiImages, images);
     final strongReplyToId = (item.replyTargetId.isNotEmpty &&
             item.replyTargetId != '0' &&
             item.replyTargetId != item.id)
@@ -355,29 +365,15 @@ List<DetailEntry> _parseSubCommentEntries(
           '${item.replyCommentUser['idstr'] ?? item.replyCommentUser['id'] ?? ''}'
               .trim();
       final rawReplyMarkup =
-          '${item.replyComment['text'] ?? row['reply_original_text'] ?? ''}';
+          '${item.replyComment['text'] ?? item.replyComment['text_raw'] ?? row['reply_original_text'] ?? ''}';
       final summaryImages =
           List<PostImage>.unmodifiable(item.replyCommentImages);
       final summaryMarkup = summaryImages.isEmpty
           ? rawReplyMarkup
           : stripCommentImageLabel(rawReplyMarkup);
       final summaryEmojiImages = <String, String>{};
-      final summaryImageAnchors = <(int, int), String>{};
-      final summaryWebAnchors = <(int, int), String>{};
-      var summaryText = plainText(
-        summaryMarkup,
-        emojiImages: summaryEmojiImages,
-        imageAnchors: summaryImageAnchors,
-        webAnchors: summaryWebAnchors,
-      );
-      if (summaryImages.isNotEmpty) {
-        summaryText = stripBareCommentLabel(summaryText);
-      }
-      final summaryWebLinks = combineTextLinks(
-        summaryText,
-        imageAnchors: summaryImageAnchors,
-        webAnchors: summaryWebAnchors,
-      );
+      final (value: summaryText, links: summaryWebLinks) = _commentLinks(
+          summaryMarkup, item.replyComment, summaryEmojiImages, summaryImages);
       final nestedReply = asMap(item.replyComment['reply_comment']);
       final nestedId =
           '${nestedReply['idstr'] ?? nestedReply['id'] ?? ''}'.trim();
@@ -398,7 +394,7 @@ List<DetailEntry> _parseSubCommentEntries(
         images: summaryImages,
         emojiImages: Map.unmodifiable(summaryEmojiImages),
         mentionLinks: parseMentionLinks(summaryMarkup),
-        superTopicLinks: parseSuperTopicLinks(summaryMarkup),
+        superTopicLinks: _topics(summaryMarkup, item.replyComment),
         webLinks: summaryWebLinks,
         parentReplyId: parentReplyId,
       );
@@ -415,7 +411,7 @@ List<DetailEntry> _parseSubCommentEntries(
         text: text,
         emojiImages: Map.unmodifiable(emojiImages),
         mentionLinks: parseMentionLinks(markup),
-        superTopicLinks: parseSuperTopicLinks(markup),
+        superTopicLinks: _topics(markup, row),
         webLinks: webLinks,
         images: images,
         hasOwnPhotoText: item.hasOwnPhotoText,

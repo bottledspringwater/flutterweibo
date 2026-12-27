@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutterweibo/detail/api/entry_parser.dart'
+    show parseDetailEntries;
 import 'package:flutterweibo/detail/comment_images.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
@@ -39,6 +41,94 @@ const child = {
 };
 
 void main() {
+  test('counted comment albums keep order and strip only rendered placeholders',
+      () {
+    final ids = List.generate(5, (i) => '00336wGHly1ikf8k96cr2j60xc3dq1k90$i');
+    const short = 'http://t.cn/AX8yyM9V';
+    const user = {'screen_name': '读者'};
+    final album = {'url_title': '查看5张图片', 'short_url': short, 'pic_ids': ids};
+    final root = parseDetailEntries([
+      {
+        'idstr': '100',
+        'user': user,
+        'text':
+            '正文<a data-pids="${ids.join(',')}" href="https://wx2.sinaimg.cn/large/${ids.first}.jpg">查看5张图片</a>',
+        'comments': [
+          {
+            'idstr': '101',
+            'user': user,
+            'text': '回复 查看 5 张图片',
+            'url_struct': [album]
+          },
+          {
+            'idstr': '102',
+            'user': user,
+            'text': '回复 $short',
+            'url_struct': [album],
+            'reply_comment': {
+              'idstr': '101',
+              'user': user,
+              'text': '摘要 $short',
+              'url_struct': [album]
+            }
+          },
+        ],
+      },
+    ], DetailTab.comments)
+        .single;
+    expect(root.text, '正文');
+    for (final entry in [root, ...root.replies]) {
+      expect(entry.images.map((image) => image.picId), ids);
+      expect(entry.webLinks, isEmpty);
+      expect(entry.hasOwnPhotoText, isTrue);
+    }
+    expect(root.replies.map((reply) => reply.text), ['回复', '回复']);
+    final target = root.replies.last.replyTarget!;
+    expect(target.text, '摘要');
+    expect(target.images, hasLength(5));
+    expect(target.webLinks, isEmpty);
+  });
+
+  test(
+      'comments and notifications expand metadata and shift subsequent anchors',
+      () async {
+    const row = {
+      'idstr': '101',
+      'user': {'idstr': '10', 'screen_name': '作者'},
+      'text': 'http://t.cn/one <a href="https://example.org/second">第二条</a>',
+      'url_struct': [
+        {
+          'short_url': 'https://t.cn/one',
+          'long_url': 'https://example.org/first',
+          'url_title': '第一条'
+        }
+      ],
+    };
+    final comment = parseDetailEntries([row], DetailTab.comments).single;
+    expect(comment.text, '第一条 第二条');
+    expect(comment.webLinks, {
+      '0:3': 'https://example.org/first',
+      '4:7': 'https://example.org/second'
+    });
+    final api = MessagesApi(
+      getJson: (_) async => throw StateError('unexpected mobile request'),
+      getDesktopJson: (uri) async => uri.path == '/ajax/statuses/config'
+          ? {'ok': 1, 'data': '10'}
+          : {
+              'ok': 1,
+              'data': {
+                'comments': [row]
+              }
+            },
+    );
+    final notification = (await api.fetch(MessageKind.comments, 1,
+            commentCategory: CommentCategory.following))
+        .items
+        .single;
+    expect(notification.text, comment.text);
+    expect(notification.webLinks, comment.webLinks);
+  });
+
   test('hotflow keeps only the real photo beside a video placeholder',
       () async {
     const pid = '006VRLVLgy1ijljg82m4bj31o0280hdv';

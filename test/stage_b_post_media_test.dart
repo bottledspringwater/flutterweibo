@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:flutterweibo/feed/viewer/gallery_image.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -87,7 +89,156 @@ Iterable<String> _ordered(WeiboPost post) =>
           PostMediaVideo(:final video) => video.coverPicId!,
         });
 
+const _albumId = '5379987740035282';
+Map<String, dynamic> _album({int count = 9, bool desktop = false}) {
+  final ids = [for (var i = 1; i <= count; i++) 'photo$i'];
+  return {
+    'idstr': _albumId,
+    'text': '相册',
+    'user': {'id': '42', 'screen_name': '作者'},
+    'liked': false,
+    'favorited': true,
+    'can_repost': true,
+    'pic_num': 10,
+    'pic_ids': ids,
+    if (desktop)
+      'pic_infos': {for (final id in ids) id: _photo(id)}
+    else
+      'pics': [for (final id in ids) _photo(id)],
+  };
+}
+
 void main() {
+  test('album appends missing IDs without repeating mobile pictures', () {
+    final post =
+        WeiboPost.fromJson({..._album(), ..._album(count: 10, desktop: true)});
+    expect(_ordered(post), _album(count: 10)['pic_ids']);
+  });
+
+  test('album freshness cannot hide a truncated snapshot', () async {
+    final post = WeiboPost.fromJson(_album());
+    final snapshot = postToSnapshot(post);
+    expect(snapshot['picNum'], 10);
+    final restored = postFromSnapshot(snapshot);
+    expect(restored.totalMediaCount, 10);
+    expect(restored.hasTruncatedMedia, isTrue);
+    expect(
+        reconcilePostMediaSnapshots(
+            {...snapshot, 'picNum': 12}, snapshot)['picNum'],
+        12);
+    expect(
+        reconcilePostMediaSnapshots(
+            snapshot, {...snapshot, 'picNum': 12})['picNum'],
+        12);
+    final requests = <Uri>[];
+    final api = PostDetailApi(getJson: (uri) async {
+      requests.add(uri);
+      return {'ok': 1, 'data': _album(count: 10)};
+    });
+    final full =
+        (await api.fetchPost(_albumId, initial: post, reuseFresh: true)).post;
+    expect(requests.single.path, '/statuses/show');
+    expect(full.images, hasLength(10));
+    expect(postToSnapshot(full), isNot(contains('picNum')));
+    expect(reconcilePostMedia(post, full).images, hasLength(10));
+    final merged = reconcilePostMediaSnapshots(snapshot, postToSnapshot(full));
+    expect(merged['images'], hasLength(10));
+    expect(merged, isNot(contains('picNum')));
+    await api.fetchPost(_albumId,
+        initial: WeiboPost.fromJson(_album(count: 10)), reuseFresh: true);
+    expect(requests, hasLength(1));
+  });
+
+  testWidgets('album menu counts missing originals before any fetch',
+      (tester) async {
+    await tester.pumpWidget(_app(Scaffold(
+        body: SizedBox(
+            width: 330, child: PostCard(post: WeiboPost.fromJson(_album()))))));
+    await tester.longPress(find.text('相册'));
+    await tester.pumpAndSettle();
+    expect(find.text('保存全部原图（10）'), findsOneWidget);
+  });
+
+  testWidgets('quoted album uses scope reader and falls back offline',
+      (tester) async {
+    final post = WeiboPost.fromJson(
+        {'idstr': '123', 'text': '转发', 'retweeted_status': _album()});
+    final requests = <Uri>[];
+    await tester.pumpWidget(_app(Scaffold(
+        body: PostEmbedScope(
+      onOpenWeb: (_, __) {},
+      getJson: (uri) async {
+        requests.add(uri);
+        throw StateError('offline');
+      },
+      child: SingleChildScrollView(
+          child: SizedBox(width: 330, child: PostCard(post: post))),
+    ))));
+    await tester.tapAt(tester.getCenter(find.text('+1')));
+    await tester.pumpAndSettle();
+    expect(requests.single.queryParameters['id'], _albumId);
+    expect(find.text('9 / 9'), findsOneWidget);
+  });
+
+  for (final desktop in [false, true]) {
+    testWidgets('album ninth cell opens all ten photos desktop=$desktop',
+        (tester) async {
+      final requests = <Uri>[];
+      final response = Completer<Map<String, dynamic>>();
+      final post =
+          WeiboPost.fromJson(_album(count: desktop ? 10 : 9, desktop: desktop));
+      Widget card(bool detail) => _app(Scaffold(
+          body: SingleChildScrollView(
+              child: SizedBox(
+                  width: 330,
+                  child: PostCard(
+                      post: post,
+                      detailLayout: detail,
+                      getJson: (uri) {
+                        requests.add(uri);
+                        return response.future;
+                      })))));
+      final tiles = find.descendant(
+          of: find.byType(PostImages), matching: find.byType(InkWell));
+      final badge = find.byKey(const ValueKey('post-media-overflow-badge'));
+      if (desktop) {
+        await tester.pumpWidget(card(true));
+        expect(tiles, findsNWidgets(10));
+        expect(badge, findsNothing);
+      }
+      await tester.pumpWidget(card(false));
+      expect(tiles, findsNWidgets(9));
+      expect(tester.getCenter(badge), tester.getCenter(tiles.last));
+      expect(find.text('+1'), findsOneWidget);
+      await tester.tap(tiles.last);
+      await tester.pumpAndSettle();
+      expect(find.text('9 / 10'), findsOneWidget);
+      if (!desktop) {
+        expect(requests.single,
+            Uri.https('m.weibo.cn', '/statuses/show', {'id': _albumId}));
+        response.complete({'ok': 1, 'data': _album(count: 10)});
+        await tester.pumpAndSettle();
+      }
+      await tester.fling(find.byType(PageView), const Offset(-600, 0), 1200);
+      await tester.pumpAndSettle();
+      expect(find.text('10 / 10'), findsOneWidget);
+      expect(
+          tester
+              .widget<GalleryImage>(
+                  find.byWidgetPredicate((w) => w is GalleryImage && w.active))
+              .image
+              .fullUrl,
+          _cover('photo10'));
+      Navigator.of(tester.element(find.byType(ImageViewer))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(tiles.last);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ImageViewer>(find.byType(ImageViewer)).images,
+          hasLength(10));
+      expect(requests, hasLength(desktop ? 0 : 1));
+    });
+  }
+
   test('mixed-only photos and all videos survive feed parsing and snapshots',
       () {
     final post = WeiboPost.fromJson(_desktop());

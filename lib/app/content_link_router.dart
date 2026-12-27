@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -11,13 +9,10 @@ import '../diagnostics/diagnostic_log.dart';
 import '../emoji/emoji_catalog_store.dart';
 import '../emoji/emoji_text.dart';
 import '../feed/feed_data.dart';
-import '../feed/floating_video_overlay.dart';
-import '../feed/image_viewer.dart';
 import '../feed/keyword_filters.dart';
-import '../feed/media_viewer_surface.dart';
 import '../feed/post_embed_cards.dart';
+import '../feed/post_videos.dart' show refreshPostVideo;
 import '../feed/timeline_image_settings.dart';
-import '../feed/video_viewer.dart';
 import '../feed/weibo_live_api.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
@@ -44,131 +39,12 @@ import '../text/mention_links.dart';
 import '../text/topic_links.dart' show TopicLinkScope, weiboTopicQueryFromUri;
 import '../ui/app_ui.dart';
 import '../ui/responsive_reading_layout.dart';
+import 'content_link_media_opener.dart';
 import 'feed_probe_page.dart';
 import 'feed_probe_state.dart';
 
-Future<T?> runWithCancelableLoading<T>(
-  BuildContext context,
-  Future<T> Function() work, {
-  String? message,
-}) async {
-  final nav = Navigator.of(context);
-  var cancelled = false;
-  var dismissedByCaller = false;
-  var dialogOpen = true;
-  final colors = Theme.of(context).colorScheme;
-  final dialogFuture = showAppDialog<void>(
-    context,
-    barrierDismissible: true,
-    builder: (dialogContext) => PopScope(
-      canPop: true,
-      child: Center(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.inverseSurface,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.2,
-                    color: colors.onInverseSurface,
-                  ),
-                ),
-                if (message != null && message.isNotEmpty) ...[
-                  const SizedBox(width: 12),
-                  Text(
-                    message,
-                    style:
-                        TextStyle(color: colors.onInverseSurface, fontSize: 14),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    ),
-  ).then((_) {
-    dialogOpen = false;
-    if (!dismissedByCaller) cancelled = true;
-  });
-  try {
-    final result = await work();
-    if (dialogOpen && nav.mounted) {
-      dismissedByCaller = true;
-      dialogOpen = false;
-      nav.pop();
-    }
-    await dialogFuture;
-    if (!context.mounted || cancelled) return null;
-    return result;
-  } catch (_) {
-    if (dialogOpen && nav.mounted) {
-      dismissedByCaller = true;
-      dialogOpen = false;
-      nav.pop();
-    }
-    await dialogFuture;
-    return null;
-  }
-}
-
-Future<void> showUnplayableLinkDialog(
-  BuildContext context, {
-  required Uri uri,
-  WeiboLiveRoom? liveRoom,
-  Future<bool> Function(Uri)? openExternal,
-}) async {
-  final strings = AppLocalizations.of(context) ??
-      lookupAppLocalizations(const Locale('zh'));
-  final (title, message) = switch (liveRoom) {
-    WeiboLiveRoom(
-      state: WeiboLiveState.ended,
-      title: final roomTitle,
-      :final message
-    ) =>
-      (
-        strings.liveEndedTitle,
-        '${roomTitle.isNotEmpty && roomTitle != '微博直播' ? '「$roomTitle」\n' : ''}'
-            '${message ?? strings.liveEndedNoReplayMessage}',
-      ),
-    WeiboLiveRoom(state: WeiboLiveState.restricted, :final message) => (
-        strings.liveUnavailableTitle,
-        message ?? strings.liveRestrictedMessage,
-      ),
-    WeiboLiveRoom(state: WeiboLiveState.unavailable, :final message) => (
-        strings.unrecognizedLinkTitle,
-        message ?? strings.liveUnavailableMessage,
-      ),
-    _ => (strings.unrecognizedLinkTitle, strings.unrecognizedLinkMessage),
-  };
-  final confirmed = await showAppConfirmDialog(
-    context,
-    title: title,
-    message: message,
-    cancelLabel: strings.linkDialogClose,
-    confirmLabel: strings.openInSystemBrowser,
-  );
-  if (!confirmed) return;
-  try {
-    final opened = await (openExternal ??
-        (target) =>
-            launchUrl(target, mode: LaunchMode.externalApplication))(uri);
-    if (opened) return;
-  } catch (_) {
-    // Show the same error whether the launcher declines or throws.
-  }
-  if (context.mounted) {
-    showAppToast(context, ui(context, Copy.unableToOpenTheWeiboWebsite),
-        tone: AppToastTone.error);
-  }
-}
+export 'content_link_media_opener.dart'
+    show runWithCancelableLoading, showUnplayableLinkDialog;
 
 mixin ContentLinkRouter {
   final navigatorKey = GlobalKey<NavigatorState>();
@@ -249,7 +125,7 @@ mixin ContentLinkRouter {
   int _embedGeneration() =>
       mobileSession.generation + desktopSession.generation;
 
-  Future<void> _openContentWeb(BuildContext context, Uri target) async {
+  Future<void> openContentWeb(BuildContext context, Uri target) async {
     final generation = _embedGeneration();
     final WebSession session;
     if (target.host == 'weibo.cn' || target.host.endsWith('.weibo.cn')) {
@@ -276,52 +152,19 @@ mixin ContentLinkRouter {
     ));
   }
 
-  Future<T?> _runWithCancelableLoading<T>(
-    BuildContext context,
-    Future<T> Function() work, {
-    String? message,
-  }) =>
-      runWithCancelableLoading(context, work, message: message);
-
-  Future<void> _openWeiboLive(
-    BuildContext context,
-    String liveId, {
-    required Uri fallbackUri,
-  }) async {
-    final generation = _embedGeneration();
-    final strings = AppLocalizations.of(context) ??
-        lookupAppLocalizations(const Locale('zh'));
-    final room = await _runWithCancelableLoading<WeiboLiveRoom>(
-      context,
-      () => _liveApi.fetchRoom(liveId, originalUri: fallbackUri),
-      message: strings.liveLoading,
-    );
-    if (room == null || !context.mounted || generation != _embedGeneration()) {
-      return;
-    }
-    if (room.canPlayNatively) {
-      FloatingVideoManager.instance.close();
-      await Navigator.of(context).push<void>(
-        MediaViewerRoute<void>(
-          builder: (_) => VideoViewer(
-            video: room.toPostVideo(),
-            refresh: () async {
-              final fresh = await _liveApi.fetchRoom(
-                liveId,
-                originalUri: fallbackUri,
-              );
-              return fresh.canPlayNatively ? fresh.toPostVideo() : null;
-            },
-            onOpenWebFallback: (viewerContext) async {
-              await _openContentWeb(viewerContext, fallbackUri);
-            },
-          ),
-        ),
-      );
-      return;
-    }
-    await showUnplayableLinkDialog(context, uri: fallbackUri, liveRoom: room);
+  Future<PostVideo?> resolveLinkedVideo(String mid, PostVideo video) async {
+    final feed = feedPageKey.currentState;
+    if (feed == null) return null;
+    return refreshPostVideo(feed.detailApi.getJson, mid, video,
+        standalone: true);
   }
+
+  late final _media = ContentLinkMediaOpener(
+    liveApi: _liveApi,
+    generation: _embedGeneration,
+    openContentWeb: openContentWeb,
+    resolveVideo: resolveLinkedVideo,
+  );
 
   bool _isShortLink(Uri uri) {
     final host = uri.host.toLowerCase();
@@ -372,7 +215,7 @@ mixin ContentLinkRouter {
       if (parsed != null) resolved = parsed;
     }
     if (_isShortLink(resolved)) {
-      final expanded = await _runWithCancelableLoading<Uri>(
+      final expanded = await runWithCancelableLoading<Uri>(
         context,
         () async => await _resolveShortLink(resolved) ?? resolved,
       );
@@ -382,54 +225,21 @@ mixin ContentLinkRouter {
         return;
       }
       resolved = expanded;
-      if (_isShortLink(resolved)) {
-        await showUnplayableLinkDialog(context, uri: resolved);
-        return;
-      }
     }
     if (unwrapWeiboInlineRedirectUrl(resolved.toString())
         case final unwrapped?) {
       final parsed = Uri.tryParse(unwrapped);
       if (parsed != null) resolved = parsed;
     }
-    if (isPostImageUrl(resolved)) {
-      final url = resolved.toString();
-      await Navigator.of(context).push<void>(
-        MediaViewerRoute<void>(
-          builder: (_) => ImageViewer(
-            images: [
-              PostImage(thumbnailUrl: url, fullUrl: url).withLargeFallback(),
-            ],
-            initialIndex: 0,
-          ),
-        ),
-      );
-      return;
+    if (resolved.scheme == 'http' &&
+        (!resolved.hasPort || resolved.port == 80)) {
+      final secure = resolved.replace(scheme: 'https');
+      if (isWeiboContentUri(secure)) resolved = secure;
     }
-    if (extractWeiboPicIdFromUri(resolved) case final picId?) {
-      if (weiboImageFromPicId(picId) case final pic?) {
-        await Navigator.of(context).push<void>(
-          MediaViewerRoute<void>(
-            builder: (_) => ImageViewer(images: [pic], initialIndex: 0),
-          ),
-        );
-        return;
-      }
-    }
-    if (weiboLiveIdFromUri(resolved) case final liveId?) {
-      await _openWeiboLive(context, liveId, fallbackUri: resolved);
-      return;
-    }
-    if (isWeiboLiveUri(resolved)) {
-      await showUnplayableLinkDialog(
-        context,
-        uri: resolved,
-        liveRoom: WeiboLiveRoom(
-          liveId: '',
-          state: WeiboLiveState.unavailable,
-          pageUrl: resolved.toString(),
-        ),
-      );
+    if (await _media.open(context, resolved)) return;
+    if (!context.mounted || generation != _embedGeneration()) return;
+    if (_isShortLink(resolved)) {
+      await showUnplayableLinkDialog(context, uri: resolved);
       return;
     }
     if (sharedWeiboPostId(resolved.toString()) case final postId?) {
@@ -479,7 +289,7 @@ mixin ContentLinkRouter {
             sessionGeneration: _embedGeneration,
             openedGeneration: generation,
             sessionChanges: _embedSessions,
-            onOpenWeb: (uri) => _openContentWeb(readerContext, uri),
+            onOpenWeb: (uri) => openContentWeb(readerContext, uri),
           ),
         ),
       );
@@ -506,7 +316,7 @@ mixin ContentLinkRouter {
       }
       return;
     }
-    await _openContentWeb(context, resolved);
+    await openContentWeb(context, resolved);
   }
 
   Widget buildContentScopes(BuildContext context, Widget? child) {
@@ -556,9 +366,14 @@ mixin ContentLinkRouter {
       child: content,
     );
     return PostEmbedScope(
+      getJson: (uri) =>
+          feedPageKey.currentState?.getSessionJson(uri) ??
+          (uri.host == 'weibo.com'
+              ? blockTransport.getJson(uri)
+              : actionTransport.getJson(uri)),
       loadArticle: blockTransport.getArticleHtml,
       onOpenWeb: _openPostEmbedWeb,
-      onOpenArticleWeb: _openContentWeb,
+      onOpenArticleWeb: openContentWeb,
       resolveShortLink: _resolveShortLink,
       sessionGeneration: _embedGeneration,
       sessionChanges: _embedSessions,

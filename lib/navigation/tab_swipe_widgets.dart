@@ -8,6 +8,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/app_ui.dart';
+import '../ui/smooth_text_selection.dart';
 import 'home_board_navigation.dart' show SnappyPageScrollPhysics;
 import 'tab_swipe_settings.dart';
 
@@ -216,16 +217,12 @@ class _TabSwipeDetectorState<T> extends State<TabSwipeDetector<T>>
 
   @override
   Widget build(BuildContext context) {
-    final override = widget.enabled;
-    return ValueListenableBuilder<bool>(
-      valueListenable: override == null
-          ? TabSwipeSettings.enabled
-          : (override
-              ? const AlwaysStoppedAnimation(true)
-              : const AlwaysStoppedAnimation(false)),
+    final active = ActiveTextSelectionTracker.hasActiveSelection;
+    return ListenableBuilder(
+      listenable: Listenable.merge([TabSwipeSettings.enabled, active]),
       child: widget.child,
-      builder: (context, enabled, child) =>
-          _buildDetector(context, enabled, child!),
+      builder: (context, child) => _buildDetector(context,
+          (widget.enabled ?? TabSwipeSettings.enabled.value) && !active.value, child!),
     );
   }
 

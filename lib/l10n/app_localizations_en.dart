@@ -176,6 +176,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get postPinned => 'Pinned';
 
   @override
+  String get postRecommendedTip => 'Recommended';
+
+  @override
+  String get postUnfollowedRecommendedTip => 'Suggested (not following)';
+
+  @override
   String get postVisibilityOnlyMe => 'Only me';
 
   @override

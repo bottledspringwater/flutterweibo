@@ -21,6 +21,13 @@ bool isWeiboContentUri(Uri? uri) =>
       'video.weibo.com',
       's.weibo.com',
       'live.weibo.com',
+      'photo.weibo.com',
+      'lottery.media.weibo.com',
+      'event.weibo.com',
+      'shop.sc.weibo.com',
+      'shop.e.weibo.com',
+      'media.weibo.cn',
+      'zhibo.weibo.com',
     }.contains(uri.host);
 
 /// Uses the platform's existing WebView cookie store, the same store as login.

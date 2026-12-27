@@ -69,6 +69,54 @@ class PostCard extends StatefulWidget {
 class _PostCardState extends State<PostCard>
     with PostCardBookmarks, PostCardActions {
   ReadingStore? _audienceStore;
+  final _hydratedMediaPosts = <String, WeiboPost>{};
+  final _hydratingMediaFutures = <String, Future<WeiboPost?>>{};
+
+  void _clearMedia() {
+    _hydratedMediaPosts.clear();
+    _hydratingMediaFutures.clear();
+    _resolvedPost = null;
+  }
+
+  @override
+  Future<WeiboPost?> hydrateTargetMedia(WeiboPost target) async {
+    if (!mounted) return null;
+    final id = target.id;
+    final cached = _hydratedMediaPosts[id];
+    if (cached != null && !cached.hasTruncatedMedia) return cached;
+    final pending = _hydratingMediaFutures[id];
+    if (pending != null) return pending;
+    final reader = widget.getJson ?? PostEmbedScope.of(context)?.getJson;
+    if (reader == null) return null;
+    final store = _audienceStore;
+    final owner = store?.owner.value;
+    final generation = store?.generation;
+    late final Future<WeiboPost?> request;
+    Future<WeiboPost?> load() async {
+      try {
+        final result = await fetchHydratedPostMedia(target, reader);
+        if (!mounted ||
+            _hydratingMediaFutures[id] != request ||
+            owner != store?.owner.value ||
+            generation != store?.generation ||
+            result == null ||
+            result.mediaItems.length <= target.mediaItems.length) {
+          return null;
+        }
+        _hydratedMediaPosts[id] = result;
+        _invalidatePost();
+        return result;
+      } catch (_) {
+        return null;
+      } finally {
+        if (_hydratingMediaFutures[id] == request)
+          _hydratingMediaFutures.remove(id);
+      }
+    }
+
+    request = load();
+    return _hydratingMediaFutures[id] = request;
+  }
 
   /// Memoized [post]; null means "recompute on next read".
   WeiboPost? _resolvedPost;
@@ -112,7 +160,7 @@ class _PostCardState extends State<PostCard>
         favorite.observedAt > (value.favoritedObservedAt ?? 0)) {
       value = applyPostFavorite(value, favorite);
     }
-    return value;
+    return applyHydratedMedia(value, _hydratedMediaPosts);
   }
 
   void _invalidatePost() {
@@ -176,10 +224,12 @@ class _PostCardState extends State<PostCard>
   void _listenToStore(ReadingStore? store, {required bool add}) {
     if (store == null) return;
     if (add) {
+      store.owner.addListener(_clearMedia);
       store.audiences.addListener(_audiencesChanged);
       store.pins.addListener(_pinsChanged);
       store.favorites.addListener(_favoritesChanged);
     } else {
+      store.owner.removeListener(_clearMedia);
       store.audiences.removeListener(_audiencesChanged);
       store.pins.removeListener(_pinsChanged);
       store.favorites.removeListener(_favoritesChanged);
@@ -193,7 +243,7 @@ class _PostCardState extends State<PostCard>
     if (identical(store, _audienceStore)) return;
     _listenToStore(_audienceStore, add: false);
     _audienceStore = store;
-    _resolvedPost = null;
+    _clearMedia();
     clearBookmarkOverrides();
     _listenToStore(store, add: true);
   }
@@ -239,6 +289,7 @@ class _PostCardState extends State<PostCard>
     if (!identical(oldWidget.post, widget.post)) {
       _resolvedPost = null;
       if (oldWidget.post.id != widget.post.id) {
+        _clearMedia();
         clearBookmarkOverrides();
       } else if (widget.post.favorited != null &&
           widget.post.favorited != oldWidget.post.favorited) {
@@ -258,24 +309,27 @@ class _PostCardState extends State<PostCard>
       );
 
   Widget _postText(WeiboPost post, TextStyle style, VoidCallback? onTap) {
-    final body = AppLongPressDetector(
-      onTap: onTap,
-      onLongPress: longPressOptions(post),
-      child: PostBodyText(
-        post: post,
-        style: style,
-        onOpen: onTap,
-        showFullTextLink: !widget.detailLayout && widget.showFullTextLink,
-      ),
+    final body = PostBodyText(
+      post: post,
+      style: style,
+      onOpen: onTap,
+      showFullTextLink: !widget.detailLayout && widget.showFullTextLink,
     );
     return widget.detailLayout
-        ? FilterableSelection(enableTranslation: true, child: body)
-        : body;
+        ? FilterableSelection(
+            enableTranslation: true, onTap: onTap, child: body)
+        : AppLongPressDetector(
+            onTap: onTap, onLongPress: longPressOptions(post), child: body);
   }
 
-  Widget _media(WeiboPost value, List<PostMedia> media, {required double top}) =>
+  Widget _media(WeiboPost value, List<PostMedia> media,
+          {required double top}) =>
       postCardMedia(value, media,
           top: top,
+          totalCount: value.totalMediaCount,
+          loadFullMedia: value.hasTruncatedMedia
+              ? () async => (await hydrateTargetMedia(value))?.mediaItems
+              : null,
           detailLayout: widget.detailLayout,
           timelineImages: widget.timelineImages,
           getJson: getJson);
@@ -302,12 +356,12 @@ class _PostCardState extends State<PostCard>
         lookupAppLocalizations(const Locale('zh'));
     final scope = postVisibilityScope(strings, post, fallback);
     final editHistory = EditHistoryStore.instance;
-    final ownLocalEdit = _seenEditHistory = editHistory.hasLocalHistory(post.id);
+    final ownLocalEdit =
+        _seenEditHistory = editHistory.hasLocalHistory(post.id);
     final retweetLocalEdit = _seenRetweetEditHistory =
         post.retweet != null && editHistory.hasLocalHistory(post.retweet!.id);
     final showRegion = _seenIpLocation = IpLocationSettings.enabled.value;
-    final edited =
-        widget.showEditBadge && (post.editCount > 0 || ownLocalEdit);
+    final edited = widget.showEditBadge && (post.editCount > 0 || ownLocalEdit);
     final metadata = [
       if (post.rawTime.isNotEmpty) ...[
         ui(context, formatWeiboTime(post.rawTime, parsed: post.createdAt)),
@@ -361,24 +415,16 @@ class _PostCardState extends State<PostCard>
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (pinned || scope != null)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 8),
-                                  child: Wrap(
-                                    spacing: 12,
-                                    runSpacing: 4,
-                                    children: [
-                                      if (pinned)
-                                        postCardLabel(
-                                            this.context,
-                                            Icons.push_pin_outlined,
-                                            strings.postPinned),
-                                      if (scope != null)
-                                        postCardLabel(this.context,
-                                            Icons.lock_outline, scope),
-                                    ],
-                                  ),
-                                ),
+                              if (buildPostCardTopBadges(context,
+                                      post: post,
+                                      fallback: fallback,
+                                      pinned: pinned,
+                                      scope: scope,
+                                      strings: strings,
+                                      ownerUid: _audienceStore?.owner.value,
+                                      getJson: getJson)
+                                  case final topBadges?)
+                                topBadges,
                               Row(children: [
                                 GestureDetector(
                                     behavior: HitTestBehavior.opaque,
@@ -388,8 +434,8 @@ class _PostCardState extends State<PostCard>
                                         radius: 21,
                                         backgroundColor:
                                             theme.colorScheme.primaryContainer,
-                                        child: postAvatarFallback(
-                                            context, post))),
+                                        child:
+                                            postAvatarFallback(context, post))),
                                 const SizedBox(width: 12),
                                 Expanded(
                                     child: Column(

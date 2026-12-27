@@ -39,6 +39,9 @@ String? superTopicContainerId(Object? value) {
   if (uri == null || uri.userInfo.isNotEmpty) return null;
   String? id;
   try {
+    if (uri.queryParameters['lcardid']?.toLowerCase() == 'frompoi' ||
+        uri.queryParameters['extparam']?.toLowerCase() == 'frompoi')
+      return null;
     if (uri.scheme == 'sinaweibo' && uri.host == 'pageinfo') {
       id = uri.queryParameters['containerid'];
     } else if (['http', 'https'].contains(uri.scheme) &&
@@ -55,5 +58,9 @@ String? superTopicContainerId(Object? value) {
   } on ArgumentError {
     return null;
   }
-  return id != null && isSuperTopicContainer(id) ? id : null;
+  return id != null &&
+          !id.toLowerCase().contains('_-_lbs') &&
+          isSuperTopicContainer(id)
+      ? id
+      : null;
 }

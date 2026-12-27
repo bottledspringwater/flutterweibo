@@ -6,6 +6,7 @@ import '../../detail/detail_action_bar_settings.dart';
 import '../../feed/feed_refresh_settings.dart';
 import '../../feed/home_boards.dart';
 import '../../feed/keyword_filters.dart';
+import '../../feed/models/post_video_tracks.dart';
 import '../../feed/video_playback_settings.dart';
 import '../../navigation/top_tab_double_tap_settings.dart';
 import '../../reading/reading_text_settings.dart';
@@ -63,6 +64,7 @@ typedef BackupPreferences = ({
   bool? videoGestures,
   VideoExitBehavior? videoBackgroundExit,
   VideoExitBehavior? videoPageExit,
+  VideoSubtitleMode? videoSubtitleMode,
   bool? stripPhotoExif,
   bool? backgroundBlur,
 });
@@ -199,6 +201,7 @@ class BackupPayload {
       'videoGestures',
       'videoBackgroundExit',
       'videoPageExit',
+      'videoSubtitleMode',
       'stripPhotoExif',
       'backgroundBlur',
     });
@@ -243,6 +246,8 @@ class BackupPayload {
       videoGestures: _optionalBoolean(p, 'videoGestures'),
       videoBackgroundExit:
           _optionalEnum(p, 'videoBackgroundExit', VideoExitBehavior.values),
+      videoSubtitleMode:
+          _optionalEnum(p, 'videoSubtitleMode', VideoSubtitleMode.values),
       videoPageExit:
           _optionalEnum(p, 'videoPageExit', VideoExitBehavior.values),
       stripPhotoExif: _optionalBoolean(p, 'stripPhotoExif'),
@@ -326,6 +331,7 @@ class BackupPayload {
         muteLivePhoto: ip.muteLivePhoto ?? lp.muteLivePhoto,
         videoGestures: ip.videoGestures ?? lp.videoGestures,
         videoBackgroundExit: ip.videoBackgroundExit ?? lp.videoBackgroundExit,
+        videoSubtitleMode: ip.videoSubtitleMode ?? lp.videoSubtitleMode,
         videoPageExit: ip.videoPageExit ?? lp.videoPageExit,
         stripPhotoExif: ip.stripPhotoExif ?? lp.stripPhotoExif,
         backgroundBlur: ip.backgroundBlur ?? lp.backgroundBlur,
@@ -392,6 +398,8 @@ class BackupPayload {
         if (p.videoGestures case final value?) 'videoGestures': value,
         if (p.videoBackgroundExit case final value?)
           'videoBackgroundExit': value.name,
+        if (p.videoSubtitleMode != null)
+          'videoSubtitleMode': p.videoSubtitleMode!.name,
         if (p.videoPageExit case final value?) 'videoPageExit': value.name,
         if (p.stripPhotoExif case final value?) 'stripPhotoExif': value,
         if (p.backgroundBlur case final value?) 'backgroundBlur': value,

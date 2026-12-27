@@ -54,7 +54,7 @@ Widget messageRowBody(
                 ? null
                 : (uri) => scope.onOpenWeb(linkContext, uri),
             imageLinkAction: (label, uri) =>
-                label == postImageLinkLabel && isPostImageLink(uri)
+                isInlinePostImageLabel(label) && isPostImageLink(uri)
                     ? () => unawaited(openInlineImageLink(linkContext, uri))
                     : null);
       }),
@@ -77,6 +77,8 @@ Widget messageRowBody(
   ]);
 }
 
+final _replyPrefix = RegExp(r'^回复\s*@(.+?)\s*[:：]\s*');
+
 /// Removes a leading `回复@<replyAuthor>:` prefix already shown in the context card.
 ({String text, int trimOffset}) visibleNotificationBody(MessageEntry entry) {
   if (entry.systemText || entry.reply.isEmpty) {
@@ -86,11 +88,8 @@ Widget messageRowBody(
   if (author.isEmpty) {
     return (text: entry.text, trimOffset: 0);
   }
-  final prefix = RegExp(
-    '^回复\\s*@${RegExp.escape(author)}\\s*[:：]\\s*',
-    caseSensitive: false,
-  ).firstMatch(entry.text);
-  if (prefix == null) {
+  final prefix = _replyPrefix.firstMatch(entry.text);
+  if (prefix == null || prefix[1]!.toLowerCase() != author.toLowerCase()) {
     return (text: entry.text, trimOffset: 0);
   }
   final trimmed = entry.text.substring(prefix.end);

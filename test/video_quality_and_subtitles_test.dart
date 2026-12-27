@@ -1,3 +1,4 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
@@ -5,6 +6,8 @@ import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/models/post_video_model.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/feed/video/video_controls_overlay.dart';
+import 'package:flutterweibo/feed/video/video_quality_and_subtitles.dart';
+import 'package:flutterweibo/settings/app_preferences_store.dart';
 import 'package:flutterweibo/feed/video_playback_settings.dart';
 import 'package:flutterweibo/feed/video_viewer.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
@@ -113,10 +116,12 @@ void main() {
 
   const cc = ValueKey("video-subtitle-button");
   Future<TestVideoPlatform> open(WidgetTester tester, PostVideo video) async {
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
     final platform = TestVideoPlatform();
     VideoPlayerPlatform.instance = platform;
-    VideoPlaybackSettings.resetForTest(autoPlayVideo: false);
-    addTearDown(VideoPlaybackSettings.resetForTest);
+
     await tester.pumpWidget(MaterialApp(
         localizationsDelegates: [
           AppLocalizations.delegate,
@@ -127,6 +132,79 @@ void main() {
     await tester.pumpAndSettle();
     return platform;
   }
+
+  final fetched = <String>[];
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    AppPreferencesStore.instance.resetForTest();
+    VideoPlaybackSettings.resetForTest(autoPlayVideo: false);
+    fetched.clear();
+    VideoQualityAndSubtitles.initialSubtitleFetcherForTest = (uri) async {
+      fetched.add(uri.path);
+      return _srt;
+    };
+  });
+  tearDown(() {
+    VideoQualityAndSubtitles.initialSubtitleFetcherForTest = null;
+    VideoPlaybackSettings.resetForTest();
+    AppPreferencesStore.instance.resetForTest();
+  });
+
+  playbackOf(WidgetTester tester) => tester
+      .widget<VideoControlsOverlay>(find.byType(VideoControlsOverlay))
+      .playback;
+
+  testWidgets('translated selection survives missing tracks and new players',
+      (tester) async {
+    await open(tester, _video(translated: true));
+    final strings = AppLocalizations.of(tester.element(find.byKey(cc)))!;
+    final language = subtitleLanguageName(strings, 'en')!;
+    await tester.tap(find.byKey(cc));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(strings.videoSubtitlesTranslatedLang(language)));
+    await tester.pumpAndSettle();
+    expect(
+        VideoPlaybackSettings.subtitleMode.value, VideoSubtitleMode.translated);
+    await open(tester, _video(cc: false));
+    expect(playbackOf(tester).subtitleMode, VideoSubtitleMode.off);
+    await open(tester, _video());
+    expect(playbackOf(tester).subtitleMode, VideoSubtitleMode.primary);
+    expect(
+        VideoPlaybackSettings.subtitleMode.value, VideoSubtitleMode.translated);
+    await open(tester, _video(translated: true));
+    expect(playbackOf(tester).subtitleMode, VideoSubtitleMode.translated);
+    expect(playbackOf(tester).activeSubtitleText(const Duration(seconds: 4)),
+        'Later');
+    expect(fetched, ['/en.srt', '/manual.srt', '/en.srt']);
+  });
+
+  testWidgets('turning off CC stops automatic loading on the next video',
+      (tester) async {
+    VideoPlaybackSettings.resetForTest(
+        autoPlayVideo: false, subtitleMode: VideoSubtitleMode.primary);
+    await open(tester, _video());
+    expect(playbackOf(tester).subtitleMode, VideoSubtitleMode.primary);
+    await tester.tap(find.byKey(cc));
+    await tester.pumpAndSettle();
+    expect(VideoPlaybackSettings.subtitleMode.value, VideoSubtitleMode.off);
+    await open(tester, _video(translated: true));
+    expect(playbackOf(tester).subtitleMode, VideoSubtitleMode.off);
+    expect(fetched, ['/manual.srt']);
+  });
+
+  testWidgets('refresh activates remembered subtitles when tracks arrive',
+      (tester) async {
+    VideoPlaybackSettings.resetForTest(
+        autoPlayVideo: false, subtitleMode: VideoSubtitleMode.translated);
+    await open(tester, _video(cc: false));
+    final playback = playbackOf(tester);
+    expect(fetched, isEmpty);
+    playback.applyRefreshedVideo(_video(translated: true));
+    await tester.pumpAndSettle();
+    expect(playback.subtitleMode, VideoSubtitleMode.translated);
+    expect(playback.activeSubtitleText(const Duration(seconds: 4)), 'Later');
+    expect(fetched, ['/en.srt']);
+  });
 
   testWidgets('CC absent without tracks', (tester) async {
     await open(tester, _video(cc: false));

@@ -7,7 +7,8 @@ final _photoIdSeparator = RegExp(r'[\s,]+');
 /// Labels Weibo puts in comment text where a comment photo was attached.
 const commentImageLabels = ['评论配图', '查看图片'];
 const _extraCommentImageLabels = ['图片', '图片评论', '查看动图', '实况图片', '动图'];
-final _commentLabel = commentImageLabels.map(RegExp.escape).join('|');
+final _countedCommentImageLabel = RegExp(r'^查看\s*\d+\s*张图片$');
+const _commentLabel = r'评论配图|查看图片|查看\s*\d+\s*张图片|查看动图|实况图片|图片评论';
 final _commentLabelAnchor = RegExp(
     '<a\\b[^>]*>(?:(?!</a>)[\\s\\S])*?(?:$_commentLabel)(?:(?!</a>)[\\s\\S])*?</a>',
     caseSensitive: false);
@@ -16,7 +17,8 @@ final _commentLabelTail = RegExp('(?:\\s*(?:$_commentLabel))+\\s*\$');
 bool _isCommentImageLabel(String label) {
   final trimmed = label.trim();
   if (trimmed.isEmpty) return false;
-  if (commentImageLabels.contains(trimmed) ||
+  if (_countedCommentImageLabel.hasMatch(trimmed) ||
+      commentImageLabels.contains(trimmed) ||
       _extraCommentImageLabels.contains(trimmed)) {
     return true;
   }
@@ -93,7 +95,8 @@ String? _directCommentPhotoUrl(Object? value) {
 bool _isPhotoUrlStructEntity(Map<String, dynamic> entity) {
   final label = plainText('${entity['url_title'] ?? entity['title'] ?? ''}');
   final objectType = '${entity['object_type'] ?? ''}'.toLowerCase();
-  final isPhotoEntity = _isCommentImageLabel(label) ||
+  final isPhotoEntity = isPhotoUrlStructEntity(entity, label) ||
+      _isCommentImageLabel(label) ||
       const {'pic', 'picture', 'image'}.contains(objectType);
   // Allow untyped pic-only url_struct entries (desktop comments sometimes
   // omit url_title/object_type and carry only pic_ids/pic_infos), but skip
@@ -148,6 +151,10 @@ bool _hasCommentPhotoTextLabel(String markup, String rawText) {
         anchor.attributes['data-url'],
         anchor.attributes['data-pid'],
         anchor.attributes['data-pids'],
+        anchor.attributes['pic_ids'],
+        anchor.attributes['pids'],
+        anchor.attributes['pic-id'],
+        anchor.attributes['pic_id'],
       ].any((attr) {
         final trimmed = (attr ?? '').trim();
         return trimmed.isNotEmpty && trimmed != '#';
@@ -374,7 +381,8 @@ List<PostImage> parseCommentImages(Map<String, dynamic> row,
       final label =
           plainText('${entity['url_title'] ?? entity['title'] ?? ''}');
       final objectType = '${entity['object_type'] ?? ''}'.toLowerCase();
-      final isPhotoEntity = _isCommentImageLabel(label) ||
+      final isPhotoEntity = isPhotoUrlStructEntity(entity, label) ||
+          _isCommentImageLabel(label) ||
           const {'pic', 'picture', 'image'}.contains(objectType);
       if (!_isPhotoUrlStructEntity(entity)) continue;
       if (subComment &&
@@ -413,11 +421,13 @@ List<PostImage> parseCommentImages(Map<String, dynamic> row,
   if (rawPicIds is! List || rawPicIds.isNotEmpty) {
     addPicInfos(row['pic_infos']);
   }
-  for (final url in _commentAnchorImageUrls(rawMarkup)) {
-    add(PostImage(thumbnailUrl: url, fullUrl: url));
-  }
   for (final pid in _commentAnchorPhotoIds(rawMarkup)) {
     addFromInfo(pid, infos[pid]);
+  }
+  for (final url in _commentAnchorImageUrls(rawMarkup)) {
+    final id = weiboImagesFromInlineUri(Uri.parse(url)).firstOrNull?.picId;
+    if (id != null && images.any((image) => image.picId == id)) continue;
+    add(PostImage(thumbnailUrl: url, fullUrl: url));
   }
   return List.unmodifiable(images);
 }
@@ -432,6 +442,10 @@ Iterable<String> _commentAnchorPhotoIds(String markup) sync* {
     for (final attr in [
       anchor.attributes['data-pid'],
       anchor.attributes['data-pids'],
+      anchor.attributes['pic_ids'],
+      anchor.attributes['pids'],
+      anchor.attributes['pic-id'],
+      anchor.attributes['pic_id'],
     ]) {
       if (attr == null || attr.trim().isEmpty) continue;
       for (final rawId in attr.split(_photoIdSeparator)) {

@@ -169,6 +169,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get postPinned => '置顶';
 
   @override
+  String get postRecommendedTip => '推荐';
+
+  @override
+  String get postUnfollowedRecommendedTip => '未关注 · 推荐';
+
+  @override
   String get postVisibilityOnlyMe => '仅自己可见';
 
   @override

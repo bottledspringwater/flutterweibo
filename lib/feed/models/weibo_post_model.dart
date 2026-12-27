@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutterweibo/identity/user_identity.dart';
 import 'package:flutterweibo/supertopics/supertopic_link.dart';
-import 'weibo_rich_text.dart' show PostMarkup;
+import 'weibo_rich_text.dart' show PostMarkup, entitySuperTopicLinks;
 
 import 'post_embeds_model.dart';
+import 'post_feed_context.dart';
 import 'post_image_media.dart';
 import 'post_video_model.dart';
 import 'weibo_primitives_and_text.dart';
@@ -27,6 +30,7 @@ class WeiboPost {
     List<PostImage> images = const [],
     List<PostVideo> videos = const [],
     List<PostMedia>? mediaItems,
+    this.picNum,
     this.hasStructuredMedia = false,
     this.shortLinks = const {},
     this.article,
@@ -44,6 +48,7 @@ class WeiboPost {
     this.isLongText = false,
     this.receivedAt,
     this.editCount = 0,
+    this.feedContext,
     this.negativeFeedback,
     this.pinned,
     this.pinnedObservedAt,
@@ -88,6 +93,9 @@ class WeiboPost {
   final List<PostImage> _images;
   final List<PostVideo> _videos;
   final List<PostMedia>? _mediaItems;
+  final int? picNum;
+  int get totalMediaCount => math.max(picNum ?? 0, mediaItems.length);
+  bool get hasTruncatedMedia => totalMediaCount > mediaItems.length;
   final bool hasStructuredMedia;
   List<PostMedia> get mediaItems =>
       _mediaItems ?? orderPostMedia(_images, _videos);
@@ -117,13 +125,18 @@ class WeiboPost {
   // Only a live response can skip the initial detail read, never a disk snapshot.
   final DateTime? receivedAt;
   final int editCount;
+  final PostFeedContext? feedContext;
   final PostNegativeFeedback? negativeFeedback;
 
   factory WeiboPost.fromJson(Map<String, dynamic> json,
-      {bool includeRetweet = true, Object? fallbackUrlEntities}) {
+      {bool includeRetweet = true,
+      Object? fallbackUrlEntities,
+      bool followingFeed = false,
+      String? viewerUid}) {
     final user = asMap(json['user']);
     final page = asMap(json['page_info']);
     final media = parsePostMedia(json);
+    final rawPicNum = integer(json['pic_num']);
     final emojiImages = <String, String>{};
     final imageAnchors = <(int, int), String>{};
     final webAnchors = <(int, int), String>{};
@@ -145,20 +158,10 @@ class WeiboPost {
         standaloneVideo:
             media.items.length == 1 && media.items.single is PostMediaVideo);
     final superTopicLinks = <String, String>{
-      if (markup.hasAnchors) ...parseSuperTopicLinks(body)
+      ...entitySuperTopicLinks(fallbackUrlEntities),
+      ...entitySuperTopicLinks(json['url_struct']),
+      if (markup.hasAnchors) ...parseSuperTopicLinks(body),
     };
-    if (json['url_struct'] is List) {
-      for (final item in json['url_struct'] as List) {
-        final entity = asMap(item);
-        final cid = superTopicContainerId(entity['long_url']) ??
-            superTopicContainerId(entity['h5_target_url']);
-        if (cid == null) continue;
-        final label =
-            plainText('${entity['url_title'] ?? entity['title'] ?? ''}').trim();
-        if (label.isEmpty) continue;
-        superTopicLinks.putIfAbsent(label, () => cid);
-      }
-    }
     final retweet = asMap(json['retweeted_status']);
     var parsedRetweet = includeRetweet && retweet.isNotEmpty
         ? WeiboPost.fromJson(retweet,
@@ -220,6 +223,9 @@ class WeiboPost {
       source: plainText('${json['source'] ?? ''}'),
       region: normalizeRegion(
           json['region_name'] ?? json['ip_location'] ?? json['region']),
+      picNum: rawPicNum != null && rawPicNum > 0
+          ? math.max(rawPicNum, media.items.length)
+          : null,
       mediaItems: media.items,
       hasStructuredMedia: media.structured,
       article: article,
@@ -240,6 +246,10 @@ class WeiboPost {
       isLongText: weiboFlag(json['isLongText']) == true,
       receivedAt: DateTime.now(),
       editCount: _parseEditCount(json),
+      feedContext: includeRetweet
+          ? parsePostFeedContext(json,
+              followingFeed: followingFeed, viewerUid: viewerUid)
+          : null,
       negativeFeedback: parsePostNegativeFeedback(json),
       liked: weiboFlag(json['liked']) ?? weiboFlag(json['attitudes_status']),
       favorited: weiboFlag(json['favorited']) ?? weiboFlag(json['is_favorite']),
@@ -266,6 +276,7 @@ class WeiboPost {
         region: region,
         images: _images,
         videos: _videos,
+        picNum: picNum,
         mediaItems: _mediaItems,
         hasStructuredMedia: hasStructuredMedia,
         shortLinks: shortLinks,
@@ -283,6 +294,7 @@ class WeiboPost {
         canRepost: canRepost,
         isLongText: isLongText,
         editCount: editCount,
+        feedContext: feedContext,
         negativeFeedback: negativeFeedback,
         pinned: pinned,
         pinnedObservedAt: pinnedObservedAt,

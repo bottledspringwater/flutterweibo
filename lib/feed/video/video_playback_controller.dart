@@ -273,6 +273,7 @@ class VideoPlaybackController extends VideoPlaybackCore
     if (widget.initialSession case final adopted?) {
       adoptSession(adopted);
     } else {
+      syncInitialTrackState();
       startNewPlayback();
     }
   }

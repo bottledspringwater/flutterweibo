@@ -93,6 +93,9 @@ class ThreadCommentRow extends StatelessWidget {
       match: (filters) =>
           filters.matchAccount(entry.uid) ?? filters.matchText(entry.text),
       child: InkWell(
+          splashFactory: NoSplash.splashFactory,
+          highlightColor: Colors.transparent,
+          hoverColor: Colors.transparent,
           onTap: rowTap,
           child: Padding(
             padding: inline
@@ -135,24 +138,24 @@ class ThreadCommentRow extends StatelessWidget {
                           padding: const EdgeInsets.only(top: 2),
                           child: FilterableSelection(
                               enableTranslation: true,
-                              child: GestureDetector(
-                                  onTap: rowTap,
-                                  child: EmojiText(entry.text,
-                                      mentions: entry.mentionLinks,
-                                      superTopicLinks: entry.superTopicLinks,
-                                      observed: entry.emojiImages,
-                                      webLinks: entry.webLinks,
-                                      onOpenWeb: embed == null
-                                          ? null
-                                          : (uri) =>
-                                              embed.onOpenWeb(context, uri),
-                                      imageLinkAction: (label, uri) => label ==
-                                                  postImageLinkLabel &&
+                              onTap: rowTap,
+                              child: EmojiText(entry.text,
+                                  mentions: entry.mentionLinks,
+                                  superTopicLinks: entry.superTopicLinks,
+                                  observed: entry.emojiImages,
+                                  webLinks: entry.webLinks,
+                                  onOpenWeb: embed == null
+                                      ? null
+                                      : (uri) =>
+                                          embed.onOpenWeb(context, uri),
+                                  imageLinkAction: (label, uri) =>
+                                      isInlinePostImageLabel(label) &&
                                               isPostImageLink(uri)
                                           ? () => unawaited(
-                                              openInlineImageLink(context, uri))
+                                              openInlineImageLink(
+                                                  context, uri))
                                           : null,
-                                      style: theme.textTheme.bodyMedium)))),
+                                  style: theme.textTheme.bodyMedium))),
                     if (entry.images.isNotEmpty)
                       CommentImages(
                           key: ValueKey(entry.id),
@@ -248,8 +251,7 @@ Widget buildMissingChainNode(
                             fontWeight: FontWeight.w600,
                           ),
                         )),
-                        if (isSameWeiboUid(
-                            summary.uid, postAuthorUid)) ...[
+                        if (isSameWeiboUid(summary.uid, postAuthorUid)) ...[
                           const SizedBox(width: 4),
                           const PostAuthorBadge(compact: true),
                         ],
@@ -268,12 +270,12 @@ Widget buildMissingChainNode(
                         onOpenWeb: embed == null
                             ? null
                             : (uri) => embed.onOpenWeb(context, uri),
-                        imageLinkAction: (label, uri) => label ==
-                                    postImageLinkLabel &&
-                                isPostImageLink(uri)
-                            ? () =>
-                                unawaited(openInlineImageLink(context, uri))
-                            : null,
+                        imageLinkAction: (label, uri) =>
+                            isInlinePostImageLabel(label) &&
+                                    isPostImageLink(uri)
+                                ? () =>
+                                    unawaited(openInlineImageLink(context, uri))
+                                : null,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall,

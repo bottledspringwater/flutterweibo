@@ -411,6 +411,18 @@ abstract class AppLocalizations {
   /// **'Pinned'**
   String get postPinned;
 
+  /// No description provided for @postRecommendedTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Recommended'**
+  String get postRecommendedTip;
+
+  /// No description provided for @postUnfollowedRecommendedTip.
+  ///
+  /// In en, this message translates to:
+  /// **'Suggested (not following)'**
+  String get postUnfollowedRecommendedTip;
+
   /// No description provided for @postVisibilityOnlyMe.
   ///
   /// In en, this message translates to:

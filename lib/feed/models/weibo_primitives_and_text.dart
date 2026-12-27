@@ -1,5 +1,10 @@
 export 'weibo_image_links.dart'
     show
+        encodeWeiboMultiPicUri,
+        extractWeiboPicIdsFromUri,
+        isInlinePostImageLabel,
+        isPhotoUrlStructEntity,
+        weiboImagesFromInlineUri,
         extractWeiboPicIdFromUri,
         imageUrl,
         isPostImageLink,

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/app_ui.dart';
 import '../feed_data.dart';
+import '../video_playback_settings.dart';
 import 'video_menus_and_headers.dart';
 import 'video_playback_core.dart';
 
@@ -139,11 +140,15 @@ mixin VideoQualityAndSubtitles on VideoPlaybackCore {
   }
 
   VideoSubtitleMode subtitleMode = VideoSubtitleMode.off;
+  VideoSubtitleMode? _sessionSubtitleOverride;
   final _subtitleCuesByUrl = <String, List<SrtSubtitleCue>>{};
   String? _loadingSubtitleUrl;
   int _request = 0;
   @visibleForTesting
-  Future<String> Function(Uri)? subtitleFetcherOverride;
+  static Future<String> Function(Uri)? initialSubtitleFetcherForTest;
+  @visibleForTesting
+  Future<String> Function(Uri)? subtitleFetcherOverride =
+      initialSubtitleFetcherForTest;
   bool get hasSubtitles => !isLive && currentVideo.subtitles.isNotEmpty;
   PostVideoSubtitleTrack? get primarySubtitleTrack =>
       currentVideo.subtitles.where((t) => !t.isTranslated).firstOrNull;
@@ -155,6 +160,20 @@ mixin VideoQualityAndSubtitles on VideoPlaybackCore {
         VideoSubtitleMode.translated => translatedSubtitleTrack,
       };
 
+  VideoSubtitleMode _resolveEffectiveSubtitleMode(VideoSubtitleMode preferred) {
+    if (!hasSubtitles || preferred == VideoSubtitleMode.off) {
+      return VideoSubtitleMode.off;
+    }
+    if (preferred == VideoSubtitleMode.translated &&
+        translatedSubtitleTrack != null) {
+      return VideoSubtitleMode.translated;
+    }
+    if (primarySubtitleTrack != null) return VideoSubtitleMode.primary;
+    return translatedSubtitleTrack != null
+        ? VideoSubtitleMode.translated
+        : VideoSubtitleMode.off;
+  }
+
   @override
   void syncInitialTrackState() {
     _request++;
@@ -162,7 +181,10 @@ mixin VideoQualityAndSubtitles on VideoPlaybackCore {
     _subtitleCuesByUrl.clear();
     clearAutoPlayOverride();
     selectedQualityId = widget.initialSession?.qualityId;
-    subtitleMode = widget.initialSession?.subtitleMode ?? VideoSubtitleMode.off;
+    _sessionSubtitleOverride = null;
+    final preferred = widget.initialSession?.subtitleMode ??
+        VideoPlaybackSettings.subtitleMode.value;
+    subtitleMode = _resolveEffectiveSubtitleMode(preferred);
     if (_track == null || !hasSubtitles) {
       subtitleMode = VideoSubtitleMode.off;
       return;
@@ -173,9 +195,19 @@ mixin VideoQualityAndSubtitles on VideoPlaybackCore {
   @override
   void applyRefreshedVideo(PostVideo fresh) {
     final previousUrl = _track?.url;
+    final previousMode = subtitleMode;
     super.applyRefreshedVideo(fresh);
-    if (mounted && previousUrl != _track?.url) {
-      unawaited(_loadSubtitle());
+    final preferred = _sessionSubtitleOverride ??
+        widget.initialSession?.subtitleMode ??
+        VideoPlaybackSettings.subtitleMode.value;
+    subtitleMode = _resolveEffectiveSubtitleMode(preferred);
+    if (mounted &&
+        (previousMode != subtitleMode || previousUrl != _track?.url)) {
+      if (_track != null) {
+        unawaited(_loadSubtitle());
+      } else {
+        notifyListeners();
+      }
     }
   }
 
@@ -259,6 +291,8 @@ mixin VideoQualityAndSubtitles on VideoPlaybackCore {
     }
     _request++;
     _loadingSubtitleUrl = null;
+    _sessionSubtitleOverride = next;
+    unawaited(VideoPlaybackSettings.setSubtitleMode(next));
     update(() => subtitleMode = next);
     if (next == VideoSubtitleMode.off) {
       showAppToast(context, strings.videoSubtitlesDisabledToast);

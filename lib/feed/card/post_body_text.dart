@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../emoji/emoji_text.dart';
 import '../../l10n/ui_text.dart';
 import '../feed_data.dart';
+import '../models/weibo_rich_text.dart' show inlineVideoFid;
 import '../post_embed_cards.dart';
 import 'inline_image_link.dart';
 
@@ -21,6 +22,23 @@ RegExpMatch? _fullTextMarker(WeiboPost post) {
     return match;
   }
   return null;
+}
+
+Uri _withVideoOwner(WeiboPost post, Uri uri) {
+  final fid = inlineVideoFid(uri);
+  if (fid == null || uri.queryParameters.containsKey('mid')) return uri;
+  for (final owner in [post, post.retweet].whereType<WeiboPost>()) {
+    if (owner.id.isEmpty) continue;
+    for (final video in owner.videos) {
+      final page = Uri.tryParse('${video.pageUrl}');
+      if (video.objectId == fid ||
+          (page != null && inlineVideoFid(page) == fid)) {
+        return uri.replace(
+            queryParameters: {...uri.queryParameters, 'mid': owner.id});
+      }
+    }
+  }
+  return uri;
 }
 
 class PostBodyText extends StatefulWidget {
@@ -91,9 +109,11 @@ class _PostBodyTextState extends State<PostBodyText> {
       mentions: post.mentionLinks,
       webLinks: post.shortLinks,
       superTopicLinks: post.superTopicLinks,
-      onOpenWeb: embed == null ? null : (uri) => embed.onOpenWeb(context, uri),
+      onOpenWeb: embed == null
+          ? null
+          : (uri) => embed.onOpenWeb(context, _withVideoOwner(post, uri)),
       imageLinkAction: (label, uri) =>
-          label == postImageLinkLabel && isPostImageLink(uri)
+          isInlinePostImageLabel(label) && isPostImageLink(uri)
               ? () => unawaited(_openImage(uri))
               : null,
       trailingAction: trailing,

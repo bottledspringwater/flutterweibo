@@ -224,7 +224,8 @@ class HomeBoardsApi {
       try {
         final config = await mobileConfig();
         final row = _rows(config['groups'])
-            .where((row) => _valid(row, 'name') && candidates.contains(row['name']))
+            .where((row) =>
+                _valid(row, 'name') && candidates.contains(row['name']))
             .firstOrNull;
         if (row != null) gid = '${row['gid']}';
       } on FeedException catch (error) {
@@ -329,15 +330,19 @@ class HomeBoardsApi {
       case HomeSource.subscriptions:
         throw const FeedException(Copy.thisHomeFeedIsNoLongerAvailable);
     }
-    return _requestGroupFeed(host, path, params, cursor);
+    return _requestGroupFeed(host, path, params, cursor,
+        followingFeed: path == '/ajax/feed/unreadfriendstimeline',
+        viewerUid: uid);
   }
 
-  Future<FeedPage> _requestGroupFeed(String host, String path,
-      Map<String, String> params, FeedCursor? cursor) async {
+  Future<FeedPage> _requestGroupFeed(
+      String host, String path, Map<String, String> params, FeedCursor? cursor,
+      {bool followingFeed = false, String? viewerUid}) async {
     final json = await getJson(Uri.https(host, path, params));
     requireSuccess(json);
     final data = json['data'] is Map ? asMap(json['data']) : json;
-    final parsed = FeedPage.fromJson({'ok': 1, 'data': data});
+    final parsed = FeedPage.fromJson({'ok': 1, 'data': data},
+        followingFeed: followingFeed, viewerUid: viewerUid);
     final next = <String, String>{...?parsed.next?.parameters};
     final max = '${data['max_id_str'] ?? data['max_id'] ?? ''}';
     if (data.containsKey('max_id_str') || data.containsKey('max_id')) {
@@ -349,8 +354,8 @@ class HomeBoardsApi {
     if (next.containsKey('page')) {
       next['page'] = '${(integer(next['page']) ?? 1) + 1}';
     }
-    if (next.isEmpty || parsed.posts.isEmpty) {
-      return FeedPage(posts: parsed.posts);
+    if (next.isEmpty || (parsed.posts.isEmpty && parsed.filteredAds == 0)) {
+      return FeedPage(posts: parsed.posts, filteredAds: parsed.filteredAds);
     }
     for (final key in ['gid', 'list_id']) {
       if (params[key] case final value?) next[key] = value;
@@ -358,6 +363,7 @@ class HomeBoardsApi {
     final continuation = FeedCursor(Map.unmodifiable(next));
     return FeedPage(
         posts: parsed.posts,
+        filteredAds: parsed.filteredAds,
         next: continuation.sameAs(cursor) ? null : continuation);
   }
 
@@ -369,6 +375,5 @@ class HomeBoardsApi {
       (row[label] as String).trim().isNotEmpty &&
       isGroupId('${row['gid'] ?? ''}');
 
-  static bool isGroupId(String value) =>
-      _boardIdPattern.hasMatch(value);
+  static bool isGroupId(String value) => _boardIdPattern.hasMatch(value);
 }

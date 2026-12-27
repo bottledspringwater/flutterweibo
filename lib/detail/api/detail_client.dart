@@ -161,7 +161,7 @@ class PostDetailApi {
         !stopExtras &&
         canReadDesktopMedia?.call() == true &&
         // Only media completeness justifies the extra cross-site request.
-        _mayHaveMoreMedia(mobile)) {
+        _mayHaveMoreMedia(post)) {
       WeiboPost? desktop;
       try {
         desktop = await _desktopPost(id);
@@ -221,6 +221,8 @@ class PostDetailApi {
   }
 
   bool _mayHaveMoreMedia(WeiboPost post) =>
+      post.hasTruncatedMedia ||
+      postMayHaveRicherDesktopInlineLinks(post) ||
       (!post.hasStructuredMedia &&
           post.videos.isNotEmpty &&
           post.mediaItems.length > 1) ||

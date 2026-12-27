@@ -23,11 +23,14 @@ class WeiboApi {
       final json = await getJson(Uri.https('m.weibo.cn', '/feed/friends', {
         if (cursor?.parameters['max_id'] case final max?) 'max_id': max,
       }));
-      final page = FeedPage.fromJson(json);
+      final page = FeedPage.fromJson(json, followingFeed: true);
       final max = '${asMap(json['data'])['max_id'] ?? ''}';
       return FeedPage(
           posts: page.posts,
-          next: page.posts.isNotEmpty && max.isNotEmpty && max != '0'
+          filteredAds: page.filteredAds,
+          next: (page.posts.isNotEmpty || page.filteredAds > 0) &&
+                  max.isNotEmpty &&
+                  max != '0'
               ? FeedCursor(Map.unmodifiable({'max_id': max}))
               : null);
     }

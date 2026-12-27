@@ -3,8 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/app/content_link_router.dart';
+import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
+import 'package:flutterweibo/feed/video_viewer.dart';
+import 'package:flutterweibo/supertopics/supertopic_link.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/feed/post_embed_cards.dart';
@@ -61,7 +66,341 @@ Future<void> _pumpUntil(WidgetTester tester, bool Function() ready) async {
   await tester.pumpAndSettle();
 }
 
+const _ids = [
+  '00336wGHly1ikf8k96cr2j60xc3dq1k902',
+  '00336wGHly1ikf8k9yorpj60xc3rm4qp02',
+  '00336wGHly1ikf8kadxfvj60xc1r7tnt02',
+  '00336wGHly1ikf8kb07nbj60xc2vhtx602',
+  '00336wGHly1ikf8kcbr7zj60xc7p67wi02',
+];
+const _album =
+    'https://photo.weibo.com/h5/comment/compic_id/1022:2329755380687756267163';
+const _fid = '1034:5380717874708492';
+const _mid = '5380718014238277';
+const _videoPage = 'https://video.weibo.com/show?fid=$_fid';
+
+class _Router with ContentLinkRouter {
+  final web = <Uri>[];
+  final lookups = <(String, PostVideo)>[];
+  PostVideo? playable;
+
+  @override
+  Future<void> openContentWeb(BuildContext context, Uri target) async =>
+      web.add(target);
+
+  @override
+  Future<PostVideo?> resolveLinkedVideo(String mid, PostVideo video) async {
+    lookups.add((mid, video));
+    return playable;
+  }
+
+  Widget app(Widget child) =>
+      _app(Builder(builder: (ctx) => buildContentScopes(ctx, child)));
+}
+
+void _watchExternalLaunches(WidgetTester tester) {
+  const channel = MethodChannel('plugins.flutter.io/url_launcher');
+  final calls = <String>[];
+  tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+      (call) async {
+    calls.add(call.method);
+    return true;
+  });
+  addTearDown(() {
+    tester.binding.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, null);
+    expect(calls, isEmpty);
+  });
+}
+
+void _expectAlbum(WidgetTester tester) {
+  final viewer = tester.widget<ImageViewer>(find.byType(ImageViewer));
+  expect(viewer.images.map((image) => image.picId), _ids);
+  expect(viewer.images.map((image) => image.fullUrl),
+      everyElement(contains('/mw2000/')));
+}
+
 void main() {
+  group('inline album recovery', () {
+    const id = '5380716074632878';
+    final mobile = {
+      'idstr': id,
+      'text':
+          '转发 <a href="https://wx2.sinaimg.cn/large/${_ids.first}.jpg">查看图片</a> 后文',
+    };
+    final desktop = {
+      'idstr': id,
+      'text_raw': '转发 $_short 后文',
+      'url_struct': [
+        {
+          'short_url': _short,
+          'url_title': '查看5张图片',
+          'long_url': _album,
+          'pic_ids': _ids,
+        }
+      ],
+    };
+    void expectAlbum(WeiboPost post) {
+      expect(post.text, '转发 查看5张图片 后文');
+      expect(
+          weiboImagesFromInlineUri(Uri.parse(post.shortLinks.values.single))
+              .map((image) => image.picId),
+          _ids);
+    }
+
+    test('only replaces matching bodies with richer links', () {
+      final single = WeiboPost.fromJson(mobile);
+      final album = WeiboPost.fromJson(desktop);
+      expect(single.text, '转发 查看图片 后文');
+      expect(single.shortLinks, hasLength(1));
+      expectAlbum(reconcilePostMedia(single, album));
+      final expanded = postFromSnapshot({
+        ...postToSnapshot(single),
+        'text': '${single.text} 完整内容',
+      });
+      final kept = reconcilePostMedia(expanded, album);
+      expect(kept.text, expanded.text);
+      expect(kept.shortLinks, single.shortLinks);
+    });
+
+    test('detail requests desktop only for unresolved single links', () async {
+      final paths = <String>[];
+      final api = PostDetailApi(
+          canReadDesktopMedia: () => true,
+          getJson: (uri) async {
+            paths.add('${uri.host}${uri.path}');
+            return uri.host == 'weibo.com'
+                ? desktop
+                : {'ok': 1, 'data': mobile};
+          });
+      final detail = await api.fetchPost(id);
+      expect(
+          paths, ['m.weibo.cn/statuses/show', 'weibo.com/ajax/statuses/show']);
+      expectAlbum(detail.post);
+      paths.clear();
+      expectAlbum((await api.fetchPost(id, initial: detail.post)).post);
+      expect(paths, ['m.weibo.cn/statuses/show']);
+    });
+  });
+
+  test('photo labels, ordered IDs and query parameters round trip', () {
+    for (final label in [
+      '查看图片',
+      '查看动图',
+      '实况图片',
+      '图片评论',
+      '评论配图',
+      ' 查看 5 张图片 '
+    ]) {
+      expect(isInlinePostImageLabel(label), isTrue);
+    }
+    expect(isInlinePostImageLabel('查看5张图片说明'), isFalse);
+    final encoded = encodeWeiboMultiPicUri(['bad', ..._ids, _ids.first],
+        basePhotoUri: Uri.parse('$_album?from=feed'));
+    final uri = Uri.parse(encoded!);
+    expect(uri.queryParameters['from'], 'feed');
+    expect(extractWeiboPicIdsFromUri(uri), _ids);
+    expect(
+        extractWeiboPicIdsFromUri(
+            Uri.https('photo.weibo.com', '/', {'pids': _ids.join(' ')})),
+        _ids);
+    expect(encodeWeiboMultiPicUri(['invalid']), isNull);
+    expect(encodeWeiboMultiPicUri([_ids.first]),
+        weiboImageFromPicId(_ids.first)!.viewerUrl);
+  });
+
+  testWidgets('5380716074632878 keeps all five photos across snapshot and tap',
+      (tester) async {
+    _watchExternalLaunches(tester);
+    const short = 'http://t.cn/AX8yyM9V';
+    const before = '//@蘸盐:回复@赌棍夫妇_阿龙:[思考][思考][思考] ';
+    const after = ' //@赌棍夫妇_阿龙:';
+    final body = '$before<a target="_blank" data-pids=${_ids.join(',')} '
+        'href="https://wx2.sinaimg.cn/large/${_ids.first}.jpg">'
+        '<img class="icon-link" title="$short" src="https://h5.sinaimg.cn/upload/2015/01/21/20/timeline_card_small_photo_default.png"/>查看5张图片</a>$after';
+    for (final count in [5, 1, 0]) {
+      final post = WeiboPost.fromJson({
+        'idstr': '5380716074632878',
+        'user': {'screen_name': '阿诚的白日梦'},
+        'text_raw': '$before$short$after',
+        'text': body,
+        if (count > 0)
+          'url_struct': [
+            {
+              'url_title': '查看5张图片',
+              'url_type_pic': 'timeline_card_small_photo.png',
+              'short_url': short,
+              'long_url': _album,
+              'pic_ids': _ids.take(count).toList(),
+              'pic_infos': {
+                for (final id in _ids.take(count).toList().reversed)
+                  id: {
+                    'large': {'url': 'https://wx2.sinaimg.cn/large/$id.jpg'}
+                  }
+              }
+            }
+          ]
+      });
+      final restored = postFromSnapshot(postToSnapshot(post));
+      expect(restored.text, '${before}查看5张图片$after');
+      final uri = Uri.parse(restored.shortLinks.values.single);
+      expect(extractWeiboPicIdsFromUri(uri), _ids);
+      if (count != 5) continue;
+      expect(uri.path, Uri.parse(_album).path);
+      final web = <Uri>[];
+      await tester.pumpWidget(_app(PostEmbedScope(
+          onOpenWeb: (_, url) async => web.add(url),
+          child: PostBodyText(post: restored))));
+      expect(find.byIcon(Icons.image_outlined), findsOneWidget);
+      final line = find.byWidgetPredicate((widget) =>
+          widget is RichText && widget.text.toPlainText().contains('查看5张图片'));
+      await _tapLabel(tester, line, '查看5张图片');
+      await tester.pumpAndSettle();
+      _expectAlbum(tester);
+      expect(web, isEmpty);
+    }
+  });
+
+  for (final viaShort in [true, false]) {
+    testWidgets('compic HTML opens all photos, short redirect = $viaShort',
+        (tester) async {
+      final router = _Router();
+      _watchExternalLaunches(tester);
+      final client = _ScriptedClient({
+        Uri.parse(_short): _ScriptedResponse(statusCode: 302, location: _album),
+        Uri.parse(_album): _ScriptedResponse(
+            statusCode: 200,
+            contentType: ContentType.html,
+            body: [
+              for (final id in [..._ids, _ids.first])
+                '<div class="img-box"><img src="https://wx2.sinaimg.cn/bmiddle/$id.jpg"></div>'
+            ].join()),
+      });
+      await tester.pumpWidget(router.app(Builder(
+          builder: (ctx) => TextButton(
+              onPressed: () => viaShort
+                  ? openInlineImageLink(ctx, Uri.parse(_short))
+                  : PostEmbedScope.of(ctx)!.onOpenWeb(ctx, Uri.parse(_album)),
+              child: const Text('open')))));
+      _overrideGlobalHttp((_) => client);
+      await tester.tap(find.text('open'));
+      await _pumpUntil(
+          tester, () => find.byType(ImageViewer).evaluate().isNotEmpty);
+      _expectAlbum(tester);
+      expect(client.requested, contains(Uri.parse(_album)));
+      expect(router.web, isEmpty);
+    });
+  }
+
+  testWidgets(
+      'pageinfo supertopics bypass web links while POIs upgrade to HTTPS',
+      (tester) async {
+    const cid = '100808c3366543ab47f5f29ea19cbe8bfc36f5';
+    const scheme = 'sinaweibo://pageinfo?containerid=$cid';
+    for (final suffix in [
+      '_-_lbs',
+      '_-_LBS_more',
+      '&lcardid=frompoi',
+      '&extparam=FROMPOI'
+    ]) {
+      expect(superTopicContainerId('$scheme$suffix'), isNull);
+    }
+    final post = WeiboPost.fromJson({
+      'text_raw': '$_short https://t.cn/place',
+      'url_struct': [
+        {
+          'short_url': _short,
+          'long_url': '',
+          'ori_url': '$scheme&extparam=LBS48',
+          'url_title': '星空超话'
+        },
+        {
+          'short_url': 'https://t.cn/place',
+          'long_url': 'http://weibo.com/p/10010112345',
+          'ori_url': scheme,
+          'title': '韩国·首尔',
+          'object_type': 'place'
+        }
+      ],
+    });
+    expect(post.text, '#星空[超话]# 韩国·首尔');
+    expect(post.superTopicLinks, {'星空超话': cid, '#星空[超话]#': cid});
+    expect(post.shortLinks, hasLength(1));
+    final router = _Router();
+    await tester.pumpWidget(router.app(PostBodyText(post: post)));
+    final line = find.byWidgetPredicate((widget) =>
+        widget is RichText && widget.text.toPlainText().contains('韩国·首尔'));
+    await _tapLabel(tester, line, '韩国·首尔');
+    await tester.pumpAndSettle();
+    expect(router.web.single.toString(), 'https://weibo.com/p/10010112345');
+  });
+
+  testWidgets(
+      'TV page gets the matched retweet owner without replacing an explicit mid',
+      (tester) async {
+    final taps = <Uri>[];
+    for (final query in ['', '?mid=12345']) {
+      final post = WeiboPost(
+          id: '10001',
+          author: '作者',
+          text: '看视频',
+          shortLinks: {'0:3': 'https://weibo.com/tv/show/$_fid$query'},
+          retweet: const WeiboPost(
+              id: _mid,
+              author: '原作者',
+              text: '引用',
+              videos: [
+                PostVideo(title: '视频', pageUrl: _videoPage, objectId: _fid)
+              ]));
+      await tester.pumpWidget(_app(PostEmbedScope(
+          onOpenWeb: (_, uri) async => taps.add(uri),
+          child: PostBodyText(post: post))));
+      await _tapLabel(tester, _richLine(post.text), post.text);
+      await tester.pump();
+      expect(taps.last.queryParameters['mid'], query.isEmpty ? _mid : '12345');
+    }
+  });
+
+  testWidgets('video owner from ori_url or actionlog routes to native viewer',
+      (tester) async {
+    final router = _Router();
+    for (final original in [false, true]) {
+      final post = WeiboPost.fromJson({
+        'text_raw': '片段 $_short',
+        'url_struct': [
+          {
+            'short_url': _short,
+            'long_url': _videoPage,
+            'url_title': '微博视频',
+            'object_type': 'video',
+            if (original)
+              'ori_url': 'sinaweibo://video/vvs?mid=$_mid&object_id=$_fid'
+            else
+              'actionlog': {'ext': 'a|mid:$_mid|b'}
+          }
+        ],
+      });
+      expect(Uri.parse(post.shortLinks.values.single).queryParameters['mid'],
+          _mid);
+      if (original)
+        router.playable = const PostVideo(
+            title: '微博视频',
+            objectId: _fid,
+            pageUrl: _videoPage,
+            streamUrl: 'https://example.invalid/video.mp4');
+      await tester.pumpWidget(router.app(PostBodyText(post: post)));
+      await _tapLabel(tester, _richLine(post.text), '微博视频');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(router.lookups.last.$1, _mid);
+      expect(router.lookups.last.$2.objectId, _fid);
+      expect(router.web, hasLength(1));
+      expect(router.web.single.queryParameters.containsKey('mid'), isFalse);
+      if (original) expect(find.byType(VideoViewer), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('repost HTML preserves each image anchor through a snapshot', () {
     final post = WeiboPost.fromJson({
       'idstr': '123',
@@ -152,7 +491,8 @@ void main() {
     final client = _RedirectClient();
     _overrideGlobalHttp((_) => client);
     await _tapLabel(tester, _richLine('原帖 查看图片'), '查看图片');
-    await _pumpUntil(tester, () => find.byType(ImageViewer).evaluate().isNotEmpty);
+    await _pumpUntil(
+        tester, () => find.byType(ImageViewer).evaluate().isNotEmpty);
     expect(client.requested, contains(Uri.parse(_short)));
     final viewer = tester.widget<ImageViewer>(find.byType(ImageViewer));
     expect(viewer.images.single.fullUrl, _image);
@@ -202,10 +542,10 @@ void main() {
     expect(opened, isTrue);
   });
 
-  testWidgets('detail layout skips the generated full-text link', (tester) async {
+  testWidgets('detail layout skips the generated full-text link',
+      (tester) async {
     await tester.pumpWidget(_app(const PostCard(
-      post: WeiboPost(
-          id: '123', author: '读者', text: '还有后续', isLongText: true),
+      post: WeiboPost(id: '123', author: '读者', text: '还有后续', isLongText: true),
       showMetrics: false,
       showFullTextLink: true,
       detailLayout: true,
@@ -252,8 +592,7 @@ void main() {
       () {
     const picId = '006B6f2Uly1h1234567890j30u0140abc';
     final expectedPicUrl = weiboImageFromPicId(picId)!.viewerUrl;
-    final sinaurl =
-        'https://weibo.cn/sinaurl?u=${Uri.encodeComponent(_image)}';
+    final sinaurl = 'https://weibo.cn/sinaurl?u=${Uri.encodeComponent(_image)}';
     final photoUrl = 'https://photo.weibo.com/h5/index/index?pic_id=$picId';
     final post = WeiboPost.fromJson({
       'idstr': '123',
@@ -289,15 +628,15 @@ void main() {
       ],
     });
     expect(picIdPost.text, '看图 查看图片');
-    expect(picIdPost.shortLinks, {'3:7': weiboImageFromPicId(picId)!.viewerUrl});
+    expect(
+        picIdPost.shortLinks, {'3:7': weiboImageFromPicId(picId)!.viewerUrl});
   });
 
   testWidgets(
       'wrapped sinaurl and pic_id links open ImageViewer without calling onOpenWeb',
       (tester) async {
     const picId = '006B6f2Uly1h1234567890j30u0140abc';
-    final sinaurl =
-        'https://weibo.cn/sinaurl?u=${Uri.encodeComponent(_image)}';
+    final sinaurl = 'https://weibo.cn/sinaurl?u=${Uri.encodeComponent(_image)}';
     final photoUrl = 'https://photo.weibo.com/h5/index/index?pic_id=$picId';
     final webCalls = <Uri>[];
 
@@ -370,7 +709,8 @@ void main() {
     )));
 
     await _tapLabel(tester, _richLine('原帖 查看图片'), '查看图片');
-    await _pumpUntil(tester, () => find.byType(ImageViewer).evaluate().isNotEmpty);
+    await _pumpUntil(
+        tester, () => find.byType(ImageViewer).evaluate().isNotEmpty);
 
     expect(
       client.requested.take(3).toList(),

@@ -58,6 +58,8 @@
   "profileSearchEnd": "End date",
   "profileSearchReset": "Reset",
   "postPinned": "Pinned",
+  "postRecommendedTip": "Recommended",
+  "postUnfollowedRecommendedTip": "Suggested (not following)",
   "postVisibilityOnlyMe": "Only me",
   "postVisibilityFriendsOnly": "Friends circle only",
   "postVisibilityFollowersOnly": "Followers only",

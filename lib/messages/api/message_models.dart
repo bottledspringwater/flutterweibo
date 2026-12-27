@@ -490,6 +490,7 @@ WeiboPost? _supplementNotificationPost(WeiboPost? post, WeiboPost? other) {
     isLongText: post.isLongText || other.isLongText,
     editCount:
         post.editCount > other.editCount ? post.editCount : other.editCount,
+    feedContext: post.feedContext ?? other.feedContext,
     negativeFeedback: post.negativeFeedback ?? other.negativeFeedback,
     pinned: post.pinned,
     pinnedObservedAt: post.pinnedObservedAt,

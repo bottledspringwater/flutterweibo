@@ -1,5 +1,8 @@
+import 'dart:math' as math;
+
 import 'feed_data.dart';
 import '../identity/user_identity.dart';
+import '../text/text_offsets.dart';
 
 WeiboPost applyPostFavorite(WeiboPost original, PostFavorite favorite) =>
     postFromSnapshot({
@@ -62,6 +65,7 @@ Map<String, dynamic> postToSnapshot(WeiboPost post) => {
       'canRepost': post.canRepost,
       if (post.isLongText) 'isLongText': true,
       if (post.editCount > 0) 'editCount': post.editCount,
+      if (post.feedContext case final ctx?) 'feedContext': ctx.toSnapshot(),
       if (post.negativeFeedback case final feedback?)
         'negativeFeedback': feedback.toSnapshot(),
       if (post.article case final article?)
@@ -109,6 +113,7 @@ Map<String, dynamic> postToSnapshot(WeiboPost post) => {
           if (live.status != null) 'status': live.status,
           if (live.isLive != null) 'isLive': live.isLive,
         },
+      if (post.hasTruncatedMedia) 'picNum': post.totalMediaCount,
       ..._mediaToSnapshot(
           (items: post.mediaItems, structured: post.hasStructuredMedia)),
       if (post.retweet case final original?)
@@ -156,11 +161,13 @@ WeiboPost postFromSnapshot(Map<String, dynamic> row, {DateTime? createdAt}) {
     canRepost: row['canRepost'] as bool?,
     isLongText: row['isLongText'] == true,
     editCount: row['editCount'] as int? ?? 0,
+    feedContext: PostFeedContext.fromSnapshot(row['feedContext']),
     negativeFeedback:
         PostNegativeFeedback.fromSnapshot(row['negativeFeedback']),
     article: _articleFromSnapshot(asMap(row['article'])),
     poll: _pollFromSnapshot(asMap(row['poll'])),
     live: _liveFromSnapshot(asMap(row['live'])),
+    picNum: integer(row['picNum']),
     mediaItems: media.items,
     hasStructuredMedia: media.structured,
     retweet:
@@ -284,7 +291,8 @@ _Media _mediaFromSnapshot(Map<String, dynamic> row) {
 
 /// Use the richer source's layout, refreshing matching items from the current
 /// response. Mobile detail often supplies video covers as ordinary pictures.
-_Media _reconcileMedia(_Media current, _Media previous) {
+_Media _reconcileMedia(_Media current, _Media previous,
+    {required bool truncated}) {
   if (previous.items.isEmpty) return current;
   if (current.items.isEmpty) return previous;
   final currentVideos = current.items.whereType<PostMediaVideo>().length;
@@ -292,7 +300,8 @@ _Media _reconcileMedia(_Media current, _Media previous) {
   final usePrevious = current.structured != previous.structured
       ? previous.structured
       : previousVideos > currentVideos ||
-          (current.structured && previous.items.length > current.items.length);
+          ((current.structured || truncated) &&
+              previous.items.length > current.items.length);
   final layout = usePrevious ? previous : current;
   final other = usePrevious ? current : previous;
   final images = other.items.whereType<PostMediaImage>();
@@ -319,15 +328,58 @@ _Media _reconcileMedia(_Media current, _Media previous) {
   );
 }
 
+Iterable<({int start, int end, int count})> _inlineImages(
+    WeiboPost post) sync* {
+  for (final entry in post.shortLinks.entries) {
+    final bounds = parseTextLinkRange(entry.key);
+    if (bounds == null) continue;
+    final (start, end) = bounds;
+    if (start < 0 ||
+        start >= end ||
+        end > post.text.length ||
+        !isInlinePostImageLabel(post.text.substring(start, end))) continue;
+    final uri = Uri.tryParse(entry.value);
+    if (uri == null || !isPostImageLink(uri)) continue;
+    yield (start: start, end: end, count: weiboImagesFromInlineUri(uri).length);
+  }
+}
+
+// Mobile can collapse a whole repost album into a single image link.
+bool postMayHaveRicherDesktopInlineLinks(WeiboPost post) =>
+    _inlineImages(post).any((link) => link.count <= 1) ||
+    (post.retweet != null &&
+        postMayHaveRicherDesktopInlineLinks(post.retweet!));
+
+({String masked, int count})? _inlineSummary(WeiboPost post) {
+  final links = _inlineImages(post).toList()
+    ..sort((a, b) => a.start.compareTo(b.start));
+  final body = StringBuffer();
+  var offset = 0;
+  var count = 0;
+  for (final link in links) {
+    if (link.start < offset) return null;
+    body.write(post.text.substring(offset, link.start));
+    body.write('\uFFFC');
+    offset = link.end;
+    count += link.count;
+  }
+  body.write(post.text.substring(offset));
+  return (masked: body.toString(), count: count);
+}
+
 WeiboPost reconcilePostMedia(WeiboPost post, WeiboPost? fallback) {
   if (fallback == null ||
       post.id != fallback.id ||
       (post.authorUid != null &&
           fallback.authorUid != null &&
           post.authorUid != fallback.authorUid)) return post;
-  final media = _reconcileMedia(
-      (items: post.mediaItems, structured: post.hasStructuredMedia),
-      (items: fallback.mediaItems, structured: fallback.hasStructuredMedia));
+  final media = _reconcileMedia((
+    items: post.mediaItems,
+    structured: post.hasStructuredMedia
+  ), (
+    items: fallback.mediaItems,
+    structured: fallback.hasStructuredMedia
+  ), truncated: post.hasTruncatedMedia);
   final snapshot = {
     ...postToSnapshot(post),
     ..._mediaToSnapshot(media),
@@ -346,6 +398,28 @@ WeiboPost reconcilePostMedia(WeiboPost post, WeiboPost? fallback) {
     if (post.retweet case final quote?)
       'retweet': postToSnapshot(reconcilePostMedia(quote, fallback.retweet)),
   };
+  final maxTotal = math.max(post.totalMediaCount, fallback.totalMediaCount);
+  if (maxTotal > media.items.length) {
+    snapshot['picNum'] = maxTotal;
+  } else {
+    snapshot.remove('picNum');
+  }
+  if (!fallback.isLongText && fallback.shortLinks.isNotEmpty) {
+    final richer = _inlineSummary(fallback);
+    if (richer != null && richer.count > 0) {
+      final current = _inlineSummary(post);
+      if (current != null &&
+          richer.count > current.count &&
+          richer.masked == current.masked) {
+        snapshot['text'] = fallback.text;
+        snapshot['shortLinks'] = fallback.shortLinks;
+        snapshot.remove('mentionLinks');
+        if (fallback.mentionLinks.isNotEmpty) {
+          snapshot['mentionLinks'] = fallback.mentionLinks;
+        }
+      }
+    }
+  }
   final mergedIdentity = post.identity.supplementFrom(fallback.identity);
   if (mergedIdentity.known || !mergedIdentity.isEmpty) {
     snapshot['identity'] = mergedIdentity.toSnapshot();
@@ -365,9 +439,17 @@ WeiboPost reconcilePostMedia(WeiboPost post, WeiboPost? fallback) {
 }
 
 Map<String, dynamic> reconcilePostMediaSnapshots(
-        Map<String, dynamic> current, Map<String, dynamic> previous) =>
-    _mediaToSnapshot(_reconcileMedia(
-        _mediaFromSnapshot(current), _mediaFromSnapshot(previous)));
+    Map<String, dynamic> current, Map<String, dynamic> previous) {
+  final incoming = _mediaFromSnapshot(current);
+  final media = _reconcileMedia(incoming, _mediaFromSnapshot(previous),
+      truncated: (integer(current['picNum']) ?? 0) > incoming.items.length);
+  final total = math.max(
+      integer(current['picNum']) ?? 0, integer(previous['picNum']) ?? 0);
+  return {
+    ..._mediaToSnapshot(media),
+    if (total > media.items.length) 'picNum': total,
+  };
+}
 
 PostArticle? _articleFromSnapshot(Map<String, dynamic> row) {
   if (row['title'] case final String title) {

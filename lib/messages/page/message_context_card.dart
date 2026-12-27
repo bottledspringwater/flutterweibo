@@ -68,7 +68,7 @@ Widget? messageContextCard(
       superTopicLinks: target.superTopicLinks,
       onOpenWeb: embed == null ? null : (uri) => embed.onOpenWeb(context, uri),
       imageLinkAction: (label, uri) =>
-          label == postImageLinkLabel && isPostImageLink(uri)
+          isInlinePostImageLabel(label) && isPostImageLink(uri)
               ? () => unawaited(openInlineImageLink(context, uri))
               : null,
       mentionOffset: postOffset,

@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../detail/post_detail_api.dart';
 import '../../emoji/safe_emoji_text.dart';
 import '../../identity/user_name.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
+import '../../profile/profile_navigation.dart';
 import '../feed_data.dart';
+import '../post_snapshot.dart';
 import '../post_videos.dart';
 import 'post_media_grid.dart';
 
@@ -128,8 +131,8 @@ Widget postRetweetHeader(
                 formatWeiboTime(retweet.rawTime, parsed: retweet.createdAt)),
           strings.postEdited,
         ].join(' · '),
-        style: TextStyle(
-            fontSize: 11, color: theme.colorScheme.onSurfaceVariant),
+        style:
+            TextStyle(fontSize: 11, color: theme.colorScheme.onSurfaceVariant),
       ),
     ],
   );
@@ -174,10 +177,36 @@ Widget postMetadataLine(
   );
 }
 
+Future<WeiboPost?> fetchHydratedPostMedia(WeiboPost target,
+    Future<Map<String, dynamic>> Function(Uri) getJson) async {
+  final api = PostDetailApi(getJson: getJson, canReadDesktopMedia: () => true);
+  final detail = await api.fetchPost(target.id, initial: target);
+  return detail.post;
+}
+
+WeiboPost applyHydratedMedia(WeiboPost post, Map<String, WeiboPost> cache) {
+  if (cache.isEmpty) return post;
+  if (post.hasTruncatedMedia && cache.containsKey(post.id)) {
+    post = reconcilePostMedia(post, cache[post.id]);
+  }
+  final quote = post.retweet;
+  if (quote == null ||
+      !quote.hasTruncatedMedia ||
+      !cache.containsKey(quote.id)) {
+    return post;
+  }
+  return postFromSnapshot({
+    ...postToSnapshot(post),
+    'retweet': postToSnapshot(reconcilePostMedia(quote, cache[quote.id])),
+  }, createdAt: post.createdAt);
+}
+
 Widget postCardMedia(
   WeiboPost value,
   List<PostMedia> media, {
   required double top,
+  required int totalCount,
+  required Future<List<PostMedia>?> Function()? loadFullMedia,
   required bool detailLayout,
   required bool timelineImages,
   required Future<Map<String, dynamic>> Function(Uri)? getJson,
@@ -191,6 +220,8 @@ Widget postCardMedia(
     child: media.any((item) => item is PostMediaVideo)
         ? PostMediaGrid(
             media: media,
+            totalCount: totalCount,
+            loadFullMedia: loadFullMedia,
             detailLayout: detailLayout,
             timelineImages: timelineImages,
             refresh: getJson == null
@@ -203,6 +234,8 @@ Widget postCardMedia(
                   in media.whereType<PostMediaImage>())
                 image
             ],
+            totalCount: totalCount,
+            loadFullMedia: loadFullMedia,
             detailLayout: detailLayout,
             timelineImages: timelineImages,
           ),
@@ -216,3 +249,80 @@ Widget postAvatarFallback(BuildContext context, WeiboPost post) =>
             : post.author.characters.first,
         style:
             TextStyle(color: Theme.of(context).colorScheme.onPrimaryContainer));
+
+Widget? buildPostCardTopBadges(
+  BuildContext context, {
+  required WeiboPost post,
+  required WeiboPost? fallback,
+  required bool pinned,
+  required String? scope,
+  required AppLocalizations strings,
+  required String? ownerUid,
+  required Future<Map<String, dynamic>> Function(Uri)? getJson,
+}) {
+  var feedContext = post.feedContext ?? fallback?.feedContext;
+  if (feedContext != null) {
+    final own = feedContext.kind == PostFeedContextKind.unfollowedInFollowing &&
+        ownerUid != null &&
+        post.authorUid == ownerUid;
+    final duplicate = feedContext.label != null &&
+        (feedContext.label == scope ||
+            (pinned && feedContext.label == strings.postPinned));
+    if (own || duplicate) feedContext = null;
+  }
+  if (!pinned && scope == null && feedContext == null) return null;
+  return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(spacing: 12, runSpacing: 4, children: [
+        if (pinned)
+          postCardLabel(context, Icons.push_pin_outlined, strings.postPinned),
+        if (scope != null) postCardLabel(context, Icons.lock_outline, scope),
+        if (feedContext != null)
+          _contextBadge(context, post.id, feedContext, strings, getJson),
+      ]));
+}
+
+Widget _contextBadge(
+    BuildContext context,
+    String id,
+    PostFeedContext info,
+    AppLocalizations strings,
+    Future<Map<String, dynamic>> Function(Uri)? getJson) {
+  final label = info.label ??
+      switch (info.kind) {
+        PostFeedContextKind.unfollowedInFollowing =>
+          strings.postUnfollowedRecommendedTip,
+        PostFeedContextKind.socialContext ||
+        PostFeedContextKind.recommended =>
+          strings.postRecommendedTip,
+      };
+  final theme = Theme.of(context);
+  final color = theme.colorScheme.onSurfaceVariant;
+  final social =
+      info.kind == PostFeedContextKind.socialContext || info.targetUid != null;
+  final badge = Row(
+      key: ValueKey('post-feed-context-$id'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+            social ? Icons.people_outline_rounded : Icons.auto_awesome_outlined,
+            size: 14,
+            color: color),
+        const SizedBox(width: 4),
+        Flexible(
+            child: SafeEmojiText(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(color: color))),
+      ]);
+  if (info.targetUid == null) return badge;
+  return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      key: ValueKey('post-context-link-$id'),
+      onTap: profileTap(context,
+          uid: info.targetUid,
+          name: info.targetName ?? '',
+          avatar: null,
+          getJson: getJson),
+      child: badge);
+}

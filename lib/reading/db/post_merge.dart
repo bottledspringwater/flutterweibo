@@ -51,6 +51,7 @@ Future<bool> mergeAndStagePosts(
     'videos',
     'mediaOrder',
     'structuredMedia',
+    'picNum',
   ];
   final finalRows = <String, Map<String, dynamic>>{};
   for (final entry in extractedPosts) {
@@ -79,7 +80,9 @@ Future<bool> mergeAndStagePosts(
           (previous['shortLinks'] as Map).isNotEmpty) {
         row['shortLinks'] = previous['shortLinks'];
       }
-      final keepOrder = row['mediaOrder'] != null ||
+      final keepOrder = row['picNum'] != null ||
+          previous['picNum'] != null ||
+          row['mediaOrder'] != null ||
           previous['mediaOrder'] != null ||
           row['structuredMedia'] == true ||
           previous['structuredMedia'] == true;
@@ -110,6 +113,9 @@ Future<bool> mergeAndStagePosts(
       }
     }
     if (previous != null) {
+      if (row['feedContext'] == null && previous['feedContext'] != null) {
+        row['feedContext'] = previous['feedContext'];
+      }
       if (row['negativeFeedback'] == null &&
           previous['negativeFeedback'] != null) {
         row['negativeFeedback'] = previous['negativeFeedback'];

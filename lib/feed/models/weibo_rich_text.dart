@@ -12,6 +12,92 @@ import 'post_video_model.dart';
 import 'weibo_image_links.dart';
 import 'weibo_primitives.dart';
 
+final _videoMid = RegExp(r'^[1-9]\d{4,19}$');
+final _logMid = RegExp(r'(?:^|\|)mid:([1-9]\d{4,19})(?:\||$)');
+
+String? _entitySuperTopicId(Map<String, dynamic> entity) =>
+    '${entity['object_type'] ?? ''}'.toLowerCase() == 'place'
+        ? null
+        : superTopicContainerId(entity['long_url']) ??
+            superTopicContainerId(entity['h5_target_url']) ??
+            superTopicContainerId(entity['ori_url']);
+
+String _formatSuperTopicLabel(String visible) {
+  var base = visible.trim();
+  if (base.startsWith('#') && base.endsWith('#') && base.length >= 2) {
+    base = base.substring(1, base.length - 1).trim();
+  }
+  if (base.endsWith('[超话]')) {
+    base = base.substring(0, base.length - 4).trim();
+  } else if (base.endsWith('超话') && base.length > 2) {
+    base = base.substring(0, base.length - 2).trim();
+  }
+  return base == '超话' || base.isEmpty ? '#超话#' : '#$base[超话]#';
+}
+
+Map<String, String> entitySuperTopicLinks(Object? entities) {
+  final links = <String, String>{};
+  if (entities is List) {
+    for (final item in entities) {
+      final entity = asMap(item);
+      final cid = _entitySuperTopicId(entity);
+      if (cid == null) continue;
+      final label =
+          plainText('${entity['url_title'] ?? entity['title'] ?? ''}').trim();
+      if (label.isEmpty) continue;
+      links.putIfAbsent(label, () => cid);
+      links.putIfAbsent(_formatSuperTopicLabel(label), () => cid);
+    }
+  }
+  return links;
+}
+
+String? inlineVideoFid(Uri uri) {
+  if (uri.userInfo.isNotEmpty ||
+      uri.hasPort ||
+      !const {'http', 'https'}.contains(uri.scheme)) return null;
+  try {
+    if (uri.host == 'video.weibo.com' && uri.path == '/show') {
+      final fid = uri.queryParameters['fid'];
+      return fid == null || fid.isEmpty ? null : fid;
+    }
+    if (const {'weibo.com', 'www.weibo.com'}.contains(uri.host) &&
+        uri.path.startsWith('/tv/show/') &&
+        uri.pathSegments.length == 3 &&
+        uri.pathSegments.last.isNotEmpty) return uri.pathSegments.last;
+  } on FormatException {
+    return null;
+  }
+  return null;
+}
+
+String _videoOwnerUrl(String url, Map<String, dynamic> entity) {
+  final uri = Uri.tryParse(url);
+  if (uri == null || inlineVideoFid(uri) == null) return url;
+  try {
+    if (uri.queryParameters.containsKey('mid')) return url;
+    final original =
+        Uri.tryParse('${entity['ori_url'] ?? ''}')?.queryParameters['mid'];
+    final mid = original != null && _videoMid.hasMatch(original)
+        ? original
+        : _logMid
+            .firstMatch('${asMap(entity['actionlog'])['ext'] ?? ''}')
+            ?.group(1);
+    if (mid != null)
+      return uri.replace(
+          queryParameters: {...uri.queryParameters, 'mid': mid}).toString();
+  } on FormatException {
+    return url;
+  }
+  return url;
+}
+
+String _preferAlbum(String existing, String candidate) =>
+    extractWeiboPicIdsFromUri(Uri.parse(existing)).length >
+            extractWeiboPicIdsFromUri(Uri.parse(candidate)).length
+        ? existing
+        : candidate;
+
 const _shortPattern = r'https?://t\.cn/[A-Za-z0-9_-]+';
 final _shortLink = RegExp(_shortPattern, caseSensitive: false);
 final _fullTextPath = RegExp(r'^/(?:status|detail)/');
@@ -33,6 +119,28 @@ final _regionPrefix = RegExp(r'^(发布于|来自)\s*');
         standaloneVideo: standaloneVideo,
         fallbackEntities: fallbackEntities,
         pageInfo: pageInfo);
+
+({String value, Map<String, String> links}) labelRowLinks(
+  String text,
+  String markup,
+  Map<String, dynamic> row,
+  Map<(int, int), String> imageAnchors,
+  Map<(int, int), String> webAnchors,
+) {
+  final entities = row['url_struct'];
+  if (entities is List && entities.isNotEmpty) {
+    return labelShortLinks(text, markup, row,
+        parsed: text,
+        imageAnchors: imageAnchors,
+        webAnchors: webAnchors,
+        standaloneVideo: false);
+  }
+  return (
+    value: text,
+    links: combineTextLinks(text,
+        imageAnchors: imageAnchors, webAnchors: webAnchors)
+  );
+}
 
 /// A single lazily parsed DOM for the lifetime of one post conversion.
 class PostMarkup {
@@ -72,9 +180,10 @@ class PostMarkup {
       return uri.host == 't.cn' ? uri.path : url;
     }
 
-    final targets = <String, ({String label, String url, bool video})>{};
+    final targets =
+        <String, ({String label, String url, bool video, bool topic})>{};
     final directImages = <String>{};
-    final entityImages = <String>{};
+    final entityImages = <String, String>{};
     void registerEntities(Object? entities, {bool fallback = false}) {
       if (entities is! List) return;
       for (final item in entities) {
@@ -85,7 +194,7 @@ class PostMarkup {
         final label =
             plainText('${entity['url_title'] ?? entity['title'] ?? ''}');
         if (label.isEmpty) continue;
-        if (label == postImageLinkLabel) {
+        if (isPhotoUrlStructEntity(entity, label)) {
           final sources = <String>[
             if (long != null) long,
             if (h5 != null) h5,
@@ -93,8 +202,8 @@ class PostMarkup {
           ];
           final url = resolveEntityInlineImageUrl(entity, sources);
           if (url == null) continue;
-          if (!fallback) entityImages.add(url);
-          final target = (label: label, url: url, video: false);
+          if (!fallback) entityImages[url] = label;
+          final target = (label: label, url: url, video: false, topic: false);
           for (final source in sources) {
             final parsedSource = Uri.tryParse(source);
             if (parsedSource != null &&
@@ -119,13 +228,19 @@ class PostMarkup {
           ];
           if (sources.isEmpty) continue;
           final url = long ?? h5 ?? short!;
+          final topic = _entitySuperTopicId(entity) != null;
           final video = entity['object_type'] == 'video' ||
               isVideoPage(url) ||
               label.contains('微博视频');
           for (final source in sources) {
             targets.putIfAbsent(
               linkKey(source),
-              () => (label: label, url: url, video: video),
+              () => (
+                label: topic ? _formatSuperTopicLabel(label) : label,
+                url: video ? _videoOwnerUrl(url, entity) : url,
+                video: video,
+                topic: topic
+              ),
             );
           }
         }
@@ -143,58 +258,87 @@ class PostMarkup {
       final dataUrl = webUrl(dataUrlAttr);
       final unwrappedHref = unwrapWeiboInlineRedirectUrl(hrefUrl);
       final unwrappedData = unwrapWeiboInlineRedirectUrl(dataUrl);
-      final sources =
+      Iterable<String> sources =
           {hrefUrl, dataUrl, unwrappedHref, unwrappedData}.whereType<String>();
       if ([hrefAttr, dataUrlAttr, ...sources].any((value) =>
           isMentionAnchorHref(value) || superTopicContainerId(value) != null)) {
         continue;
       }
-      final image = postImageAnchor(anchor);
+      final image = postImageAnchorInfo(anchor);
+      if (image != null) {
+        final title =
+            webUrl(anchor.querySelector('img[title]')?.attributes['title']);
+        if (title != null && isShort(title)) sources = [...sources, title];
+      }
       final nonShort = [unwrappedHref, unwrappedData]
           .whereType<String>()
           .where((url) => !isShort(url))
           .firstOrNull;
-      final resolvedUrl = image ?? nonShort ?? hrefUrl ?? dataUrl;
+      final resolvedUrl = image?.url ?? nonShort ?? hrefUrl ?? dataUrl;
       if (resolvedUrl == null) continue;
-      final label = image == null
-          ? plainText(anchor.innerHtml).trim()
-          : postImageLinkLabel;
+      final label = image?.label ?? plainText(anchor.innerHtml).trim();
       if (image != null) {
         directImages.addAll(sources.where((url) => !isShort(url)));
+        // A desktop anchor can expose just the cover while its title identifies
+        // a complete album in url_struct. Keep that association for HTML-only text.
+        for (final source in sources.where(isShort)) {
+          final entity = targets[linkKey(source)];
+          if (entity != null &&
+              isInlinePostImageLabel(entity.label) &&
+              _preferAlbum(resolvedUrl, entity.url) == entity.url) {
+            targets.putIfAbsent(linkKey(resolvedUrl), () => entity);
+          }
+        }
       }
       if (label.isEmpty || _shortLink.hasMatch(label)) continue;
-      final target =
-          (label: label, url: resolvedUrl, video: label.contains('微博视频'));
+      final target = (
+        label: label,
+        url: resolvedUrl,
+        video: label.contains('微博视频'),
+        topic: false
+      );
       for (final source in {...sources, resolvedUrl}) {
-        targets.putIfAbsent(linkKey(source), () => target);
+        final key = linkKey(source);
+        final existing = targets[key];
+        if (existing == null ||
+            (image != null &&
+                isInlinePostImageLabel(existing.label) &&
+                _preferAlbum(resolvedUrl, existing.url) == resolvedUrl &&
+                resolvedUrl != existing.url)) {
+          targets[key] = target;
+        }
       }
     }
     final pageTitle =
         embedText(pageInfo['content1']) ?? embedText(pageInfo['page_title']);
     if (pageTitle != null &&
-        !const {'微博视频', '查看视频', postImageLinkLabel}.contains(pageTitle)) {
+        !isInlinePostImageLabel(pageTitle) &&
+        !const {'微博视频', '查看视频'}.contains(pageTitle)) {
       for (final url in [
         webUrl(pageInfo['page_url']),
         webUrl(pageInfo['short_url']),
         webUrl(asMap(pageInfo['media_info'])['h5_url']),
       ].whereType<String>().where(isShort)) {
-        targets.putIfAbsent(
-            linkKey(url), () => (label: pageTitle, url: url, video: false));
+        targets.putIfAbsent(linkKey(url),
+            () => (label: pageTitle, url: url, video: false, topic: false));
       }
     }
     StringBuffer? output;
     final links = <String, String>{};
     var cursor = 0;
-    final pattern = directImages.isEmpty
-        ? _shortLink
-        : RegExp(
-            [
-              ...directImages.map(RegExp.escape),
-              _shortPattern,
-            ].join('|'),
-            caseSensitive: false);
+    final edits = <(int, int, int)>[];
     if (targets.isNotEmpty) {
-      for (final match in pattern.allMatches(text)) {
+      final matches = <Match>[
+        ..._shortLink.allMatches(text),
+        for (final url in directImages) ...url.allMatches(text),
+      ];
+      if (directImages.isNotEmpty) {
+        matches.sort((a, b) => a.start == b.start
+            ? b.end.compareTo(a.end)
+            : a.start.compareTo(b.start));
+      }
+      for (final match in matches) {
+        if (match.start < cursor) continue;
         final short = match[0]!;
         final target = targets[linkKey(short)];
         if (target == null) continue;
@@ -205,7 +349,11 @@ class PostMarkup {
         output.write(text.substring(cursor, match.start));
         final start = output.length;
         output.write(target.label);
-        links['$start:${output.length}'] = target.url;
+        if (!target.topic) links['$start:${output.length}'] = target.url;
+        if (identical(text, parsed)) {
+          edits.add(
+              (match.start, match.end, target.label.length - short.length));
+        }
         cursor = match.end;
       }
     }
@@ -225,15 +373,34 @@ class PostMarkup {
     void mergeAnchorMap(Map<(int, int), String> anchors,
         {bool imageOnly = false}) {
       for (final MapEntry(key: (start, end), value: url) in anchors.entries) {
+        var offset = 0;
+        if (edits.isNotEmpty) {
+          if (edits.any((edit) => edit.$1 < end && edit.$2 > start)) continue;
+          for (final edit in edits) {
+            if (edit.$2 <= start) offset += edit.$3;
+          }
+        }
         // HTML offsets can only be reused where the rendered prefix agrees.
-        if (end <= value.length && end <= parsed.length && prefixMatches(end)) {
+        if (end + offset <= value.length &&
+            end <= parsed.length &&
+            (edits.isNotEmpty || prefixMatches(end))) {
           final target = targets[linkKey(url)];
-          final resolved = imageOnly
-              ? (target?.label == postImageLinkLabel ? target!.url : url)
-              : (Uri.parse(url).host == 't.cn' && target != null
-                  ? target.url
-                  : url);
-          links.putIfAbsent('$start:$end', () => resolved);
+          if (target?.topic == true) continue;
+          final key = '${start + offset}:${end + offset}';
+          if (imageOnly) {
+            final candidate =
+                target != null && isInlinePostImageLabel(target.label)
+                    ? _preferAlbum(url, target.url)
+                    : url;
+            links[key] = _preferAlbum(candidate, links[key] ?? candidate);
+          } else {
+            links.putIfAbsent(
+                key,
+                () => target != null &&
+                        (Uri.parse(url).host == 't.cn' || target.video)
+                    ? target.url
+                    : url);
+          }
         }
       }
     }
@@ -241,10 +408,10 @@ class PostMarkup {
     mergeAnchorMap(imageAnchors, imageOnly: true);
     mergeAnchorMap(webAnchors);
     if (links.isEmpty && entityImages.length == 1) {
-      final start = value.indexOf(postImageLinkLabel);
-      if (start >= 0 && start == value.lastIndexOf(postImageLinkLabel)) {
-        links['$start:${start + postImageLinkLabel.length}'] =
-            entityImages.single;
+      final label = entityImages.values.single;
+      final start = value.indexOf(label);
+      if (start >= 0 && start == value.lastIndexOf(label)) {
+        links['$start:${start + label.length}'] = entityImages.keys.single;
       }
     }
     for (final entry in extractBareWebLinks(value, existing: links).entries) {
@@ -265,7 +432,7 @@ class PostMarkup {
     final value = source;
     if (_isPlain(value)) return normalizeBreaks(value).trim();
     final output = StringBuffer();
-    final anchors = <int, String>{};
+    final anchors = <int, ({String label, String url})>{};
     final rawWebAnchors = <(int, int, String)>[];
     void visit(dom.Node node, [StringBuffer? target]) {
       final buf = target ?? output;
@@ -274,11 +441,11 @@ class PostMarkup {
       } else if (node is dom.Element) {
         if (node.localName == 'script' || node.localName == 'style') return;
         final url = imageAnchors != null && node.localName == 'a'
-            ? postImageAnchor(node)
+            ? postImageAnchorInfo(node)
             : null;
         if (url != null) {
           if (target == null) anchors[buf.length] = url;
-          buf.write(postImageLinkLabel);
+          buf.write(url.label);
         } else if (node.localName == 'a') {
           final hrefAttr = node.attributes['href'];
           final dataUrlAttr = node.attributes['data-url'];
@@ -291,19 +458,11 @@ class PostMarkup {
             for (final child in node.nodes) {
               visit(child, labelBuf);
             }
-            final rawLabel = labelBuf.toString();
-            final visible = rawLabel.trim();
-            if (visible.isNotEmpty &&
-                !(visible.startsWith('#') && visible.endsWith('#'))) {
-              var base = visible;
-              if (base.endsWith('[超话]') && base.length > 4) {
-                base = base.substring(0, base.length - 4).trim();
-              } else if (base.endsWith('超话') && base.length > 2) {
-                base = base.substring(0, base.length - 2).trim();
-              }
-              buf.write(base == '超话' || base.isEmpty ? '#超话#' : '#$base[超话]#');
-            } else {
-              buf.write(rawLabel);
+            final visible = labelBuf.toString().trim();
+            if (visible.isNotEmpty) {
+              buf.write(visible.startsWith('#') && visible.endsWith('#')
+                  ? labelBuf.toString()
+                  : _formatSuperTopicLabel(visible));
             }
           } else if (webAnchors != null && target == null) {
             final rawStart = buf.length;
@@ -353,9 +512,9 @@ class PostMarkup {
       final leading = normalized.length - normalized.trimLeft().length;
       for (final entry in anchors.entries) {
         final start = offsets.at(entry.key) - leading;
-        if (start >= 0 && start + postImageLinkLabel.length <= trimmed.length) {
-          imageAnchors![(start, start + postImageLinkLabel.length)] =
-              entry.value;
+        final end = start + entry.value.label.length;
+        if (start >= 0 && end <= trimmed.length) {
+          imageAnchors![(start, end)] = entry.value.url;
         }
       }
       for (final (rawStart, rawEnd, linkUrl) in rawWebAnchors) {

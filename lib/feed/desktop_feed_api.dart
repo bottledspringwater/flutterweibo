@@ -43,16 +43,24 @@ class DesktopFeedApi {
     if (data['statuses'] is! List) {
       throw const FeedException(Copy.unableToLoadYourFollowingFeedCheck);
     }
-    final page = FeedPage.fromJson({'ok': 1, 'data': data});
+    final viewerUid = !latest &&
+            listId != null &&
+            listId.startsWith('10001') &&
+            listId.length > 5
+        ? listId.substring(5)
+        : null;
+    final page = FeedPage.fromJson({'ok': 1, 'data': data},
+        followingFeed: !latest, viewerUid: viewerUid);
     // Preserve the server's string form, which can exceed JSON number precision.
     final max = '${data['max_id_str'] ?? data['max_id'] ?? ''}';
-    final hasMore = page.posts.isNotEmpty &&
+    final hasMore = (page.posts.isNotEmpty || page.filteredAds > 0) &&
         max.isNotEmpty &&
         max != '0' &&
         '${data['max_id']}' != '0' &&
         max != cursor?.parameters['max_id'];
     return FeedPage(
         posts: page.posts,
+        filteredAds: page.filteredAds,
         next: hasMore
             ? FeedCursor(Map.unmodifiable(
                 {'max_id': max, if (listId != null) 'list_id': listId}))

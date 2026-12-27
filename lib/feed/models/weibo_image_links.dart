@@ -5,6 +5,21 @@ import 'weibo_primitives.dart';
 
 const postImageLinkLabel = '查看图片';
 
+final _countedPostImageLabel = RegExp(r'^查看\s*\d+\s*张图片$');
+final _picSeparator = RegExp(r'[,\s]+');
+
+bool isInlinePostImageLabel(String label) {
+  final trimmed = label.trim();
+  return const {postImageLinkLabel, '查看动图', '评论配图', '实况图片', '图片评论'}
+          .contains(trimmed) ||
+      _countedPostImageLabel.hasMatch(trimmed);
+}
+
+bool isPhotoUrlStructEntity(Map<String, dynamic> entity, String label) =>
+    isInlinePostImageLabel(label) ||
+    ('${entity['url_type_pic'] ?? ''}'.contains('timeline_card_small_photo') &&
+        (entity['pic_ids'] is List || entity['pic_infos'] is Map));
+
 final _picIdShape = RegExp(r'^[A-Za-z0-9]{20,64}$');
 final _hexOnly = RegExp(r'^[0-9a-fA-F]+$');
 final _validPicIdShape =
@@ -35,8 +50,7 @@ Map<String, String> _safeInlineQueryParams(Uri uri) {
 PostImage? weiboImageFromPicId(String id) {
   if (!_picIdShape.hasMatch(id)) return null;
   final String Function(String) url;
-  final isModern =
-      id[9] == 'w' || id[9] == 'y' || !_hexOnly.hasMatch(id);
+  final isModern = id[9] == 'w' || id[9] == 'y' || !_hexOnly.hasMatch(id);
   if (isModern) {
     // Match the desktop site's image shard and GIF selection for Weibo IDs.
     var crc = 0xffffffff;
@@ -100,6 +114,54 @@ String? extractWeiboPicIdFromUri(Uri uri) {
     }
   }
   return null;
+}
+
+List<String> _uniqueIds(Iterable<String> values) =>
+    values.map(_validWeiboPicId).whereType<String>().toSet().toList();
+
+String? encodeWeiboMultiPicUri(List<String> picIds, {Uri? basePhotoUri}) {
+  final ids = _uniqueIds(picIds);
+  if (ids.isEmpty) return null;
+  if (ids.length == 1 && basePhotoUri == null) {
+    return weiboImageFromPicId(ids.single)?.viewerUrl;
+  }
+  final base = basePhotoUri != null &&
+          basePhotoUri.host == 'photo.weibo.com' &&
+          basePhotoUri.userInfo.isEmpty &&
+          !basePhotoUri.hasPort
+      ? basePhotoUri.replace(scheme: 'https')
+      : Uri.https('photo.weibo.com', '/h5/index/index');
+  return base.replace(queryParameters: {
+    ..._safeInlineQueryParams(base),
+    'pic_ids': ids.join(','),
+  }).toString();
+}
+
+List<String> extractWeiboPicIdsFromUri(Uri uri) {
+  if (!_isWeiboHost(uri.host)) return const [];
+  final params = _safeInlineQueryParams(uri);
+  final ids = _uniqueIds([
+    for (final key in const ['pic_ids', 'pids'])
+      ...?params[key]?.split(_picSeparator),
+  ]);
+  if (ids.isNotEmpty) return ids;
+  final single = extractWeiboPicIdFromUri(uri);
+  return single == null ? const [] : [single];
+}
+
+List<PostImage> weiboImagesFromInlineUri(Uri uri) {
+  final raw = unwrapWeiboInlineRedirectUrl(uri.toString());
+  if (raw == null) return const [];
+  final target = Uri.parse(raw);
+  final ids = extractWeiboPicIdsFromUri(target);
+  if (ids.isNotEmpty) return ids.map((id) => weiboImageFromPicId(id)!).toList();
+  if (target.host == 't.cn' || !isPostImageUrl(target)) return const [];
+  if (target.host == 'sinaimg.cn' || target.host.endsWith('.sinaimg.cn')) {
+    final stem = target.pathSegments.last.split('.').first.split('&').first;
+    final id = _validWeiboPicId(stem);
+    if (id != null) return [weiboImageFromPicId(id)!];
+  }
+  return [PostImage(thumbnailUrl: raw, fullUrl: raw).withLargeFallback()];
 }
 
 /// Unwraps Weibo intermediate redirect wrappers (`sinaurl`, `openapp`, etc.).
@@ -199,7 +261,7 @@ bool isPostImageLink(Uri uri) {
   return host == 'photo.weibo.com' ||
       host.endsWith('.photo.weibo.com') ||
       target.path.toLowerCase().startsWith('/sinaurl') ||
-      extractWeiboPicIdFromUri(target) != null;
+      extractWeiboPicIdsFromUri(target).isNotEmpty;
 }
 
 String? resolveEntityInlineImageUrl(
@@ -211,25 +273,31 @@ String? resolveEntityInlineImageUrl(
           when unwrapped != source)
         unwrapped,
   ];
-  for (final url in candidates) {
-    final uri = Uri.tryParse(url);
-    if (uri != null && isPostImageUrl(uri)) return url;
+  final infos = asMap(entity['pic_infos']);
+  final listed = entity['pic_ids'];
+  final ids = _uniqueIds([
+    if (listed is List) ...listed.map((id) => '$id'),
+    ...infos.keys,
+  ]);
+  final uris = candidates.map(Uri.tryParse).whereType<Uri>();
+  final base = uris.where((uri) => uri.host == 'photo.weibo.com').firstOrNull;
+  if (ids.length > 1) return encodeWeiboMultiPicUri(ids, basePhotoUri: base);
+  for (final uri in uris) {
+    final linked = extractWeiboPicIdsFromUri(uri);
+    if (linked.length > 1)
+      return encodeWeiboMultiPicUri(linked, basePhotoUri: base);
   }
-  final picInfos = entity['pic_infos'];
-  if (picInfos is Map) {
-    for (final entry in picInfos.entries) {
-      final image =
-          parsePostImageInfo(asMap(entry.value), picId: '${entry.key}');
-      if (image != null) return image.viewerUrl;
-    }
+  if (ids.isNotEmpty) {
+    final id = ids.single;
+    return parsePostImageInfo(asMap(infos[id]), picId: id)?.viewerUrl ??
+        weiboImageFromPicId(id)?.viewerUrl;
   }
-  final picIds = entity['pic_ids'];
-  if (picIds is List) {
-    for (final entry in picIds) {
-      final picId = _validWeiboPicId('$entry');
-      final url = picId == null ? null : weiboImageFromPicId(picId)?.viewerUrl;
-      if (url != null) return url;
-    }
+  for (final uri in uris) {
+    if (isPostImageUrl(uri)) return uri.toString();
+  }
+  for (final entry in infos.entries) {
+    final image = parsePostImageInfo(asMap(entry.value), picId: entry.key);
+    if (image != null) return image.viewerUrl;
   }
   final entityPicId = _validWeiboPicId('${entity['pic_id'] ?? ''}');
   if (entityPicId != null) {
@@ -239,7 +307,7 @@ String? resolveEntityInlineImageUrl(
   for (final url in candidates) {
     final uri = Uri.tryParse(url);
     if (uri == null) continue;
-    final picId = extractWeiboPicIdFromUri(uri);
+    final picId = extractWeiboPicIdsFromUri(uri).firstOrNull;
     if (picId != null) {
       final resolved = weiboImageFromPicId(picId)?.viewerUrl;
       if (resolved != null) return resolved;
@@ -264,33 +332,33 @@ String? imageUrl(Object? value) {
   return uri.replace(scheme: 'https').toString();
 }
 
-String? postImageAnchor(dom.Element anchor) {
-  final label = anchor.querySelector('.surl-text')?.text ?? anchor.text;
-  if (label.trim() != postImageLinkLabel) return null;
-  final attrPicId = _validWeiboPicId(
-    anchor.attributes['data-pid'] ??
-        anchor.attributes['pic-id'] ??
-        anchor.attributes['pic_id'],
-  );
-  if (attrPicId != null) {
-    final direct = weiboImageFromPicId(attrPicId)?.viewerUrl;
-    if (direct != null) return direct;
+String? postImageAnchor(dom.Element anchor) => postImageAnchorInfo(anchor)?.url;
+
+({String label, String url})? postImageAnchorInfo(dom.Element anchor) {
+  final label =
+      (anchor.querySelector('.surl-text')?.text ?? anchor.text).trim();
+  if (!isInlinePostImageLabel(label)) return null;
+  final ids = _uniqueIds([
+    for (final key in const [
+      'data-pids',
+      'pic_ids',
+      'pids',
+      'data-pid',
+      'pic-id',
+      'pic_id'
+    ])
+      ...?anchor.attributes[key]?.split(_picSeparator),
+  ]);
+  if (ids.length > 1) return (label: label, url: encodeWeiboMultiPicUri(ids)!);
+  String? fallback = encodeWeiboMultiPicUri(ids);
+  for (final key in const ['href', 'data-url']) {
+    final unwrapped = unwrapWeiboInlineRedirectUrl(anchor.attributes[key]);
+    if (unwrapped == null) continue;
+    final uri = Uri.parse(unwrapped);
+    if (!isPostImageLink(uri)) continue;
+    final linked = extractWeiboPicIdsFromUri(uri);
+    if (linked.length > 1) return (label: label, url: unwrapped);
+    fallback ??= encodeWeiboMultiPicUri(linked) ?? unwrapped;
   }
-  for (final attr in [
-    anchor.attributes['href'],
-    anchor.attributes['data-url']
-  ]) {
-    final rawUrl = webUrl(attr);
-    if (rawUrl == null) continue;
-    final unwrapped = unwrapWeiboInlineRedirectUrl(rawUrl) ?? rawUrl;
-    final uri = Uri.tryParse(unwrapped);
-    if (uri == null || !isPostImageLink(uri)) continue;
-    final picId = extractWeiboPicIdFromUri(uri);
-    if (picId != null) {
-      final direct = weiboImageFromPicId(picId)?.viewerUrl;
-      if (direct != null) return direct;
-    }
-    return unwrapped;
-  }
-  return null;
+  return fallback == null ? null : (label: label, url: fallback);
 }

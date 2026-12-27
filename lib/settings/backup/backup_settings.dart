@@ -5,6 +5,7 @@ import '../../feed/ip_location_settings.dart';
 import '../../feed/keyword_filters.dart';
 import '../../feed/repost_grouping_settings.dart';
 import '../../feed/timeline_image_settings.dart';
+import '../../feed/models/post_video_tracks.dart';
 import '../../feed/video_playback_settings.dart';
 import '../../identity/identity_display_settings.dart';
 import '../../l10n/app_language.dart';
@@ -123,6 +124,7 @@ class BackupSettings {
         muteLivePhoto: VideoPlaybackSettings.muteLivePhoto.value,
         videoGestures: VideoPlaybackSettings.gesturesEnabled.value,
         videoBackgroundExit: VideoPlaybackSettings.backgroundExitBehavior.value,
+        videoSubtitleMode: VideoPlaybackSettings.subtitleMode.value,
         videoPageExit: VideoPlaybackSettings.pageExitBehavior.value,
         stripPhotoExif: PhotoExifSettings.enabled.value,
         backgroundBlur: BackgroundBlurSettings.enabled.value,
@@ -263,6 +265,14 @@ class BackupSettings {
             value.videoPageExit ?? VideoExitBehavior.off),
         () => VideoPlaybackSettings.setPageExitBehavior(old.videoPageExit!),
       );
+      if (old.videoSubtitleMode != null || value.videoSubtitleMode != null) {
+        await write(
+          () => VideoPlaybackSettings.setSubtitleMode(
+              value.videoSubtitleMode ?? VideoSubtitleMode.off),
+          () => VideoPlaybackSettings.setSubtitleMode(
+              old.videoSubtitleMode ?? VideoSubtitleMode.off),
+        );
+      }
       await write(
         () => PhotoExifSettings.setEnabled(value.stripPhotoExif ?? false),
         () => PhotoExifSettings.setEnabled(old.stripPhotoExif!),

@@ -1,6 +1,7 @@
 import '../ui/app_ui.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
@@ -35,6 +36,8 @@ class ImageViewer extends StatefulWidget {
       {super.key,
       required this.images,
       required this.initialIndex,
+      this.totalCount,
+      this.loadFullMedia,
       this.hintStore,
       this.onOpenPost,
       this.visionFile})
@@ -45,6 +48,8 @@ class ImageViewer extends StatefulWidget {
       {super.key,
       required List<PostMedia> media,
       required this.initialIndex,
+      this.totalCount,
+      this.loadFullMedia,
       this.refresh,
       this.hintStore})
       : _mixedMedia = media,
@@ -55,6 +60,8 @@ class ImageViewer extends StatefulWidget {
   final List<PostImage> images;
   final List<PostMedia>? _mixedMedia;
   final int initialIndex;
+  final int? totalCount;
+  final Future<List<PostMedia>?> Function()? loadFullMedia;
   final LivePhotoHintStore? hintStore;
   final ValueChanged<String>? onOpenPost;
   final Future<File> Function(PostImage)? visionFile;
@@ -70,10 +77,15 @@ class _ImageViewerState extends State<ImageViewer> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_mediaStore == null) {
+    if (!_initialized) {
+      _initialized = true;
       _mediaStore = ReadingScope.of(context);
       _mediaOwner = _mediaStore?.owner.value;
       _mediaGeneration = _mediaStore?.generation;
+      final loader = widget.loadFullMedia;
+      if (loader != null && _displayTotal > _media.length) {
+        unawaited(_hydrateFullMedia(loader));
+      }
     }
   }
 
@@ -81,8 +93,37 @@ class _ImageViewerState extends State<ImageViewer> {
   final _imageMenu = GlobalKey<MediaShareMenuState>();
   final _imageSave = GlobalKey<MediaSaveButtonState>();
   final _refreshedVideos = <int, PostVideo>{};
-  late final _media = widget._mixedMedia ??
-      widget.images.map(PostMediaImage.new).toList(growable: false);
+  bool _initialized = false, _hydrationFailed = false;
+  late List<PostMedia> _media = List<PostMedia>.of(
+      widget._mixedMedia ?? widget.images.map(PostMediaImage.new),
+      growable: false);
+  int get _displayTotal => _hydrationFailed || widget.loadFullMedia == null
+      ? _media.length
+      : math.max(widget.totalCount ?? 0, _media.length);
+
+  Future<void> _hydrateFullMedia(
+      Future<List<PostMedia>?> Function() loader) async {
+    List<PostMedia>? loaded;
+    try {
+      loaded = await loader();
+    } catch (_) {
+      // Keep the original pages available offline.
+    }
+    if (!mounted ||
+        _chrome.closing ||
+        (_mediaStore != null &&
+            (_mediaStore!.owner.value != _mediaOwner ||
+                _mediaStore!.generation != _mediaGeneration))) return;
+    final items = loaded;
+    setState(() {
+      if (items != null && items.length > _media.length) {
+        _media = List<PostMedia>.unmodifiable(items);
+      }
+      _hydrationFailed = _media.length < (widget.totalCount ?? 0);
+    });
+    _updateHintVisibility();
+  }
+
   bool _canPanHorizontally = false, _recognizing = false;
   int _pageRevision = 0;
   late final _pages = PageController(initialPage: widget.initialIndex);
@@ -185,7 +226,7 @@ class _ImageViewerState extends State<ImageViewer> {
     return MediaViewerScaffold(
         controller: _chrome,
         title: Text(
-          _strings(context).imageViewerPage(_index + 1, _media.length),
+          _strings(context).imageViewerPage(_index + 1, _displayTotal),
           style: const TextStyle(fontFeatures: _tabularFigures),
         ),
         actions: actions,

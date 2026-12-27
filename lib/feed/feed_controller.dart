@@ -337,7 +337,8 @@ class FeedController extends ChangeNotifier {
       for (final post in result.posts) {
         byId.putIfAbsent(post.id, () => post);
       }
-      final hasNewPosts = refresh || byId.length > _posts.length;
+      final hasNewPosts =
+          refresh || byId.length > _posts.length || result.filteredAds > 0;
       _posts = List.unmodifiable(byId.values);
       if (refresh) _standardRefreshRevision++;
       _next = (hasNewPosts || keepCursorOnOverlap) &&

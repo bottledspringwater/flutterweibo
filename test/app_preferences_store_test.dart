@@ -13,6 +13,7 @@ import 'package:flutterweibo/feed/home_boards.dart';
 import 'package:flutterweibo/feed/ip_location_settings.dart';
 import 'package:flutterweibo/feed/keyword_filters.dart';
 import 'package:flutterweibo/feed/live_photo_hint.dart';
+import 'package:flutterweibo/feed/models/post_video_tracks.dart';
 import 'package:flutterweibo/feed/repost_grouping_settings.dart';
 import 'package:flutterweibo/feed/timeline_image_settings.dart';
 import 'package:flutterweibo/feed/video_playback_settings.dart';
@@ -789,6 +790,28 @@ void main() {
 
     await FeedRefreshSettings.load();
     expect(FeedRefreshSettings.autoRefreshOnColdStart.value, isFalse);
+  });
+
+  test('subtitle choices survive a cold restart', () async {
+    final dir = await Directory.systemTemp.createTemp('app-prefs-subtitles-');
+    addTearDown(() => dir.delete(recursive: true));
+    FlutterSecureStorage.setMockInitialValues({});
+    final store = AppPreferencesStore.instance;
+    store.configureForTest(directory: () async => dir);
+    for (final mode in [
+      VideoSubtitleMode.primary,
+      VideoSubtitleMode.translated,
+      VideoSubtitleMode.off
+    ]) {
+      await VideoPlaybackSettings.setSubtitleMode(mode);
+      store.configureForTest(directory: () async => dir);
+      VideoPlaybackSettings.resetForTest(
+          subtitleMode: mode == VideoSubtitleMode.off
+              ? VideoSubtitleMode.primary
+              : VideoSubtitleMode.off);
+      await VideoPlaybackSettings.load();
+      expect(VideoPlaybackSettings.subtitleMode.value, mode);
+    }
   });
 
   test('VideoPlaybackSettings restores the saved floating overlay position',

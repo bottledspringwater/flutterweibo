@@ -14,6 +14,7 @@ export 'post_poll_card.dart';
 class PostEmbedScope extends InheritedWidget {
   const PostEmbedScope({
     super.key,
+    this.getJson,
     this.loadArticle,
     required this.onOpenWeb,
     this.onOpenArticleWeb,
@@ -23,6 +24,7 @@ class PostEmbedScope extends InheritedWidget {
     required super.child,
   });
 
+  final Future<Map<String, dynamic>> Function(Uri)? getJson;
   final ArticleHtmlLoader? loadArticle;
   final void Function(BuildContext, Uri) onOpenWeb;
   final void Function(BuildContext, Uri)? onOpenArticleWeb;
@@ -35,6 +37,7 @@ class PostEmbedScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(PostEmbedScope oldWidget) =>
+      getJson != oldWidget.getJson ||
       loadArticle != oldWidget.loadArticle ||
       onOpenWeb != oldWidget.onOpenWeb ||
       onOpenArticleWeb != oldWidget.onOpenArticleWeb ||

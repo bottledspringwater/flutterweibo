@@ -187,12 +187,18 @@ List<PostImage> _topLevelImages(Map<String, dynamic> json) {
       if (image != null) images.add(image);
     }
   }
-  if (images.isEmpty && json['pic_ids'] is List) {
+  if (json['pic_ids'] is List) {
+    final hasPics = images.isNotEmpty;
     for (final id in (json['pic_ids'] as List).toSet()) {
       final pid = parseMediaPicId(id);
+      if (hasPics && (pid == null || images.any((pic) => pic.picId == pid))) {
+        continue;
+      }
       final image = parsePostImageInfo(asMap(infos['$id']), picId: pid) ??
           (pid == null ? null : weiboImageFromPicId(pid));
-      if (image != null) images.add(image);
+      if (image != null && (!hasPics || !images.any(image.matches))) {
+        images.add(image);
+      }
     }
   }
   if (images.isEmpty && json['pic_urls'] is List) {
@@ -479,8 +485,7 @@ PostNegativeFeedback? parsePostNegativeFeedback(Map<String, dynamic> json) {
       }
       final isThrowBatch = type == 'mblog_menus_no_interst' ||
           type == 'mblog_menus_no_interst_filter' ||
-          ((name == '对此条不感兴趣' || name == '不感兴趣') &&
-              item['actionlog'] != null);
+          ((name == '对此条不感兴趣' || name == '不感兴趣') && item['actionlog'] != null);
       if (isThrowBatch) {
         final candidate = PostNegativeFeedback(
           kind: PostNegativeFeedbackKind.throwBatch,
