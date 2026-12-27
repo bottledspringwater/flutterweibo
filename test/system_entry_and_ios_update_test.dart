@@ -163,6 +163,48 @@ class _HostState extends FeedProbePageState {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  for (final lateResult in [false, true]) {
+    testWidgets(
+        lateResult
+            ? 'unmounted consumeInitialEntries cleans imports'
+            : 'stopSystemEntries cleans queued imports', (tester) async {
+      final root = Directory.systemTemp.createTempSync('share-test-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final image = File('${root.path}/shared_imports/share-test.jpg')
+        ..createSync(recursive: true);
+      final other = File('${root.path}/other.jpg')..createSync();
+      final initial = Completer<List<Map>>();
+      const channel = MethodChannel('weibo/system_entry');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) => initial.future);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final session = WebSession(store: MemoryCookieStore());
+      final drafts = _Drafts();
+      addTearDown(session.dispose);
+      addTearDown(drafts.dispose);
+      await tester.pumpWidget(app(_Host(
+          key: GlobalKey<_HostState>(), session: session, draftsBox: drafts)));
+      if (lateResult) await tester.pumpWidget(const SizedBox());
+      initial.complete([
+        {
+          'type': 'share',
+          'images': [image.path, other.path]
+        }
+      ]);
+      await tester.pump();
+      if (!lateResult) {
+        expect(image.existsSync(), isTrue);
+        await tester.pumpWidget(const SizedBox());
+      }
+      await tester.runAsync(() async {
+        for (var i = 0; i < 50 && image.existsSync(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+      });
+      expect(image.existsSync(), isFalse);
+      expect(other.existsSync(), isTrue);
+    });
+  }
   testWidgets(
       'channel queues until restoration, then routes shortcuts, links and shared content',
       (tester) async {

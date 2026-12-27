@@ -4590,8 +4590,38 @@ abstract class AppLocalizations {
   /// No description provided for @notificationEnable.
   ///
   /// In en, this message translates to:
-  /// **'Enable notifications'**
+  /// **'Receive system notifications'**
   String get notificationEnable;
+
+  /// No description provided for @notificationInAppBadges.
+  ///
+  /// In en, this message translates to:
+  /// **'In-app badges'**
+  String get notificationInAppBadges;
+
+  /// No description provided for @notificationInAppBadgesSubtitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Show unread dots and counts on the bottom bar, Messages, and Me'**
+  String get notificationInAppBadgesSubtitle;
+
+  /// No description provided for @notificationMutedChatBadge.
+  ///
+  /// In en, this message translates to:
+  /// **'Badges for muted chats and disabled categories'**
+  String get notificationMutedChatBadge;
+
+  /// No description provided for @notificationMutedChatBadgeGray.
+  ///
+  /// In en, this message translates to:
+  /// **'Muted gray count'**
+  String get notificationMutedChatBadgeGray;
+
+  /// No description provided for @notificationMutedChatBadgeHidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide row badge'**
+  String get notificationMutedChatBadgeHidden;
 
   /// No description provided for @notificationComments.
   ///
@@ -4854,7 +4884,7 @@ abstract class AppLocalizations {
   /// No description provided for @notificationLocalTitle.
   ///
   /// In en, this message translates to:
-  /// **'System notifications'**
+  /// **'Notification channels'**
   String get notificationLocalTitle;
 
   /// No description provided for @notificationRemoteLogin.

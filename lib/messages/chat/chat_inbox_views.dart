@@ -9,6 +9,8 @@ import '../../ui/app_ui.dart';
 import '../../widgets/auto_pagination.dart';
 import '../chat_api.dart';
 import '../message_list_row.dart';
+import '../notifications/notification_types.dart';
+import 'chat_badge_display_scope.dart';
 import 'chat_conversation_prefs.dart';
 import 'chat_shared_helpers.dart';
 
@@ -237,6 +239,11 @@ class ChatInboxConversationTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final config = ChatBadgeDisplayScope.of(context);
+    final quiet =
+        muted || !(chat.group ? config.showGroupBadge : config.showDirectBadge);
+    final hidden = quiet && config.mutedStyle == MutedChatBadgeStyle.hidden;
+    final colors = Theme.of(context).colorScheme;
     final avatar = CachedAvatar(
       url: chat.avatar,
       child: chat.group ? _groupIcon : _personIcon,
@@ -268,8 +275,13 @@ class ChatInboxConversationTile extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      trailing: chat.unread > 0
+      trailing: chat.unread > 0 && !hidden
           ? Badge(
+              key: ValueKey(quiet
+                  ? 'chat-unread-muted-${chat.id}'
+                  : 'chat-unread-active-${chat.id}'),
+              backgroundColor: quiet ? colors.surfaceContainerHighest : null,
+              textColor: quiet ? colors.onSurfaceVariant : null,
               label: Text(
                 '${chat.unread}',
                 style: _tabularBadgeStyle,

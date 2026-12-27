@@ -2624,7 +2624,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get offlineDownloadChanged => 'Update needed';
 
   @override
-  String get notificationEnable => 'Enable notifications';
+  String get notificationEnable => 'Receive system notifications';
+
+  @override
+  String get notificationInAppBadges => 'In-app badges';
+
+  @override
+  String get notificationInAppBadgesSubtitle =>
+      'Show unread dots and counts on the bottom bar, Messages, and Me';
+
+  @override
+  String get notificationMutedChatBadge =>
+      'Badges for muted chats and disabled categories';
+
+  @override
+  String get notificationMutedChatBadgeGray => 'Muted gray count';
+
+  @override
+  String get notificationMutedChatBadgeHidden => 'Hide row badge';
 
   @override
   String get notificationComments => 'Comments';
@@ -2776,7 +2793,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get notificationRemoteProtected => 'Managed by Weibo protection mode';
 
   @override
-  String get notificationLocalTitle => 'System notifications';
+  String get notificationLocalTitle => 'Notification channels';
 
   @override
   String get notificationRemoteLogin => 'Sign in to view';

@@ -173,6 +173,22 @@ class NotificationStore {
         (await _db).delete('retired', where: 'id=?', whereArgs: [id]));
   }
 
+  Future<void> setInAppBadges(bool value) async =>
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final prefs = await readNotificationPreferences(tx);
+            if (prefs.inAppBadges == value) return;
+            await writeNotificationPreferences(
+                tx, prefs.copy(inAppBadges: value));
+          }));
+
+  Future<void> setMutedChatBadge(MutedChatBadgeStyle value) async =>
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final prefs = await readNotificationPreferences(tx);
+            if (prefs.mutedChatBadge == value) return;
+            await writeNotificationPreferences(
+                tx, prefs.copy(mutedChatBadge: value));
+          }));
+
   Future<void> setWifiOnly(bool value) async =>
       _withBusyRetry(() async => (await _db).transaction((tx) async {
             final prefs = await readNotificationPreferences(tx);

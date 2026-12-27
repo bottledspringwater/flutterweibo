@@ -23,6 +23,7 @@ internal class SystemEntryBridge(private val context: Context, messenger: Binary
     private var closed = false
 
     init {
+        worker.execute { runCatching { sweepStaleImports() } }
         channel.setMethodCallHandler { call, result ->
             if (call.method == "consumeInitialEntries") {
                 ready = true
@@ -33,14 +34,36 @@ internal class SystemEntryBridge(private val context: Context, messenger: Binary
     }
 
     fun accept(intent: Intent) {
-        if (intent.action !in listOf(Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return
+        if (closed || intent.action !in listOf(Intent.ACTION_VIEW, Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) return
         worker.execute {
             val payload = runCatching { parse(intent) }.getOrNull() ?: return@execute
-            main.post {
-                if (!closed) {
+            val posted = main.post {
+                if (closed) {
+                    cleanupPayloadFiles(payload)
+                } else {
                     if (ready) channel.invokeMethod("onSystemEntry", payload)
                     else pending.add(payload)
                 }
+            }
+            if (!posted) cleanupPayloadFiles(payload)
+        }
+    }
+
+    private fun cleanupPayloadFiles(payload: Map<String, Any>?) {
+        val images = payload?.get("images") as? Iterable<*> ?: return
+        val dir = File(context.cacheDir, "shared_imports")
+        for (path in images.filterIsInstance<String>()) {
+            val file = File(path)
+            if (file.parentFile == dir) runCatching { file.delete() }
+        }
+    }
+
+    private fun sweepStaleImports(maxAgeMs: Long = 6L * 60 * 60 * 1000) {
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        val dir = File(context.cacheDir, "shared_imports")
+        for (file in dir.listFiles().orEmpty()) {
+            if (file.name.startsWith("share-") && file.isFile && file.lastModified() < cutoff) {
+                runCatching { file.delete() }
             }
         }
     }
@@ -116,6 +139,9 @@ internal class SystemEntryBridge(private val context: Context, messenger: Binary
     fun dispose() {
         closed = true
         channel.setMethodCallHandler(null)
+        val abandoned = pending.toList()
+        pending.clear()
         worker.shutdownNow()
+        abandoned.forEach(::cleanupPayloadFiles)
     }
 }

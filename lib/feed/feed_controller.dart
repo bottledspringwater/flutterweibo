@@ -247,8 +247,7 @@ class FeedController extends ChangeNotifier {
             : _timeline.posts.indexWhere((post) => post.id == previousAnchor);
         final wasAtTop =
             _timeline.anchor == null || _timeline.anchor == previousHead;
-        if (refresh) {
-          _timeline.refresh(page);
+        void updateRefreshPosition() {
           final shouldSnap = snapToNewest ||
               (snapToNewestIfAtTop && previousHead != null && wasAtTop);
           if (shouldSnap && _timeline.posts.isNotEmpty) {
@@ -285,6 +284,11 @@ class FeedController extends ChangeNotifier {
               }
             }
           }
+        }
+
+        if (refresh) {
+          _timeline.refresh(page);
+          if (page.posts.isNotEmpty) updateRefreshPosition();
         } else if (gap != null) {
           final beforeIndex =
               _timeline.posts.indexWhere((post) => post.id == gap);
@@ -305,11 +309,17 @@ class FeedController extends ChangeNotifier {
         if (refresh) lastRefreshedAt = DateTime.now();
         timelineChanged = true;
         // Only follow the new boundary, leaving older gaps for manual loading.
-        if (refresh && catchUpBoundary != null) {
+        if (refresh) {
           final pageLimit = timelineRefreshPageLimit;
           final seen = <String>{};
+          var batch = page;
+          var positioned = page.posts.isNotEmpty;
           for (var count = 1; count < pageLimit; count++) {
-            final next = _timeline.gaps[catchUpBoundary];
+            if (batch.posts.isEmpty && batch.filteredAds == 0) break;
+            if (catchUpBoundary == null && _timeline.posts.isNotEmpty) break;
+            final next = catchUpBoundary == null
+                ? _timeline.older
+                : _timeline.gaps[catchUpBoundary];
             if (next == null || !seen.add(next.parameters.toString())) break;
             _lastWasRefresh = false;
             _lastGap = catchUpBoundary;
@@ -318,15 +328,24 @@ class FeedController extends ChangeNotifier {
             _gapErrors.remove(catchUpBoundary);
             final extra = await load(next);
             if (_disposed || generation != _generation) return;
-            _timeline.fill(
-                catchUpBoundary,
-                extra.next?.sameAs(next) == true
-                    ? FeedPage(posts: extra.posts)
-                    : extra);
+            batch = extra.next?.sameAs(next) == true ||
+                    seen.contains(extra.next?.parameters.toString())
+                ? FeedPage(posts: extra.posts)
+                : extra;
+            if (catchUpBoundary == null) {
+              _timeline.append(batch);
+            } else {
+              _timeline.fill(catchUpBoundary, batch);
+            }
+            if (!positioned && batch.posts.isNotEmpty) {
+              updateRefreshPosition();
+              positioned = true;
+            }
             _publishTimelinePosts();
             _next = _timeline.older;
             loadedPages++;
           }
+          if (!positioned) updateRefreshPosition();
         }
         return;
       }

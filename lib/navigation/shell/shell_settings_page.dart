@@ -189,7 +189,7 @@ extension ShellSettingsPage on ClientShellController {
                     strings.settingsGroupNotificationsPrivacy,
                     [
                       (
-                        '${strings.settingsBackgroundNotifications} background notification push 通知 后台 推送 免打扰 quiet hours 自启动 autostart 省电 battery 私信 评论 赞 新粉丝',
+                        '${strings.settingsBackgroundNotifications} background notification push 红点 badge 通知 后台 推送 免打扰 quiet hours 自启动 autostart 省电 battery 私信 评论 赞 新粉丝',
                         ListenableBuilder(
                           listenable: widget.backgroundNotifications ??
                               const AlwaysStoppedAnimation(false),

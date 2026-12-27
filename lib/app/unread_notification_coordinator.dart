@@ -104,7 +104,8 @@ mixin UnreadNotificationCoordinator
 
   final followerSeenStore = NewFollowersSeenStore();
   NewFollowersSeenSession? followerSeen;
-  final newFollowersUnread = ValueNotifier<int?>(null);
+  late final ValueNotifier<int?> newFollowersUnread = _FollowerBadge(() =>
+      badgePreferences?.showsInAppBadge(NotificationKind.followers) ?? true);
   Timer? unreadTimer;
   var freshUnread = UnreadFreshness();
   int _unreadLifecycleRevision = 0;
@@ -121,17 +122,6 @@ mixin UnreadNotificationCoordinator
     _pendingReminderMask = null;
   }
 
-  UnreadCounts _mergeReminderMask(UnreadCounts? a, UnreadCounts b) {
-    if (a == null) return b;
-    int bit(int? x, int? y) => (x ?? 0) != 0 || (y ?? 0) != 0 ? 1 : 0;
-    return UnreadCounts(
-        comments: bit(a.comments, b.comments),
-        likes: bit(a.likes, b.likes),
-        mentions: bit(a.mentions, b.mentions),
-        mentionPosts: bit(a.mentionPosts, b.mentionPosts),
-        mentionComments: bit(a.mentionComments, b.mentionComments));
-  }
-
   int chatReadRevision = 0;
   int chatSyncRevision = 0;
   int unreadFailures = 0;
@@ -141,8 +131,47 @@ mixin UnreadNotificationCoordinator
   (String, int, int, String, bool)? _inboxOwner;
   NotificationInboxBaseline? _foregroundInboxBaseline;
 
-  UnreadCounts get visibleUnread =>
-      unread.withFollowers(followerSeen?.visibleCount);
+  NotificationPreferences? _cachedNotificationPrefs;
+  NotificationPreferences? get badgePreferences =>
+      widget.notifications?.settings.preferences ?? _cachedNotificationPrefs;
+  UnreadCounts get visibleUnread => unread
+      .withFollowers(followerSeen?.visibleCount)
+      .filterForInApp(badgePreferences);
+
+  @override
+  void initState() {
+    super.initState();
+    _cachedNotificationPrefs = widget.notifications?.settings.preferences;
+    widget.notifications?.settings.addListener(_badgesChanged);
+    if (widget.notifications != null && _cachedNotificationPrefs == null) {
+      unawaited(_notificationPreferences());
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.notifications?.settings.removeListener(_badgesChanged);
+    super.dispose();
+  }
+
+  void _badgesChanged() {
+    final old = _cachedNotificationPrefs;
+    final prefs = widget.notifications?.settings.preferences;
+    if (!mounted || prefs == null) return;
+    setState(() => _cachedNotificationPrefs = prefs);
+    newFollowersUnread.value = followerSeen?.visibleCount;
+    final newlyShown =
+        prefs.kinds.where((k) => !(old?.showsInAppBadge(k) ?? true));
+    final needsChatSupplement = !unread.inboxFetched &&
+        (newlyShown.contains(NotificationKind.direct) ||
+            newlyShown.contains(NotificationKind.groups));
+    if (accountSession.isLoggedIn &&
+        prefs.inAppBadges &&
+        (needsChatSupplement ||
+            newlyShown.any((k) => unread.notificationCounters[k] == null))) {
+      unawaited(refreshUnread());
+    }
+  }
 
   NewFollowersSeenSession followerSeenFor(String uid, int generation) {
     final existing = followerSeen;
@@ -362,7 +391,7 @@ mixin UnreadNotificationCoordinator
     // The badge clears immediately; network work is debounced and merged.
     observe(update.cleared.withInboxMetadata(inboxFetched: false));
     _pendingReminderMask =
-        _mergeReminderMask(_pendingReminderMask, update.mask);
+        UnreadCounts.mergeReminderMask(_pendingReminderMask, update.mask);
     _reminderClearTimer?.cancel();
     _reminderClearTimer = Timer(_reminderClearDebounce, () {
       _reminderClearTimer = null;
@@ -393,14 +422,19 @@ mixin UnreadNotificationCoordinator
 
   Future<NotificationPreferences?> _notificationPreferences() async {
     try {
-      return await widget.notifications?.store.read();
+      final prefs = await widget.notifications?.store.read();
+      if (mounted && prefs != null && badgePreferences == null) {
+        setState(() => _cachedNotificationPrefs = prefs);
+        newFollowersUnread.value = followerSeen?.visibleCount;
+      }
+      return prefs;
     } catch (_) {
-      return null;
+      return mounted ? badgePreferences : null;
     }
   }
 
   Future<UnreadCounts> _supplementInbox(
-      UnreadCounts counts, NotificationPreferences prefs, String uid,
+      UnreadCounts counts, Set<NotificationKind> chatKinds, String uid,
       {bool background = false,
       NotificationInboxBaseline? baseline,
       bool forceInbox = false}) async {
@@ -408,7 +442,7 @@ mixin UnreadNotificationCoordinator
     try {
       return await NotificationUnreadReader.supplementInbox(
           counts,
-          prefs.kinds,
+          chatKinds,
           background
               ? (uri) => transport.getJson(uri, background: true)
               : getSessionJson,
@@ -455,12 +489,20 @@ mixin UnreadNotificationCoordinator
       final prefs = await _notificationPreferences();
       final epoch = prefs?.epoch;
       if (!current()) return;
+      if (automatic &&
+          prefs != null &&
+          !prefs.enabled &&
+          !prefs.hasAnyInAppBadge) return;
       var result = await UnreadCounts.fetch(
           (uri) => transport.getJson(uri, background: true), uid);
       if (!current()) return;
       unreadFailures = 0;
       unreadRetryAfter = null;
-      if (prefs != null && prefs.enabled && !transport.isRateLimited) {
+      final chatKinds = prefs?.chatKinds;
+      if (prefs != null &&
+          chatKinds != null &&
+          chatKinds.isNotEmpty &&
+          !transport.isRateLimited) {
         final owner =
             (uid, generation, unreadRevision, prefs.epoch, prefs.hideDetails);
         if (_inboxOwner != owner) {
@@ -468,23 +510,10 @@ mixin UnreadNotificationCoordinator
           _foregroundInboxBaseline = null;
         }
         final previous = _foregroundInboxBaseline;
-        result = await _supplementInbox(result, prefs, uid,
+        result = await _supplementInbox(result, chatKinds, uid,
             background: true, baseline: previous, forceInbox: !automatic);
         if (!current()) return;
-        if (result.inboxFetched ||
-            result.rawDirect != null ||
-            result.rawGroups != null) {
-          _foregroundInboxBaseline = NotificationInboxBaseline(
-              directCounter: result.direct,
-              groupsCounter: result.groups,
-              lastRawDirect: result.rawDirect,
-              lastRawGroups: result.rawGroups,
-              mutedSignature: result.mutedSignature ??
-                  (result.inboxFetched ? '' : previous?.mutedSignature),
-              lastInboxReadAtMs: result.inboxFetched
-                  ? DateTime.now().millisecondsSinceEpoch
-                  : previous?.lastInboxReadAtMs ?? 0);
-        }
+        _foregroundInboxBaseline = result.nextInboxBaseline(previous);
       }
       await seen.ready;
       if (current()) {
@@ -538,21 +567,23 @@ mixin UnreadNotificationCoordinator
     var counts = freshUnread.recent(identity.uid, generation, unreadRevision) ??
         await UnreadCounts.fetch(getSessionJson, identity.uid);
     if (!current()) return null;
-    // A recent foreground result may have already subtracted muted chats.
-    if (counts.inboxFetched ||
-        counts.rawDirect != null ||
-        counts.rawGroups != null) {
-      counts = counts
-          .withDirect(counts.rawDirect)
-          .withGroups(counts.rawGroups)
-          .withChatPreviews(const [],
-              inboxFetched: false, rawDirect: (null,), rawGroups: (null,));
-    }
+    counts = counts.beforeInboxSupplement();
     final prefs = await _notificationPreferences();
-    if (prefs != null && current()) {
-      counts =
-          await _supplementInbox(counts, prefs, identity.uid, forceInbox: true);
+    if (prefs != null &&
+        prefs.chatKinds.isNotEmpty &&
+        current() &&
+        !transport.isRateLimited) {
+      counts = await _supplementInbox(counts, prefs.chatKinds, identity.uid,
+          forceInbox: true);
     }
     return (counts: counts, isCurrent: current);
   }
+}
+
+// Profile and mark-read callbacks also publish raw follower counts.
+class _FollowerBadge extends ValueNotifier<int?> {
+  _FollowerBadge(this.enabled) : super(null);
+  final bool Function() enabled;
+  @override
+  set value(int? count) => super.value = enabled() ? count : 0;
 }

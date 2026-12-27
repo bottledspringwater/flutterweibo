@@ -68,6 +68,53 @@ class UnreadCounts {
         NotificationKind.groups: groups
       };
 
+  bool get _supplemented =>
+      inboxFetched || rawDirect != null || rawGroups != null;
+
+  // Reusing a foreground result must not subtract muted conversations twice.
+  UnreadCounts beforeInboxSupplement() => !_supplemented
+      ? this
+      : _copy(
+          direct: (rawDirect,),
+          groups: (rawGroups,),
+          chatPreviews: const [],
+          inboxFetched: false,
+          rawDirect: (null,),
+          rawGroups: (null,));
+
+  NotificationInboxBaseline? nextInboxBaseline(
+      NotificationInboxBaseline? previous) {
+    if (!_supplemented) return previous;
+    return NotificationInboxBaseline(
+      directCounter: direct,
+      groupsCounter: groups,
+      lastRawDirect: rawDirect,
+      lastRawGroups: rawGroups,
+      mutedSignature:
+          mutedSignature ?? (inboxFetched ? '' : previous?.mutedSignature),
+      lastInboxReadAtMs: inboxFetched
+          ? DateTime.now().millisecondsSinceEpoch
+          : previous?.lastInboxReadAtMs ?? 0,
+    );
+  }
+
+  UnreadCounts filterForInApp(NotificationPreferences? prefs) {
+    if (prefs == null) return this;
+    final on = prefs.showsInAppBadge;
+    final mentionsOn = on(NotificationKind.mentions);
+    return _copy(
+      comments: on(NotificationKind.comments) ? comments : 0,
+      likes: on(NotificationKind.likes) ? likes : 0,
+      mentions: mentionsOn ? mentions : 0,
+      mentionPosts: mentionsOn ? mentionPosts : 0,
+      mentionComments: mentionsOn ? mentionComments : 0,
+      completeMentions: !mentionsOn || completeMentions,
+      followers: (on(NotificationKind.followers) ? followers : 0,),
+      direct: (on(NotificationKind.direct) ? direct : 0,),
+      groups: (on(NotificationKind.groups) ? groups : 0,),
+    );
+  }
+
   UnreadCounts withFollowers(int? value) => _copy(followers: (value,));
   UnreadCounts withGroups(int? value) => _copy(groups: (value,));
   UnreadCounts withDirect(int? value) => _copy(direct: (value,));
@@ -129,6 +176,17 @@ class UnreadCounts {
         groups: groups == null ? this.groups : groups.$1,
         completeMentions: completeMentions ?? this.completeMentions,
       );
+
+  static UnreadCounts mergeReminderMask(UnreadCounts? a, UnreadCounts b) {
+    if (a == null) return b;
+    int bit(int? x, int? y) => (x ?? 0) != 0 || (y ?? 0) != 0 ? 1 : 0;
+    return UnreadCounts(
+        comments: bit(a.comments, b.comments),
+        likes: bit(a.likes, b.likes),
+        mentions: bit(a.mentions, b.mentions),
+        mentionPosts: bit(a.mentionPosts, b.mentionPosts),
+        mentionComments: bit(a.mentionComments, b.mentionComments));
+  }
 
   UnreadCounts withNotificationsRead() => _copy(
       comments: 0,

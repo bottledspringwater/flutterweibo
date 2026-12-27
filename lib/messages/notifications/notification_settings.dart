@@ -71,6 +71,16 @@ class NotificationSettings extends ChangeNotifier {
     if (!permission) throw const NotificationPermissionDenied();
   }
 
+  Future<void> setInAppBadges(bool value) async {
+    await store.setInAppBadges(value);
+    await _changed([]);
+  }
+
+  Future<void> setMutedChatBadge(MutedChatBadgeStyle value) async {
+    await store.setMutedChatBadge(value);
+    await _changed([]);
+  }
+
   Future<void> setWifiOnly(bool value) async {
     await store.setWifiOnly(value);
     await _changed([]);

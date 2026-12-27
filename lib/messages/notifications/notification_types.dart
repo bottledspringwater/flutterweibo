@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import '../../performance/fast_patterns.dart';
 
+enum MutedChatBadgeStyle { mutedGray, hidden }
+
 enum NotificationKind { comments, likes, mentions, followers, direct, groups }
 
 class NotificationIdentity {
@@ -46,6 +48,8 @@ class NotificationPreferences {
       {required this.epoch,
       required this.idBase,
       this.enabled = false,
+      this.inAppBadges = true,
+      this.mutedChatBadge = MutedChatBadgeStyle.mutedGray,
       this.wifiOnly = false,
       this.keepAlive = false,
       this.hideDetails = false,
@@ -63,6 +67,17 @@ class NotificationPreferences {
   final String? lastMutedSignature;
   final int idBase, foregroundUntil, lastInboxReadAtMs;
   final int? lastRawDirect, lastRawGroups;
+  final bool inAppBadges;
+  final MutedChatBadgeStyle mutedChatBadge;
+  bool showsInAppBadge(NotificationKind kind) =>
+      inAppBadges && kinds.contains(kind);
+  bool get hasAnyInAppBadge => inAppBadges && kinds.isNotEmpty;
+  bool get hasActiveCategories => inAppBadges || enabled;
+  Set<NotificationKind> get chatKinds => {
+        if (hasActiveCategories)
+          ...kinds.where((k) =>
+              k == NotificationKind.direct || k == NotificationKind.groups),
+      };
   final bool enabled, wifiOnly, keepAlive, quietHours, hideDetails;
   final Set<NotificationKind> kinds;
   final NotificationIdentity? identity;
@@ -72,6 +87,8 @@ class NotificationPreferences {
         'epoch': epoch,
         'base': idBase,
         'enabled': enabled,
+        'inAppBadges': inAppBadges,
+        'mutedChatBadge': mutedChatBadge.name,
         'wifi': wifiOnly,
         'keepAlive': keepAlive,
         'hideDetails': hideDetails,
@@ -90,6 +107,10 @@ class NotificationPreferences {
           epoch: row['epoch'] as String,
           idBase: row['base'] as int,
           enabled: row['enabled'] == true,
+          inAppBadges: row['inAppBadges'] != false,
+          mutedChatBadge: row['mutedChatBadge'] == 'hidden'
+              ? MutedChatBadgeStyle.hidden
+              : MutedChatBadgeStyle.mutedGray,
           wifiOnly: row['wifi'] == true,
           hideDetails: row['hideDetails'] == true,
           keepAlive: row['keepAlive'] == true,
@@ -109,6 +130,8 @@ class NotificationPreferences {
           {String? epoch,
           int? idBase,
           bool? enabled,
+          bool? inAppBadges,
+          MutedChatBadgeStyle? mutedChatBadge,
           bool? wifiOnly,
           bool? keepAlive,
           bool? hideDetails,
@@ -128,6 +151,8 @@ class NotificationPreferences {
           epoch: epoch ?? this.epoch,
           idBase: idBase ?? this.idBase,
           enabled: enabled ?? this.enabled,
+          inAppBadges: inAppBadges ?? this.inAppBadges,
+          mutedChatBadge: mutedChatBadge ?? this.mutedChatBadge,
           wifiOnly: wifiOnly ?? this.wifiOnly,
           hideDetails: hideDetails ?? this.hideDetails,
           keepAlive: keepAlive ?? this.keepAlive,

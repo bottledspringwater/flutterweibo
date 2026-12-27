@@ -52,6 +52,8 @@ class LatestTimeline {
       older = page.next;
     } else if (page.posts.isNotEmpty) {
       _splice(0, page, chronologicalHeadId ?? posts.first.id);
+    } else if (page.filteredAds > 0 && page.next != null) {
+      gaps[chronologicalHeadId ?? posts.first.id] = page.next;
     }
     _trim();
   }

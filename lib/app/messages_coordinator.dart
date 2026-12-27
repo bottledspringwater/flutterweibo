@@ -9,6 +9,7 @@ import '../diagnostics/diagnostic_log.dart';
 import '../feed/feed_data.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
+import '../messages/chat/chat_badge_display_scope.dart';
 import '../messages/chat_api.dart';
 import '../messages/chat_draft_store.dart';
 import '../messages/chat_pages.dart';
@@ -40,11 +41,29 @@ mixin MessagesCoordinator
   Widget buildChats(
     BuildContext context,
     ScrollController? scroll,
-    List<Widget> leadingItems,
-  ) =>
+    List<Widget> leadingItems, {
+    Future<void> Function(ChatConversation, ChatApi)? onSelected,
+  }) =>
       ListenableBuilder(
-        listenable: accountSession,
-        builder: (context, _) => _chatInbox(context, scroll, leadingItems),
+        listenable: Listenable.merge([
+          accountSession,
+          if (widget.notifications?.settings case final settings?) settings,
+        ]),
+        builder: (context, _) {
+          final prefs = badgePreferences;
+          return ChatBadgeDisplayScope(
+            config: ChatBadgeDisplayConfig(
+              showDirectBadge:
+                  prefs?.showsInAppBadge(NotificationKind.direct) ?? true,
+              showGroupBadge:
+                  prefs?.showsInAppBadge(NotificationKind.groups) ?? true,
+              mutedStyle:
+                  prefs?.mutedChatBadge ?? MutedChatBadgeStyle.mutedGray,
+            ),
+            child: _chatInbox(context, scroll, leadingItems,
+                onSelected: onSelected),
+          );
+        },
       );
 
   Widget _chatInbox(
@@ -286,12 +305,10 @@ mixin MessagesCoordinator
         .push<({ChatConversation chat, ChatApi api})>(MaterialPageRoute(
             builder: (pageContext) => Scaffold(
                 appBar: AppBar(title: Text(strings.shareChooseChat)),
-                body: ListenableBuilder(
-                    listenable: accountSession,
-                    builder: (_, __) => _chatInbox(pageContext, null, const [],
-                            onSelected: (chat, api) async {
-                          Navigator.of(pageContext).pop((chat: chat, api: api));
-                        })))));
+                body: buildChats(pageContext, null, const [],
+                    onSelected: (chat, api) async {
+                  Navigator.of(pageContext).pop((chat: chat, api: api));
+                }))));
     if (!sourceContext.mounted || target == null) return;
     final sent = await Navigator.of(sourceContext).push<bool>(MaterialPageRoute(
         builder: (_) => ChatSharePage(

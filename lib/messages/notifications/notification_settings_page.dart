@@ -184,6 +184,31 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     }
   }
 
+  Future<void> _pickMutedChatBadge(MutedChatBadgeStyle current) async {
+    final s = AppLocalizations.of(context)!;
+    final selected = await showAppBottomSheet<MutedChatBadgeStyle>(
+      context,
+      title: s.notificationMutedChatBadge,
+      builder: (context) => AppSection(children: [
+        for (final style in MutedChatBadgeStyle.values)
+          AppRow(
+            title: _badgeLabel(s, style),
+            showChevron: false,
+            trailing: style == current ? const Icon(Icons.check_rounded) : null,
+            onTap: () => Navigator.of(context).pop(style),
+          ),
+      ]),
+    );
+    if (mounted && selected != null && selected != current) {
+      await _run(() => widget.settings.setMutedChatBadge(selected));
+    }
+  }
+
+  String _badgeLabel(AppLocalizations s, MutedChatBadgeStyle style) =>
+      style == MutedChatBadgeStyle.mutedGray
+          ? s.notificationMutedChatBadgeGray
+          : s.notificationMutedChatBadgeHidden;
+
   Future<void> _checkNow() async {
     if (_checkingNow) return;
     _updateDiagnostics(() {
@@ -324,79 +349,98 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                   WeiboNotificationPreferencesSection(settings: official),
                   const SizedBox(height: 18),
                 ],
-                AppSection(title: s.notificationLocalTitle, children: [
-                  AppSwitchRow(
-                      title: s.notificationEnable,
-                      value: prefs.enabled,
-                      onChanged: _busy
-                          ? null
-                          : (v) => _run(() => widget.settings.setEnabled(v))),
-                  if (!widget.settings.permission)
-                    AppRow(
-                        title: s.notificationPermissionOff,
-                        trailing: widget.openSystemSettings == null
+                Column(children: [
+                  AppSection(title: s.notificationLocalTitle, children: [
+                    AppSwitchRow(
+                        title: s.notificationInAppBadges,
+                        subtitle: s.notificationInAppBadgesSubtitle,
+                        value: prefs.inAppBadges,
+                        onChanged: _busy
                             ? null
-                            : TextButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _run(widget.openSystemSettings!),
-                                child: Text(s.notificationOpenSettings))),
-                ]),
-                const SizedBox(height: 18),
-                Opacity(
-                  opacity: prefs.enabled ? 1.0 : 0.45,
-                  child: AppSection(children: [
-                    for (final kind in NotificationKind.values)
-                      AppSwitchRow(
-                          title: notificationKindLabel(s, kind),
-                          value: prefs.kinds.contains(kind),
-                          onChanged: _busy || !prefs.enabled
+                            : (v) =>
+                                _run(() => widget.settings.setInAppBadges(v))),
+                    AppSwitchRow(
+                        title: s.notificationEnable,
+                        value: prefs.enabled,
+                        onChanged: _busy
+                            ? null
+                            : (v) => _run(() => widget.settings.setEnabled(v))),
+                    if (!widget.settings.permission)
+                      AppRow(
+                          title: s.notificationPermissionOff,
+                          trailing: widget.openSystemSettings == null
                               ? null
-                              : (v) =>
-                                  _run(() => widget.settings.setKind(kind, v))),
+                              : TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _run(widget.openSystemSettings!),
+                                  child: Text(s.notificationOpenSettings))),
                   ]),
-                ),
-                const SizedBox(height: 18),
-                AppSection(children: [
-                  AppSwitchRow(
-                      title: s.notificationWifiOnly,
-                      value: prefs.wifiOnly,
-                      onChanged: _busy
-                          ? null
-                          : (v) => _run(() => widget.settings.setWifiOnly(v))),
-                  if (NotificationPlatform.supportsBatteryOptimizationSettings)
+                  const SizedBox(height: 18),
+                  AppSection(children: [
+                    for (final kind in NotificationKind.values)
+                      Opacity(
+                        opacity: prefs.hasActiveCategories ? 1.0 : 0.45,
+                        child: AppSwitchRow(
+                            title: notificationKindLabel(s, kind),
+                            value: prefs.kinds.contains(kind),
+                            onChanged: _busy || !prefs.hasActiveCategories
+                                ? null
+                                : (v) => _run(
+                                    () => widget.settings.setKind(kind, v))),
+                      ),
                     AppRow(
-                        title: s.notificationBatteryRestrictions,
-                        subtitle: switch (_batteryUnrestricted) {
-                          true => s.notificationBatteryUnrestricted,
-                          false => s.notificationBatteryRestricted,
-                          null => null,
-                        },
-                        onTap: _busy
-                            ? null
-                            : () => _run(NotificationPlatform
-                                .openBatteryOptimizationSettings)),
-                  AppRow(
-                      title: s.backgroundCheckLatest,
-                      onTap: _openDiagnostics,
-                      subtitle: switch (_history) {
-                        null => s.backgroundCheckLoading,
-                        BackgroundCheckHistory(available: false) =>
-                          s.backgroundCheckUnavailable,
-                        BackgroundCheckHistory(records: final records)
-                            when records.isEmpty =>
-                          s.backgroundCheckEmpty,
-                        BackgroundCheckHistory(records: final records) =>
-                          '${backgroundCheckTime(context, records.first)} · '
-                              '${backgroundCheckSummary(s, records.first)}',
-                      }),
-                  AppRow(
-                      title: s.notificationSendTest,
+                      title: s.notificationMutedChatBadge,
+                      value: _badgeLabel(s, prefs.mutedChatBadge),
                       onTap: _busy
                           ? null
-                          : () => _run(widget.settings.sendTestNotification,
-                              success: s.notificationTestSent,
-                              failure: s.notificationTestFailed)),
+                          : () => _pickMutedChatBadge(prefs.mutedChatBadge),
+                    ),
+                  ]),
+                  const SizedBox(height: 18),
+                  AppSection(children: [
+                    AppSwitchRow(
+                        title: s.notificationWifiOnly,
+                        value: prefs.wifiOnly,
+                        onChanged: _busy
+                            ? null
+                            : (v) =>
+                                _run(() => widget.settings.setWifiOnly(v))),
+                    if (NotificationPlatform
+                        .supportsBatteryOptimizationSettings)
+                      AppRow(
+                          title: s.notificationBatteryRestrictions,
+                          subtitle: switch (_batteryUnrestricted) {
+                            true => s.notificationBatteryUnrestricted,
+                            false => s.notificationBatteryRestricted,
+                            null => null,
+                          },
+                          onTap: _busy
+                              ? null
+                              : () => _run(NotificationPlatform
+                                  .openBatteryOptimizationSettings)),
+                    AppRow(
+                        title: s.backgroundCheckLatest,
+                        onTap: _openDiagnostics,
+                        subtitle: switch (_history) {
+                          null => s.backgroundCheckLoading,
+                          BackgroundCheckHistory(available: false) =>
+                            s.backgroundCheckUnavailable,
+                          BackgroundCheckHistory(records: final records)
+                              when records.isEmpty =>
+                            s.backgroundCheckEmpty,
+                          BackgroundCheckHistory(records: final records) =>
+                            '${backgroundCheckTime(context, records.first)} · '
+                                '${backgroundCheckSummary(s, records.first)}',
+                        }),
+                    AppRow(
+                        title: s.notificationSendTest,
+                        onTap: _busy
+                            ? null
+                            : () => _run(widget.settings.sendTestNotification,
+                                success: s.notificationTestSent,
+                                failure: s.notificationTestFailed)),
+                  ]),
                 ]),
                 const SizedBox(height: 18),
                 AppSection(children: [

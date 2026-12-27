@@ -2382,7 +2382,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get offlineDownloadChanged => '需要更新';
 
   @override
-  String get notificationEnable => '接收通知';
+  String get notificationEnable => '接收系统通知';
+
+  @override
+  String get notificationInAppBadges => '应用内红点提示';
+
+  @override
+  String get notificationInAppBadgesSubtitle => '控制底栏、消息页与个人主页的未读红点及数字角标';
+
+  @override
+  String get notificationMutedChatBadge => '免打扰与关闭提醒的会话角标';
+
+  @override
+  String get notificationMutedChatBadgeGray => '弱化灰色数字';
+
+  @override
+  String get notificationMutedChatBadgeHidden => '隐藏行内角标';
 
   @override
   String get notificationComments => '评论';
@@ -2518,7 +2533,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notificationRemoteProtected => '由微博防护模式管理';
 
   @override
-  String get notificationLocalTitle => '系统通知';
+  String get notificationLocalTitle => '提醒方式';
 
   @override
   String get notificationRemoteLogin => '登录后查看';
