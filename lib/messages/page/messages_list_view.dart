@@ -11,6 +11,7 @@ import '../../navigation/glass_bottom_navigation.dart';
 import '../../reading/cached_image.dart';
 import '../../reading/reading_position.dart';
 import '../../ui/app_ui.dart';
+import '../../ui/responsive_reading_layout.dart';
 import '../../widgets/auto_pagination.dart';
 import '../../widgets/status_bar_scroll_to_top.dart';
 import '../message_list_row.dart';
@@ -24,7 +25,9 @@ double messagesReadingBottomInset(
   required bool embedded,
 }) {
   final paddingBottom = MediaQuery.paddingOf(context).bottom;
-  if (!embedded) return 12 + paddingBottom;
+  if (!embedded || !AdaptiveShellLayoutScope.hasBottomBarOf(context)) {
+    return 12 + paddingBottom;
+  }
   return 12 +
       math.max(
         paddingBottom,
@@ -149,12 +152,22 @@ class MessagesNotificationListView extends StatelessWidget {
                 onRefresh: onRefresh,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: onScrollNotification,
-                  child: Builder(builder: (context) {
+                  child: LayoutBuilder(builder: (context, constraints) {
                     final items = controller.items;
+                    final horizontal =
+                        responsiveReadingPadding(constraints.maxWidth);
+                    final mediaPadding = MediaQuery.maybePaddingOf(context);
+                    final padding = horizontal == EdgeInsets.zero
+                        ? null
+                        : horizontal.copyWith(
+                            top: mediaPadding?.top ?? 0,
+                            bottom: mediaPadding?.bottom ?? 0,
+                          );
                     return ListView.builder(
                       key: PageStorageKey((cacheUid, kind, category)),
                       controller: scrollController,
                       physics: const AlwaysScrollableScrollPhysics(),
+                      padding: padding,
                       itemCount: items.length + 1,
                       itemBuilder: (context, index) {
                         if (index == items.length) {

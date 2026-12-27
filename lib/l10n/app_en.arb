@@ -2654,5 +2654,19 @@
   },
   "pollVotedSelectionBadge": "Voted",
   "webPageOriginalColors": "Show original page colors",
-  "webPageDarkAdaptation": "Enable dark page adaptation"
+  "webPageDarkAdaptation": "Enable dark page adaptation",
+  "chatSendFailedTapToRetry": "Failed to send. Tap ! to retry or delete",
+  "chatRetrySend": "Resend",
+  "chatDeleteFailedMessage": "Delete unsent message",
+  "systemShareTitle": "Share to flutterweibo",
+  "systemShareToNewPost": "New post",
+  "systemShareToChat": "Send in chat",
+  "systemShareOpenWeiboLink": "Open Weibo link",
+  "iosUpdateInstallSideStore": "Install with SideStore",
+  "iosUpdateInstallAltStore": "Install with AltStore",
+  "iosUpdateDownloadIpa": "Download IPA in browser",
+  "iosUpdateCopyIpaLink": "Copy IPA download link",
+  "iosUpdateLinkCopied": "Copied IPA download link",
+  "tabletSelectChatPrompt": "Select a conversation to start chatting",
+  "tabletCloseDetailPane": "Close detail pane"
 }

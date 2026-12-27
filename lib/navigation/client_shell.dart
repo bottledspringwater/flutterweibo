@@ -16,11 +16,13 @@ import '../reading/reading_position.dart';
 import '../reading/reading_store.dart';
 import '../settings/official_blocking.dart';
 import '../ui/app_ui.dart';
+import '../ui/responsive_reading_layout.dart';
 import '../update/app_updater.dart';
 import '../widgets/status_bar_scroll_to_top.dart';
 import 'glass_bottom_navigation.dart';
 import 'home_board_navigation.dart';
 import 'scroll_chrome_scaffold.dart';
+import 'shell/adaptive_shell_rail.dart';
 import 'shell/client_shell_controller.dart';
 import 'shell/client_shell_preferences.dart';
 import 'shell/shell_home_tab.dart';
@@ -38,11 +40,17 @@ class ClientShell extends StatefulWidget {
       context.dependOnInheritedWidgetOfExactType<HomeFeedTopInset>()?.value ??
       0;
 
-  static double homeFeedBottomInsetOf(BuildContext context) => math.max(
-        MediaQuery.paddingOf(context).bottom,
-        MediaQuery.viewPaddingOf(context).bottom +
-            GlassBottomNavigation.overlayClearance,
-      );
+  static double homeFeedBottomInsetOf(BuildContext context) {
+    final paddingBottom = MediaQuery.paddingOf(context).bottom;
+    if (!AdaptiveShellLayoutScope.hasBottomBarOf(context)) {
+      return paddingBottom;
+    }
+    return math.max(
+      paddingBottom,
+      MediaQuery.viewPaddingOf(context).bottom +
+          GlassBottomNavigation.overlayClearance,
+    );
+  }
 
   const ClientShell(
       {super.key,
@@ -238,14 +246,16 @@ extension _ShellView on ClientShellController {
               ),
       );
 
+  bool get _showMessagesBadge =>
+      widget.unread.hasInteractions || widget.unread.hasChatsUnread;
+
   Widget _unreadIcon(IconData icon, bool show) =>
       Badge(isLabelVisible: show, child: Icon(icon));
 
   Widget _bottomNavigation(BuildContext context) {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('zh'));
-    final showMessagesBadge =
-        widget.unread.hasInteractions || widget.unread.hasChatsUnread;
+    final showMessagesBadge = _showMessagesBadge;
     final items = <(ShellPage?, NavigationDestination, VoidCallback)>[
       (
         ShellPage.home,
@@ -320,6 +330,84 @@ extension _ShellView on ClientShellController {
     );
   }
 
+  Widget _adaptiveRail(BuildContext context) => AdaptiveShellRail(
+        selectedDestination: currentDestination,
+        showMessagesBadge: _showMessagesBadge,
+        showFollowersBadge: (widget.unread.followers ?? 0) > 0,
+        composeLongPressOnly: composeGuard.value,
+        onSelectDestination: onBottomTap,
+        onOpenSearch: () {
+          cancelBottomTap();
+          openSearch();
+        },
+        onComposeTap: () {
+          cancelBottomTap();
+          unawaited(openNewPost(longPress: false));
+        },
+        onComposeLongPress: composeGuard.value
+            ? () {
+                cancelBottomTap();
+                unawaited(openNewPost(longPress: true));
+              }
+            : null,
+        onComposeShortTapHint: () {
+          cancelBottomTap();
+          showAppToast(context, shellStrings(context).longPressToComposeHint);
+        },
+      );
+
+  PreferredSizeWidget? _shellAppBar(
+    BuildContext context, {
+    required bool hasOuterBar,
+    required bool messages,
+    required bool home,
+    required Set<NavigationOption> options,
+  }) =>
+      !hasOuterBar
+          ? null
+          : PreferredSize(
+              preferredSize: const Size.fromHeight(kToolbarHeight),
+              child: Builder(
+                builder: (context) => GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  excludeFromSemantics: true,
+                  onTap: options.contains(NavigationOption.bannerTop) &&
+                          !showBoardPanel
+                      ? scrollToTop
+                      : null,
+                  child: messages
+                      ? notificationTopBar(context)
+                      : home
+                          ? homeTopBar(context)
+                          : AppBar(
+                              automaticallyImplyLeading: false,
+                              title: Text(
+                                currentDestination == ShellPage.account
+                                    ? (widget.authenticated
+                                            ? accountDisplayName
+                                            : null) ??
+                                        ui(context, Copy.me)
+                                    : ui(context, Copy.notifications),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                key: ValueKey(currentDestination),
+                              ),
+                              actions: [
+                                if (messages)
+                                  if (markAllReadAction(context) case final a?)
+                                    a,
+                                if (currentDestination == ShellPage.account)
+                                  IconButton(
+                                    tooltip: ui(context, Copy.settings),
+                                    onPressed: openSettings,
+                                    icon: const Icon(Icons.settings_outlined),
+                                  ),
+                              ],
+                            ),
+                ),
+              ),
+            );
+
   Widget buildShell(BuildContext context) => ListenableBuilder(
         listenable: appearance,
         builder: (context, _) {
@@ -331,72 +419,30 @@ extension _ShellView on ClientShellController {
           final glassEnabled = HomeStyleTopBar.usesGlass(context);
           final messages = currentDestination == ShellPage.messages;
           final deviceInsets = MediaQuery.of(context);
-          final hasOuterBar = _usesOuterBar(currentDestination);
-          return PopScope<void>(
-              canPop: false,
-              onPopInvokedWithResult: (didPop, _) {
-                if (!didPop) handleRootBack();
-              },
-              child: StatusBarScrollToTop(
-                  controller: () => activeDestinationScroll,
-                  canScroll: () => !showBoardPanel,
-                  child: ScrollChromeScaffold(
-                    hidden: hideBars,
-                    scope: currentPageId,
-                    extendBody: true,
-                    extendBodyBehindAppBar: true,
-                    appBar: !hasOuterBar
-                        ? null
-                        : PreferredSize(
-                            preferredSize:
-                                const Size.fromHeight(kToolbarHeight),
-                            child: Builder(builder: (context) {
-                              return GestureDetector(
-                                behavior: HitTestBehavior.translucent,
-                                excludeFromSemantics: true,
-                                onTap: options.contains(
-                                            NavigationOption.bannerTop) &&
-                                        !showBoardPanel
-                                    ? scrollToTop
-                                    : null,
-                                child: messages
-                                    ? notificationTopBar(context)
-                                    : home
-                                        ? homeTopBar(context)
-                                        : AppBar(
-                                            automaticallyImplyLeading: false,
-                                            title: Text(
-                                              currentDestination ==
-                                                      ShellPage.account
-                                                  ? (widget.authenticated
-                                                          ? accountDisplayName
-                                                          : null) ??
-                                                      ui(context, Copy.me)
-                                                  : ui(context,
-                                                      Copy.notifications),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              key: ValueKey(currentDestination),
-                                            ),
-                                            actions: [
-                                              if (messages)
-                                                if (markAllReadAction(context)
-                                                    case final action?)
-                                                  action,
-                                              if (currentDestination ==
-                                                  ShellPage.account)
-                                                IconButton(
-                                                  tooltip: ui(
-                                                      context, Copy.settings),
-                                                  onPressed: openSettings,
-                                                  icon: const Icon(
-                                                      Icons.settings_outlined),
-                                                ),
-                                            ],
-                                          ),
-                              );
-                            }),
-                          ),
+    final width = deviceInsets.size.width;
+    final useRail = width >= kAdaptiveRailBreakpoint;
+    final useMasterDetail = width >= kMasterDetailBreakpoint;
+    final hasOuterBar = _usesOuterBar(currentDestination);
+    Widget buildWorkspace(BuildContext innerContext) => PopScope<void>(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && !DetailPaneScope.maybeHandleBack(innerContext)) {
+              handleRootBack();
+            }
+          },
+          child: StatusBarScrollToTop(
+            controller: () => activeDestinationScroll,
+            canScroll: () => !showBoardPanel,
+            child: ScrollChromeScaffold(
+              hidden: hideBars,
+              scope: currentPageId,
+              extendBody: true,
+              extendBodyBehindAppBar: true,
+              appBar: _shellAppBar(context,
+                  hasOuterBar: hasOuterBar,
+                  messages: messages,
+                  home: home,
+                  options: options),
                     body: SafeArea(
                         top: false,
                         bottom: false,
@@ -477,8 +523,24 @@ extension _ShellView on ClientShellController {
                                   ),
                               ]));
                         })),
-                    bottomNavigationBar: _bottomNavigation(context),
+                    bottomNavigationBar:
+                        useRail ? null : _bottomNavigation(context),
                   )));
+          final workspace = MasterDetailPostWorkspace(
+              enabled: useMasterDetail, child: Builder(builder: buildWorkspace));
+          return AdaptiveShellLayoutScope(
+            hasBottomBar: !useRail,
+            child: !useRail
+                ? workspace
+                : Row(children: [
+                    _adaptiveRail(context),
+                    const VerticalDivider(width: 1, thickness: 1),
+                    Expanded(
+                      child: MediaQuery.removePadding(
+                          context: context, removeLeft: true, child: workspace),
+                    ),
+                  ]),
+          );
         },
       );
 }

@@ -2,11 +2,16 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:path_provider/path_provider.dart';
+
+import '../../l10n/copy.dart';
+import '../../session/app_mutation_bus.dart';
 import '../../ui/app_ui.dart';
 import '../chat_api.dart';
 import '../chat_links.dart';
 import '../chat_remote_api.dart';
 import '../message_cache.dart';
+import 'chat_outbox_store.dart';
 import 'chat_shared_helpers.dart';
 import 'chat_thread_actions.dart';
 import 'chat_thread_mutations.dart';
@@ -121,7 +126,70 @@ class ChatThreadController extends ChatThreadActions {
     }
   }
 
+  @override
+  late ChatOutboxStore outbox;
+  List<ChatFailedMessage> get failedOutbox => outbox.items;
+
+  void _openOutbox() {
+    final store = outbox = ChatOutboxStore(
+      config.cache == null && config.drafts == null
+          ? null
+          : getApplicationSupportDirectory,
+      config.api.uid,
+      config.chat,
+    );
+    unawaited(store.load().then((_) {
+      if (mounted && current && store == outbox) notifyListeners();
+    }));
+  }
+
+  Future<void> deleteFailedMessage(String localId) async {
+    if (!mounted || !current || sending) return;
+    final item = failedOutbox.where((m) => m.localId == localId).firstOrNull;
+    if (item == null || item.retrying) return;
+    await outbox.remove(item);
+    if (mounted && current) notifyListeners();
+  }
+
+  Future<void> retryFailedMessage(String localId) async {
+    if (!mounted || !current || sending || picking || loading) return;
+    final item = failedOutbox.where((m) => m.localId == localId).firstOrNull;
+    if (item == null || item.retrying) return;
+    final store = outbox;
+    final thread = threadIdentity;
+    bool active() => mounted && current && threadIdentity == thread;
+    final structured = item.paths.isEmpty && (item.atAll || item.reply != null);
+    if (structured && config.remote == null) {
+      effects.onReplyUnavailable();
+      return;
+    }
+    change(() => sending = retryingOutbox = item.retrying = true);
+    try {
+      final id = await store.resend(item, config.api, config.remote, active);
+      if (!active()) return;
+      if (id != null && item.reply != null) messageReplies[id] = item.reply!;
+      AppMutationBus.instance
+          .markDirty(AppMutationDomain.chats, ownerUid: store.uid);
+      effects.onSent();
+      if (explicitHistory) {
+        connectedThread = thread;
+        startThreadSync();
+      }
+      await refreshAfterSend();
+    } catch (error) {
+      final detail =
+          messageActionError(error, Copy.deliveryCouldNotBeConfirmedRefreshThe);
+      await store.updateError(item, detail);
+    } finally {
+      item.retrying = false;
+      if (mounted && threadIdentity == thread) {
+        change(() => sending = retryingOutbox = false);
+      }
+    }
+  }
+
   void initialize() {
+    _openOutbox();
     scroll.addListener(_onScrollChanged);
     _snapshot = config.cache?.thread(config.api.uid, config.chat);
     _cacheRestoration = _restoreMessages();
@@ -151,6 +219,9 @@ class ChatThreadController extends ChatThreadActions {
         ) !=
         (config.api, config.chat.id, config.chat.group, config.chat.request)) {
       threadRevision++;
+      sending = retryingOutbox = false;
+      discardEphemeralOutbox();
+      _openOutbox();
       invalidateGroupInfo();
       pendingAtAll = false;
       effects.onThreadChanged();

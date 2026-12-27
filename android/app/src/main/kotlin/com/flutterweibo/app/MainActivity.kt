@@ -203,8 +203,26 @@ class MainActivity : FlutterActivity() {
         chatFiles?.dispose()
         super.onDestroy()
     }
+
+    private var systemEntries: SystemEntryBridge? = null
+    private var restoringActivity = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        restoringActivity = savedInstanceState != null
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        systemEntries?.accept(intent)
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        systemEntries = SystemEntryBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        if (!restoringActivity && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) {
+            systemEntries?.accept(intent)
+        }
         nativeHttpBridge = NativeHttpBridge(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         NativeDiagnostics.register(application, flutterEngine.dartExecutor.binaryMessenger)
         recentsPrivacyChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "weibo/recents_privacy")
@@ -411,6 +429,8 @@ class MainActivity : FlutterActivity() {
         deviceInfoChannel = null
         notificationKeepAliveController?.detach()
         notificationKeepAliveController = null
+        systemEntries?.dispose()
+        systemEntries = null
         nativeHttpBridge?.dispose()
         nativeHttpBridge = null
         super.cleanUpFlutterEngine(flutterEngine)

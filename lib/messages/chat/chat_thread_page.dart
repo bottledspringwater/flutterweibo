@@ -17,6 +17,7 @@ import '../chat_links.dart';
 import '../chat_remote_api.dart';
 import '../message_cache.dart';
 import '../message_sync.dart';
+import 'chat_failed_bubble.dart';
 import 'chat_mention_picker.dart';
 import 'chat_message_tile.dart';
 import 'chat_shared_helpers.dart';
@@ -419,6 +420,15 @@ class _ChatThreadState extends State<ChatThread>
                               reverse: true,
                               padding: const EdgeInsets.all(12),
                               children: [
+                                for (final failed
+                                    in controller.failedOutbox.reversed)
+                                  ChatFailedBubble(
+                                    key: ValueKey(failed.localId),
+                                    item: failed,
+                                    strings: strings,
+                                    onRetry: controller.retryFailedMessage,
+                                    onDelete: controller.deleteFailedMessage,
+                                  ),
                                 for (final message
                                     in controller.messages.reversed)
                                   KeyedSubtree(

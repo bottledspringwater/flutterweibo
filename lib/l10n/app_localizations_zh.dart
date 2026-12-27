@@ -5273,4 +5273,46 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get webPageDarkAdaptation => '开启网页暗黑适配';
+
+  @override
+  String get chatSendFailedTapToRetry => '发送失败，点感叹号重试或删除';
+
+  @override
+  String get chatRetrySend => '重新发送';
+
+  @override
+  String get chatDeleteFailedMessage => '删除未发出消息';
+
+  @override
+  String get systemShareTitle => '分享到 flutterweibo';
+
+  @override
+  String get systemShareToNewPost => '发新微博';
+
+  @override
+  String get systemShareToChat => '发送私信';
+
+  @override
+  String get systemShareOpenWeiboLink => '打开微博链接';
+
+  @override
+  String get iosUpdateInstallSideStore => '通过 SideStore 安装';
+
+  @override
+  String get iosUpdateInstallAltStore => '通过 AltStore 安装';
+
+  @override
+  String get iosUpdateDownloadIpa => '浏览器下载 IPA';
+
+  @override
+  String get iosUpdateCopyIpaLink => '复制 IPA 下载链接';
+
+  @override
+  String get iosUpdateLinkCopied => '已复制 IPA 下载链接';
+
+  @override
+  String get tabletSelectChatPrompt => '选择左侧会话开始聊天';
+
+  @override
+  String get tabletCloseDetailPane => '关闭详情栏';
 }

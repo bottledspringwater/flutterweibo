@@ -98,7 +98,10 @@ class ChatMessageTile extends StatelessWidget {
     final links = message.deleted
         ? const <ChatLink>[]
         : controller.effectiveLinks(message);
-    final notice = message.isNotice && links.isEmpty;
+    final hasEnrichedCard = links.isNotEmpty &&
+        (message.text == '此消息类型暂不支持显示' ||
+            links.any((link) => sharedWeiboProfileId(link.url) == null));
+    final notice = message.isNotice && !hasEnrichedCard;
     if (notice && !message.deleted) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

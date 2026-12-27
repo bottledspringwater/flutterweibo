@@ -1,0 +1,34 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="compose"
+        android:shortcutShortLabel="@string/shortcut_compose"
+        android:icon="@android:drawable/ic_menu_edit">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.flutterweibo.app"
+            android:targetClass="com.flutterweibo.app.MainActivity"
+            android:data="flutterweibo://shortcut/compose" />
+    </shortcut>
+    <shortcut android:shortcutId="search"
+        android:shortcutShortLabel="@string/shortcut_search"
+        android:icon="@android:drawable/ic_menu_search">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.flutterweibo.app"
+            android:targetClass="com.flutterweibo.app.MainActivity"
+            android:data="flutterweibo://shortcut/search" />
+    </shortcut>
+    <shortcut android:shortcutId="messages"
+        android:shortcutShortLabel="@string/shortcut_messages"
+        android:icon="@android:drawable/ic_dialog_email">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.flutterweibo.app"
+            android:targetClass="com.flutterweibo.app.MainActivity"
+            android:data="flutterweibo://shortcut/messages" />
+    </shortcut>
+    <shortcut android:shortcutId="saved"
+        android:shortcutShortLabel="@string/shortcut_saved"
+        android:icon="@android:drawable/ic_menu_save">
+        <intent android:action="android.intent.action.VIEW"
+            android:targetPackage="com.flutterweibo.app"
+            android:targetClass="com.flutterweibo.app.MainActivity"
+            android:data="flutterweibo://shortcut/saved" />
+    </shortcut>
+</shortcuts>

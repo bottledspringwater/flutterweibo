@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../detail/post_actions.dart';
+import '../../detail/post_detail_page.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
 import '../../ui/app_ui.dart';
+import '../../ui/responsive_reading_layout.dart';
 import '../../widgets/auto_pagination.dart';
 import '../feed_controller.dart';
 import '../feed_data.dart';
@@ -12,6 +14,25 @@ import '../feed_refresh_settings.dart';
 import '../grouped_repost_card.dart';
 import '../post_card.dart';
 import 'feed_list_base.dart';
+
+ValueChanged<WeiboPost>? _resolveOpenPost(
+  BuildContext context,
+  FeedList feed,
+  ValueChanged<WeiboPost>? onOpenPost,
+) {
+  if (onOpenPost == null) return null;
+  final api = feed.detailApi;
+  if (api == null) return onOpenPost;
+  return (post) {
+    if (DetailPaneScope.maybeOpen(
+      context,
+      (_) => PostDetailPage(initial: post, api: api),
+    )) {
+      return;
+    }
+    onOpenPost(post);
+  };
+}
 
 SliverList buildFeedSegment({
   required FeedRows rows,
@@ -28,11 +49,12 @@ SliverList buildFeedSegment({
       (context, index) {
         final row = items[index];
         final first = row.first;
+        final open = _resolveOpenPost(context, feed, onOpenPost);
         Widget buildPost(WeiboPost post) => _buildFeedCard(
               feed: feed,
               post: post,
               showBottomDivider: row.length == 1,
-              onOpenPost: onOpenPost,
+              onOpenPost: open,
               key: postKeys.putIfAbsent(post.id, GlobalKey.new),
             );
         final content = row.length == 1
@@ -46,18 +68,20 @@ SliverList buildFeedSegment({
                 ),
                 postFooter: feed.postFooter,
                 readingKey: (id) => postKeys.putIfAbsent(id, GlobalKey.new),
-                onOpen: onOpenPost,
+                onOpen: open,
                 getJson: feed.detailApi?.getJson,
               );
         return KeyedSubtree(
           key: ValueKey(first.id),
           child: RepaintBoundary(
-            child: !controller.hasGapBefore(first.id)
-                ? content
-                : Column(children: [
-                    _buildFeedGap(context, feed, first.id),
-                    content,
-                  ]),
+            child: ResponsiveReadingPadding(
+              child: !controller.hasGapBefore(first.id)
+                  ? content
+                  : Column(children: [
+                      _buildFeedGap(context, feed, first.id),
+                      content,
+                    ]),
+            ),
           ),
         );
       },
@@ -152,6 +176,14 @@ Widget? buildFeedTopRefreshBar({
 }
 
 Widget buildFeedFooter({
+  required FeedList feed,
+  required FeedController controller,
+}) =>
+    ResponsiveReadingPadding(
+      child: _buildFeedFooterContent(feed: feed, controller: controller),
+    );
+
+Widget _buildFeedFooterContent({
   required FeedList feed,
   required FeedController controller,
 }) {

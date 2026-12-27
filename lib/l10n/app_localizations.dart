@@ -10028,6 +10028,90 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Enable dark page adaptation'**
   String get webPageDarkAdaptation;
+
+  /// No description provided for @chatSendFailedTapToRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to send. Tap ! to retry or delete'**
+  String get chatSendFailedTapToRetry;
+
+  /// No description provided for @chatRetrySend.
+  ///
+  /// In en, this message translates to:
+  /// **'Resend'**
+  String get chatRetrySend;
+
+  /// No description provided for @chatDeleteFailedMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete unsent message'**
+  String get chatDeleteFailedMessage;
+
+  /// No description provided for @systemShareTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Share to flutterweibo'**
+  String get systemShareTitle;
+
+  /// No description provided for @systemShareToNewPost.
+  ///
+  /// In en, this message translates to:
+  /// **'New post'**
+  String get systemShareToNewPost;
+
+  /// No description provided for @systemShareToChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Send in chat'**
+  String get systemShareToChat;
+
+  /// No description provided for @systemShareOpenWeiboLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Weibo link'**
+  String get systemShareOpenWeiboLink;
+
+  /// No description provided for @iosUpdateInstallSideStore.
+  ///
+  /// In en, this message translates to:
+  /// **'Install with SideStore'**
+  String get iosUpdateInstallSideStore;
+
+  /// No description provided for @iosUpdateInstallAltStore.
+  ///
+  /// In en, this message translates to:
+  /// **'Install with AltStore'**
+  String get iosUpdateInstallAltStore;
+
+  /// No description provided for @iosUpdateDownloadIpa.
+  ///
+  /// In en, this message translates to:
+  /// **'Download IPA in browser'**
+  String get iosUpdateDownloadIpa;
+
+  /// No description provided for @iosUpdateCopyIpaLink.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy IPA download link'**
+  String get iosUpdateCopyIpaLink;
+
+  /// No description provided for @iosUpdateLinkCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied IPA download link'**
+  String get iosUpdateLinkCopied;
+
+  /// No description provided for @tabletSelectChatPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Select a conversation to start chatting'**
+  String get tabletSelectChatPrompt;
+
+  /// No description provided for @tabletCloseDetailPane.
+  ///
+  /// In en, this message translates to:
+  /// **'Close detail pane'**
+  String get tabletCloseDetailPane;
 }
 
 class _AppLocalizationsDelegate

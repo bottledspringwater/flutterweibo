@@ -17,7 +17,6 @@ import '../messages/notifications/notification_runtime.dart';
 import '../navigation/client_shell.dart';
 import '../performance/background_work.dart';
 import '../profile/subscription_store.dart';
-import '../reading/offline_library_page.dart';
 import '../reading/reading_store.dart';
 import '../session/account_session.dart';
 import '../session/saved_accounts_store.dart';
@@ -35,6 +34,7 @@ import 'mark_read_coordinator.dart';
 import 'messages_coordinator.dart';
 import 'official_settings_coordinator.dart';
 import 'session_account_coordinator.dart';
+import 'system_entry_coordinator.dart';
 import 'unread_notification_coordinator.dart';
 
 class FeedProbePage extends StatefulWidget {
@@ -86,12 +86,14 @@ abstract class FeedProbePageState extends FeedProbeState
         AccountSwitchingHelper,
         DiscoveryCoordinator,
         MessagesCoordinator,
-        HomeActionsCoordinator {}
+        HomeActionsCoordinator,
+        SystemEntryCoordinator {}
 
 class _FeedProbePageState extends FeedProbePageState {
   @override
   void initState() {
     super.initState();
+    unawaited(startSystemEntries());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(_appUpdater.maybeCheckInBackground());
@@ -145,7 +147,14 @@ class _FeedProbePageState extends FeedProbePageState {
   }
 
   @override
+  Future<void> openWelcomeWizard({bool fromSettings = false}) async {
+    await super.openWelcomeWizard(fromSettings: fromSettings);
+    if (mounted) resumeSystemEntries();
+  }
+
+  @override
   void dispose() {
+    stopSystemEntries();
     _appUpdater.dispose();
     myCommentsScroll.dispose();
     resumeWork.cancel();
@@ -192,9 +201,15 @@ class _FeedProbePageState extends FeedProbePageState {
   final _appUpdater = AppUpdateController();
 
   @override
-  Widget build(BuildContext context) => !landingReady
+  Widget build(BuildContext context) {
+    resumeSystemEntries();
+    return _buildLanding(context);
+  }
+
+  Widget _buildLanding(BuildContext context) => !landingReady
       ? const Scaffold(body: Center(child: CircularProgressIndicator()))
       : ClientShell(
+          key: systemShellKey,
           appUpdater: _appUpdater,
           preferences: widget.shellPreferences,
           themeMode: widget.themeMode,
@@ -269,19 +284,8 @@ class _FeedProbePageState extends FeedProbePageState {
               : subscriptionStores.putIfAbsent(
                   messageUid!, () => SubscriptionStore(uid: messageUid!)),
           readingStore: widget.reading,
-          onOfflineLibrary: widget.reading?.owner.value == null
-              ? null
-              : () {
-                  final store = widget.reading!;
-                  final uid = store.owner.value;
-                  if (uid == null) return;
-                  Navigator.of(context).push<void>(MaterialPageRoute(
-                      builder: (_) => OfflineLibraryPage(
-                          store: store,
-                          uid: uid,
-                          api: detailApi,
-                          includeHistory: true)));
-                },
+          onOfflineLibrary:
+              widget.reading?.owner.value == null ? null : openSavedLibrary,
           onPeople: openMyPeople,
           onFollowGroups: openFollowGroups,
           onBoardPanelOpened: () => unawaited(discoverBoards(force: true)),

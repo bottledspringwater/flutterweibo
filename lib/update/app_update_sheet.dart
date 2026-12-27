@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
+import 'ios_update_links.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -53,10 +55,9 @@ class _UpdateSheetState extends State<_UpdateSheet> {
     }
   }
 
-  Future<void> _openRelease() async {
+  Future<void> _open(Uri uri) async {
     try {
-      if (await launchUrl(githubReleasesUri,
-          mode: LaunchMode.externalApplication)) return;
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
     } catch (_) {}
     if (mounted)
       showAppToast(
@@ -81,6 +82,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
           final downloading = status == AppUpdateStatus.downloading;
           final release = updater.release;
           final apk = updater.asset;
+          final ipa = updater.ipaDownloadUri;
           final error = switch (updater.errorKind) {
             AppUpdateErrorKind.check => s.appUpdateCheckFailed,
             AppUpdateErrorKind.download => s.appUpdateDownloadFailed,
@@ -203,11 +205,44 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                       ],
                     ],
                     const SizedBox(height: 12),
-                    FilledButton(
-                        onPressed: _saving ? null : action, child: Text(label)),
+                    if (updater.isIos && updater.hasUpdate && ipa != null) ...[
+                      FilledButton(
+                          onPressed: _saving
+                              ? null
+                              : () => _open(sideStoreInstallUri(ipa)),
+                          child: Text(s.iosUpdateInstallSideStore)),
+                      FilledButton.tonal(
+                          onPressed: _saving
+                              ? null
+                              : () => _open(altStoreInstallUri(ipa)),
+                          child: Text(s.iosUpdateInstallAltStore)),
+                      TextButton(
+                          onPressed: _saving ? null : () => _open(ipa),
+                          child: Text(s.iosUpdateDownloadIpa)),
+                      TextButton(
+                          onPressed: _saving
+                              ? null
+                              : () async {
+                                  try {
+                                    await Clipboard.setData(
+                                        ClipboardData(text: ipa.toString()));
+                                    if (context.mounted)
+                                      showAppToast(
+                                          context, s.iosUpdateLinkCopied);
+                                  } catch (_) {
+                                    if (context.mounted)
+                                      showAppToast(context, s.shareFailed,
+                                          tone: AppToastTone.error);
+                                  }
+                                },
+                          child: Text(s.iosUpdateCopyIpaLink)),
+                    ] else
+                      FilledButton(
+                          onPressed: _saving ? null : action,
+                          child: Text(label)),
                     const SizedBox(height: 8),
                     FilledButton.tonalIcon(
-                        onPressed: _openRelease,
+                        onPressed: () => _open(githubReleasesUri),
                         icon: const Icon(Icons.open_in_browser),
                         label: Text(s.appUpdateBrowser)),
                   ]));

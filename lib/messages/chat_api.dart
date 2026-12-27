@@ -4,6 +4,7 @@ import 'package:clock/clock.dart';
 import '../l10n/copy.dart';
 import '../feed/feed_data.dart';
 import '../performance/fast_patterns.dart';
+import 'chat/chat_notice_classifier.dart';
 import 'chat_links.dart';
 import 'chat_file_attachment.dart';
 import 'message_sync.dart';
@@ -58,9 +59,8 @@ ChatReplyRef? parseChatReplyRef(Object? rowOrMap) {
     }
   }
   final rawId = '${asMap(ext)['source_msg_id'] ?? ''}'.trim();
-  return isPositiveNumericId(rawId)
-      ? (id: rawId, sender: '', text: '')
-      : null;
+  if (!isPositiveNumericId(rawId)) return null;
+  return (id: rawId, sender: '', text: '');
 }
 
 typedef ChatMessageReaction = ({String name, int count, bool selected});
@@ -494,23 +494,30 @@ class ChatApi {
       final attachment = deleted || image != null
           ? null
           : ChatFileAttachment.parse(row['attachment']);
+      final senderName = plainText(
+          '${row['sender_screen_name'] ?? member['screen_name'] ?? fromUser['screen_name'] ?? ''}');
       final text = plainText(body);
-      final links = deleted ? const <ChatLink>[] : parseChatLinks(body, row);
-      final notice = type != 0 &&
-          links.isEmpty &&
-          image == null &&
-          attachment == null &&
-          (type != 321 ||
-              (subtype ?? 0) > 0 ||
-              (integer(row['dm_type']) == 9 && subtype == 0));
+      final rawLinks = deleted ? const <ChatLink>[] : parseChatLinks(body, row);
+      final hasContentLink =
+          rawLinks.any((link) => sharedWeiboProfileId(link.url) == null);
+      final notice = isSystemChatNotice(
+        row: row,
+        type: type,
+        subtype: subtype,
+        sender: sender,
+        plainBody: text,
+        hasImage: image != null,
+        hasAttachment: attachment != null,
+        hasContentLink: hasContentLink,
+      );
+      final links = notice ? const <ChatLink>[] : rawLinks;
       final sentAt = parseChatMessageTime(
           row['created_at'], row['time'], row['create_time']);
       messages.add((
         id: id,
         mine: sender == uid,
         senderUid: isPositiveNumericId(sender) ? sender : null,
-        sender: plainText(
-            '${row['sender_screen_name'] ?? member['screen_name'] ?? fromUser['screen_name'] ?? ''}'),
+        sender: senderName,
         deleted: deleted,
         links: links,
         reply: deleted ? null : parseChatReplyRef(row),
@@ -521,7 +528,7 @@ class ChatApi {
             imageUrl(fromUser['profile_image_url']),
         showMemberAvatar:
             chat.group && sender.isNotEmpty && sender != uid && !notice,
-        isNotice: chat.group && notice,
+        isNotice: notice,
         text:
             text.isEmpty && image == null && links.isEmpty && attachment == null
                 ? '此消息类型暂不支持显示'

@@ -43,6 +43,7 @@ import '../supertopics/supertopic_link.dart'
 import '../text/mention_links.dart';
 import '../text/topic_links.dart' show TopicLinkScope, weiboTopicQueryFromUri;
 import '../ui/app_ui.dart';
+import '../ui/responsive_reading_layout.dart';
 import 'feed_probe_page.dart';
 import 'feed_probe_state.dart';
 
@@ -350,6 +351,18 @@ mixin ContentLinkRouter {
     return current;
   }
 
+  /// Opens [post] inside the tablet detail pane when active, otherwise pushes.
+  Future<void> openPost(BuildContext context, WeiboPost post) async {
+    final feed = feedPageKey.currentState;
+    if (feed == null) return;
+    Widget detailBuilder(BuildContext _) =>
+        PostDetailPage(initial: post, api: feed.detailApi);
+    if (DetailPaneScope.maybeOpen(context, detailBuilder)) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: detailBuilder),
+    );
+  }
+
   Future<void> _openPostEmbedWeb(BuildContext context, Uri target) async {
     if (webUrl(target.toString()) == null && !isWeiboLiveUri(target)) return;
     final generation = _embedGeneration();
@@ -420,18 +433,13 @@ mixin ContentLinkRouter {
       return;
     }
     if (sharedWeiboPostId(resolved.toString()) case final postId?) {
-      final feed = feedPageKey.currentState;
-      if (feed != null) {
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute(
-            builder: (_) => PostDetailPage(
-              initial: WeiboPost(
-                id: postId,
-                author: ui(context, Copy.weiboUser),
-                text: '',
-              ),
-              api: feed.detailApi,
-            ),
+      if (feedPageKey.currentState != null) {
+        await openPost(
+          context,
+          WeiboPost(
+            id: postId,
+            author: ui(context, Copy.weiboUser),
+            text: '',
           ),
         );
         return;

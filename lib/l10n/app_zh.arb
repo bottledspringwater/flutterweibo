@@ -2040,5 +2040,19 @@
   },
   "pollVotedSelectionBadge": "已选",
   "webPageOriginalColors": "切换为网页原色",
-  "webPageDarkAdaptation": "开启网页暗黑适配"
+  "webPageDarkAdaptation": "开启网页暗黑适配",
+  "chatSendFailedTapToRetry": "发送失败，点感叹号重试或删除",
+  "chatRetrySend": "重新发送",
+  "chatDeleteFailedMessage": "删除未发出消息",
+  "systemShareTitle": "分享到 flutterweibo",
+  "systemShareToNewPost": "发新微博",
+  "systemShareToChat": "发送私信",
+  "systemShareOpenWeiboLink": "打开微博链接",
+  "iosUpdateInstallSideStore": "通过 SideStore 安装",
+  "iosUpdateInstallAltStore": "通过 AltStore 安装",
+  "iosUpdateDownloadIpa": "浏览器下载 IPA",
+  "iosUpdateCopyIpaLink": "复制 IPA 下载链接",
+  "iosUpdateLinkCopied": "已复制 IPA 下载链接",
+  "tabletSelectChatPrompt": "选择左侧会话开始聊天",
+  "tabletCloseDetailPane": "关闭详情栏"
 }

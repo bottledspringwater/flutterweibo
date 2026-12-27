@@ -23,6 +23,7 @@ final _apkAbi = RegExp(
     r'(?:^|[-_])(arm64-v8a|armeabi-v7a|x86_64|universal)(?:[-_.]|\.apk$)',
     caseSensitive: false);
 final _unsafeFileCharacter = RegExp(r'[^A-Za-z0-9_.-]');
+final _checksumLine = RegExp(r'\b([a-fA-F0-9]{64})\s+\*?([^\r\n]+)');
 final _sha256Digest = RegExp(r'^sha256:([a-f0-9]{64})$', caseSensitive: false);
 
 final githubReleasesUri =
@@ -34,8 +35,8 @@ const _timeout = Duration(seconds: 15);
 String _version(String input) =>
     input.trim().replaceFirst(_versionPrefix, '').split('+').first;
 
-String formatDisplayAppVersion(String input) => _version(input)
-    .replaceFirstMapped(_zeroPatch, (m) => m[1]!);
+String formatDisplayAppVersion(String input) =>
+    _version(input).replaceFirstMapped(_zeroPatch, (m) => m[1]!);
 
 int compareAppVersions(String a, String b) {
   final left = _version(a).split('-'), right = _version(b).split('-');
@@ -104,43 +105,46 @@ class GitHubApkAsset {
   final String name, url;
   final int size;
   final String? sha256;
-  String get abi =>
-      _apkAbi
-          .firstMatch(name)
-          ?.group(1)
-          ?.toLowerCase() ??
-      'APK';
+  String get abi => _apkAbi.firstMatch(name)?.group(1)?.toLowerCase() ?? 'APK';
   String get safeName => name.replaceAll(_unsafeFileCharacter, '_');
 }
 
 class GitHubReleaseInfo {
-  GitHubReleaseInfo._(this.version, this.notes, this.assets);
+  GitHubReleaseInfo._(this.version, this.notes, this.assets, this.ipaAsset);
+  final GitHubApkAsset? ipaAsset;
   final String version, notes;
   final List<GitHubApkAsset> assets;
   factory GitHubReleaseInfo.fromJson(Map<String, dynamic> json) {
     final body = json['body'] as String? ?? '';
     final assets = <GitHubApkAsset>[];
+    GitHubApkAsset? ipa;
     for (final entry in (json['assets'] as List? ?? []).whereType<Map>()) {
       final name = entry['name'], url = entry['browser_download_url'];
       if (name is! String ||
-          !name.toLowerCase().endsWith('.apk') ||
+          !(name.toLowerCase().endsWith('.apk') ||
+              name.toLowerCase().endsWith('.ipa')) ||
           url is! String) continue;
       final uri = Uri.tryParse(url);
       if (uri == null || !_https(uri)) continue;
-      final digest = _sha256Digest
-              .firstMatch(entry['digest']?.toString() ?? '') ??
-          RegExp(r'\b([a-fA-F0-9]{64})\s+\*?' +
-                  RegExp.escape(name) +
-                  r'(?=\s|$)')
-              .firstMatch(body);
-      assets.add(GitHubApkAsset(
+      final digest =
+          _sha256Digest.firstMatch(entry['digest']?.toString() ?? '') ??
+              _checksumLine
+                  .allMatches(body)
+                  .where((m) => m[2]!.trimRight() == name)
+                  .firstOrNull;
+      final asset = GitHubApkAsset(
           name,
           url,
           (entry['size'] as num?)?.toInt() ?? 0,
-          digest?.group(1)?.toLowerCase()));
+          digest?.group(1)?.toLowerCase());
+      if (name.toLowerCase().endsWith('.ipa')) {
+        ipa ??= asset;
+      } else {
+        assets.add(asset);
+      }
     }
-    return GitHubReleaseInfo._(
-        _version(json['tag_name'] as String), cleanReleaseNotes(body), assets);
+    return GitHubReleaseInfo._(_version(json['tag_name'] as String),
+        cleanReleaseNotes(body), assets, ipa);
   }
   GitHubApkAsset? selectBestApk(List<String> supportedAbis) {
     for (final abi in [
@@ -178,6 +182,7 @@ enum AppUpdateErrorKind {
 class AppUpdateController extends ChangeNotifier {
   AppUpdateController(
       {this.isAndroidOverride,
+      this.isIosOverride,
       Future<String> Function()? currentVersionLoader,
       HttpClient Function()? httpClientFactory,
       FlutterSecureStorage? storage,
@@ -187,8 +192,15 @@ class AppUpdateController extends ChangeNotifier {
         _clientFactory = httpClientFactory ?? HttpClient.new,
         _storage = storage ?? const FlutterSecureStorage(),
         _channel = channel ?? const MethodChannel('weibo/app_updater');
-  final bool? isAndroidOverride;
-  bool get isSupported => isAndroidOverride ?? Platform.isAndroid;
+  final bool? isAndroidOverride, isIosOverride;
+  bool get isAndroid =>
+      isAndroidOverride ?? (isIosOverride != true && Platform.isAndroid);
+  bool get isIos =>
+      isIosOverride ?? (isAndroidOverride != true && Platform.isIOS);
+  bool get isSupported => isAndroid || isIos;
+  GitHubApkAsset? get ipaAsset => isIos ? release?.ipaAsset : null;
+  Uri? get ipaDownloadUri =>
+      ipaAsset == null ? null : buildDownloadUri(ipaAsset!.url, mirrorPrefix);
   final Future<String> Function() _versionLoader;
   final HttpClient Function() _clientFactory;
   final FlutterSecureStorage _storage;
@@ -207,7 +219,8 @@ class AppUpdateController extends ChangeNotifier {
   bool canInstallPackages = false;
   bool _disposed = false, _cancelled = false, _installing = false;
   bool get hasUpdate =>
-      asset != null && compareAppVersions(release!.version, currentVersion) > 0;
+      (isIos ? ipaAsset : asset) != null &&
+      compareAppVersions(release!.version, currentVersion) > 0;
   bool get _disabled => _disposed || !isSupported;
   void _set(AppUpdateStatus next, [AppUpdateErrorKind? error]) {
     if (_disposed) return;
@@ -227,9 +240,11 @@ class AppUpdateController extends ChangeNotifier {
   Future<void> maybeCheckInBackground() async {
     if (_disabled || status == AppUpdateStatus.downloading || _installing)
       return;
-    try {
-      await _channel.invokeMethod<int>('cleanupStaleApks');
-    } catch (_) {}
+    if (!isIos) {
+      try {
+        await _channel.invokeMethod<int>('cleanupStaleApks');
+      } catch (_) {}
+    }
     if (_disabled) return;
     try {
       final last =
@@ -255,12 +270,15 @@ class AppUpdateController extends ChangeNotifier {
     try {
       currentVersion = await _versionLoader();
       if (_disabled) return;
-      final info =
-          await _channel.invokeMapMethod<String, dynamic>('getInstallInfo');
-      final abis = (info!['abis'] as List).cast<String>();
-      canInstallPackages = info['canInstallPackages'] == true;
-      _directory = info['updatesDir'] as String;
-      if (_directory!.isEmpty) throw const FormatException();
+      var abis = <String>[];
+      if (!isIos) {
+        final info =
+            await _channel.invokeMapMethod<String, dynamic>('getInstallInfo');
+        abis = (info!['abis'] as List).cast<String>();
+        canInstallPackages = info['canInstallPackages'] == true;
+        _directory = info['updatesDir'] as String;
+        if (_directory!.isEmpty) throw const FormatException();
+      }
       try {
         mirrorPrefix =
             _normalizeMirror(await _storage.read(key: _mirrorKey) ?? '');
@@ -270,9 +288,10 @@ class AppUpdateController extends ChangeNotifier {
       if (_disabled) return;
       final client = _client = _clientFactory();
       final data = await _getRelease(client).timeout(_timeout);
-      final best = data.selectBestApk(abis);
+      final best = isIos ? null : data.selectBestApk(abis);
       final newer = compareAppVersions(data.version, currentVersion) > 0;
-      if (newer && best == null) throw const FormatException('Missing APK');
+      if (!isIos && newer && best == null)
+        throw const FormatException('Missing APK');
       release = data;
       asset = best;
       try {
@@ -280,7 +299,9 @@ class AppUpdateController extends ChangeNotifier {
             key: _checkedKey,
             value: DateTime.now().millisecondsSinceEpoch.toString());
       } catch (_) {}
-      _set(newer ? AppUpdateStatus.updateAvailable : AppUpdateStatus.upToDate);
+      _set(hasUpdate
+          ? AppUpdateStatus.updateAvailable
+          : AppUpdateStatus.upToDate);
     } catch (_) {
       _set(silent ? AppUpdateStatus.idle : AppUpdateStatus.error,
           silent ? null : AppUpdateErrorKind.check);
@@ -343,6 +364,7 @@ class AppUpdateController extends ChangeNotifier {
 
   Future<void> downloadAndInstall() async {
     if (_disabled ||
+        isIos ||
         !hasUpdate ||
         _client != null ||
         _installing ||

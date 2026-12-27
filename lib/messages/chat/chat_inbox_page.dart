@@ -6,6 +6,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../emoji/safe_emoji_text.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
+import '../../ui/app_ui.dart';
+import '../../ui/responsive_reading_layout.dart';
 import '../chat_api.dart';
 import '../chat_draft_store.dart';
 import '../chat_remote_api.dart';
@@ -104,6 +106,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
   final List<ChatConversation> _online = [];
   bool _onlineLoading = false;
   bool _onlineFailed = false;
+  ChatConversation? _selectedWideChat;
 
   @override
   void initState() {
@@ -126,6 +129,9 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
   @override
   void didUpdateWidget(covariant ChatInbox oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.api.uid != widget.api.uid) {
+      _selectedWideChat = null;
+    }
     if (oldWidget.sessionListenable != widget.sessionListenable) {
       _watchSession();
     }
@@ -158,6 +164,10 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     setState(() {
       if (delete) {
         _items.remove(key);
+        if (_selectedWideChat != null &&
+            (_selectedWideChat!.group, _selectedWideChat!.id) == key) {
+          _selectedWideChat = null;
+        }
         if (_online.isNotEmpty) {
           _online.removeWhere((item) => (item.group, item.id) == key);
         }
@@ -287,11 +297,22 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     observer(computeGroupUnreadCount(items, _prefs));
   }
 
-  Future<void> _openConversation(ChatConversation chat) async {
+  Future<void> _openConversation(
+    ChatConversation chat, {
+    bool inlineWide = false,
+  }) async {
     final api = widget.api;
     if (api.isCurrent?.call() == false) return;
     if (widget.onSelected case final select?) {
       await select(chat, api);
+      return;
+    }
+    if (inlineWide) {
+      final hadUnread = (_items[(chat.group, chat.id)]?.unread ?? 0) > 0;
+      setState(() => _selectedWideChat = chat);
+      if (hadUnread) {
+        unawaited(_updateConversation(chat, observeUnread: true));
+      }
       return;
     }
     final cache = widget.cache,
@@ -460,45 +481,100 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
       hasRemote: widget.remote != null,
       onlineResults: _online,
     );
-    return ChatInboxBody(
-      strings: strings,
-      scroll: widget.scroll,
-      requests: widget._requests,
-      searching: searching,
-      ready: _ready,
-      loading: _loading,
-      hasMore: _more,
-      error: _error,
-      query: _query,
-      totalItems: _items.length,
-      conversations: prepared.conversations,
-      online: prepared.online,
-      onlineLoading: _onlineLoading,
-      onlineFailed: _onlineFailed,
-      hasRemote: widget.remote != null,
-      showRequestsRow:
-          !widget._requests && !searching && widget.onSelected == null,
-      showProfileTap: widget.onSelected == null,
-      leadingItems: widget.leadingItems,
-      searchController: _search,
-      prefs: _prefs,
-      getJson: widget.api.getJson,
-      onRefresh: () => _load(reset: true),
-      onLoadMore: _load,
-      onRetryLoad: () => _load(reset: _retryReset),
-      onQueryChanged: _filter,
-      onNewChat: widget.remote == null
-          ? null
-          : () => startNewChatFromInbox(
-                context,
-                remote: widget.remote!,
-                openConversation: _openConversation,
-              ),
-      onRetryOnlineSearch: _searchOnline,
-      onOpenRequests: _openRequests,
-      onOpenConversation: _openConversation,
-      onLongPressConversation:
-          widget.onSelected == null ? _openConversationMenu : null,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isWide = widget.onSelected == null &&
+            (constraints.maxWidth >= kAdaptiveRailBreakpoint ||
+                (!AdaptiveShellLayoutScope.hasBottomBarOf(context) &&
+                    constraints.maxWidth >= kReadingColumnTriggerWidth));
+        final listBody = ChatInboxBody(
+          strings: strings,
+          scroll: widget.scroll,
+          requests: widget._requests,
+          searching: searching,
+          ready: _ready,
+          loading: _loading,
+          hasMore: _more,
+          error: _error,
+          query: _query,
+          totalItems: _items.length,
+          conversations: prepared.conversations,
+          online: prepared.online,
+          onlineLoading: _onlineLoading,
+          onlineFailed: _onlineFailed,
+          hasRemote: widget.remote != null,
+          showRequestsRow:
+              !widget._requests && !searching && widget.onSelected == null,
+          showProfileTap: widget.onSelected == null,
+          leadingItems: widget.leadingItems,
+          searchController: _search,
+          prefs: _prefs,
+          getJson: widget.api.getJson,
+          onRefresh: () => _load(reset: true),
+          onLoadMore: _load,
+          onRetryLoad: () => _load(reset: _retryReset),
+          onQueryChanged: _filter,
+          onNewChat: widget.remote == null
+              ? null
+              : () => startNewChatFromInbox(
+                    context,
+                    remote: widget.remote!,
+                    openConversation: (chat) =>
+                        _openConversation(chat, inlineWide: isWide),
+                  ),
+          onRetryOnlineSearch: _searchOnline,
+          onOpenRequests: _openRequests,
+          onOpenConversation: (chat) =>
+              _openConversation(chat, inlineWide: isWide),
+          onLongPressConversation:
+              widget.onSelected == null ? _openConversationMenu : null,
+        );
+        if (!isWide) return listBody;
+        final selected = _selectedWideChat;
+        return Row(
+          children: [
+            SizedBox(width: 360, child: listBody),
+            const VerticalDivider(width: 1, thickness: 1),
+            Expanded(
+              child: selected == null
+                  ? Center(
+                      child: AppStateView(
+                        icon: Icons.chat_bubble_outline_rounded,
+                        title: strings.tabletSelectChatPrompt,
+                      ),
+                    )
+                  : MediaQuery.removePadding(
+                      context: context,
+                      removeLeft: true,
+                      child: ChatThread(
+                        key: ValueKey(
+                          (
+                            'wide-thread',
+                            selected.group,
+                            selected.id,
+                            widget.api.uid,
+                          ),
+                        ),
+                        onOpenSession: widget.onOpenSession,
+                        onRenewWebIm: widget.onRenewWebIm,
+                        onReverifyWebIm: widget.onReverifyWebIm,
+                        api: widget.api,
+                        chat: selected,
+                        cache: widget.cache,
+                        drafts: widget.draftStorage == null
+                            ? null
+                            : ChatDraftStore(
+                                widget.draftStorage!,
+                                widget.api.uid,
+                                selected,
+                              ),
+                        remote: widget.remote,
+                      ),
+                    ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

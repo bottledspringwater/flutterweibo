@@ -60,6 +60,12 @@ import UniformTypeIdentifiers
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    if let url = launchOptions?[.url] as? URL {
+      SystemEntryBridge.shared.open(url)
+    }
+    if let item = launchOptions?[.shortcutItem] as? UIApplicationShortcutItem {
+      SystemEntryBridge.shared.shortcut(item)
+    }
     NativeDiagnostics.shared.start()
     UNUserNotificationCenter.current().delegate = self
     WorkmanagerPlugin.setPluginRegistrantCallback { registry in
@@ -69,11 +75,29 @@ import UniformTypeIdentifiers
       withIdentifier: Self.messageRefreshIdentifier,
       earliestBeginInSeconds: NSNumber(value: 900))
     WorkmanagerPlugin.registerLaunchHandlers()
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    return launchOptions?[.shortcutItem] == nil && launched
+  }
+
+  override func application(_ app: UIApplication, open url: URL,
+                            options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+    SystemEntryBridge.shared.open(url) || super.application(app, open: url, options: options)
+  }
+
+  override func application(_ application: UIApplication, continue userActivity: NSUserActivity,
+                            restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
+    SystemEntryBridge.shared.browse(userActivity) ||
+      super.application(application, continue: userActivity, restorationHandler: restorationHandler)
+  }
+
+  override func application(_ application: UIApplication, performActionFor shortcutItem: UIApplicationShortcutItem,
+                            completionHandler: @escaping (Bool) -> Void) {
+    completionHandler(SystemEntryBridge.shared.shortcut(shortcutItem))
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    SystemEntryBridge.shared.register(engineBridge.applicationRegistrar.messenger())
     NativeDiagnostics.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
     chatFiles.register(messenger: engineBridge.applicationRegistrar.messenger())
     cloudBackup.register(messenger: engineBridge.applicationRegistrar.messenger())

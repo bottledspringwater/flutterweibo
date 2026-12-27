@@ -5707,4 +5707,48 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get webPageDarkAdaptation => 'Enable dark page adaptation';
+
+  @override
+  String get chatSendFailedTapToRetry =>
+      'Failed to send. Tap ! to retry or delete';
+
+  @override
+  String get chatRetrySend => 'Resend';
+
+  @override
+  String get chatDeleteFailedMessage => 'Delete unsent message';
+
+  @override
+  String get systemShareTitle => 'Share to flutterweibo';
+
+  @override
+  String get systemShareToNewPost => 'New post';
+
+  @override
+  String get systemShareToChat => 'Send in chat';
+
+  @override
+  String get systemShareOpenWeiboLink => 'Open Weibo link';
+
+  @override
+  String get iosUpdateInstallSideStore => 'Install with SideStore';
+
+  @override
+  String get iosUpdateInstallAltStore => 'Install with AltStore';
+
+  @override
+  String get iosUpdateDownloadIpa => 'Download IPA in browser';
+
+  @override
+  String get iosUpdateCopyIpaLink => 'Copy IPA download link';
+
+  @override
+  String get iosUpdateLinkCopied => 'Copied IPA download link';
+
+  @override
+  String get tabletSelectChatPrompt =>
+      'Select a conversation to start chatting';
+
+  @override
+  String get tabletCloseDetailPane => 'Close detail pane';
 }
