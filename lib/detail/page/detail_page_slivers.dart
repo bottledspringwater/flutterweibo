@@ -190,12 +190,7 @@ class DetailFoldedCommentsFooter extends StatelessWidget {
   }
 }
 
-const _bottomScrollSpacer = SliverSafeArea(
-  top: false,
-  left: false,
-  right: false,
-  sliver: SliverToBoxAdapter(child: SizedBox(height: 96)),
-);
+const _bottomScrollSpacer = SliverToBoxAdapter(child: SizedBox(height: 12));
 
 List<Widget> buildDetailInteractionSlivers({
   required PostDetailController controller,
@@ -326,10 +321,15 @@ List<Widget> buildDetailInteractionSlivers({
           placeholder: targetInList == null && focusParent == null,
         );
   final showFoldedPrompt = controller.hasPossibleFoldedComments(state);
+  final showEnd = state.entries.isEmpty
+      ? !(isComments && showFoldedPrompt)
+      : state.entries.length > 5;
 
   return <Widget>[
     ResponsiveReadingSliverPadding(
       sliver: SliverMainAxisGroup(slivers: <Widget>[
+        if (focusedThread != null || hasNotificationFocus || rows.isNotEmpty)
+          const SliverToBoxAdapter(child: SizedBox(height: 10)),
         if (focusedThread != null)
           SliverToBoxAdapter(
               child: KeyedSubtree(key: controller.notificationKey, child: focusedThread)),
@@ -352,12 +352,13 @@ List<Widget> buildDetailInteractionSlivers({
                 row,
               ]);
             }),
-        if (state.loading || state.error != null || state.hasMore || focusedId == null || rows.isNotEmpty)
+        if (state.loading || state.error != null || state.hasMore ||
+            ((focusedId == null || rows.isNotEmpty) && showEnd))
           SliverToBoxAdapter(
               child: PaginationFooter(
                   loading: state.loading,
                   hasMore: state.hasMore,
-                  showEnd: !(isComments && state.entries.isEmpty && showFoldedPrompt),
+                  showEnd: showEnd,
                   error: state.error,
                   diagnosticTag: state.diagnosticTag,
                   onLoadMore: () => controller.loadEntries(selected),

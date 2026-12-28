@@ -1,12 +1,16 @@
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_text.dart';
+import '../feed/card/post_card_parts.dart' show postAvatarFallback;
 import '../feed/feed_data.dart';
 import '../feed/media_saver.dart';
 import '../feed/saved_image_tracker.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../navigation/tab_swipe_pages.dart';
+import '../profile/profile_navigation.dart';
+import '../reading/cached_image.dart';
 import '../reading/reading_history.dart';
 import '../sharing/share_content.dart';
 import '../sharing/share_menu.dart';
@@ -65,7 +69,6 @@ class PostDetailPage extends StatefulWidget {
 }
 
 class _PostDetailPageState extends State<PostDetailPage> {
-  static const _actionsPadding = EdgeInsetsDirectional.only(end: 8);
   static const _moreIcon = Icon(Icons.more_vert);
 
   late final PostDetailController controller;
@@ -165,6 +168,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
         !controller.loading &&
         !controller.mutating &&
         controller.detail != null;
+    final VoidCallback? onBookmark = actions != null && !controller.mutating
+        ? () => controller.toggleFavorite(actions)
+        : null;
     final localizations = AppLocalizations.of(context);
     final localEnabled =
         ReadingScope.of(context)?.owner.value != null && localizations != null;
@@ -191,7 +197,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
     return StatusBarScrollToTop(
       controller: () => controller.scroll,
       child: Scaffold(
-        extendBody: true,
+        extendBody: false,
         bottomNavigationBar: DetailActionBar(
           onRepost: enabled && controller.detail?.canRepost != false
               ? () => controller.compose(actions, repost: true)
@@ -202,16 +208,33 @@ class _PostDetailPageState extends State<PostDetailPage> {
               ? () => controller.toggleLike(actions)
               : null,
           liked: controller.liked == true,
+          onBookmark: onBookmark,
+          favorited: controller.favorited,
+          repostCount: controller.post.reposts,
+          likeCount: controller.post.likes,
         ),
-        appBar: AppPageBar(
-          allowGlass: false,
-          showBottomDivider: false,
-          automaticallyImplyLeading: false,
-          leading: GlassCircleButton.maybeLeadingOf(context),
-          actionsPadding: _actionsPadding,
+        appBar: _DetailTopBar(
+          controller: controller,
           actions: [
             GlassActionGroup(
               actions: [
+                GlassTopAction(
+                  key: const ValueKey('detail-top-bookmark'),
+                  tooltip: ui(
+                      context,
+                      controller.favorited
+                          ? Copy.removeBookmark
+                          : Copy.bookmark),
+                  icon: Icon(
+                    controller.favorited
+                        ? Icons.bookmark_rounded
+                        : Icons.bookmark_border_rounded,
+                    color: controller.favorited
+                        ? Theme.of(context).colorScheme.primary
+                        : null,
+                  ),
+                  onPressed: onBookmark,
+                ),
                 ShareButton(
                   inGlassGroup: true,
                   getJson: widget.api.getJson,
@@ -334,5 +357,68 @@ class _PostDetailPageState extends State<PostDetailPage> {
       }
     }
     return false;
+  }
+}
+
+class _DetailTopBar extends StatelessWidget implements PreferredSizeWidget {
+  const _DetailTopBar({required this.controller, required this.actions});
+
+  final PostDetailController controller;
+  final List<Widget> actions;
+
+  @override
+  Size get preferredSize => const AppPageBar().preferredSize;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+        valueListenable: controller.showTopBarAuthor,
+        builder: (context, showAuthor, _) => AppPageBar(
+          allowGlass: false,
+          showBottomDivider: false,
+          automaticallyImplyLeading: false,
+          leading: GlassCircleButton.maybeLeadingOf(context),
+          centerTitle: true,
+          title: showAuthor ? _author(context) : null,
+          actionsPadding: const EdgeInsetsDirectional.only(end: 8),
+          actions: actions,
+        ),
+      );
+
+  Widget _author(BuildContext context) {
+    final post = controller.post;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: appReduceMotion(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      builder: (context, opacity, child) =>
+          Opacity(opacity: opacity, child: child),
+      child: GestureDetector(
+        key: const ValueKey('detail-topbar-author'),
+        behavior: HitTestBehavior.opaque,
+        onTap: profileTap(context,
+                uid: post.authorUid,
+                name: post.author,
+                avatar: post.avatarUrl,
+                getJson: controller.inputs.api.getJson) ??
+            () => scrollControllerToTop(controller.scroll),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          CachedAvatar(
+            url: post.avatarUrl,
+            radius: 12,
+            backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+            child: postAvatarFallback(context, post),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+              child: SafeEmojiText(post.author,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w600))),
+        ]),
+      ),
+    );
   }
 }

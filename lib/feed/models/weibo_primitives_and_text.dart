@@ -17,6 +17,7 @@ export 'weibo_primitives.dart'
         asMap,
         combineTextLinks,
         extractBareWebLinks,
+        formatExactWeiboTime,
         formatWeiboTime,
         integer,
         mediaUrl,

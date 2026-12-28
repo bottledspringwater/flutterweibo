@@ -10154,6 +10154,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Close detail pane'**
   String get tabletCloseDetailPane;
+
+  /// No description provided for @detailWriteCommentPlaceholder.
+  ///
+  /// In en, this message translates to:
+  /// **'Write a comment...'**
+  String get detailWriteCommentPlaceholder;
 }
 
 class _AppLocalizationsDelegate

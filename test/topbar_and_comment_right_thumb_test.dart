@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/detail/comment_images.dart';
+import 'package:flutterweibo/detail/entry_meta_line.dart';
+import 'package:flutterweibo/detail/page/detail_interaction_row.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/post_detail_page.dart';
@@ -436,6 +440,127 @@ void main() {
         expect(tester.getSize(thumbs.at(i)), const Size(54, 54));
       }
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+        'PostDetailPage balances top and inter-comment margins without dividers and keeps compact like taps',
+        (tester) async {
+      final likedCalls = <(String, bool)>[];
+      final api = PostDetailApi(
+        getJson: (uri) async => switch (uri.path) {
+          '/statuses/show' => {
+              'ok': 1,
+              'data': {
+                'idstr': '100',
+                'text': '原帖正文',
+                'user': {'idstr': '99', 'screen_name': '原帖作者'},
+                'comments_count': 2,
+                'attitudes_count': 0,
+                'reposts_count': 0,
+              },
+            },
+          '/comments/hotflow' => {
+              'ok': 1,
+              'data': {
+                'data': [
+                  {
+                    'idstr': '10',
+                    'text': '第一条评论',
+                    'created_at': '今天 00:23',
+                    'source': '广东',
+                    'like_count': 0,
+                    'liked': false,
+                    'user': {'idstr': '101', 'screen_name': '评论甲'},
+                  },
+                  {
+                    'idstr': '11',
+                    'text': '第二条评论',
+                    'created_at': '今天 00:14',
+                    'source': '上海',
+                    'like_count': 2,
+                    'liked': false,
+                    'user': {'idstr': '102', 'screen_name': '评论乙'},
+                  },
+                ],
+                'max': 1,
+              },
+            },
+          _ => {
+              'ok': 1,
+              'data': {'data': [], 'max': 1},
+            },
+        },
+      );
+      final actions = PostActionsApi(
+        getJson: (_) async => {
+          'ok': 1,
+          'data': {'login': true, 'st': 'tok'},
+        },
+        postForm: (uri, fields, {photo}) async {
+          likedCalls.add((fields['id'] ?? '', uri.path.endsWith('/update')));
+          return {'ok': 1};
+        },
+      );
+
+      await tester.pumpWidget(_app(
+        platform: TargetPlatform.iOS,
+        safeTop: 59,
+        home: PostActions(
+          api: actions,
+          child: PostDetailPage(
+            initial: const WeiboPost(
+              id: '100',
+              author: '原帖作者',
+              authorUid: '99',
+              text: '原帖正文',
+            ),
+            api: api,
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final rows = find.byType(DetailInteractionRow);
+      expect(rows, findsNWidgets(2));
+      expect(
+        find.descendant(of: rows, matching: find.byType(Divider)),
+        findsNothing,
+      );
+
+      final tabsBottom =
+          tester.getBottomLeft(find.byKey(const ValueKey('detail-tabs'))).dy;
+      final firstAvatar = find
+          .descendant(of: rows.at(0), matching: find.byType(CachedAvatar))
+          .first;
+      final secondAvatar = find
+          .descendant(of: rows.at(1), matching: find.byType(CachedAvatar))
+          .first;
+      final firstMeta = find
+          .descendant(of: rows.at(0), matching: find.byType(EntryMetaLine))
+          .first;
+      final firstHeart = find
+          .descendant(
+            of: rows.at(0),
+            matching: find.byIcon(Icons.favorite_border_rounded),
+          )
+          .first;
+
+      final topGap = tester.getTopLeft(firstAvatar).dy - tabsBottom;
+      final firstFooterBottom = math.max(
+        tester.getBottomLeft(firstMeta).dy,
+        tester.getBottomLeft(firstHeart).dy,
+      );
+      final interCommentGap =
+          tester.getTopLeft(secondAvatar).dy - firstFooterBottom;
+
+      expect(topGap, closeTo(20.0, 1.0));
+      expect((topGap - interCommentGap).abs(), lessThanOrEqualTo(2.0));
+
+      final likeBtn = find.byKey(const ValueKey('comment-like-10'));
+      expect(tester.getSize(likeBtn).height, greaterThanOrEqualTo(42));
+      await tester.tap(likeBtn);
+      await tester.pumpAndSettle();
+      expect(likedCalls, [('10', true)]);
     });
   });
 }

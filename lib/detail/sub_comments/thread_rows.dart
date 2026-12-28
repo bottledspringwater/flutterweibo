@@ -175,7 +175,7 @@ class ThreadCommentRow extends StatelessWidget {
                       ],
                     ),
                     Padding(
-                      padding: const EdgeInsets.only(top: 3),
+                      padding: const EdgeInsets.only(top: 5),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
@@ -186,19 +186,21 @@ class ThreadCommentRow extends StatelessWidget {
                               style: muted,
                             ),
                           ),
-                          CommentLikeMenu(
-                            key: menuKey,
-                            entry: entry,
-                            compact: true,
-                            enabled: enabled,
-                            showMenuButton: false,
-                            onReply: onReply,
-                            onOpenAuthor: openAuthor,
-                            onViewChain: onViewChain,
-                            likedOverride: likedOverride,
-                            onLikeChanged: onLikeChanged,
-                            canDelete: canDelete,
-                            onDelete: onDelete,
+                          CompactCommentLikeSlot(
+                            child: CommentLikeMenu(
+                              key: menuKey,
+                              entry: entry,
+                              compact: true,
+                              enabled: enabled,
+                              showMenuButton: false,
+                              onReply: onReply,
+                              onOpenAuthor: openAuthor,
+                              onViewChain: onViewChain,
+                              likedOverride: likedOverride,
+                              onLikeChanged: onLikeChanged,
+                              canDelete: canDelete,
+                              onDelete: onDelete,
+                            ),
                           ),
                         ],
                       ),

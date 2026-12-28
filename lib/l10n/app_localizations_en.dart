@@ -5774,4 +5774,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get tabletCloseDetailPane => 'Close detail pane';
+
+  @override
+  String get detailWriteCommentPlaceholder => 'Write a comment...';
 }

@@ -276,6 +276,7 @@ void main() {
     // <= 5 replies expand inline.
     expect(find.text('查看 4 条回复'), findsOneWidget);
     await tester.ensureVisible(find.text('查看 4 条回复'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('查看 4 条回复'));
     await tester.pumpAndSettle();
     expect(find.byType(SubCommentSheet), findsNothing);
@@ -283,7 +284,17 @@ void main() {
     expect(find.text('收起回复'), findsOneWidget);
 
     // > 5 replies open SubCommentSheet drawer.
-    await tester.ensureVisible(find.text('查看全部 8 条回复'));
+    final verticalScroll = find
+        .byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('查看全部 8 条回复'),
+      150,
+      scrollable: verticalScroll,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('查看全部 8 条回复'));
     await tester.pumpAndSettle();
     expect(find.byType(SubCommentSheet), findsOneWidget);

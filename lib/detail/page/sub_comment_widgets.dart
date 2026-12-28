@@ -471,6 +471,8 @@ class SubCommentRepliesScrollView extends StatelessWidget {
               ],
             ),
           ),
+          if (rowsLength > 0)
+            const SliverToBoxAdapter(child: SizedBox(height: 8)),
           if (prefix > 0)
             SliverToBoxAdapter(
               child: Column(

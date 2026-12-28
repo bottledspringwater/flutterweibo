@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import '../feed/feed_data.dart';
@@ -264,6 +265,25 @@ class CommentLikeMenuState extends State<CommentLikeMenu> {
       menuButton,
     ]);
   }
+}
+
+/// Collapses [CommentLikeMenu]'s 42dp touch-target height to a 20dp layout
+/// slot so compact footer rows keep balanced vertical margins.
+class CompactCommentLikeSlot extends StatelessWidget {
+  const CompactCommentLikeSlot({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 20,
+        child: OverflowBox(
+          fit: OverflowBoxFit.deferToChild,
+          minHeight: 0,
+          maxHeight: 42,
+          child: child,
+        ),
+      );
 }
 
 Future<void> showCommentActionMenu(

@@ -108,33 +108,38 @@ void main() {
     await FeedActionsSettings.load();
   });
 
-  testWidgets('detail AppBar keeps Back, Share and More with no title',
+  testWidgets('detail AppBar keeps Back, Bookmark, Share and More with no initial title',
       (tester) async {
     await _openDetail(tester);
     final bar = find.byType(AppBar);
     expect(tester.widget<AppBar>(bar).title, isNull);
     final back =
         find.descendant(of: bar, matching: find.byType(GlassCircleButton));
+    final bookmark = find.descendant(
+        of: bar, matching: find.byKey(const ValueKey('detail-top-bookmark')));
     final share = find.descendant(of: bar, matching: find.byType(ShareButton));
     final more = find.descendant(of: bar, matching: find.byTooltip('更多操作'));
     expect(back, findsOneWidget);
+    expect(bookmark, findsOneWidget);
     expect(share, findsOneWidget);
     expect(more, findsOneWidget);
     final group =
         find.descendant(of: bar, matching: find.byType(GlassActionGroup));
     expect(group, findsOneWidget);
+    expect(find.ancestor(of: bookmark, matching: group), findsOneWidget);
     expect(find.ancestor(of: share, matching: group), findsOneWidget);
     expect(find.ancestor(of: more, matching: group), findsOneWidget);
     final center = tester.getCenter(bar).dx;
     expect(tester.getCenter(back).dx, lessThan(center));
-    expect(tester.getCenter(share).dx, greaterThan(center));
+    expect(tester.getCenter(bookmark).dx, greaterThan(center));
+    expect(tester.getCenter(share).dx, greaterThan(tester.getCenter(bookmark).dx));
     expect(tester.getCenter(more).dx, greaterThan(tester.getCenter(share).dx));
     await tester.tap(back);
     await tester.pumpAndSettle();
     expect(find.byType(PostDetailPage), findsNothing);
   });
 
-  testWidgets('icon actions retain tooltips, semantics, haptics and behavior',
+  testWidgets('docked bar retains quick-reply pill, tooltips, semantics, haptics and behavior',
       (tester) async {
     await AppHaptics.setMode(AppHapticMode.all);
     final feedback = <Object?>[];
@@ -153,16 +158,19 @@ void main() {
     final writes = <String>[];
     await _openDetail(tester, writes: writes);
     feedback.clear();
-    expect(_inCapsule(find.byType(Text)), findsNothing);
+    expect(_inCapsule(find.text('写评论…')), findsOneWidget);
+    expect(_inCapsule(find.byIcon(Icons.image_outlined)), findsOneWidget);
     for (final (label, icon) in [
       ('转发', Icons.repeat_rounded),
-      ('评论', Icons.chat_bubble_outline_rounded),
       ('赞', Icons.favorite_border_rounded),
+      ('收藏', Icons.bookmark_border_rounded),
     ]) {
       expect(_inCapsule(find.byIcon(icon)), findsOneWidget);
       expect(_inCapsule(find.byTooltip(label)), findsOneWidget);
       expect(_inCapsule(find.bySemanticsLabel(label)), findsOneWidget);
     }
+    expect(_inCapsule(find.byTooltip('评论')), findsOneWidget);
+    expect(_inCapsule(find.bySemanticsLabel('评论')), findsOneWidget);
 
     await tester.tap(_inCapsule(find.byTooltip('转发')));
     await tester.pumpAndSettle();
@@ -222,15 +230,18 @@ void main() {
     expect(_inCapsule(find.byTooltip('已赞')), findsOneWidget);
   });
 
-  testWidgets('glass stays at the right while the last comment clears it',
+  testWidgets('docked bar stays anchored at bottom while last comment clears it',
       (tester) async {
     await _openDetail(tester, comments: 20);
-    expect(tester.widget<Align>(_capsule).alignment, Alignment.bottomRight);
-    final surface = _inCapsule(find.byType(GlassContainer));
+    final surface = _capsule;
     expect(surface, findsOneWidget);
     final rect = tester.getRect(surface);
-    expect(rect.width, inInclusiveRange(148, 164));
-    expect(rect.height, 48);
+    expect(rect.left, 0);
+    expect(rect.height, greaterThanOrEqualTo(52));
+    expect(
+        tester.getCenter(_inCapsule(find.byKey(const ValueKey('action-like')))).dx,
+        greaterThan(
+            tester.getCenter(_inCapsule(find.byKey(const ValueKey('action-comment')))).dx));
     expect(
         find.descendant(
           of: find.byType(PostDetailPage),
@@ -245,7 +256,7 @@ void main() {
     expect(tester.getBottomRight(find.text('第 20 条评论')).dy, lessThan(rect.top));
   });
 
-  testWidgets('appearance selection docks left and survives a reload',
+  testWidgets('appearance selection docks action icons left and survives a reload',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       locale: const Locale('en'),
@@ -291,22 +302,25 @@ void main() {
     await DetailActionBarSettings.load();
     expect(DetailActionBarSettings.side.value, DetailActionBarSide.right);
     await _openDetail(tester);
-    expect(tester.widget<Align>(_capsule).alignment, Alignment.bottomRight);
+    expect(
+        tester.getCenter(_inCapsule(find.byKey(const ValueKey('action-like')))).dx,
+        greaterThan(
+            tester.getCenter(_inCapsule(find.byKey(const ValueKey('action-comment')))).dx));
     FlutterSecureStorage.setMockInitialValues(saved);
     await DetailActionBarSettings.load();
     await tester.pumpAndSettle();
-    expect(tester.widget<Align>(_capsule).alignment, Alignment.bottomLeft);
-    expect(tester.getTopLeft(_inCapsule(find.byType(GlassContainer))).dx, 16);
+    expect(
+        tester.getCenter(_inCapsule(find.byKey(const ValueKey('action-like')))).dx,
+        lessThan(
+            tester.getCenter(_inCapsule(find.byKey(const ValueKey('action-comment')))).dx));
   });
 
-  testWidgets('reduced transparency uses an opaque elevated capsule',
+  testWidgets('reduced transparency uses an opaque docked surface',
       (tester) async {
     await _openDetail(tester, reduceTransparency: true, canRepost: false);
     expect(_inCapsule(find.byType(GlassContainer)), findsNothing);
-    final solid = tester.widget<Material>(_inCapsule(find.byWidgetPredicate(
-      (widget) => widget is Material && widget.elevation > 0,
-    )));
-    expect(solid.color!.a, 1);
+    final box = tester.widget<DecoratedBox>(_capsule);
+    expect((box.decoration as BoxDecoration).color!.a, 1);
     expect(_inCapsule(find.byType(BackdropFilter)), findsNothing);
     final repost = tester.widget<Semantics>(_inCapsule(find.byWidgetPredicate(
       (widget) => widget is Semantics && widget.properties.label == '转发',

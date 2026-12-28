@@ -2061,5 +2061,6 @@
   "iosUpdateCopyIpaLink": "复制 IPA 下载链接",
   "iosUpdateLinkCopied": "已复制 IPA 下载链接",
   "tabletSelectChatPrompt": "选择左侧会话开始聊天",
-  "tabletCloseDetailPane": "关闭详情栏"
+  "tabletCloseDetailPane": "关闭详情栏",
+  "detailWriteCommentPlaceholder": "写评论…"
 }

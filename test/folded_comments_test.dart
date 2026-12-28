@@ -331,7 +331,8 @@ void main() {
       );
 
       expect(find.text('主评论'), findsOneWidget);
-      expect(find.text('没有更多内容'), findsOneWidget);
+      // 4A: short list (<= 5 entries) hides redundant "没有更多内容" footer.
+      expect(find.text('没有更多内容'), findsNothing);
       expect(find.byKey(const ValueKey('load-folded-comments')), findsNothing);
     });
 

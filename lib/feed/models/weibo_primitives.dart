@@ -75,6 +75,13 @@ DateTime? parseWeiboTime(String value) {
   return local.subtract(offset);
 }
 
+Object formatExactWeiboTime(String raw, {DateTime? parsed}) {
+  final date = (parsed ?? parseWeiboTime(raw.trim()))?.toLocal();
+  if (date == null) return formatWeiboTime(raw, parsed: parsed);
+  String two(int value) => '$value'.padLeft(2, '0');
+  return '${date.year}-${two(date.month)}-${two(date.day)} ${two(date.hour)}:${two(date.minute)}';
+}
+
 Object formatWeiboTime(String raw, {DateTime? parsed}) {
   final date = (parsed ?? parseWeiboTime(raw.trim()))?.toLocal();
   if (date == null) {

@@ -69,7 +69,8 @@ void main() {
     expect(margin(48, TargetPlatform.android), 48);
     expect(margin(0, TargetPlatform.iOS), 10);
   });
-  testWidgets('detail pill clears the iPhone corner', (tester) async {
+  testWidgets('docked detail action bar clears the iPhone circular corner inset',
+      (tester) async {
     const size = Size(393, 852);
     await tester.binding.setSurfaceSize(size);
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -77,18 +78,19 @@ void main() {
         data: MediaQueryData(
             size: size, padding: EdgeInsets.only(top: 59, bottom: 34)),
         child: Align(
-            alignment: Alignment.bottomRight,
+            alignment: Alignment.bottomCenter,
             child: DetailActionBar(
                 onRepost: null,
                 onComment: null,
                 onLike: null,
                 liked: false)))));
-    expect(
-        size.height -
-            tester
-                .getBottomRight(find.byKey(const Key('detail-action-bar')))
-                .dy,
-        closeTo(16.30, .5));
+    final bar = tester.getRect(find.byKey(const Key('detail-action-bar')));
+    final pill = tester.getRect(find.byKey(const ValueKey('action-comment')));
+    expect(bar.left, 0);
+    expect(bar.right, size.width);
+    expect(bar.bottom, size.height);
+    expect(size.height - pill.bottom, greaterThanOrEqualTo(16.5));
+    expect(size.height - pill.bottom, lessThan(42));
   });
   test('recom_state alone and own posts do not produce context', () {
     expect(

@@ -35,6 +35,7 @@ class PostDetailController extends ChangeNotifier {
 
   final refreshController = AppRefreshController();
   final scroll = ScrollController();
+  final showTopBarAuthor = ValueNotifier<bool>(false);
   final tabSwipeProgress = ValueNotifier<double?>(null);
   final lists = {for (final tab in DetailTab.values) tab: DetailEntryState()};
   late DetailTab selected = inputs.focusParentCommentId != null
@@ -157,7 +158,15 @@ class PostDetailController extends ChangeNotifier {
     }
   }
 
+  void _syncTopBarAuthor() {
+    final shouldShow = scroll.hasClients && scroll.offset >= 64.0;
+    if (showTopBarAuthor.value != shouldShow) {
+      showTopBarAuthor.value = shouldShow;
+    }
+  }
+
   void start() {
+    scroll.addListener(_syncTopBarAuthor);
     EditHistoryStore.instance.addListener(_pinChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && ModalRoute.isCurrentOf(context) != false) {
@@ -211,7 +220,9 @@ class PostDetailController extends ChangeNotifier {
     commentLikes.dispose();
     deletedCommentIds.dispose();
     userScrolls.dispose();
+    scroll.removeListener(_syncTopBarAuthor);
     scroll.dispose();
+    showTopBarAuthor.dispose();
     tabSwipeProgress.dispose();
     super.dispose();
   }

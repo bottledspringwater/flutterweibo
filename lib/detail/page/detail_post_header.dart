@@ -9,6 +9,8 @@ import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
 import '../../navigation/home_board_navigation.dart' show HomeStyleTabs;
 import '../../navigation/top_tab_double_tap_settings.dart';
+import '../../profile/page/profile_pinned_sliver.dart'
+    show PinnedBelowStatusBarSliver;
 import '../../ui/app_ui.dart';
 import '../../widgets/status_bar_scroll_to_top.dart';
 import '../post_action_button.dart';
@@ -35,6 +37,7 @@ class DetailPostHeader {
     return DecoratedBox(
       key: const ValueKey('detail-tabs'),
       decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
         border: Border(
           bottom: BorderSide(
             color: appCardDividerColor(theme),
@@ -92,7 +95,8 @@ class DetailPostHeader {
   }
 
   List<Widget> slivers(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final inputs = controller.inputs;
     return [
       if (controller.loading)
@@ -105,6 +109,7 @@ class DetailPostHeader {
             getJson: inputs.api.getJson,
             showMetrics: false,
             detailLayout: true,
+            exactTimestamp: true,
             onOpenRetweet: openPost,
           ),
         ),
@@ -137,6 +142,22 @@ class DetailPostHeader {
                     ? controller.errorDiagnosticTag
                     : null)),
       SliverToBoxAdapter(
+        child: DecoratedBox(
+          key: const ValueKey('detail-section-band'),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            border: Border.symmetric(
+              horizontal: BorderSide(
+                color: appCardDividerColor(theme),
+                width: appCardDividerThickness,
+              ),
+            ),
+          ),
+          child: const SizedBox(height: 6, width: double.infinity),
+        ),
+      ),
+      PinnedBelowStatusBarSliver(
+          topInset: 0,
           child: KeyedSubtree(
               key: controller.tabsKey, child: _buildTabs(context))),
     ];

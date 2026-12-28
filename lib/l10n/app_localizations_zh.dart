@@ -5336,4 +5336,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get tabletCloseDetailPane => '关闭详情栏';
+
+  @override
+  String get detailWriteCommentPlaceholder => '写评论…';
 }

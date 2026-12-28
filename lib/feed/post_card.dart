@@ -35,6 +35,7 @@ class PostCard extends StatefulWidget {
       this.onOpenRetweet,
       this.showMetrics = true,
       this.detailLayout = false,
+      this.exactTimestamp = false,
       this.showBottomDivider = true,
       this.timelineImages = false,
       this.showFullTextLink = false,
@@ -51,6 +52,7 @@ class PostCard extends StatefulWidget {
   final ValueChanged<WeiboPost>? onOpenRetweet;
   final bool showMetrics;
   final bool detailLayout;
+  final bool exactTimestamp;
   final bool showBottomDivider;
   final bool timelineImages;
   final bool showFullTextLink;
@@ -369,10 +371,15 @@ class _PostCardState extends State<PostCard>
     final showRegion = _seenIpLocation = IpLocationSettings.enabled.value;
     final edited = widget.showEditBadge && (post.editCount > 0 || ownLocalEdit);
     final metadata = [
-      if (post.rawTime.isNotEmpty) ...[
-        ui(context, formatWeiboTime(post.rawTime, parsed: post.createdAt)),
-        if (!widget.detailLayout && edited) strings.postEdited,
-      ],
+      if (post.rawTime.isNotEmpty ||
+          (widget.exactTimestamp && post.createdAt != null))
+        ui(
+            context,
+            widget.exactTimestamp
+                ? formatExactWeiboTime(post.rawTime, parsed: post.createdAt)
+                : formatWeiboTime(post.rawTime, parsed: post.createdAt)),
+      if (post.rawTime.isNotEmpty && !widget.detailLayout && edited)
+        strings.postEdited,
       if (post.source.isNotEmpty) post.source,
       if (post.region.isNotEmpty && showRegion) post.region,
       if (post.rawTime.isEmpty && !widget.detailLayout && edited)
@@ -489,8 +496,11 @@ class _PostCardState extends State<PostCard>
                                     padding: const EdgeInsets.only(top: 12),
                                     child: _postText(
                                       post,
-                                      const TextStyle(
-                                          fontSize: 16, height: 1.5),
+                                      widget.detailLayout
+                                          ? const TextStyle(
+                                              fontSize: 16, height: 1.58)
+                                          : const TextStyle(
+                                              fontSize: 16, height: 1.5),
                                       onOpen,
                                     )),
                               if (ownArticle case final article?)

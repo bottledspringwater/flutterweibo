@@ -2675,5 +2675,6 @@
   "iosUpdateCopyIpaLink": "Copy IPA download link",
   "iosUpdateLinkCopied": "Copied IPA download link",
   "tabletSelectChatPrompt": "Select a conversation to start chatting",
-  "tabletCloseDetailPane": "Close detail pane"
+  "tabletCloseDetailPane": "Close detail pane",
+  "detailWriteCommentPlaceholder": "Write a comment..."
 }

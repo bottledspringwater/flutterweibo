@@ -438,7 +438,7 @@ class DetailInteractionEntryBody extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -544,7 +544,7 @@ class DetailInteractionEntryBody extends StatelessWidget {
                     ),
                     if (isComment)
                       Padding(
-                        padding: const EdgeInsets.only(top: 4),
+                        padding: const EdgeInsets.only(top: 6),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
@@ -555,18 +555,20 @@ class DetailInteractionEntryBody extends StatelessWidget {
                                 style: mutedStyle,
                               ),
                             ),
-                            CommentLikeMenu(
-                              key: commentMenuKey,
-                              entry: entry,
-                              enabled: actionsEnabled,
-                              compact: true,
-                              showMenuButton: false,
-                              likedOverride: likedOverride,
-                              onLikeChanged: onLikeChanged,
-                              canDelete: canDelete,
-                              onDelete: onDelete,
-                              onReply: onReply,
-                              onOpenAuthor: onOpenAuthor,
+                            CompactCommentLikeSlot(
+                              child: CommentLikeMenu(
+                                key: commentMenuKey,
+                                entry: entry,
+                                enabled: actionsEnabled,
+                                compact: true,
+                                showMenuButton: false,
+                                likedOverride: likedOverride,
+                                onLikeChanged: onLikeChanged,
+                                canDelete: canDelete,
+                                onDelete: onDelete,
+                                onReply: onReply,
+                                onOpenAuthor: onOpenAuthor,
+                              ),
                             ),
                           ],
                         ),
