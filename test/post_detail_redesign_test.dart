@@ -225,7 +225,7 @@ void main() {
   });
 
   testWidgets(
-      '2A+2B: exact YYYY-MM-DD HH:mm time, airy 1.58 body, section band, and NO 原帖详情',
+      '2A+2B: exact YYYY-MM-DD HH:mm time, airy 1.58 body, NO double-line band, and NO 原帖详情',
       (tester) async {
     final parsed = parseWeiboTime(_rawTime)!.toLocal();
     String two(int v) => '$v'.padLeft(2, '0');
@@ -253,9 +253,11 @@ void main() {
         of: find.byType(PostCard), matching: find.byType(PostBodyText)));
     expect(bodyText.style?.height, 1.58);
 
-    final band = find.byKey(const ValueKey('detail-section-band'));
-    expect(band, findsOneWidget);
-    expect(tester.getSize(band).height, closeTo(7.0, 1.5));
+    expect(find.byKey(const ValueKey('detail-section-band')), findsNothing);
+    final postCardBottom = tester.getBottomLeft(find.byType(PostCard)).dy;
+    final tabsTop =
+        tester.getTopLeft(find.byKey(const ValueKey('detail-tabs'))).dy;
+    expect(tabsTop, closeTo(postCardBottom, 0.5));
 
     // Timeline PostCard still uses formatWeiboTime (not forced to exact YYYY-MM-DD).
     final relativeText =

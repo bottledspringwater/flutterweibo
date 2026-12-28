@@ -95,8 +95,7 @@ class DetailPostHeader {
   }
 
   List<Widget> slivers(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final colors = Theme.of(context).colorScheme;
     final inputs = controller.inputs;
     return [
       if (controller.loading)
@@ -141,21 +140,6 @@ class DetailPostHeader {
                 diagnosticTag: controller.error != null
                     ? controller.errorDiagnosticTag
                     : null)),
-      SliverToBoxAdapter(
-        child: DecoratedBox(
-          key: const ValueKey('detail-section-band'),
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerLow,
-            border: Border.symmetric(
-              horizontal: BorderSide(
-                color: appCardDividerColor(theme),
-                width: appCardDividerThickness,
-              ),
-            ),
-          ),
-          child: const SizedBox(height: 6, width: double.infinity),
-        ),
-      ),
       PinnedBelowStatusBarSliver(
           topInset: 0,
           child: KeyedSubtree(
