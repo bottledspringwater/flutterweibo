@@ -230,7 +230,7 @@ void main() {
           .widget<GlassBottomNavigation>(find.byType(GlassBottomNavigation));
       final messages = bar.destinations[3];
       for (final icon in [messages.icon, messages.selectedIcon]) {
-        expect((icon as Badge).isLabelVisible, isTrue);
+        expect((icon as AppUnreadBadge).isLabelVisible, isTrue);
       }
     }
   });
@@ -306,7 +306,8 @@ void main() {
       expect(nav.left, viewport.left);
       expect(nav.right, viewport.right);
       expect(nav.bottom, screenBottom);
-      expect(nav.height, 50 + 34);
+      final expectedNavHeight = platform == TargetPlatform.iOS ? 60.0 : 84.0;
+      expect(nav.height, closeTo(expectedNavHeight, 0.1));
       expect(find.byType(GlassTabBar), findsNothing);
       await tester.scrollUntilVisible(
         find.text('post 39'),
@@ -348,6 +349,7 @@ void main() {
       ));
       await tester.pumpAndSettle();
       final screenBottom = tester.getRect(find.byType(ClientShell)).bottom;
+      final expectedNavHeight = platform == TargetPlatform.iOS ? 60.0 : 84.0;
       for (final title in ['搜索', '消息', '我的']) {
         await openBottomPage(tester, title);
         final lists = find.byType(ListView).hitTestable();
@@ -355,7 +357,7 @@ void main() {
         final list = lists.last;
         expect(tester.getRect(list).bottom, screenBottom, reason: title);
         expect(MediaQuery.of(tester.element(list)).padding.bottom,
-            greaterThanOrEqualTo(50 + 34),
+            greaterThanOrEqualTo(expectedNavHeight - 0.1),
             reason: title);
         expect(tester.getRect(find.byType(GlassBottomNavigation)).bottom,
             screenBottom);
@@ -371,7 +373,7 @@ void main() {
                   .padding!
                   .resolve(TextDirection.ltr)
                   .bottom,
-              greaterThanOrEqualTo(50 + 34));
+              greaterThanOrEqualTo(expectedNavHeight - 0.1));
         }
         if (title == '我的') {
           final scrollable =
@@ -1483,7 +1485,7 @@ void main() {
     await tester.tap(row);
     await tester.pumpAndSettle();
     final sheet = find.byType(BottomSheet);
-    expect(find.descendant(of: sheet, matching: find.byIcon(Icons.check)),
+    expect(find.descendant(of: sheet, matching: find.byIcon(Icons.check_rounded)),
         findsOneWidget);
     await tester.tap(find.descendant(of: sheet, matching: find.text('5')));
     await tester.pumpAndSettle();

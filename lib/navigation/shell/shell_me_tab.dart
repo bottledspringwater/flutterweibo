@@ -168,7 +168,7 @@ extension ShellMeTab on ClientShellController {
       trailing: unread > 0
           ? Semantics(
               label: strings.newFollowers,
-              child: Badge(label: Text(unread > 99 ? '99+' : '$unread')),
+              child: AppUnreadBadge(count: unread),
             )
           : null,
       onTap: widget.onPeople,

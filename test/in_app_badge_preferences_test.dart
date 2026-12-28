@@ -192,7 +192,7 @@ void main() {
     final bar = find.byType(GlassBottomNavigation);
     bool dot(int i) =>
         (tester.widget<GlassBottomNavigation>(bar).destinations[i].icon
-                as Badge)
+                as AppUnreadBadge)
             .isLabelVisible;
     bool tab(String name) => tester
         .widget<Badge>(find

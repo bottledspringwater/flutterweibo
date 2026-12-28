@@ -50,6 +50,7 @@ Future<void> _loadSecondaryPreferences() => Future.wait([
       TabSwipeSettings.load(),
       TopTabDoubleTapSettings.load(),
       SystemLongPressTimeout.load(),
+      DisplayCornerRadius.load(),
       VideoPlaybackSettings.load(),
     ]);
 

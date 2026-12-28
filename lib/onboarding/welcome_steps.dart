@@ -18,7 +18,9 @@ class WelcomeHeader extends StatelessWidget {
           height: 64,
           decoration: BoxDecoration(
             color: colors.primary.withValues(alpha: 0.12),
-            borderRadius: const BorderRadius.all(Radius.circular(18)),
+            border: Border.fromBorderSide(appSurfaceBorder(colors)),
+            borderRadius:
+                const BorderRadius.all(Radius.circular(appCardRadius)),
           ),
           child: Icon(
             Icons.waving_hand_rounded,
@@ -87,7 +89,9 @@ class WelcomeStepRow extends StatelessWidget {
               decoration: BoxDecoration(
                 color:
                     (done ? doneColor : colors.primary).withValues(alpha: 0.12),
-                borderRadius: const BorderRadius.all(Radius.circular(12)),
+                border: Border.fromBorderSide(appSurfaceBorder(colors)),
+                borderRadius:
+                    const BorderRadius.all(Radius.circular(appInnerRadius)),
               ),
               child: Icon(
                 done ? Icons.check_circle_rounded : icon,

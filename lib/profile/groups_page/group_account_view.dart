@@ -4,6 +4,7 @@ import '../../emoji/safe_emoji_text.dart';
 import '../../feed/home_boards.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
+import '../../ui/app_ui.dart';
 import '../follow_groups.dart';
 
 String followGroupLabel(BuildContext context, FollowGroup group) =>
@@ -53,7 +54,7 @@ class _GroupAccountViewState extends State<GroupAccountView> {
       return widget.builder(owner);
     }
     return Scaffold(
-      appBar: AppBar(title: SafeEmojiText(widget.title)),
+      appBar: AppPageBar(title: SafeEmojiText(widget.title)),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),

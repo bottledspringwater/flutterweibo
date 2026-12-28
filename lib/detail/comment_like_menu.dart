@@ -14,7 +14,6 @@ import 'entry_meta_line.dart';
 import 'text_translation.dart';
 import 'post_actions.dart';
 import 'post_detail_api.dart';
-import '../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import '../ui/app_ui.dart';
 import 'post_action_button.dart' show animatedLikeIcon, formatInteractionCount;
 import 'page/numeric_id.dart';

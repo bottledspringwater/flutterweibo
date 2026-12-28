@@ -210,7 +210,7 @@ void main() {
     expect(find.text('Options'), findsOneWidget);
     expect(find.text('Choose one'), findsOneWidget);
     expect(find.byIcon(Icons.bookmark), findsOneWidget);
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     final delete = find.text('Delete');
     final colors = Theme.of(tester.element(delete)).colorScheme;
     expect(tester.widget<Text>(delete).style?.color, colors.error);

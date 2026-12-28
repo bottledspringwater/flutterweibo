@@ -11,6 +11,7 @@ import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/feed/weibo_api.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
+import 'package:flutterweibo/reading/cached_image.dart';
 import 'package:flutterweibo/reading/offline_database.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -220,9 +221,28 @@ void main() {
         isNull);
     expect(parsePostFeedContext({'recom_state': '0'}), isNull);
     expect(parsePostFeedContext({'mblogtypename': '你可能感兴趣'})?.label, '你可能感兴趣');
+    expect(parsePostFeedContext({'recom_state': '1'}), isNull);
+    expect(parsePostFeedContext({'recom_state': '1'}, followingFeed: true),
+        isNull);
+    expect(parsePostFeedContext({...social, 'can_edit': true}), isNull);
+    expect(parsePostFeedContext(social, viewerUid: '1893801487'), isNull);
+    for (final type in [1, 6, 10, 99]) {
+      expect(
+          parsePostFeedContext({
+            ...social,
+            'visible': {'type': type},
+            'recom_state': '-1',
+          }, followingFeed: true),
+          isNull);
+    }
+    expect(
+        parsePostFeedContext({
+          'visible': {'type': 1},
+          'recom_state': '-1'
+        }),
+        isNull);
     for (final marker in [
       {'is_second_attention': 1},
-      {'recom_state': '1'},
       {
         'mblog_feed_back_menus_format': [
           {'name': '今日不看此类推荐'}
@@ -236,8 +256,9 @@ void main() {
         ]
       },
     ]) {
-      expect(
-          parsePostFeedContext(marker)?.kind, PostFeedContextKind.recommended);
+      expect(parsePostFeedContext(marker), isNull);
+      expect(parsePostFeedContext(marker, followingFeed: true)?.kind,
+          PostFeedContextKind.unfollowedInFollowing);
     }
   });
   test('authoritative detail merge preserves timeline attribution', () async {
@@ -280,6 +301,22 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('badge spacing is symmetric and tracks owner changes',
+      (tester) async {
+    final store = ReadingStore()..owner.value = '42';
+    addTearDown(store.dispose);
+    await pump(tester, WeiboPost.fromJson(social), store: store);
+    final badge = find.byKey(const ValueKey('post-feed-context-7'));
+    final card = find.byType(PostCard);
+    final avatar = find.byType(CachedAvatar);
+    expect(tester.getTopLeft(badge).dy - tester.getTopLeft(card).dy, 10);
+    expect(tester.getTopLeft(avatar).dy - tester.getBottomLeft(badge).dy, 10);
+    store.owner.value = '1893801487';
+    await tester.pump();
+    expect(badge, findsNothing);
+    expect(tester.getTopLeft(avatar).dy - tester.getTopLeft(card).dy, 14);
+  });
+
   testWidgets('attribution opens the recommending profile', (tester) async {
     await pump(tester, WeiboPost.fromJson(normal),
         fallback: WeiboPost.fromJson(social));
@@ -300,14 +337,24 @@ void main() {
       ]
     });
     await pump(tester, recommended);
-    expect(find.text('推荐'), findsOneWidget);
+    expect(find.text('推荐'), findsNothing);
     await pump(tester, recommended, lang: 'en');
-    expect(find.text('Recommended'), findsOneWidget);
+    expect(find.text('Recommended'), findsNothing);
     final injected = WeiboPost.fromJson(normal, followingFeed: true);
     await pump(tester, injected);
-    expect(find.text('未关注 · 推荐'), findsOneWidget);
+    expect(find.text('未关注 · 系统推荐'), findsOneWidget);
     final store = ReadingStore()..owner.value = '1893801487';
     addTearDown(store.dispose);
+    await pump(tester, WeiboPost.fromJson(social), store: store);
+    expect(find.byKey(const ValueKey('post-feed-context-7')), findsNothing);
+    await pump(
+        tester,
+        WeiboPost.fromJson({
+          ...normal,
+          'visible': {'type': 1}
+        }),
+        fallback: WeiboPost.fromJson(social));
+    expect(find.byKey(const ValueKey('post-feed-context-7')), findsNothing);
     await pump(tester, injected, store: store);
     expect(find.byKey(const ValueKey('post-feed-context-7')), findsNothing);
     await pump(

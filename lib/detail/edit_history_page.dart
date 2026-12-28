@@ -125,11 +125,11 @@ class _EditHistoryPageState extends State<EditHistoryPage> {
         : (_canPersist ? store.entriesFor(widget.post.id) : _ephemeralEntries);
 
     return Scaffold(
-      appBar: AppBar(title: Text(strings.editHistoryTitle)),
+      appBar: AppPageBar(title: Text(strings.editHistoryTitle)),
       body: entries.isEmpty
           ? Center(
               child: _loading
-                  ? const CircularProgressIndicator()
+                  ? const AppLoadingIndicator()
                   : Text(
                       strings.editHistoryEmpty,
                       style: theme.textTheme.bodyMedium?.copyWith(

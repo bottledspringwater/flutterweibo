@@ -1,5 +1,3 @@
-import '../ui/app_theme_data.dart'
-    show appCardDividerColor, appCardDividerThickness;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/app_ui.dart';

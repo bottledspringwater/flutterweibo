@@ -352,8 +352,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
         MaterialPageRoute<void>(
           builder: (_) => PostDetailPage(
             initial: post,
-            api:
-                widget.detailApi ?? PostDetailApi(getJson: widget.api.getJson),
+            api: widget.detailApi ?? PostDetailApi(getJson: widget.api.getJson),
           ),
         ),
       );
@@ -445,7 +444,7 @@ class _SubscriptionsPageState extends State<SubscriptionsPage> {
     return StatusBarScrollToTop(
       controller: () => _activeScroll,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppPageBar(
           leading: managing ? CloseButton(onPressed: _finishManaging) : null,
           title: Text(
               managing ? strings.subscriptionManage : strings.subscriptions),

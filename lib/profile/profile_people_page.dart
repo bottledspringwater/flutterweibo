@@ -378,7 +378,7 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
         ProfilePeopleKind.newFollowers: ui(context, Copy.newFollowers),
     };
     return Scaffold(
-      appBar: AppBar(title: const UiText(Copy.followingAndFollowers)),
+      appBar: AppPageBar(title: const UiText(Copy.followingAndFollowers)),
       body: Column(children: [
         Padding(
           padding: const EdgeInsets.all(12),
@@ -395,8 +395,8 @@ class _ProfilePeoplePageState extends State<ProfilePeoplePage> {
               return ValueListenableBuilder(
                 valueListenable: unread,
                 child: label,
-                builder: (_, count, child) =>
-                    Badge(isLabelVisible: (count ?? 0) > 0, child: child),
+                builder: (_, count, child) => AppUnreadBadge(
+                    isLabelVisible: (count ?? 0) > 0, child: child),
               );
             },
           ),

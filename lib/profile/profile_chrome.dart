@@ -3,8 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../navigation/home_board_navigation.dart' show HomeStyleTabs;
 import '../navigation/tab_swipe_pages.dart';
-import '../ui/app_theme_data.dart'
-    show appCapsuleRadius, appCardDividerColor, appCardDividerThickness;
 import '../ui/app_ui.dart';
 
 export '../navigation/tab_swipe_pages.dart'

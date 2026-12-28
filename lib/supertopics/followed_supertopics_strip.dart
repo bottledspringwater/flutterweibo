@@ -6,7 +6,6 @@ import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/cached_image.dart';
 import '../ui/app_ui.dart';
-import '../ui/app_theme_data.dart' show appDividerThickness;
 import 'supertopic_api.dart';
 
 class FollowedSuperTopicsStrip extends StatefulWidget {
@@ -92,7 +91,7 @@ class _FollowedSuperTopicsStripState extends State<FollowedSuperTopicsStrip> {
                 ? strings.followedTopicNotCheckedIn(label)
                 : label,
             child: AppPressable(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(appInnerRadius),
               onPressed: topic == null
                   ? widget.onOpenAll
                   : () => widget.onOpenSuperTopic(topic.id),
@@ -103,11 +102,12 @@ class _FollowedSuperTopicsStripState extends State<FollowedSuperTopicsStrip> {
                     children: [
                       Stack(clipBehavior: Clip.none, children: [
                         ClipRRect(
-                          borderRadius: BorderRadius.circular(13),
+                          borderRadius: BorderRadius.circular(appCardRadius),
                           child: DecoratedBox(
                             position: DecorationPosition.foreground,
                             decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(13),
+                              borderRadius:
+                                  BorderRadius.circular(appCardRadius),
                               border: Border.all(
                                   color: colors.outlineVariant,
                                   width: appDividerThickness),

@@ -2,6 +2,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
+import '../ui/app_ui.dart';
 import 'web_dark_mode.dart';
 
 bool isWeiboContentUri(Uri? uri) =>
@@ -121,7 +122,7 @@ class _ContentWebPageState extends State<ContentWebPage> {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('zh'));
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppPageBar(
         title: Text(strings.weibo),
         actions: [
           WebDarkModeToggleButton(

@@ -3,6 +3,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/app_pressable.dart';
+import '../ui/bottom_safe_inset.dart';
 
 /// Conservative cold-start adaptive quality policy for LiquidGlass surfaces.
 ///
@@ -112,6 +113,39 @@ class GlassBottomNavigation extends StatelessWidget {
   // Bar height and a little room for feed controls.
   static const overlayClearance = _height;
 
+  static double bottomInsetOf(
+    BuildContext context, {
+    double? barWidth,
+    int tabCount = 5,
+    bool useViewPadding = false,
+    double? nativeCornerRadiusDp,
+  }) =>
+      resolveCircularBottomBarInset(
+        MediaQuery.of(context),
+        platform: Theme.of(context).platform,
+        tabCount: tabCount,
+        barHeight: _height,
+        barWidth: barWidth,
+        useViewPadding: useViewPadding,
+        nativeCornerRadiusDp: nativeCornerRadiusDp,
+      );
+
+  static double effectiveHeightOf(
+    BuildContext context, {
+    double? barWidth,
+    int tabCount = 5,
+    bool useViewPadding = false,
+    double? nativeCornerRadiusDp,
+  }) =>
+      _height +
+      bottomInsetOf(
+        context,
+        barWidth: barWidth,
+        tabCount: tabCount,
+        useViewPadding: useViewPadding,
+        nativeCornerRadiusDp: nativeCornerRadiusDp,
+      );
+
   final List<NavigationDestination> destinations;
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
@@ -136,24 +170,43 @@ class GlassBottomNavigation extends StatelessWidget {
       ),
       child: SafeArea(
         top: false,
-        child: SizedBox(
-          height: _height,
-          child: Row(
-            children: [
-              for (var i = 0; i < destinations.length; i++)
-                Expanded(
-                  child: _PlainNavButton(
-                    destination: destinations[i],
-                    selected: i == selectedIndex,
-                    activeColor: colors.primary,
-                    inactiveColor: muted,
-                    onTap: onLongPress.containsKey(i)
-                        ? onLongPressShortTap[i]
-                        : () => onDestinationSelected(i),
-                    onLongPress: onLongPress[i],
-                  ),
-                ),
-            ],
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, constraints) => ValueListenableBuilder<double?>(
+            valueListenable: DisplayCornerRadius.listenable,
+            builder: (context, cornerRadiusDp, child) {
+              final bottomInset = bottomInsetOf(
+                context,
+                barWidth:
+                    constraints.hasBoundedWidth ? constraints.maxWidth : null,
+                tabCount: destinations.length,
+                nativeCornerRadiusDp: cornerRadiusDp,
+              );
+              return Padding(
+                padding: EdgeInsets.only(bottom: bottomInset),
+                child: child,
+              );
+            },
+            child: SizedBox(
+              height: _height,
+              child: Row(
+                children: [
+                  for (var i = 0; i < destinations.length; i++)
+                    Expanded(
+                      child: _PlainNavButton(
+                        destination: destinations[i],
+                        selected: i == selectedIndex,
+                        activeColor: colors.primary,
+                        inactiveColor: muted,
+                        onTap: onLongPress.containsKey(i)
+                            ? onLongPressShortTap[i]
+                            : () => onDestinationSelected(i),
+                        onLongPress: onLongPress[i],
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),

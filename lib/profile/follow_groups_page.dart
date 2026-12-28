@@ -8,7 +8,6 @@ import '../feed/home_boards.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/reading_store.dart';
-import '../ui/app_theme_data.dart' show appInputRadius;
 import '../ui/app_ui.dart';
 import '../widgets/auto_pagination.dart';
 import 'follow_group_editor.dart';
@@ -353,7 +352,7 @@ class _FollowGroupsListState extends State<_FollowGroupsList> {
       final theme = Theme.of(context);
       final colors = theme.colorScheme;
       return Scaffold(
-        appBar: AppBar(
+        appBar: AppPageBar(
           leading: IconButton(
             tooltip: ui(context, Copy.cancel),
             onPressed: _busy
@@ -488,7 +487,7 @@ class _FollowGroupsListState extends State<_FollowGroupsList> {
 
     final defaults = rows(true), custom = rows(false);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppPageBar(
         title: Text(strings.followGroupsTitle),
         actions: [
           if (directory.canEdit) ...[

@@ -11,7 +11,6 @@ import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/sharing/post_share_page.dart';
 import 'package:flutterweibo/sharing/share_menu.dart';
-import 'package:flutterweibo/ui/app_theme_data.dart' show appCapsuleRadius;
 import 'package:flutterweibo/ui/app_ui.dart';
 
 class RestoredPostVersionPage extends StatefulWidget {

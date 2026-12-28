@@ -276,7 +276,7 @@ class _ActionComposerState extends ComposerStateBase {
         child: child!,
       ),
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppPageBar(
           title:
               UiText(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [

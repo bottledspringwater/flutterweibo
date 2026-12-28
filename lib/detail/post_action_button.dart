@@ -3,7 +3,6 @@ import 'dart:async';
 import '../l10n/ui_text.dart';
 import '../performance/fast_patterns.dart';
 import '../ui/app_ui.dart';
-import '../ui/app_theme_data.dart' show appCapsuleRadius;
 import 'package:material_ui/material_ui.dart';
 
 Widget animatedLikeIcon(BuildContext context, Widget child) =>

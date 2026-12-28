@@ -19,7 +19,7 @@ class PlannedPage extends StatelessWidget {
   final IconData icon;
   @override
   Widget build(BuildContext context) => Scaffold(
-      appBar: AppBar(title: UiText(title)),
+      appBar: AppPageBar(title: UiText(title)),
       body: SafeArea(
           child: Center(
               child: SingleChildScrollView(

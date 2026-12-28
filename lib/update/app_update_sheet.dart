@@ -118,134 +118,126 @@ class _UpdateSheetState extends State<_UpdateSheet> {
               ),
             _ => (s.appUpdateCheck, () => updater.checkForUpdate()),
           };
-          return SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
+          return AppSheetBody(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (updater.currentVersion.isNotEmpty)
-                      Text(
-                          '${s.appUpdateCurrent}: v${formatDisplayAppVersion(updater.currentVersion)}',
-                          style: theme.textTheme.bodyMedium
-                              ?.copyWith(color: colors.onSurfaceVariant)),
-                    if (release != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                          '${s.appUpdateLatest}: v${formatDisplayAppVersion(release.version)}',
-                          style: theme.textTheme.titleMedium),
-                      if (apk != null)
-                        Text([apk.abi, if (apk.size > 0) _mb(apk.size)]
-                            .join(' / ')),
-                      if (release.notes.isNotEmpty)
-                        Container(
-                            margin: const EdgeInsets.symmetric(vertical: 12),
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                                color: colors.surfaceContainer,
-                                borderRadius: BorderRadius.circular(20)),
+                if (updater.currentVersion.isNotEmpty)
+                  Text(
+                      '${s.appUpdateCurrent}: v${formatDisplayAppVersion(updater.currentVersion)}',
+                      style: theme.textTheme.bodyMedium
+                          ?.copyWith(color: colors.onSurfaceVariant)),
+                if (release != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                      '${s.appUpdateLatest}: v${formatDisplayAppVersion(release.version)}',
+                      style: theme.textTheme.titleMedium),
+                  if (apk != null)
+                    Text(
+                        [apk.abi, if (apk.size > 0) _mb(apk.size)].join(' / ')),
+                  if (release.notes.isNotEmpty)
+                    AppCardSurface(
+                        margin: const EdgeInsets.symmetric(vertical: 12),
+                        padding: const EdgeInsets.all(16),
+                        color: colors.surfaceContainer,
+                        child: ConstrainedBox(
                             constraints: BoxConstraints(
                                 maxHeight:
                                     MediaQuery.sizeOf(context).height * .30),
                             child: SingleChildScrollView(
-                                primary: false, child: Text(release.notes))),
-                    ],
-                    if (status == AppUpdateStatus.upToDate)
-                      Text(s.appUpdateUpToDate),
-                    if (status == AppUpdateStatus.launched)
-                      Text(s.appUpdateLaunched),
-                    if (error != null)
-                      Text(error, style: TextStyle(color: colors.error)),
-                    if (downloading) ...[
-                      const SizedBox(height: 16),
-                      LinearProgressIndicator(
-                          value: updater.totalBytes > 0
-                              ? (updater.downloadedBytes / updater.totalBytes)
-                                  .clamp(0.0, 1.0)
-                              : null),
-                      const SizedBox(height: 6),
-                      Text([
-                        _mb(updater.downloadedBytes),
-                        if (updater.totalBytes > 0) _mb(updater.totalBytes)
-                      ].join(' / ')),
-                    ],
-                    if (!busy &&
-                        !downloading &&
-                        status != AppUpdateStatus.awaitingPermission &&
-                        status != AppUpdateStatus.launched) ...[
-                      TextButton.icon(
-                          onPressed: () {
-                            setState(() {
-                              _editing = !_editing;
-                              _feedback = null;
-                              _mirror.text = updater.mirrorPrefix;
-                            });
-                          },
-                          icon: Icon(
-                              _editing ? Icons.expand_less : Icons.expand_more),
-                          label: Text(s.appUpdateMirror)),
-                      if (_editing) ...[
-                        AppTextField(
-                            controller: _mirror,
-                            label: 'https://',
-                            enabled: !_saving,
-                            onSubmitted: _save),
-                        Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              TextButton(
-                                  onPressed: _saving ? null : () => _save(''),
-                                  child: Text(s.clear)),
-                              FilledButton.tonal(
-                                  onPressed: _saving
-                                      ? null
-                                      : () => _save(_mirror.text),
-                                  child: Text(s.appUpdateApply)),
-                            ]),
-                        if (_feedback != null) Text(_feedback!),
-                      ],
-                    ],
-                    const SizedBox(height: 12),
-                    if (updater.isIos && updater.hasUpdate && ipa != null) ...[
-                      FilledButton(
-                          onPressed: _saving
-                              ? null
-                              : () => _open(sideStoreInstallUri(ipa)),
-                          child: Text(s.iosUpdateInstallSideStore)),
+                                primary: false, child: Text(release.notes)))),
+                ],
+                if (status == AppUpdateStatus.upToDate)
+                  Text(s.appUpdateUpToDate),
+                if (status == AppUpdateStatus.launched)
+                  Text(s.appUpdateLaunched),
+                if (error != null)
+                  Text(error, style: TextStyle(color: colors.error)),
+                if (busy) const AppLoadingIndicator.centered(),
+                if (downloading) ...[
+                  const SizedBox(height: 16),
+                  LinearProgressIndicator(
+                      value: updater.totalBytes > 0
+                          ? (updater.downloadedBytes / updater.totalBytes)
+                              .clamp(0.0, 1.0)
+                          : null),
+                  const SizedBox(height: 6),
+                  Text([
+                    _mb(updater.downloadedBytes),
+                    if (updater.totalBytes > 0) _mb(updater.totalBytes)
+                  ].join(' / ')),
+                ],
+                if (!busy &&
+                    !downloading &&
+                    status != AppUpdateStatus.awaitingPermission &&
+                    status != AppUpdateStatus.launched) ...[
+                  TextButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          _editing = !_editing;
+                          _feedback = null;
+                          _mirror.text = updater.mirrorPrefix;
+                        });
+                      },
+                      icon: Icon(
+                          _editing ? Icons.expand_less : Icons.expand_more),
+                      label: Text(s.appUpdateMirror)),
+                  if (_editing) ...[
+                    AppTextField(
+                        controller: _mirror,
+                        label: 'https://',
+                        enabled: !_saving,
+                        onSubmitted: _save),
+                    Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                      TextButton(
+                          onPressed: _saving ? null : () => _save(''),
+                          child: Text(s.clear)),
                       FilledButton.tonal(
-                          onPressed: _saving
-                              ? null
-                              : () => _open(altStoreInstallUri(ipa)),
-                          child: Text(s.iosUpdateInstallAltStore)),
-                      TextButton(
-                          onPressed: _saving ? null : () => _open(ipa),
-                          child: Text(s.iosUpdateDownloadIpa)),
-                      TextButton(
-                          onPressed: _saving
-                              ? null
-                              : () async {
-                                  try {
-                                    await Clipboard.setData(
-                                        ClipboardData(text: ipa.toString()));
-                                    if (context.mounted)
-                                      showAppToast(
-                                          context, s.iosUpdateLinkCopied);
-                                  } catch (_) {
-                                    if (context.mounted)
-                                      showAppToast(context, s.shareFailed,
-                                          tone: AppToastTone.error);
-                                  }
-                                },
-                          child: Text(s.iosUpdateCopyIpaLink)),
-                    ] else
-                      FilledButton(
-                          onPressed: _saving ? null : action,
-                          child: Text(label)),
-                    const SizedBox(height: 8),
-                    FilledButton.tonalIcon(
-                        onPressed: () => _open(githubReleasesUri),
-                        icon: const Icon(Icons.open_in_browser),
-                        label: Text(s.appUpdateBrowser)),
-                  ]));
+                          onPressed: _saving ? null : () => _save(_mirror.text),
+                          child: Text(s.appUpdateApply)),
+                    ]),
+                    if (_feedback != null) Text(_feedback!),
+                  ],
+                ],
+                const SizedBox(height: 12),
+                if (updater.isIos && updater.hasUpdate && ipa != null) ...[
+                  FilledButton(
+                      onPressed: _saving
+                          ? null
+                          : () => _open(sideStoreInstallUri(ipa)),
+                      child: Text(s.iosUpdateInstallSideStore)),
+                  FilledButton.tonal(
+                      onPressed:
+                          _saving ? null : () => _open(altStoreInstallUri(ipa)),
+                      child: Text(s.iosUpdateInstallAltStore)),
+                  TextButton(
+                      onPressed: _saving ? null : () => _open(ipa),
+                      child: Text(s.iosUpdateDownloadIpa)),
+                  TextButton(
+                      onPressed: _saving
+                          ? null
+                          : () async {
+                              try {
+                                await Clipboard.setData(
+                                    ClipboardData(text: ipa.toString()));
+                                if (context.mounted)
+                                  showAppToast(context, s.iosUpdateLinkCopied);
+                              } catch (_) {
+                                if (context.mounted)
+                                  showAppToast(context, s.shareFailed,
+                                      tone: AppToastTone.error);
+                              }
+                            },
+                      child: Text(s.iosUpdateCopyIpaLink)),
+                ] else
+                  FilledButton(
+                      onPressed: _saving ? null : action, child: Text(label)),
+                const SizedBox(height: 8),
+                FilledButton.tonalIcon(
+                    onPressed: () => _open(githubReleasesUri),
+                    icon: const Icon(Icons.open_in_browser),
+                    label: Text(s.appUpdateBrowser)),
+              ]));
         });
   }
 }

@@ -8,6 +8,7 @@ import 'app_theme_data.dart';
 
 class AppSheetAction<T> {
   const AppSheetAction({
+    this.key,
     required this.value,
     required this.label,
     this.icon,
@@ -18,6 +19,7 @@ class AppSheetAction<T> {
     this.hapticOnSelect = true,
   });
 
+  final Key? key;
   final T value;
   final String label;
   final IconData? icon;
@@ -77,7 +79,8 @@ Future<T?> showAppBottomSheet<T>(
                           BoxConstraints(maxHeight: constraints.maxHeight / 2),
                       child: SingleChildScrollView(
                         primary: false,
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+                        padding: const EdgeInsets.fromLTRB(
+                            appPageGutter, 0, appPageGutter, 12),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -154,6 +157,7 @@ Future<T?> showAppActionSheet<T>(
           selected: action.selected,
           enabled: action.enabled,
           child: AppPressable(
+            key: action.key,
             borderRadius: radius,
             haptic: playHaptic && !selection,
             enableFeedback: false,
@@ -195,7 +199,7 @@ Future<T?> showAppActionSheet<T>(
                   if (action.selected)
                     Padding(
                       padding: const EdgeInsetsDirectional.only(start: 10),
-                      child: Icon(Icons.check, size: 20, color: color),
+                      child: Icon(Icons.check_rounded, size: 20, color: color),
                     ),
                 ],
               ),
@@ -207,7 +211,7 @@ Future<T?> showAppActionSheet<T>(
       final list = ListView.builder(
         primary: false,
         shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(horizontal: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12),
         itemCount: actions.length,
         itemBuilder: (_, index) =>
             actionRow(actions[index], selection: selectionFeedback),
@@ -221,17 +225,33 @@ Future<T?> showAppActionSheet<T>(
           const Divider(
             height: 9,
             thickness: appDividerThickness,
-            indent: 20,
-            endIndent: 20,
+            indent: appPageGutter,
+            endIndent: appPageGutter,
           ),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
             child: actionRow(footerAction, selection: selectionFeedback),
           ),
         ],
       );
     },
   );
+}
+
+/// Shared padded scrollable container for custom [showAppBottomSheet] bodies.
+class AppSheetBody extends StatelessWidget {
+  const AppSheetBody({super.key, required this.child, this.padding});
+
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        primary: false,
+        padding: padding ??
+            const EdgeInsets.fromLTRB(appPageGutter, 0, appPageGutter, 8),
+        child: child,
+      );
 }
 
 class _GuardedSheetHandle extends StatelessWidget {

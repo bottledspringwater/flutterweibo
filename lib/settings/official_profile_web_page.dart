@@ -65,7 +65,7 @@ class _OfficialProfileWebPageState extends State<OfficialProfileWebPage> {
         lookupAppLocalizations(
             Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppPageBar(
         title: Text(strings.officialProfileWebTitle),
         actions: [
           ListenableBuilder(

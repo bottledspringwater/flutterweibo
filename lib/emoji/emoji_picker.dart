@@ -233,7 +233,7 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
           height: 36,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(appSheetRadius),
             color: theme.colorScheme.surfaceContainerHighest,
           ),
           child: TextField(
@@ -321,7 +321,7 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
 
   Widget _panel(BuildContext context, Widget? child) {
     if (!widget.store.initialized) {
-      return const Center(child: CircularProgressIndicator());
+      return const AppLoadingIndicator.centered();
     }
     final strings = _strings(context);
     final catalog = widget.store.catalog;

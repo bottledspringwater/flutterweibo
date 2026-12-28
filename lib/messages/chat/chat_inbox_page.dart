@@ -429,7 +429,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
     final api = widget.api;
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => Scaffold(
-        appBar: AppBar(title: const UiText(Copy.messageRequests)),
+        appBar: const AppPageBar(title: UiText(Copy.messageRequests)),
         body: SafeArea(
             child: ChatInbox._requests(
                 onOpenSession: widget.onOpenSession,

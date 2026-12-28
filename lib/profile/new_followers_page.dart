@@ -173,6 +173,7 @@ class _NewFollowersPageState extends State<NewFollowersPage> {
     return widget.embedded
         ? body
         : Scaffold(
-            appBar: AppBar(title: const UiText(Copy.newFollowers)), body: body);
+            appBar: AppPageBar(title: const UiText(Copy.newFollowers)),
+            body: body);
   }
 }

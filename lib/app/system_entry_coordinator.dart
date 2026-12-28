@@ -64,23 +64,20 @@ enum SystemShareAction { post, chat, link }
 Future<SystemShareAction?> showSystemShareSheet(BuildContext context,
     {required bool hasLink}) {
   final s = AppLocalizations.of(context)!;
-  return showAppBottomSheet<SystemShareAction>(context,
-      title: s.systemShareTitle, builder: (context) {
-    Widget tile(SystemShareAction action, IconData icon, String label) =>
-        AppRow(
-            key: ValueKey(action),
-            icon: icon,
-            title: label,
-            showChevron: false,
-            onTap: () => Navigator.pop(context, action));
-    return SingleChildScrollView(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+  AppSheetAction<SystemShareAction> tile(
+          SystemShareAction action, IconData icon, String label) =>
+      AppSheetAction(
+          key: ValueKey(action), value: action, icon: icon, label: label);
+  return showAppActionSheet<SystemShareAction>(
+    context,
+    title: s.systemShareTitle,
+    actions: [
       tile(SystemShareAction.post, Icons.edit_outlined, s.systemShareToNewPost),
       tile(SystemShareAction.chat, Icons.chat_outlined, s.systemShareToChat),
       if (hasLink)
         tile(SystemShareAction.link, Icons.link, s.systemShareOpenWeiboLink),
-    ]));
-  });
+    ],
+  );
 }
 
 Future<void> _cleanupSharedImportEntry(Map entry) async {
@@ -286,7 +283,8 @@ mixin SystemEntryCoordinator
   Future<int?> _pickChatItem(String text, List<File> images) =>
       showAppBottomSheet<int>(context,
           title: AppLocalizations.of(context)!.systemShareToChat,
-          builder: (context) => ListView(shrinkWrap: true, children: [
+          builder: (context) => AppSheetBody(
+                  child: AppSection(children: [
                 if (text.trim().isNotEmpty)
                   AppRow(
                       titleWidget: Text(text,
@@ -303,5 +301,5 @@ mixin SystemEntryCoordinator
                       title: '${i + 1} / ${images.length}',
                       showChevron: false,
                       onTap: () => Navigator.pop(context, i))
-              ]));
+              ])));
 }

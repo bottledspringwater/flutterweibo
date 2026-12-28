@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../diagnostics/diagnostic_log.dart';
 import '../l10n/ui_text.dart';
+import 'app_pill_button.dart';
 import 'app_toast.dart';
 import 'app_theme_data.dart';
 
@@ -92,7 +93,7 @@ class AppStateView extends StatelessWidget {
         child: Center(
             child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (icon != null) ...[
-            Icon(icon, size: 44, color: theme.colorScheme.primary),
+            Icon(icon, size: 44, color: theme.colorScheme.onSurfaceVariant),
             const SizedBox(height: 16)
           ],
           UiText(title,
@@ -111,8 +112,14 @@ class AppStateView extends StatelessWidget {
           ],
           if (actions.isNotEmpty) ...[const SizedBox(height: 12), ...actions],
           if (onRetry != null || retryLabel != null)
-            TextButton(
-                onPressed: onRetry, child: UiText(retryLabel ?? Copy.retry)),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: AppPillButton(
+                compact: true,
+                onPressed: onRetry,
+                label: UiText(retryLabel ?? Copy.retry),
+              ),
+            ),
         ])));
   }
 }

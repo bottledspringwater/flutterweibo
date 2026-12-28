@@ -20,50 +20,46 @@ Future<AccountSwitcherChoice?> showAccountSwitcher(
   return showAppBottomSheet<AccountSwitcherChoice>(
     context,
     title: strings.switchAccount,
-    builder: (context) => ListView(
-      shrinkWrap: true,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      children: [
-        AppSection(children: [
-          for (final account in accounts)
-            Builder(builder: (context) {
-              final displayName = account.screenName.trim();
-              final isCurrent = account.uid == activeUid;
-              final showUidSubtitle =
-                  displayName.isNotEmpty && displayName != account.uid;
-              return Semantics(
-                selected: isCurrent,
-                child: AppRow(
-                  leading: CachedAvatar(radius: 20, url: account.avatarUrl),
-                  title: displayName.isEmpty ? account.uid : displayName,
-                  subtitle: showUidSubtitle ? '@${account.uid}' : null,
-                  value: isCurrent ? strings.currentAccount : null,
-                  trailing: isCurrent
-                      ? Icon(Icons.check,
-                          color: Theme.of(context).colorScheme.primary)
-                      : null,
-                  showChevron: false,
-                  haptic: false,
-                  onTap: () {
-                    unawaited(AppHaptics.selection(context));
-                    Navigator.of(context)
-                        .pop<AccountSwitcherChoice>((account: account));
-                  },
-                ),
-              );
-            }),
-          AppRow(
-            icon: Icons.add,
-            title: strings.addAccount,
-            showChevron: false,
-            haptic: false,
-            onTap: () {
-              unawaited(AppHaptics.selection(context));
-              Navigator.of(context).pop<AccountSwitcherChoice>((account: null));
-            },
-          ),
-        ]),
-      ],
+    builder: (context) => AppSheetBody(
+      child: AppSection(children: [
+        for (final account in accounts)
+          Builder(builder: (context) {
+            final displayName = account.screenName.trim();
+            final isCurrent = account.uid == activeUid;
+            final showUidSubtitle =
+                displayName.isNotEmpty && displayName != account.uid;
+            return Semantics(
+              selected: isCurrent,
+              child: AppRow(
+                leading: CachedAvatar(radius: 20, url: account.avatarUrl),
+                title: displayName.isEmpty ? account.uid : displayName,
+                subtitle: showUidSubtitle ? '@${account.uid}' : null,
+                value: isCurrent ? strings.currentAccount : null,
+                trailing: isCurrent
+                    ? Icon(Icons.check,
+                        color: Theme.of(context).colorScheme.primary)
+                    : null,
+                showChevron: false,
+                haptic: false,
+                onTap: () {
+                  unawaited(AppHaptics.selection(context));
+                  Navigator.of(context)
+                      .pop<AccountSwitcherChoice>((account: account));
+                },
+              ),
+            );
+          }),
+        AppRow(
+          icon: Icons.add,
+          title: strings.addAccount,
+          showChevron: false,
+          haptic: false,
+          onTap: () {
+            unawaited(AppHaptics.selection(context));
+            Navigator.of(context).pop<AccountSwitcherChoice>((account: null));
+          },
+        ),
+      ]),
     ),
   );
 }

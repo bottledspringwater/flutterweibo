@@ -6,13 +6,15 @@ const appPageGutter = 16.0;
 const appCardInnerHorizontal = 14.0;
 const appSectionGap = 18.0;
 const appTopBarEdgeInset = 8.0;
+const appMicroRadius = 4.0;
 const appMediaThumbRadius = 8.0;
 const appBadgeRadius = 6.0;
+const appInnerRadius = 12.0;
 const appComposerRadius = 22.0;
 const appCardRadius = 16.0;
 const appSheetRadius = 22.0;
 const appDialogRadius = 20.0;
-const appInputRadius = 12.0;
+const appInputRadius = appInnerRadius;
 const appCapsuleRadius = 999.0;
 const appDividerThickness = 0.5;
 const appCardDividerThickness = 0.8;
@@ -108,6 +110,23 @@ ThemeData buildAppTheme(Brightness brightness, {bool pureBlack = false}) {
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       scrolledUnderElevation: 0,
+      titleTextStyle: TextStyle(
+        color: colors.onSurface,
+        fontSize: 17,
+        fontWeight: FontWeight.w600,
+        height: 1.25,
+      ),
+    ),
+    actionIconTheme: ActionIconThemeData(
+      backButtonIconBuilder: (_) =>
+          const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+      closeButtonIconBuilder: (_) => const Icon(Icons.close_rounded, size: 22),
+    ),
+    checkboxTheme: const CheckboxThemeData(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(5)),
+      ),
+      visualDensity: VisualDensity.compact,
     ),
     cardTheme: CardThemeData(
       margin: EdgeInsets.zero,

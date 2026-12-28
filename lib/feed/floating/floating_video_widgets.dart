@@ -50,7 +50,7 @@ class FloatingMiniIconButton extends StatelessWidget {
         label: tooltip,
         button: true,
         child: AppPressable(
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(appCapsuleRadius),
           haptic: true,
           onPressed: onPressed,
           child: SizedBox.square(

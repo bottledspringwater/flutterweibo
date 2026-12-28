@@ -286,7 +286,7 @@ class _MembersListState extends State<_MembersList> {
     final strings = AppLocalizations.of(context)!;
     final members = _members.values.toList();
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppPageBar(
         title: SafeEmojiText(widget.title),
         actions: [
           if (_canEditGroup)

@@ -31,8 +31,12 @@ double messagesReadingBottomInset(
   return 12 +
       math.max(
         paddingBottom,
-        MediaQuery.viewPaddingOf(context).bottom +
-            GlassBottomNavigation.overlayClearance,
+        GlassBottomNavigation.effectiveHeightOf(
+          context,
+          useViewPadding: true,
+          nativeCornerRadiusDp:
+              AdaptiveShellLayoutScope.displayCornerRadiusDpOf(context),
+        ),
       );
 }
 
@@ -320,7 +324,7 @@ class MessagesPageScaffold extends StatelessWidget {
     return StatusBarScrollToTop(
       controller: scrollController,
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppPageBar(
           title: UiText(title),
           actions: [
             if (filters != null)

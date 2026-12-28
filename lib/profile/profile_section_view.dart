@@ -22,7 +22,6 @@ import 'profile_section_controller.dart';
 import 'profile_cache.dart';
 import '../reading/reading_history.dart';
 import '../reading/reading_position.dart';
-import '../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import '../ui/app_ui.dart';
 
 enum _AlbumPreviewAction { original, fullImage }
@@ -348,10 +347,11 @@ class _ProfileSectionPageViewState extends State<ProfileSectionPageView> {
           valueListenable: _cache!.store.owner,
           builder: (_, owner, __) => owner == _cache!.owner
               ? _body(context)
-              : Scaffold(appBar: AppBar()));
+              : Scaffold(appBar: AppPageBar()));
 
   Widget _body(BuildContext context) => Scaffold(
-      appBar: AppBar(title: Text(profileSectionLabel(context, widget.section))),
+      appBar:
+          AppPageBar(title: Text(profileSectionLabel(context, widget.section))),
       body: AnimatedBuilder(
           animation: _state,
           builder: (context, _) => AppRefreshIndicator(

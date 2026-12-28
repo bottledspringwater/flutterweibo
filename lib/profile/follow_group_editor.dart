@@ -354,7 +354,7 @@ class _UserFollowGroupsSheetState extends State<_UserFollowGroupsSheet> {
           if (_loading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 32),
-              child: Center(child: CircularProgressIndicator()),
+              child: AppLoadingIndicator.centered(),
             )
           else if (_loadError != null)
             AppStateView(

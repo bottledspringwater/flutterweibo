@@ -9,8 +9,6 @@ import '../profile/profile_navigation.dart';
 import '../reading/cached_image.dart';
 import '../reading/reading_history.dart';
 import '../reading/reading_store.dart';
-import '../ui/app_theme_data.dart'
-    show appCardDividerColor, appCardDividerThickness, appInputRadius;
 import '../ui/app_ui.dart';
 import 'card/post_body_text.dart';
 import 'card/post_card_actions.dart';
@@ -71,6 +69,14 @@ class _PostCardState extends State<PostCard>
   ReadingStore? _audienceStore;
   final _hydratedMediaPosts = <String, WeiboPost>{};
   final _hydratingMediaFutures = <String, Future<WeiboPost?>>{};
+
+  void _ownerChanged() {
+    _clearMedia();
+    if (widget.post.feedContext != null ||
+        widget.metadataFallback?.feedContext != null) {
+      setState(() {});
+    }
+  }
 
   void _clearMedia() {
     _hydratedMediaPosts.clear();
@@ -224,12 +230,12 @@ class _PostCardState extends State<PostCard>
   void _listenToStore(ReadingStore? store, {required bool add}) {
     if (store == null) return;
     if (add) {
-      store.owner.addListener(_clearMedia);
+      store.owner.addListener(_ownerChanged);
       store.audiences.addListener(_audiencesChanged);
       store.pins.addListener(_pinsChanged);
       store.favorites.addListener(_favoritesChanged);
     } else {
-      store.owner.removeListener(_clearMedia);
+      store.owner.removeListener(_ownerChanged);
       store.audiences.removeListener(_audiencesChanged);
       store.pins.removeListener(_pinsChanged);
       store.favorites.removeListener(_favoritesChanged);
@@ -409,22 +415,24 @@ class _PostCardState extends State<PostCard>
                   valueListenable: FeedActionsSettings.enabled,
                   builder: (context, actionsEnabled, _) {
                     final showActions = widget.showMetrics && actionsEnabled;
+                    final topBadges = buildPostCardTopBadges(context,
+                        post: post,
+                        fallback: fallback,
+                        pinned: pinned,
+                        scope: scope,
+                        strings: strings,
+                        ownerUid: _audienceStore?.owner.value,
+                        getJson: getJson);
                     return Padding(
                         padding: EdgeInsets.fromLTRB(
-                            16, 14, 16, showActions ? 0 : 14),
+                            appPageGutter,
+                            topBadges != null ? 10 : 14,
+                            appPageGutter,
+                            showActions ? 0 : 14),
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              if (buildPostCardTopBadges(context,
-                                      post: post,
-                                      fallback: fallback,
-                                      pinned: pinned,
-                                      scope: scope,
-                                      strings: strings,
-                                      ownerUid: _audienceStore?.owner.value,
-                                      getJson: getJson)
-                                  case final topBadges?)
-                                topBadges,
+                              if (topBadges != null) topBadges,
                               Row(children: [
                                 GestureDetector(
                                     behavior: HitTestBehavior.opaque,
@@ -478,7 +486,7 @@ class _PostCardState extends State<PostCard>
                               if (post.text.isNotEmpty ||
                                   (widget.showFullTextLink && post.isLongText))
                                 Padding(
-                                    padding: const EdgeInsets.only(top: 14),
+                                    padding: const EdgeInsets.only(top: 12),
                                     child: _postText(
                                       post,
                                       const TextStyle(
@@ -495,7 +503,7 @@ class _PostCardState extends State<PostCard>
                               if (ownLive case final live?)
                                 PostLiveCard(live: live),
                               if (ownMedia.isNotEmpty)
-                                _media(post, ownMedia, top: 12),
+                                _media(post, ownMedia, top: 10),
                               if (post.retweet case final retweet?)
                                 AppLongPressDetector(
                                     behavior: HitTestBehavior.opaque,
@@ -505,7 +513,7 @@ class _PostCardState extends State<PostCard>
                                         : () => onOpenRetweet!(retweet),
                                     child: Container(
                                       width: double.infinity,
-                                      margin: const EdgeInsets.only(top: 12),
+                                      margin: const EdgeInsets.only(top: 10),
                                       padding: const EdgeInsets.all(12),
                                       decoration: BoxDecoration(
                                           color: theme
@@ -514,7 +522,7 @@ class _PostCardState extends State<PostCard>
                                               appSurfaceBorder(
                                                   theme.colorScheme)),
                                           borderRadius: BorderRadius.circular(
-                                              appInputRadius)),
+                                              appInnerRadius)),
                                       child: Column(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
@@ -562,7 +570,7 @@ class _PostCardState extends State<PostCard>
                               if (widget.detailLayout &&
                                   (metadata.isNotEmpty || edited))
                                 Padding(
-                                  padding: const EdgeInsets.only(top: 12),
+                                  padding: const EdgeInsets.only(top: 10),
                                   child: metadataLine(theme.textTheme.bodySmall
                                       ?.copyWith(color: muted)),
                                 ),

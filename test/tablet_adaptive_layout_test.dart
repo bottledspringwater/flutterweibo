@@ -163,7 +163,10 @@ void main() {
 
         expect(find.byType(GlassBottomNavigation), findsOneWidget);
         expect(find.byType(AdaptiveShellRail), findsNothing);
-        expect(bottomInset, 16.0 + GlassBottomNavigation.overlayClearance);
+        final navRect = tester.getRect(find.byType(GlassBottomNavigation));
+        expect(bottomInset, closeTo(navRect.height, 0.1));
+        expect(
+            bottomInset, lessThan(16.0 + GlassBottomNavigation.overlayClearance));
         expect(tester.getSize(find.byType(PostCard).first).width, size.width);
         expect(tester.takeException(), isNull);
       },

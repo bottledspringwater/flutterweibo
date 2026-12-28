@@ -190,7 +190,7 @@ class _DiagnosticReportPageState extends State<DiagnosticReportPage> {
         lookupAppLocalizations(
             Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
     return Scaffold(
-      appBar: AppBar(title: Text(strings.settingsRuntimeDiagnostics)),
+      appBar: AppPageBar(title: Text(strings.settingsRuntimeDiagnostics)),
       body: SafeArea(
         top: false,
         child: ListView(

@@ -234,7 +234,7 @@ extension ShellSettingsSheets on ClientShellController {
           return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                AppRow(title: strings.settingsBodyTextSize),
+                AppRow(icon: Icons.format_size_rounded, title: strings.settingsBodyTextSize),
                 AppSwitchRow(
                     title: strings.settingsFollowSystemTextSize,
                     value: followsSystem,
@@ -488,8 +488,8 @@ extension ShellSettingsSheets on ClientShellController {
           onTap: () => showAppBottomSheet<void>(
             context,
             title: strings.settingsReadingPosition,
-            builder: (_) => SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            builder: (_) => AppSheetBody(
+              child: AppSection(children: [
                 for (final (option, label) in [
                   (ReadingPositionOption.home, strings.settingsHomeReadingPosition),
                   (ReadingPositionOption.profileRecording, strings.settingsProfileRecording),

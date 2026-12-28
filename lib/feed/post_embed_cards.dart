@@ -4,7 +4,6 @@ import '../detail/article_reader_page.dart';
 import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/cached_image.dart';
-import '../ui/app_theme_data.dart' show appDividerThickness, appInputRadius;
 import '../ui/app_ui.dart';
 import 'feed_data.dart';
 import 'weibo_live_api.dart' show localizeWeiboMediaTitle;
@@ -256,7 +255,7 @@ class PostEmbedSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    const radius = BorderRadius.all(Radius.circular(appInputRadius));
+    const radius = BorderRadius.all(Radius.circular(appInnerRadius));
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: AppPressable(

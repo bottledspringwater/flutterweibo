@@ -213,7 +213,7 @@ class _OfficialProfilePageState extends State<OfficialProfilePage> {
           '10': strings.officialProfileRelWidowed,
         };
         return Scaffold(
-            appBar: AppBar(
+            appBar: AppPageBar(
                 title: Text(strings.officialProfileTitle),
                 bottom: settings.loading || settings.saving
                     ? const PreferredSize(

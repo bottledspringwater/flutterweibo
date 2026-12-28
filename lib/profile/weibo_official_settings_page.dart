@@ -100,7 +100,7 @@ class _WeiboOfficialSettingsPageState extends State<WeiboOfficialSettingsPage> {
         }
 
         return Scaffold(
-          appBar: AppBar(
+          appBar: AppPageBar(
             title: Text(s.officialSettingsTitle),
             actions: [
               IconButton(

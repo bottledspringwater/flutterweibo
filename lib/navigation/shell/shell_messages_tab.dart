@@ -153,9 +153,9 @@ extension ShellMessagesTab on ClientShellController {
     final number = numbers.any((count) => count == null)
         ? null
         : numbers.fold<int>(0, (sum, count) => sum + count!);
-    return Badge(
+    return AppUnreadBadge(
       isLabelVisible: pending.isNotEmpty,
-      label: number == null ? null : Text(number > 99 ? '99+' : '$number'),
+      count: number,
       child: label,
     );
   }

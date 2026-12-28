@@ -339,7 +339,7 @@ void main() {
   });
 
   testWidgets(
-      'grouped repost header aligns 13sp label and compact capsule symmetrically at 14px',
+      'grouped repost header aligns 13sp label and compact capsule symmetrically at 16px',
       (tester) async {
     const original = WeiboPost(id: '20', author: '原作者', text: '原帖正文');
     const reposts = [
@@ -377,9 +377,7 @@ void main() {
     expect(buttonRichText.text.style?.fontSize, 13);
     expect(buttonRichText.text.style?.fontWeight, FontWeight.w500);
 
-    final cardRect = tester.getRect(
-      find.ancestor(of: header, matching: find.byType(Card)).first,
-    );
+    final cardRect = tester.getRect(find.byType(GroupedRepostCard));
     final headerRect = tester.getRect(header);
     final expandTextRect = tester.getRect(expandText);
     final expandMaterialRect = tester.getRect(
@@ -389,8 +387,8 @@ void main() {
         lessThanOrEqualTo(1.0));
     expect((headerRect.center.dy - expandMaterialRect.center.dy).abs(),
         lessThanOrEqualTo(1.0));
-    expect(headerRect.left - cardRect.left, closeTo(14.0, 0.5));
-    expect(cardRect.right - expandMaterialRect.right, closeTo(14.0, 0.5));
+    expect(headerRect.left - cardRect.left, closeTo(16.0, 0.5));
+    expect(cardRect.right - expandMaterialRect.right, closeTo(16.0, 0.5));
 
     await tester.tap(button);
     await tester.pumpAndSettle();
@@ -399,7 +397,7 @@ void main() {
     final collapseMaterialRect = tester.getRect(
       find.descendant(of: button, matching: find.byType(Material)).first,
     );
-    expect(cardRect.right - collapseMaterialRect.right, closeTo(14.0, 0.5));
+    expect(cardRect.right - collapseMaterialRect.right, closeTo(16.0, 0.5));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -404,10 +404,7 @@ class _PostSharePageState extends State<PostSharePage> {
       },
       child: Scaffold(
         backgroundColor: scheme.surface,
-        appBar: AppBar(
-          surfaceTintColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-          backgroundColor: scheme.surface,
+        appBar: AppPageBar(
           leading: IconButton(
             tooltip: strings.posterClose,
             icon: _closeIcon,

@@ -48,7 +48,7 @@ void main() {
         of: find.byType(BottomSheet), matching: find.text(label));
     await tester.tap(find.byTooltip('Audience'));
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
     for (final option in ['Public', 'Followers', 'Friends circle', 'Only me']) {
       expect(sheetOption(option), findsOneWidget);
     }

@@ -148,7 +148,8 @@ class PostShareOptionsSheet extends StatelessWidget {
   final AppLocalizations strings;
   final PosterOptionUpdater onUpdate;
 
-  static const _sheetPadding = EdgeInsets.fromLTRB(16, 0, 16, 12);
+  static const _sheetPadding =
+      EdgeInsets.fromLTRB(appPageGutter, 0, appPageGutter, 12);
   static const _titlePadding = EdgeInsets.fromLTRB(12, 0, 12, 8);
   static const _swatchesPadding = EdgeInsets.fromLTRB(8, 0, 8, 12);
   static const _swatchPlaceholder = SizedBox(width: 20, height: 20);
@@ -161,7 +162,7 @@ class PostShareOptionsSheet extends StatelessWidget {
           : PosterBackground.white;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
+  Widget build(BuildContext context) => AppSheetBody(
         padding: _sheetPadding,
         child: ValueListenableBuilder<PosterOptions>(
           valueListenable: optionsListenable,

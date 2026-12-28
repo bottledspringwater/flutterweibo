@@ -7,8 +7,7 @@ import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../messages/chat_api.dart';
 import '../reading/cached_image.dart';
-import '../ui/app_haptics.dart';
-import '../ui/app_section.dart';
+import '../ui/app_ui.dart';
 
 /// A separate explicit send step; selecting a recipient never transmits content.
 class ChatSharePage extends StatefulWidget {
@@ -71,13 +70,11 @@ class _ChatSharePageState extends State<ChatSharePage> {
     return PopScope(
         canPop: !_sending,
         child: Scaffold(
-          appBar: AppBar(title: Text(strings.share), actions: [
+          appBar: AppPageBar(title: Text(strings.share), actions: [
             TextButton(
                 onPressed: _sending || _attempted ? null : _send,
                 child: _sending
-                    ? const SizedBox.square(
-                        dimension: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2))
+                    ? const AppLoadingIndicator.inline(size: 18)
                     : const UiText(Copy.send)),
           ]),
           body: SafeArea(

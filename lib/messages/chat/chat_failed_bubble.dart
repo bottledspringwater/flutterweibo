@@ -78,10 +78,7 @@ class ChatFailedBubble extends StatelessWidget {
             if (item.retrying)
               const Padding(
                 padding: EdgeInsets.all(12),
-                child: SizedBox.square(
-                  dimension: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
+                child: AppLoadingIndicator.inline(size: 20),
               )
             else
               IconButton(
@@ -95,12 +92,9 @@ class ChatFailedBubble extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Container(
+                  AppCardSurface(
                     padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: colors.primaryContainer,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
+                    color: colors.primaryContainer,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [

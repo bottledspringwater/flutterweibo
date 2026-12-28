@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
+import '../ui/app_ui.dart';
 import '../detail/original_post_draft.dart';
 import '../diagnostics/diagnostic_log.dart';
 import '../emoji/emoji_catalog_store.dart';
@@ -207,7 +208,7 @@ class _FeedProbePageState extends FeedProbePageState {
   }
 
   Widget _buildLanding(BuildContext context) => !landingReady
-      ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+      ? const Scaffold(body: AppLoadingIndicator.centered())
       : ClientShell(
           key: systemShellKey,
           appUpdater: _appUpdater,

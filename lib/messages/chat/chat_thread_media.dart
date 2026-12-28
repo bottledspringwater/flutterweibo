@@ -19,7 +19,6 @@ import '../../reading/cached_image.dart';
 import '../../reading/media_cache.dart';
 import '../../reading/reading_history.dart';
 import '../../reading/reading_store.dart';
-import '../../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import '../../ui/app_ui.dart';
 import '../chat_api.dart';
 import '../chat_attachment_viewer.dart';

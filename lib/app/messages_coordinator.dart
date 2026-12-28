@@ -80,7 +80,7 @@ mixin MessagesCoordinator
         (restoring ||
             accountSession.status == AccountStatus.restoring ||
             changingSession)) {
-      return withLeadingItems(const Center(child: CircularProgressIndicator()));
+      return withLeadingItems(const AppLoadingIndicator.centered());
     }
     final actions = PostActions.maybeOf(context);
     if (uid == null || actions == null) {
@@ -304,7 +304,7 @@ mixin MessagesCoordinator
     final target = await Navigator.of(sourceContext)
         .push<({ChatConversation chat, ChatApi api})>(MaterialPageRoute(
             builder: (pageContext) => Scaffold(
-                appBar: AppBar(title: Text(strings.shareChooseChat)),
+                appBar: AppPageBar(title: Text(strings.shareChooseChat)),
                 body: buildChats(pageContext, null, const [],
                     onSelected: (chat, api) async {
                   Navigator.of(pageContext).pop((chat: chat, api: api));
@@ -334,7 +334,7 @@ mixin MessagesCoordinator
     bool enableReturnToReading = true,
   }) {
     if (messageUid == null && (restoring || changingSession)) {
-      return const Center(child: CircularProgressIndicator());
+      return const AppLoadingIndicator.centered();
     }
     return _notificationPage(kind,
         mentions: kind == MessageKind.reposts,

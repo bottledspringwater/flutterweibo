@@ -4,7 +4,6 @@ import '../../messages/chat_links.dart';
 import '../../navigation/tab_page_controller.dart';
 import '../../l10n/app_localizations.dart';
 import '../../ui/app_ui.dart';
-import '../../ui/app_theme_data.dart' show appCapsuleRadius;
 import 'package:material_ui/material_ui.dart';
 import '../../emoji/safe_emoji_text.dart';
 import '../hot_search_api.dart';

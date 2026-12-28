@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/settings/official_blocking.dart';
 import 'package:flutterweibo/settings/official_blocking_page.dart';
+import 'package:flutterweibo/ui/app_ui.dart';
 
 void main() {
   testWidgets(
@@ -106,7 +107,7 @@ void main() {
         'hello');
     expect(
         tester
-            .widgetList<CheckboxListTile>(find.byType(CheckboxListTile))
+            .widgetList<AppCheckboxRow>(find.byType(AppCheckboxRow))
             .map((w) => w.value),
         [false, true]);
     expect(attempts, 1);

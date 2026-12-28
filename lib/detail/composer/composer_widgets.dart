@@ -14,8 +14,6 @@ import 'package:flutterweibo/emoji/safe_emoji_text.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/ui_text.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
-import 'package:flutterweibo/ui/app_theme_data.dart'
-    show appCapsuleRadius, appInputRadius;
 import 'package:flutterweibo/ui/app_ui.dart';
 
 String formatComposerPhotoSize(int bytes) {

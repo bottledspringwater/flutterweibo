@@ -115,10 +115,7 @@ class SubCommentInputBar extends StatelessWidget {
   static const _sendGap = SizedBox(width: 6);
   static const _sendKey = ValueKey('sub-comment-send');
   static const _sendIcon = Icon(Icons.arrow_upward_rounded, size: 22);
-  static const _sendingIndicator = SizedBox.square(
-    dimension: 18,
-    child: CircularProgressIndicator(strokeWidth: 2),
-  );
+  static const _sendingIndicator = AppLoadingIndicator.inline(size: 18);
 
   @override
   Widget build(BuildContext context) {
@@ -287,10 +284,7 @@ class SubCommentChainScrollView extends StatelessWidget {
   static const _connectorPadding = EdgeInsetsDirectional.only(start: 31);
   static const _footerPadding = EdgeInsets.fromLTRB(16, 8, 16, 16);
   static const _loadMoreKey = ValueKey('sub-comment-chain-load-more');
-  static const _loadMoreSpinner = SizedBox.square(
-    dimension: 14,
-    child: CircularProgressIndicator(strokeWidth: 2),
-  );
+  static const _loadMoreSpinner = AppLoadingIndicator.inline(size: 14);
   static const _loadMoreIcon = Icon(Icons.unfold_more_rounded, size: 18);
   static const _footnoteGap = SizedBox(height: 4);
 

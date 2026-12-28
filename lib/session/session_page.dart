@@ -456,7 +456,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
           if (didPop) _finishFlow();
         },
         child: Scaffold(
-          appBar: AppBar(
+          appBar: AppPageBar(
             title: UiText(widget.session.site == WeiboSite.mobile
                 ? Copy.logInToWeibo2
                 : Copy.desktopWeiboLogin),
@@ -465,8 +465,8 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
                 ListenableBuilder(
                   listenable: _diagnosticSwitch,
                   builder: (context, _) => IconButton(
-                    tooltip: sessionDiagnosticTitle(
-                        context, _diagnosticSwitch.mode),
+                    tooltip:
+                        sessionDiagnosticTitle(context, _diagnosticSwitch.mode),
                     onPressed: _web == null ? null : _showDiagnostics,
                     icon: const Icon(Icons.bug_report_outlined),
                   ),

@@ -41,7 +41,7 @@ class _OfficialPreferencesPageState extends State<OfficialPreferencesPage> {
         builder: (context, _) {
           final strings = _stringsOf(context);
           return Scaffold(
-            appBar: AppBar(
+            appBar: AppPageBar(
               title: Text(strings.officialPrefsTitle),
               bottom: widget.settings.loading
                   ? const PreferredSize(

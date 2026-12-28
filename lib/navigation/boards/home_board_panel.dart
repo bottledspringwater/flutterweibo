@@ -8,7 +8,6 @@ import 'package:flutterweibo/feed/home_boards.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/navigation/boards/home_style_tabs.dart'
     show homeBoardLabel;
-import 'package:flutterweibo/ui/app_theme_data.dart' show appInputRadius;
 import 'package:flutterweibo/ui/app_ui.dart';
 
 class HomeBoardPanel extends StatelessWidget {

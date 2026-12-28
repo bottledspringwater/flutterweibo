@@ -12,6 +12,7 @@ import '../../reading/reading_store.dart';
 import '../../widgets/status_bar_scroll_to_top.dart';
 import '../follow_groups.dart';
 
+import '../../ui/app_ui.dart';
 import 'group_account_view.dart';
 
 class FollowGroupTimeline extends StatelessWidget {
@@ -108,7 +109,7 @@ class _TimelineBodyState extends State<_TimelineBody> {
   Widget build(BuildContext context) => StatusBarScrollToTop(
         controller: () => _scroll,
         child: Scaffold(
-          appBar: AppBar(
+          appBar: AppPageBar(
               title: SafeEmojiText(followGroupLabel(context, widget.group))),
           body: FeedList(
             scrollController: _scroll,

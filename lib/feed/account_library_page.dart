@@ -481,7 +481,7 @@ class _AccountLibraryPageState extends State<AccountLibraryPage> {
     return StatusBarScrollToTop(
         controller: () => _range(_tab).scroll,
         child: Scaffold(
-            appBar: AppBar(
+            appBar: AppPageBar(
                 title: const UiText(Copy.bookmarksAndLikes),
                 actions: [
                   if (_tab == AccountLibraryTab.favorites &&

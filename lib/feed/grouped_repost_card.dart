@@ -9,8 +9,6 @@ import '../l10n/ui_text.dart';
 import '../profile/profile_navigation.dart';
 import '../reading/cached_image.dart';
 import '../ui/app_ui.dart';
-import '../ui/app_theme_data.dart'
-    show appCardDividerColor, appCardDividerThickness, appInputRadius;
 import 'feed_data.dart';
 import 'filtered_content.dart';
 import 'keyword_filters.dart';
@@ -84,7 +82,7 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
           onPressed: open == null ? null : () => open(post),
           child: Padding(
             padding: const EdgeInsets.symmetric(
-                horizontal: appCardInnerHorizontal, vertical: 8),
+                horizontal: appPageGutter, vertical: 6),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -166,76 +164,89 @@ class _GroupedRepostCardState extends State<GroupedRepostCard> {
     final open = widget.onOpen;
     final count =
         visiblePosts.isEmpty ? widget.posts.length : visiblePosts.length;
-    final content = Padding(
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-      child: AppSection(children: [
-        Padding(
-          padding:
-              const EdgeInsets.symmetric(horizontal: appCardInnerHorizontal),
-          child: OverflowBar(
-            alignment: MainAxisAlignment.spaceBetween,
-            overflowAlignment: OverflowBarAlignment.end,
-            spacing: 8,
-            overflowSpacing: 4,
-            children: [
-              Text(
-                strings.groupedRepostCount(count),
-                style:
-                    headerTextStyle.copyWith(color: colors.onSurfaceVariant),
-              ),
-              TextButton(
-                style: TextButton.styleFrom(
-                  textStyle: headerTextStyle,
-                  foregroundColor: colors.primary,
-                  backgroundColor: colors.primary.withValues(
-                    alpha: theme.brightness == Brightness.dark ? .16 : .10,
+    final content = DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(
+            bottom: BorderSide(
+                color: appCardDividerColor(theme),
+                width: appCardDividerThickness)),
+      ),
+      child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  appPageGutter, 10, appPageGutter, 6),
+              child: OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.end,
+                spacing: 8,
+                overflowSpacing: 4,
+                children: [
+                  Text(
+                    strings.groupedRepostCount(count),
+                    style: headerTextStyle.copyWith(
+                        color: colors.onSurfaceVariant),
                   ),
-                  shape: const StadiumBorder(),
-                  minimumSize: const Size(48, 28),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 11, vertical: 5),
-                  visualDensity: VisualDensity.standard,
-                ),
-                onPressed: () {
-                  unawaited(AppHaptics.tap(context));
-                  setState(() => _expanded = !_expanded);
-                },
-                child: Text(_expanded
-                    ? strings.groupedRepostCollapse
-                    : strings.groupedRepostExpand),
-              ),
-            ],
-          ),
-        ),
-        if (_expanded)
-          for (final post in widget.posts) widget.buildPost(post)
-        else ...[
-          for (final post in widget.posts) _reposter(context, post),
-          Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 8),
-            child: Material(
-              color: theme.colorScheme.surfaceContainerLow,
-              shape: RoundedRectangleBorder(
-                side: BorderSide(
-                    color: appCardDividerColor(theme),
-                    width: appCardDividerThickness),
-                borderRadius: BorderRadius.circular(appInputRadius),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: PostCard(
-                post: original,
-                showBottomDivider: false,
-                showMetrics: false,
-                timelineImages: true,
-                showFullTextLink: true,
-                getJson: widget.getJson,
-                onOpen: open == null ? null : () => open(original),
-                onOpenRetweet: open,
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      textStyle: headerTextStyle,
+                      foregroundColor: colors.primary,
+                      backgroundColor: colors.primary.withValues(
+                        alpha: theme.brightness == Brightness.dark ? .16 : .10,
+                      ),
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size(48, 28),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 5),
+                      visualDensity: VisualDensity.standard,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: () {
+                      unawaited(AppHaptics.tap(context));
+                      setState(() => _expanded = !_expanded);
+                    },
+                    child: Text(_expanded
+                        ? strings.groupedRepostCollapse
+                        : strings.groupedRepostExpand),
+                  ),
+                ],
               ),
             ),
-          ),
-        ],
-      ]),
+            if (_expanded)
+              for (final post in widget.posts) widget.buildPost(post)
+            else ...[
+              for (final post in widget.posts) _reposter(context, post),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                    appPageGutter, 6, appPageGutter, 14),
+                child: Material(
+                  color: colors.surfaceContainerLow,
+                  shape: RoundedRectangleBorder(
+                    side: BorderSide(
+                        color: appIsAmoled(colors)
+                            ? colors.outlineVariant
+                            : appCardDividerColor(theme),
+                        width: appDividerThickness),
+                    borderRadius: BorderRadius.circular(appInnerRadius),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: PostCard(
+                    post: original,
+                    showBottomDivider: false,
+                    showMetrics: false,
+                    timelineImages: true,
+                    showFullTextLink: true,
+                    getJson: widget.getJson,
+                    onOpen: open == null ? null : () => open(original),
+                    onOpenRetweet: open,
+                  ),
+                ),
+              ),
+            ],
+          ]),
     );
     if (visiblePosts.isNotEmpty) return content;
     return FilteredContent(

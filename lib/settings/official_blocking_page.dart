@@ -95,7 +95,7 @@ class _OfficialBlockingPageState extends State<OfficialBlockingPage> {
               ? strings.officialBlockingRemoveKeywordAction
               : strings.unblockUser;
           return Scaffold(
-            appBar: AppBar(
+            appBar: AppPageBar(
                 title: Text(_words
                     ? strings.officialBlockingKeywordsTitle
                     : strings.officialBlockingPostsTitle)),

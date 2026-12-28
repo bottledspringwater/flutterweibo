@@ -9,6 +9,7 @@ import '../../navigation/glass_bottom_navigation.dart'
     show GlassBottomNavigation;
 import '../../reading/reading_position.dart';
 import '../../ui/app_ui.dart';
+import '../../ui/responsive_reading_layout.dart' show AdaptiveShellLayoutScope;
 import '../profile_page.dart';
 import 'profile_pinned_sliver.dart';
 
@@ -21,8 +22,12 @@ double profileReadingBottomInset(
   return 12 +
       math.max(
         paddingBottom,
-        MediaQuery.viewPaddingOf(context).bottom +
-            GlassBottomNavigation.overlayClearance,
+        GlassBottomNavigation.effectiveHeightOf(
+          context,
+          useViewPadding: true,
+          nativeCornerRadiusDp:
+              AdaptiveShellLayoutScope.displayCornerRadiusDpOf(context),
+        ),
       );
 }
 

@@ -7,6 +7,68 @@ import 'app_haptics.dart';
 import 'app_pressable.dart';
 import 'app_theme_data.dart';
 
+class AppCardSurface extends StatelessWidget {
+  const AppCardSurface({
+    super.key,
+    required this.child,
+    this.color,
+    this.radius = appCardRadius,
+    this.padding,
+    this.margin,
+    this.border,
+    this.clipBehavior = Clip.antiAlias,
+  });
+
+  final Widget child;
+  final Color? color;
+  final double radius;
+  final EdgeInsetsGeometry? padding, margin;
+  final BorderSide? border;
+  final Clip clipBehavior;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final box = DecoratedBox(
+      decoration: BoxDecoration(
+        color: color ?? colors.surfaceContainerLow,
+        borderRadius: BorderRadius.all(Radius.circular(radius)),
+        border: Border.fromBorderSide(border ?? appSurfaceBorder(colors)),
+      ),
+      child: padding == null ? child : Padding(padding: padding!, child: child),
+    );
+    final clipped = clipBehavior == Clip.none
+        ? box
+        : ClipRRect(
+            borderRadius: BorderRadius.all(Radius.circular(radius)),
+            clipBehavior: clipBehavior,
+            child: box,
+          );
+    return margin == null ? clipped : Padding(padding: margin!, child: clipped);
+  }
+}
+
+class AppSectionFootnote extends StatelessWidget {
+  const AppSectionFootnote(this.text, {super.key, this.padding});
+
+  final String text;
+  final EdgeInsetsGeometry? padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: padding ?? const EdgeInsetsDirectional.fromSTEB(14, 8, 14, 4),
+      child: SafeEmojiText(
+        text,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
 class AppSection extends StatelessWidget {
   const AppSection({super.key, this.title, required this.children});
 
@@ -223,13 +285,12 @@ class AppSwitchRow extends StatelessWidget {
 }
 
 class AppCheckboxRow extends StatelessWidget {
-  final EdgeInsetsGeometry contentPadding;
+  final EdgeInsetsGeometry? contentPadding;
   final Widget? secondary;
   final ListTileControlAffinity controlAffinity;
 
   const AppCheckboxRow({
-    this.contentPadding =
-        const EdgeInsets.symmetric(horizontal: appCardInnerHorizontal),
+    this.contentPadding,
     this.secondary,
     this.controlAffinity = ListTileControlAffinity.platform,
     super.key,
@@ -246,21 +307,57 @@ class AppCheckboxRow extends StatelessWidget {
   final bool value;
   final ValueChanged<bool>? onChanged;
 
+  bool _leadingBox(TargetPlatform platform) => switch (controlAffinity) {
+        ListTileControlAffinity.leading => true,
+        ListTileControlAffinity.trailing => false,
+        ListTileControlAffinity.platform => switch (platform) {
+            TargetPlatform.iOS || TargetPlatform.macOS => true,
+            _ => false,
+          },
+      };
+
   @override
-  Widget build(BuildContext context) => CheckboxListTile(
-        contentPadding: contentPadding,
-        secondary: secondary,
-        controlAffinity: controlAffinity,
-        title: titleWidget ?? SafeEmojiText(title!),
-        subtitle: subtitle == null ? null : SafeEmojiText(subtitle!),
-        value: value,
-        onChanged: onChanged == null
-            ? null
-            : (checked) {
-                unawaited(AppHaptics.selection(context));
-                onChanged!(checked ?? false);
-              },
-      );
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final leadingBox = _leadingBox(theme.platform);
+    final box = ExcludeFocus(
+      child: ExcludeSemantics(
+        child: IgnorePointer(
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: Checkbox(
+              value: value,
+              onChanged: onChanged == null ? null : (_) {},
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ),
+      ),
+    );
+    return MergeSemantics(
+      child: Semantics(
+        checked: value,
+        enabled: onChanged != null,
+        child: AppRow(
+          padding: contentPadding,
+          leading: leadingBox ? box : secondary,
+          title: title,
+          titleWidget: titleWidget,
+          subtitle: subtitle,
+          trailing: leadingBox ? secondary : box,
+          showChevron: false,
+          haptic: false,
+          onTap: onChanged == null
+              ? null
+              : () {
+                  unawaited(AppHaptics.selection(context));
+                  onChanged!(!value);
+                },
+        ),
+      ),
+    );
+  }
 }
 
 class AppDisclosure extends StatefulWidget {

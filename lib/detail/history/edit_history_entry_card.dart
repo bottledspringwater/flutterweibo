@@ -13,7 +13,6 @@ import 'package:flutterweibo/l10n/ui_text.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
 import 'package:flutterweibo/reading/reading_text_settings.dart';
 import 'package:flutterweibo/sharing/post_share_poster.dart';
-import 'package:flutterweibo/ui/app_theme_data.dart' show appCardRadius;
 import 'package:flutterweibo/ui/app_ui.dart';
 
 final _imageExtension =

@@ -88,9 +88,16 @@ class DetailActionBar extends StatelessWidget {
             ),
             child: actions,
           );
-    return SafeArea(
-      top: false,
-      minimum: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+    return ValueListenableBuilder<double?>(
+      valueListenable: DisplayCornerRadius.listenable,
+      builder: (context, cornerRadiusDp, child) => Padding(
+        padding: resolveCircularCornerPillPadding(
+          MediaQuery.of(context),
+          platform: Theme.of(context).platform,
+          nativeCornerRadiusDp: cornerRadiusDp,
+        ),
+        child: child,
+      ),
       child: ValueListenableBuilder<DetailActionBarSide>(
         valueListenable: DetailActionBarSettings.side,
         child: surface,

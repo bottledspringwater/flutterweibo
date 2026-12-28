@@ -27,6 +27,7 @@ import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
 import 'package:flutterweibo/session/web_session.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
+import 'package:flutterweibo/ui/app_ui.dart' show AppPillButton;
 
 import 'web_session_test.dart' show MemoryCookieStore;
 
@@ -853,7 +854,7 @@ void main() {
       store.owner.value = '2';
       await tester.pump();
       expect(exportButton, findsNothing);
-      expect(find.byType(TextButton), findsNothing,
+      expect(find.byType(AppPillButton), findsNothing,
           reason: 'Retry cannot work for another account');
       await _awaitIo(tester, store.clearAccount('1'));
       await _settle(tester, () => !file.existsSync());
@@ -865,13 +866,13 @@ void main() {
       failFirst = true;
       await open(tester);
       await _settle(
-          tester, () => find.byType(TextButton).evaluate().isNotEmpty);
+          tester, () => find.byType(AppPillButton).evaluate().isNotEmpty);
       expect(exportButton, findsNothing);
-      await tester.tap(find.byType(TextButton));
+      await tester.tap(find.byType(AppPillButton));
       await tester.pump();
       await _settle(tester, () => exportButton.evaluate().isNotEmpty);
       expect(fetches, 2);
-      expect(find.byType(TextButton), findsNothing);
+      expect(find.byType(AppPillButton), findsNothing);
       await close(tester);
     });
   });

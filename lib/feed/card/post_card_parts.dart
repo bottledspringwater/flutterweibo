@@ -90,9 +90,11 @@ Widget postCardLabel(BuildContext context, IconData icon, String label) {
   final theme = Theme.of(context);
   final color = theme.colorScheme.onSurfaceVariant;
   return Row(mainAxisSize: MainAxisSize.min, children: [
-    Icon(icon, size: 14, color: color),
-    const SizedBox(width: 4),
-    Text(label, style: theme.textTheme.labelSmall?.copyWith(color: color)),
+    Icon(icon, size: 15, color: color),
+    const SizedBox(width: 5),
+    Text(label,
+        style: theme.textTheme.labelSmall
+            ?.copyWith(fontSize: 12, height: 1.25, color: color)),
   ]);
 }
 
@@ -261,18 +263,14 @@ Widget? buildPostCardTopBadges(
   required Future<Map<String, dynamic>> Function(Uri)? getJson,
 }) {
   var feedContext = post.feedContext ?? fallback?.feedContext;
-  if (feedContext != null) {
-    final own = feedContext.kind == PostFeedContextKind.unfollowedInFollowing &&
-        ownerUid != null &&
-        post.authorUid == ownerUid;
-    final duplicate = feedContext.label != null &&
-        (feedContext.label == scope ||
-            (pinned && feedContext.label == strings.postPinned));
-    if (own || duplicate) feedContext = null;
+  if (scope != null ||
+      (ownerUid != null && post.authorUid == ownerUid) ||
+      (pinned && feedContext?.label == strings.postPinned)) {
+    feedContext = null;
   }
   if (!pinned && scope == null && feedContext == null) return null;
   return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Wrap(spacing: 12, runSpacing: 4, children: [
         if (pinned)
           postCardLabel(context, Icons.push_pin_outlined, strings.postPinned),
@@ -306,14 +304,15 @@ Widget _contextBadge(
       children: [
         Icon(
             social ? Icons.people_outline_rounded : Icons.auto_awesome_outlined,
-            size: 14,
+            size: 15,
             color: color),
-        const SizedBox(width: 4),
+        const SizedBox(width: 5),
         Flexible(
             child: SafeEmojiText(label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(color: color))),
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(fontSize: 12, height: 1.25, color: color))),
       ]);
   if (info.targetUid == null) return badge;
   return GestureDetector(

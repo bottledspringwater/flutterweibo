@@ -60,7 +60,8 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
       _scrolls.putIfAbsent(key, ScrollController.new);
   void _bindTab() => widget.tabController?.attach(this,
       refresh: () => _load(reset: true), scroll: () => _scroll(_key));
-  late final _search = EmojiSafeTextEditingController(text: widget.initialQuery);
+  late final _search =
+      EmojiSafeTextEditingController(text: widget.initialQuery);
   late String _query = widget.initialQuery.trim();
   bool _followed = false;
   final _lists = <String, TopicListState>{};
@@ -261,7 +262,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
         child: Scaffold(
           appBar: widget.embedded
               ? null
-              : AppBar(title: const UiText(Copy.superTopics)),
+              : AppPageBar(title: const UiText(Copy.superTopics)),
           body: Column(children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
@@ -376,4 +377,3 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
     ]);
   }
 }
-

@@ -128,14 +128,20 @@ bool _hasRecommendationMenu(Map<String, dynamic> json) {
 
 PostFeedContext? parsePostFeedContext(Map<String, dynamic> json,
     {bool followingFeed = false, String? viewerUid}) {
-  if (isWeiboCommercialAd(json)) return null;
+  final user = asMap(json['user']);
+  final authorUid = (user['idstr'] ?? user['id'])?.toString();
+  final visible = asMap(json['visible']);
+  if (isWeiboCommercialAd(json) ||
+      weiboFlag(json['can_edit']) == true ||
+      (viewerUid != null && authorUid == viewerUid) ||
+      (integer(visible['type']) ?? 0) != 0) return null;
   final title = asMap(json['title']);
   final label = _text(title['text'] ?? json['mblogtypename']);
-  final visible = asMap(json['visible']);
   final second = weiboFlag(json['is_second_attention']) == true;
   if (label.isNotEmpty &&
       !_otherTitles.contains(label) &&
-      label != _text(visible['text'] ?? visible['label']) &&
+      label != _text(visible['text']) &&
+      label != _text(visible['label']) &&
       !_archiveDateTitle.hasMatch(label) &&
       !_adLabels.contains(label)) {
     final (uid, name) = _target(title);
@@ -147,21 +153,12 @@ PostFeedContext? parsePostFeedContext(Map<String, dynamic> json,
         targetUid: uid,
         targetName: name);
   }
-  final state = '${json['recom_state'] ?? ''}'.trim();
-  if (second ||
-      (state.isNotEmpty && state != '0') ||
-      _hasRecommendationMenu(json)) {
-    return const PostFeedContext(kind: PostFeedContextKind.recommended);
-  }
-  if (followingFeed) {
-    final user = asMap(json['user']);
-    final authorUid = (user['idstr'] ?? user['id'])?.toString();
-    if (weiboFlag(user['following']) == false &&
-        weiboFlag(json['can_edit']) != true &&
-        (viewerUid == null || authorUid != viewerUid)) {
-      return const PostFeedContext(
-          kind: PostFeedContextKind.unfollowedInFollowing);
-    }
+  if (followingFeed &&
+      (second ||
+          _hasRecommendationMenu(json) ||
+          weiboFlag(user['following']) == false)) {
+    return const PostFeedContext(
+        kind: PostFeedContextKind.unfollowedInFollowing);
   }
   return null;
 }

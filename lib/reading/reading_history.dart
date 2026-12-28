@@ -12,7 +12,6 @@ import '../l10n/ui_text.dart';
 import 'reading_store.dart';
 import 'reading_query.dart';
 import 'reading_collection_controls.dart';
-import '../ui/app_theme_data.dart' show appCapsuleRadius;
 import '../ui/app_ui.dart';
 
 class ReadingScope extends InheritedWidget {
@@ -338,7 +337,7 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
                 Expanded(
                     child: snapshot.connectionState != ConnectionState.done &&
                             !snapshot.hasData
-                        ? const Center(child: CircularProgressIndicator())
+                        ? const AppLoadingIndicator.centered()
                         : snapshot.hasError
                             ? Center(
                                 child: TextButton(
@@ -435,7 +434,7 @@ class _ReadingHistoryPageState extends State<ReadingHistoryPage> {
           appBar: widget.embedded
               ? null
               : widget.appBarBuilder?.call(actions) ??
-                  AppBar(title: Text(s.readingHistory), actions: actions),
+                  AppPageBar(title: Text(s.readingHistory), actions: actions),
           bottomNavigationBar: selectionBar,
           body: body,
         );

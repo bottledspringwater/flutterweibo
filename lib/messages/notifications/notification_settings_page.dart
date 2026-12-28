@@ -186,18 +186,17 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
 
   Future<void> _pickMutedChatBadge(MutedChatBadgeStyle current) async {
     final s = AppLocalizations.of(context)!;
-    final selected = await showAppBottomSheet<MutedChatBadgeStyle>(
+    final selected = await showAppActionSheet<MutedChatBadgeStyle>(
       context,
       title: s.notificationMutedChatBadge,
-      builder: (context) => AppSection(children: [
+      actions: [
         for (final style in MutedChatBadgeStyle.values)
-          AppRow(
-            title: _badgeLabel(s, style),
-            showChevron: false,
-            trailing: style == current ? const Icon(Icons.check_rounded) : null,
-            onTap: () => Navigator.of(context).pop(style),
+          AppSheetAction<MutedChatBadgeStyle>(
+            value: style,
+            label: _badgeLabel(s, style),
+            selected: style == current,
           ),
-      ]),
+      ],
     );
     if (mounted && selected != null && selected != current) {
       await _run(() => widget.settings.setMutedChatBadge(selected));
@@ -268,7 +267,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
     return ListView(
       primary: false,
       shrinkWrap: true,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.fromLTRB(appPageGutter, 0, appPageGutter, 8),
       children: [
         if (_bridge.supportsKeepAlive) ...[
           AppSection(children: [
@@ -331,7 +330,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   Widget build(BuildContext context) {
     final s = AppLocalizations.of(context)!;
     return Scaffold(
-        appBar: AppBar(title: Text(s.settingsBackgroundNotifications)),
+        appBar: AppPageBar(title: Text(s.settingsBackgroundNotifications)),
         body: AnimatedBuilder(
             animation: widget.settings,
             builder: (context, _) {
@@ -342,7 +341,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                       child: AppStateView(
                           title: s.unableToLoadPleaseTryAgainLater,
                           onRetry: () => unawaited(_refresh())));
-                return const Center(child: CircularProgressIndicator());
+                return const AppLoadingIndicator.centered();
               }
               return ListView(padding: appPagePadding(context), children: [
                 if (widget.official case final official?) ...[
@@ -486,10 +485,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                               }, failure: s.backgroundCheckServiceUnavailable),
                     ),
                 ]),
-                Padding(
-                    padding: appPagePadding(context),
-                    child: Text(s.notificationBackgroundNote,
-                        style: Theme.of(context).textTheme.bodySmall)),
+                AppSectionFootnote(s.notificationBackgroundNote),
               ]);
             }));
   }

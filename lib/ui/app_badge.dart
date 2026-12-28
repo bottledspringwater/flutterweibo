@@ -39,3 +39,47 @@ class AppBadge extends StatelessWidget {
     );
   }
 }
+
+/// Unified unread badge supporting red dots, tabular 99+ counts, and muted gray rows.
+class AppUnreadBadge extends StatelessWidget {
+  const AppUnreadBadge({
+    super.key,
+    this.count,
+    this.isLabelVisible = true,
+    this.muted = false,
+    this.badgeKey,
+    this.child,
+  });
+
+  final int? count;
+  final bool isLabelVisible;
+  final bool muted;
+  final Key? badgeKey;
+  final Widget? child;
+
+  static const _tabularStyle = TextStyle(
+    fontFeatures: [FontFeature.tabularFigures()],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final label = count == null
+        ? null
+        : Text(
+            count! > 99 ? '99+' : '$count',
+            style: _tabularStyle,
+          );
+    if (child == null && !isLabelVisible) {
+      return const SizedBox.shrink();
+    }
+    return Badge(
+      key: badgeKey,
+      isLabelVisible: isLabelVisible,
+      backgroundColor: muted ? colors.surfaceContainerHighest : null,
+      textColor: muted ? colors.onSurfaceVariant : null,
+      label: label,
+      child: child,
+    );
+  }
+}

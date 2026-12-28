@@ -9,8 +9,6 @@ import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
 import '../../navigation/home_board_navigation.dart' show HomeStyleTabs;
 import '../../navigation/top_tab_double_tap_settings.dart';
-import '../../ui/app_theme_data.dart'
-    show appCardDividerColor, appCardDividerThickness, appInputRadius;
 import '../../ui/app_ui.dart';
 import '../../widgets/status_bar_scroll_to_top.dart';
 import '../post_action_button.dart';

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../ui/app_ui.dart';
 import '../detail/original_post_draft.dart';
 import '../detail/post_actions.dart';
 import '../feed/feed_data.dart';
@@ -102,7 +103,7 @@ mixin DiscoveryCoordinator
         builder: (context, _) => current()
             ? page
             : Scaffold(
-                appBar: AppBar(title: const UiText(Copy.superTopics)),
+                appBar: const AppPageBar(title: UiText(Copy.superTopics)),
                 body: const Center(
                     child: UiText(Copy.yourLoginHasChangedGoBackAnd))));
   }

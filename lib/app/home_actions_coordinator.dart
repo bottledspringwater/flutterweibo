@@ -342,8 +342,8 @@ mixin HomeActionsCoordinator
               builder: (_, __) {
                 if (!current()) {
                   return Scaffold(
-                    appBar:
-                        AppBar(title: const UiText(Copy.followingAndFollowers)),
+                    appBar: const AppPageBar(
+                        title: UiText(Copy.followingAndFollowers)),
                     body:
                         const Center(child: UiText(Copy.yourAccountHasChanged)),
                   );
@@ -455,7 +455,7 @@ mixin HomeActionsCoordinator
               builder: (context, _) => page.isCurrentSession!()
                   ? page
                   : Scaffold(
-                      appBar: AppBar(
+                      appBar: AppPageBar(
                           title: Text(
                               AppLocalizations.of(context)!.subscriptions))),
             )));
@@ -478,7 +478,7 @@ mixin HomeActionsCoordinator
           if (mobileSession.generation != mobileGeneration ||
               desktopSession.generation != desktopGeneration) {
             return Scaffold(
-              appBar: AppBar(title: const UiText(Copy.bookmarksAndLikes)),
+              appBar: const AppPageBar(title: UiText(Copy.bookmarksAndLikes)),
               body: const Center(
                   child: UiText(Copy.yourLoginHasChangedGoBackAnd)),
             );

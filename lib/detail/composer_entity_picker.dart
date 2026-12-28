@@ -34,6 +34,13 @@ enum ComposerEntity {
 
   String token(String name) => this == mention ? '@$name' : '#$name#';
 
+  Future<String?> pick(BuildContext context,
+          Future<Map<String, dynamic>> Function(Uri)? getJson) =>
+      showAppBottomSheet<String>(
+        context,
+        builder: (_) => ComposerEntityPicker(entity: this, getJson: getJson),
+      );
+
   Future<List<String>> suggest(
       Future<Map<String, dynamic>> Function(Uri) getJson, String query) async {
     final json = await getJson(Uri.https(
@@ -123,7 +130,7 @@ class _ComposerEntityPickerState extends State<ComposerEntityPicker> {
     return FractionallySizedBox(
       heightFactor: .78,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: const EdgeInsets.symmetric(horizontal: appPageGutter),
         child: Column(
           children: [
             AppSearchField(

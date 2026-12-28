@@ -339,7 +339,7 @@ class _ChatThreadState extends State<ChatThread>
         if (!didPop && _searching) _closeSearch();
       },
       child: Scaffold(
-        appBar: AppBar(
+        appBar: AppPageBar(
           title: _searching
               ? TextField(
                   autofocus: true,

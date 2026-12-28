@@ -14,7 +14,6 @@ import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
 import '../../profile/profile_navigation.dart';
 import '../../reading/cached_image.dart';
-import '../../ui/app_theme_data.dart' show appInputRadius;
 import '../../ui/app_ui.dart';
 import '../comment_images.dart';
 import '../comment_like_menu.dart';

@@ -14,7 +14,6 @@ import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../reading/cached_image.dart';
 import '../reading/reading_text_settings.dart';
-import '../ui/app_theme_data.dart' show appInputRadius;
 import '../ui/app_ui.dart';
 import 'article/article_parser.dart';
 

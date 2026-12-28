@@ -48,17 +48,26 @@ class ResponsiveReadingSliverPadding extends StatelessWidget {
 
 /// Exposes whether the current shell displays a bottom navigation bar.
 class AdaptiveShellLayoutScope extends InheritedWidget {
-  const AdaptiveShellLayoutScope(
-      {super.key, required this.hasBottomBar, required super.child});
+  const AdaptiveShellLayoutScope({
+    super.key,
+    required this.hasBottomBar,
+    this.displayCornerRadiusDp,
+    required super.child,
+  });
   final bool hasBottomBar;
+  final double? displayCornerRadiusDp;
   static bool hasBottomBarOf(BuildContext context) =>
       context
           .dependOnInheritedWidgetOfExactType<AdaptiveShellLayoutScope>()
           ?.hasBottomBar ??
       true;
+  static double? displayCornerRadiusDpOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<AdaptiveShellLayoutScope>()
+      ?.displayCornerRadiusDp;
   @override
   bool updateShouldNotify(AdaptiveShellLayoutScope oldWidget) =>
-      hasBottomBar != oldWidget.hasBottomBar;
+      hasBottomBar != oldWidget.hasBottomBar ||
+      displayCornerRadiusDp != oldWidget.displayCornerRadiusDp;
 }
 
 /// Inherited handle to open, inspect, or close the tablet right-hand detail pane.
@@ -107,11 +116,26 @@ class _DetailObserver extends NavigatorObserver {
   _DetailObserver(this.onEmpty);
   final VoidCallback onEmpty;
   final routes = <Route<dynamic>>[];
-  void _check() { if (routes.isEmpty) onEmpty(); }
-  @override void didPush(Route<dynamic> r, Route<dynamic>? _) => routes.add(r);
-  @override void didPop(Route<dynamic> r, Route<dynamic>? _) { routes.remove(r); _check(); }
-  @override void didRemove(Route<dynamic> r, Route<dynamic>? _) { routes.remove(r); _check(); }
-  @override void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+  void _check() {
+    if (routes.isEmpty) onEmpty();
+  }
+
+  @override
+  void didPush(Route<dynamic> r, Route<dynamic>? _) => routes.add(r);
+  @override
+  void didPop(Route<dynamic> r, Route<dynamic>? _) {
+    routes.remove(r);
+    _check();
+  }
+
+  @override
+  void didRemove(Route<dynamic> r, Route<dynamic>? _) {
+    routes.remove(r);
+    _check();
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
     routes.remove(oldRoute);
     if (newRoute != null) routes.add(newRoute);
     _check();
@@ -181,49 +205,65 @@ class _MasterDetailPostWorkspaceState extends State<MasterDetailPostWorkspace> {
   double _detailPaneWidth(double totalWidth) {
     final minW = math.min(380.0, totalWidth * 0.55);
     final maxW = math.max(minW, totalWidth * 0.48);
-    return math.max(380.0, (totalWidth * 0.45).roundToDouble())
+    return math
+        .max(380.0, (totalWidth * 0.45).roundToDouble())
         .clamp(minW, maxW);
   }
 
   Widget _buildDetailPane(BuildContext context, double width) {
     final theme = Theme.of(context);
     final strings = AppLocalizations.of(context) ??
-        lookupAppLocalizations(Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
-    final border = BorderSide(color: theme.colorScheme.outlineVariant, width: 0.5);
+        lookupAppLocalizations(
+            Localizations.maybeLocaleOf(context) ?? const Locale('zh'));
+    final border =
+        BorderSide(color: theme.colorScheme.outlineVariant, width: 0.5);
     final closeStyle = TextButton.styleFrom(
         visualDensity: VisualDensity.compact,
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6));
     return SizedBox(
-      key: const ValueKey('master-detail-right-pane'), width: width,
+      key: const ValueKey('master-detail-right-pane'),
+      width: width,
       child: Material(
         color: theme.scaffoldBackgroundColor,
-        child: SafeArea(top: true, bottom: false, left: false, child: Column(children: [
-          DecoratedBox(
-            decoration: BoxDecoration(border: Border(bottom: border)),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-              child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                TextButton.icon(
-                    key: const ValueKey('detail-pane-close-button'),
-                    onPressed: _closeDetail, style: closeStyle,
-                    icon: const Icon(Icons.close, size: 18),
-                    label: Text(strings.tabletCloseDetailPane)),
-              ]),
-            ),
-          ),
-          Expanded(child: MediaQuery.removePadding(
-            context: context, removeTop: true,
-            child: Navigator(
-              key: _detailNavigatorKey, observers: [_observer],
-              onGenerateInitialRoutes: (_, __) => [
-                MaterialPageRoute<void>(builder: _initialBuilder ?? (_) => const SizedBox.shrink()),
-              ],
-              onGenerateRoute: (s) => MaterialPageRoute<void>(
-                  settings: s, builder: (_) => const SizedBox.shrink()),
-            ),
-          )),
-        ])),
+        child: SafeArea(
+            top: true,
+            bottom: false,
+            left: false,
+            child: Column(children: [
+              DecoratedBox(
+                decoration: BoxDecoration(border: Border(bottom: border)),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                  child:
+                      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    TextButton.icon(
+                        key: const ValueKey('detail-pane-close-button'),
+                        onPressed: _closeDetail,
+                        style: closeStyle,
+                        icon: const Icon(Icons.close, size: 18),
+                        label: Text(strings.tabletCloseDetailPane)),
+                  ]),
+                ),
+              ),
+              Expanded(
+                  child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: Navigator(
+                  key: _detailNavigatorKey,
+                  observers: [_observer],
+                  onGenerateInitialRoutes: (_, __) => [
+                    MaterialPageRoute<void>(
+                        builder:
+                            _initialBuilder ?? (_) => const SizedBox.shrink()),
+                  ],
+                  onGenerateRoute: (s) => MaterialPageRoute<void>(
+                      settings: s, builder: (_) => const SizedBox.shrink()),
+                ),
+              )),
+            ])),
       ),
     );
   }
@@ -232,13 +272,17 @@ class _MasterDetailPostWorkspaceState extends State<MasterDetailPostWorkspace> {
   Widget build(BuildContext context) {
     final master = KeyedSubtree(key: _masterKey, child: widget.child);
     return DetailPaneScope(
-      enabled: widget.enabled, detailNavigatorKey: _detailNavigatorKey,
-      detailHasRoute: _detailHasRoute, open: _openDetail, close: _closeDetail,
+      enabled: widget.enabled,
+      detailNavigatorKey: _detailNavigatorKey,
+      detailHasRoute: _detailHasRoute,
+      open: _openDetail,
+      close: _closeDetail,
       child: !widget.enabled
           ? master
           : LayoutBuilder(
               builder: (_, c) => ValueListenableBuilder<bool>(
-                valueListenable: _detailHasRoute, child: master,
+                valueListenable: _detailHasRoute,
+                child: master,
                 builder: (context, hasRoute, m) => Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

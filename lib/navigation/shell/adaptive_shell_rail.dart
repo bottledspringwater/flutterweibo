@@ -40,7 +40,7 @@ class AdaptiveShellRail extends StatelessWidget {
       };
 
   Widget _badgeIcon(IconData icon, bool visible) =>
-      Badge(isLabelVisible: visible, child: Icon(icon));
+      AppUnreadBadge(isLabelVisible: visible, child: Icon(icon));
 
   Widget _railLabel(String text) => Text(
         text,
@@ -57,7 +57,7 @@ class AdaptiveShellRail extends StatelessWidget {
         triggerMode: composeLongPressOnly ? TooltipTriggerMode.manual : null,
         child: Material(
           color: colors.primaryContainer,
-          borderRadius: const BorderRadius.all(Radius.circular(16)),
+          borderRadius: const BorderRadius.all(Radius.circular(appCardRadius)),
           clipBehavior: Clip.antiAlias,
           child: AppPressable(
             onPressed: composeLongPressOnly ? onComposeShortTapHint : onComposeTap,

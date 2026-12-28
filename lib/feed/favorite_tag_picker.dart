@@ -51,7 +51,8 @@ class _FavoriteTagPickerState extends State<FavoriteTagPicker> {
             ];
             return Column(children: [
               Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+                  padding: const EdgeInsets.fromLTRB(
+                      appPageGutter, 8, appPageGutter, 0),
                   child: Row(children: [
                     Expanded(
                         child: Text(strings.favoriteTags,
@@ -97,7 +98,8 @@ class _FavoriteTagPickerState extends State<FavoriteTagPicker> {
                         final row = rows[index];
                         final selected = row.id == widget.selected;
                         return Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                          padding: const EdgeInsets.fromLTRB(
+                              appPageGutter, 0, appPageGutter, 4),
                           child: AppSection(children: [
                             Semantics(
                               selected: selected,

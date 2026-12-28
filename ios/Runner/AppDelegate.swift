@@ -271,6 +271,8 @@ import UniformTypeIdentifiers
       case "longPressTimeoutMs":
         let ms = Int((UILongPressGestureRecognizer().minimumPressDuration * 1000.0).rounded())
         result(ms)
+      case "displayCornerRadiusDp":
+        result(nil)
       default:
         result(FlutterMethodNotImplemented)
       }

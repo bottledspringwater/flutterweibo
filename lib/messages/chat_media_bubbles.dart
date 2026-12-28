@@ -9,7 +9,6 @@ import '../feed/floating_video_overlay.dart';
 import '../l10n/app_localizations.dart';
 import '../reading/media_cache.dart';
 import '../reading/reading_store.dart';
-import '../ui/app_theme_data.dart' show appInputRadius;
 import '../ui/app_ui.dart';
 import 'chat_file_attachment.dart';
 import 'chat_voice_recorder.dart';

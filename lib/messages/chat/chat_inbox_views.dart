@@ -226,9 +226,6 @@ class ChatInboxConversationTile extends StatelessWidget {
   static const _pinnedBadges = <Widget>[_pinnedIcon];
   static const _mutedBadges = <Widget>[_mutedIcon];
   static const _pinnedMutedBadges = <Widget>[_pinnedIcon, _mutedIcon];
-  static const _tabularBadgeStyle = TextStyle(
-    fontFeatures: [FontFeature.tabularFigures()],
-  );
 
   List<Widget> get _badges {
     if (pinned && muted) return _pinnedMutedBadges;
@@ -243,7 +240,6 @@ class ChatInboxConversationTile extends StatelessWidget {
     final quiet =
         muted || !(chat.group ? config.showGroupBadge : config.showDirectBadge);
     final hidden = quiet && config.mutedStyle == MutedChatBadgeStyle.hidden;
-    final colors = Theme.of(context).colorScheme;
     final avatar = CachedAvatar(
       url: chat.avatar,
       child: chat.group ? _groupIcon : _personIcon,
@@ -276,16 +272,12 @@ class ChatInboxConversationTile extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
       ),
       trailing: chat.unread > 0 && !hidden
-          ? Badge(
-              key: ValueKey(quiet
+          ? AppUnreadBadge(
+              badgeKey: ValueKey(quiet
                   ? 'chat-unread-muted-${chat.id}'
                   : 'chat-unread-active-${chat.id}'),
-              backgroundColor: quiet ? colors.surfaceContainerHighest : null,
-              textColor: quiet ? colors.onSurfaceVariant : null,
-              label: Text(
-                '${chat.unread}',
-                style: _tabularBadgeStyle,
-              ),
+              count: chat.unread,
+              muted: quiet,
             )
           : null,
       onTap: onTap,
@@ -363,7 +355,7 @@ class ChatInboxBody extends StatelessWidget {
   static const _onlineSpinner = Center(
     child: Padding(
       padding: EdgeInsets.all(12),
-      child: CircularProgressIndicator(),
+      child: AppLoadingIndicator(),
     ),
   );
   static const _onlineHeaderPadding =

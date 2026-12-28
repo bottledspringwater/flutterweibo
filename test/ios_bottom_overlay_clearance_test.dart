@@ -64,18 +64,21 @@ void main() {
       platform: TargetPlatform.iOS,
       top: 59.0,
       bottom: 34.0,
+      expectedHeight: 60.0,
     ),
     (
       name: 'Android gesture bar (16pt)',
       platform: TargetPlatform.android,
       top: 32.0,
       bottom: 16.0,
+      expectedHeight: 55.8,
     ),
     (
       name: 'Android 3-button nav (0pt)',
       platform: TargetPlatform.android,
       top: 24.0,
       bottom: 0.0,
+      expectedHeight: 50.0,
     ),
   ]) {
     testWidgets(
@@ -160,9 +163,8 @@ void main() {
 
         final navRect = tester.getRect(find.byType(GlassBottomNavigation));
         final btnRect = tester.getRect(returnBtn);
-        expect(navRect.height,
-            GlassBottomNavigation.overlayClearance + scenario.bottom);
-        expect(resolvedBottomInset, navRect.height);
+        expect(navRect.height, closeTo(scenario.expectedHeight, 0.1));
+        expect(resolvedBottomInset, closeTo(navRect.height, 0.1));
         expect(btnRect.bottom, closeTo(navRect.top - 12, 0.5));
         expect(btnRect.bottom, lessThan(navRect.top));
         await tester.pumpWidget(const SizedBox.shrink());
@@ -319,7 +321,7 @@ void main() {
 
       final navRect = tester.getRect(find.byType(GlassBottomNavigation));
       final btnRect = tester.getRect(resumeBtn);
-      expect(navRect.height, GlassBottomNavigation.overlayClearance + 34);
+      expect(navRect.height, closeTo(GlassBottomNavigation.overlayClearance + 10, 0.1));
       expect(btnRect.bottom, closeTo(navRect.top - 12, 0.5));
       expect(btnRect.bottom, lessThan(navRect.top));
       await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -900));

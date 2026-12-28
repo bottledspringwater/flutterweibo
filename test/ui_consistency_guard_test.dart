@@ -15,28 +15,59 @@ final _calls = RegExp(
 final _route = RegExp(r'\bMaterialPageRoute\s*(?:<[^;()]+>)?\s*\(');
 final _viewer = RegExp(r'\b(?:ImageViewer|VideoViewer)\s*\(');
 
-Iterable<int> _violations(String source) sync* {
+const _appBarExceptions = {
+  'lib/detail/article_reader_page.dart',
+  'lib/detail/history/restored_post_version_page.dart',
+  'lib/detail/post_detail_page.dart',
+  'lib/feed/image_viewer.dart',
+  'lib/feed/media_viewer_surface.dart',
+  'lib/feed/video/video_controls_overlay.dart',
+  'lib/messages/chat_attachment_viewer.dart',
+  'lib/navigation/boards/home_style_top_bar.dart',
+  'lib/navigation/client_shell.dart',
+  'lib/profile/page/profile_tab_widgets.dart',
+  'lib/search/page/search_page_banner.dart',
+  'lib/supertopics/page/super_topic_detail_page.dart',
+  'lib/supertopics/page/super_topic_header.dart',
+};
+final _appBar = RegExp(r'\bAppBar\s*\(');
+final _sheet = RegExp(r'\bshowAppBottomSheet\s*(?:<[^;()]+>)?\s*\(');
+final _bareSection =
+    RegExp(r'\bbuilder:\s*\([^)]*\)\s*=>\s*(?:const\s+)?AppSection\s*\(');
+
+Iterable<int> _violations(String source, {String path = ''}) sync* {
   final code = source.replaceAllMapped(
       _nonCode, (m) => m[0]!.replaceAll(RegExp(r'[^\n]'), ' '));
-  for (final match in _calls.allMatches(code)) {
-    yield match.start;
+  if (path != 'lib/ui/app_page_bar.dart' && !_appBarExceptions.contains(path)) {
+    yield* _appBar.allMatches(code).map((m) => m.start);
   }
-  for (final route in _route.allMatches(code)) {
+  yield* _scopedCalls(code, _sheet, _bareSection);
+  if (path.startsWith('lib/ui/')) return;
+  yield* _calls.allMatches(code).map((m) => m.start);
+  yield* _scopedCalls(code, _route, _viewer);
+}
+
+Iterable<int> _scopedCalls(String code, RegExp outer, RegExp inner) sync* {
+  for (final call in outer.allMatches(code)) {
     var depth = 1;
-    var end = route.end;
+    var end = call.end;
     while (end < code.length && depth > 0) {
       if (code[end] == '(') depth++;
       if (code[end] == ')') depth--;
       end++;
     }
-    if (_viewer.hasMatch(code.substring(route.end, end))) yield route.start;
+    if (inner.hasMatch(code.substring(call.end, end))) yield call.start;
   }
 }
 
 void main() {
   test('guard ignores examples and scopes viewers to their route', () {
     expect(_violations("""
-      // showDialog(context);
+      // showDialog(context); AppBar();
+      /* showAppBottomSheet(context,
+          builder: (_) => AppSection()); */
+      showAppBottomSheet(context, builder: (_) => Padding(child: AppSection()));
+      Other(builder: (_) => AppSection());
       /* HapticFeedback.mediumImpact(); */
       print('SwitchListTile()');
       MaterialPageRoute(builder: (_) => Other()); ImageViewer();
@@ -47,6 +78,8 @@ void main() {
 
   test('guard catches each direct primitive including multiline calls', () {
     for (final snippet in [
+      'AppBar()',
+      'showAppBottomSheet<void>(context,\n builder: (ctx) => /* gap */ AppSection())',
       'ScaffoldMessenger.of(context)',
       'messenger.showSnackBar(bar)',
       'showDialog<void>(context: context)',
@@ -69,11 +102,9 @@ void main() {
         .listSync(recursive: true, followLinks: false)
         .whereType<File>()) {
       final path = file.path.replaceAll('\\', '/');
-      if (!path.endsWith('.dart') ||
-          path.startsWith('lib/ui/') ||
-          path.startsWith('lib/l10n/')) continue;
+      if (!path.endsWith('.dart') || path.startsWith('lib/l10n/')) continue;
       final source = file.readAsStringSync();
-      for (final offset in _violations(source)) {
+      for (final offset in _violations(source, path: path)) {
         failures.add(
             '$path:${source.substring(0, offset).split('\n').length} ${source.substring(offset).split('\n').first}');
       }

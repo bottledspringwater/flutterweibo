@@ -263,7 +263,7 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
     final strings = AppLocalizations.of(context)!;
     final info = _info;
     return Scaffold(
-        appBar: AppBar(title: Text(strings.chatGroupInfo)),
+        appBar: AppPageBar(title: Text(strings.chatGroupInfo)),
         body: ListView(padding: appPagePadding(context), children: [
           if (_busy) const LinearProgressIndicator(),
           if (info != null) ...[

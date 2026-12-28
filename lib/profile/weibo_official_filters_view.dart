@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
 import '../ui/app_ui.dart';
-import '../ui/app_theme_data.dart' show appDividerThickness;
 import 'weibo_official_filters.dart';
 
 class OfficialFiltersSection extends StatelessWidget {
@@ -105,8 +104,8 @@ class _OfficialBlockedPostsPage extends StatelessWidget {
       builder: (context, _) {
         final posts = service.snapshot?.posts.values.toList() ?? const [];
         return Scaffold(
-          appBar:
-              AppBar(title: Text(strings.officialBlockedPosts(posts.length))),
+          appBar: AppPageBar(
+              title: Text(strings.officialBlockedPosts(posts.length))),
           body: posts.isEmpty
               ? Center(child: Text(strings.officialFilterNoPosts))
               : ListView.separated(

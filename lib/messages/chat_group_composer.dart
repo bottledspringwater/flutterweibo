@@ -147,7 +147,7 @@ class _ChatGroupComposerState extends State<ChatGroupComposer> {
     final friends = _friends
         .where((m) => m.name.toLowerCase().contains(_query) || m.id == _query);
     return Scaffold(
-        appBar: AppBar(title: Text(title), actions: [
+        appBar: AppPageBar(title: Text(title), actions: [
           IconButton(
               tooltip: _direct ? strings.chatStartConversation : title,
               onPressed: _canSubmit ? _submit : null,

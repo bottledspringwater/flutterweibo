@@ -20,6 +20,7 @@ import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/ui_text.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
 import 'package:flutterweibo/reading/reading_text_settings.dart';
+import 'package:flutterweibo/ui/app_loading_indicator.dart';
 import 'package:flutterweibo/ui/app_theme_data.dart'
     show appCardDividerColor, appInputRadius;
 
@@ -294,10 +295,7 @@ class DetailInlineThreadExpanded extends StatelessWidget {
     padding: EdgeInsets.symmetric(vertical: 4),
     child: LinearProgressIndicator(minHeight: 2),
   );
-  static const _loadingSpinner = SizedBox.square(
-    dimension: 14,
-    child: CircularProgressIndicator(strokeWidth: 2),
-  );
+  static const _loadingSpinner = AppLoadingIndicator.inline(size: 14);
   static const _drawerChevron = Icon(Icons.chevron_right_rounded, size: 16);
 
   @override

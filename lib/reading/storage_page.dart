@@ -50,7 +50,7 @@ class _StoragePageState extends State<StoragePage> {
   Widget build(BuildContext context) {
     final s = AppLocalizations.of(context)!;
     return Scaffold(
-        appBar: AppBar(title: Text(s.settingsStorageCache)),
+        appBar: AppPageBar(title: Text(s.settingsStorageCache)),
         body: AnimatedBuilder(
             animation:
                 Listenable.merge([widget.store.usage, widget.store.categories]),

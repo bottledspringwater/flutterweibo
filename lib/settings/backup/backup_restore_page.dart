@@ -115,24 +115,20 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
     final mode = await showAppBottomSheet<BackupRestoreMode>(
       context,
       title: strings.backupRestore,
-      builder: (sheet) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        children: [
-          AppSection(children: [
-            AppRow(
-              title: strings.backupMerge,
-              subtitle: strings.backupMergeDescription,
-              onTap: () => Navigator.of(sheet).pop(BackupRestoreMode.merge),
-            ),
-            AppRow(
-              destructive: true,
-              title: strings.backupOverwrite,
-              subtitle: strings.backupOverwriteDescription,
-              onTap: () => Navigator.of(sheet).pop(BackupRestoreMode.overwrite),
-            ),
-          ]),
-        ],
+      builder: (sheet) => AppSheetBody(
+        child: AppSection(children: [
+          AppRow(
+            title: strings.backupMerge,
+            subtitle: strings.backupMergeDescription,
+            onTap: () => Navigator.of(sheet).pop(BackupRestoreMode.merge),
+          ),
+          AppRow(
+            destructive: true,
+            title: strings.backupOverwrite,
+            subtitle: strings.backupOverwriteDescription,
+            onTap: () => Navigator.of(sheet).pop(BackupRestoreMode.overwrite),
+          ),
+        ]),
       ),
     );
     if (!mounted || mode == null) return;
@@ -202,7 +198,7 @@ class _BackupRestorePageState extends State<BackupRestorePage> {
     final strings = _strings;
     final cloud = _cloud;
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppPageBar(
         title: Text(strings.backupSettings),
         bottom: _busy
             ? const PreferredSize(

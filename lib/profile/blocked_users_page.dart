@@ -107,7 +107,7 @@ class _BlockedUsersPageState extends State<BlockedUsersPage> {
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: Text(strings.weiboBlockedUsers)),
+      appBar: AppPageBar(title: Text(strings.weiboBlockedUsers)),
       body: AppRefreshIndicator(
         onRefresh: () => _load(refresh: true),
         child: AutoPagination(

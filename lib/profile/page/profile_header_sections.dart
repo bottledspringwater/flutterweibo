@@ -8,6 +8,7 @@ import '../../l10n/ui_text.dart';
 import '../../reading/cached_image.dart';
 import '../profile_api.dart';
 import '../profile_chrome.dart';
+import '../../ui/app_ui.dart';
 import 'profile_pinned_sliver.dart';
 
 const double _primaryActionHeight = 36.0;
@@ -286,7 +287,7 @@ class ProfileMetricButton extends StatelessWidget {
       excludeSemantics: true,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(appBadgeRadius),
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -325,7 +326,8 @@ ProfileMetricEntry buildProfileMetricEntry(
   final value = uiCount(context, count);
   final labelText = ui(context, label, ['']).trim();
   final baseSemantics = ui(context, label, [value]);
-  final semantics = badge ? '$baseSemantics, ${strings.newFollowers}' : baseSemantics;
+  final semantics =
+      badge ? '$baseSemantics, ${strings.newFollowers}' : baseSemantics;
   final valueStyle = theme.textTheme.bodyMedium
       ?.copyWith(color: colors.onSurface, fontWeight: FontWeight.w700);
   final labelStyle =
@@ -389,7 +391,7 @@ class ProfileCommonFollowsSummary extends StatelessWidget {
       padding: const EdgeInsets.only(top: 4),
       child: InkWell(
         key: const ValueKey('profile-common-follows'),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(appMediaThumbRadius),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),

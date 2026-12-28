@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../emoji/safe_emoji_text.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
-import '../ui/app_theme_data.dart' show appCapsuleRadius;
 import '../ui/app_ui.dart';
 import 'original_post_draft.dart';
 
@@ -230,7 +229,7 @@ class _DraftsBoxPageState extends State<DraftsBoxPage> {
                   .toList()
               : const <DraftEntry>[];
           return Scaffold(
-            appBar: AppBar(
+            appBar: AppPageBar(
               title: Text(strings.drafts),
               actions: [
                 if (!widget.picking &&
@@ -253,7 +252,7 @@ class _DraftsBoxPageState extends State<DraftsBoxPage> {
                 (false, _, _, _) => const Center(
                     child: UiText(Copy.yourLoginHasChangedReopenTheComposer)),
                 (_, true, _, _) =>
-                  const Center(child: CircularProgressIndicator()),
+                  const AppLoadingIndicator.centered(),
                 (_, _, true, _) =>
                   _empty(strings.unableToOpenDraftsTryAgainLater, strings.retry,
                       () {

@@ -400,7 +400,7 @@ class _KeywordFiltersPageState extends State<KeywordFiltersPage> {
     final actions = PostActions.maybeOf(context);
     final official = filters.official;
     return Scaffold(
-      appBar: AppBar(title: Text(strings.settingsBlocking)),
+      appBar: AppPageBar(title: Text(strings.settingsBlocking)),
       body: ValueListenableBuilder(
         valueListenable: filters,
         builder: (context, words, _) => ListView(
@@ -515,8 +515,7 @@ class _KeywordDialogState extends State<_KeywordDialog> {
   Widget build(BuildContext context) {
     final strings = widget.strings;
     void submit() => Navigator.pop(context, _controller.text);
-    return SingleChildScrollView(
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+    return AppSheetBody(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

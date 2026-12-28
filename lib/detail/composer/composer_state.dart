@@ -451,13 +451,7 @@ abstract class ComposerStateBase extends State<ActionComposer> {
   Future<void> pickEntity(ComposerEntity entity) async {
     final editing = textController.value;
     textFocus.unfocus();
-    final token = await showAppBottomSheet<String>(
-      context,
-      builder: (_) => ComposerEntityPicker(
-        entity: entity,
-        getJson: widget.getEntitySuggestions,
-      ),
-    );
+    final token = await entity.pick(context, widget.getEntitySuggestions);
     if (!mounted || !sessionCurrent || token == null || sending) return;
 
     final selection = editing.selection;

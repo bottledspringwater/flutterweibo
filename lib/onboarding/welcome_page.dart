@@ -403,7 +403,8 @@ class _WelcomePageState extends State<WelcomePage> with WidgetsBindingObserver {
                   alignment: Alignment.centerRight,
                   child: AppPressable(
                     onPressed: _finish,
-                    borderRadius: const BorderRadius.all(Radius.circular(20)),
+                    borderRadius: const BorderRadius.all(
+                        Radius.circular(appDialogRadius)),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 12, vertical: 8),

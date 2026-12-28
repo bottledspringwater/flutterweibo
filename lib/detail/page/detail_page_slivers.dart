@@ -3,8 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../feed/feed_data.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
-import '../../ui/app_theme_data.dart'
-    show appCardDividerColor, appCardDividerThickness;
 import '../../ui/app_ui.dart';
 import '../../ui/responsive_reading_layout.dart';
 import '../../widgets/auto_pagination.dart';
@@ -140,8 +138,7 @@ class DetailFoldedCommentsFooter extends StatelessWidget {
   static const _retryKey = ValueKey('retry-folded-comments');
   static const _loadKey = ValueKey('load-folded-comments');
   static const _emptyKey = ValueKey('folded-comments-empty');
-  static const _spinner = SizedBox.square(
-      dimension: 16, child: CircularProgressIndicator(strokeWidth: 2));
+  static const _spinner = AppLoadingIndicator.inline();
   static const _spinnerGap = SizedBox(width: 8);
   static const _buttonGap = SizedBox(height: 10);
 

@@ -6,6 +6,7 @@ import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/feed_list.dart';
 import 'package:flutterweibo/feed/grouped_repost_card.dart';
 import 'package:flutterweibo/feed/home_boards.dart';
+import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/navigation/home_board_navigation.dart';
 import 'package:flutterweibo/settings/official_preferences_settings.dart';
@@ -241,8 +242,12 @@ void main() {
             border.top.color == _outline &&
             border.top.width > 0;
       }), isTrue);
-      expect(_outlined(tester.widget<Card>(find.byType(Card).first).shape),
-          isTrue);
+      final originalCard = find.descendant(
+          of: find.byType(GroupedRepostCard), matching: find.byType(PostCard));
+      final surface = find
+          .ancestor(of: originalCard, matching: find.byType(Material))
+          .first;
+      expect(_outlined(tester.widget<Material>(surface).shape), isTrue);
       final toggle = find.descendant(
           of: find.byType(GroupedRepostCard),
           matching: find.byType(TextButton));

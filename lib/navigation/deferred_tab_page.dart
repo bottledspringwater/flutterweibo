@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import '../ui/app_ui.dart';
 import '../l10n/ui_text.dart';
 
 /// Builds a visited root page when its session is ready.
@@ -74,7 +75,7 @@ class _DeferredTabPageState extends State<DeferredTabPage> {
   @override
   Widget build(BuildContext context) {
     if (_owner != widget.owner || !_prepared) {
-      return const Center(child: CircularProgressIndicator());
+      return const AppLoadingIndicator.centered();
     }
     const unavailable =
         Center(child: UiText(Copy.yourLoginHasChangedTryAgain2));
@@ -86,7 +87,7 @@ class _DeferredTabPageState extends State<DeferredTabPage> {
         future: _page,
         builder: (_, snapshot) =>
             snapshot.connectionState != ConnectionState.done
-                ? const Center(child: CircularProgressIndicator())
+                ? const AppLoadingIndicator.centered()
                 : snapshot.data ?? unavailable);
   }
 }

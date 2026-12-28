@@ -207,7 +207,7 @@ class _VoiceRecorderState extends State<_VoiceRecorder> {
             ],
           ),
         if (_state == _RecordState.starting || _state == _RecordState.stopping)
-          const Center(child: CircularProgressIndicator()),
+          const AppLoadingIndicator.centered(),
         Wrap(
           spacing: 12,
           alignment: WrapAlignment.center,

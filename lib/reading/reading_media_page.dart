@@ -14,7 +14,7 @@ class ReadingMediaPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
     return Scaffold(
-      appBar: AppBar(title: const UiText(Copy.readingAndMedia)),
+      appBar: AppPageBar(title: const UiText(Copy.readingAndMedia)),
       body: ValueListenableBuilder(
         valueListenable: settings,
         builder: (context, size, _) => ListView(

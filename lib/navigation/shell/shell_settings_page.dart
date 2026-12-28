@@ -67,7 +67,7 @@ extension ShellSettingsPage on ClientShellController {
           final accountName = widget.accountName?.trim() ?? '';
 
           return Scaffold(
-            appBar: AppBar(title: const UiText(Copy.settings)),
+            appBar: const AppPageBar(title: UiText(Copy.settings)),
             body: ListView(
               padding: appPagePadding(context),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -122,7 +122,9 @@ extension ShellSettingsPage on ClientShellController {
                         Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              AppRow(title: strings.settingsAppearanceMode),
+                              AppRow(
+                                  icon: Icons.palette_outlined,
+                                  title: strings.settingsAppearanceMode),
                               Padding(
                                 padding:
                                     const EdgeInsets.fromLTRB(14, 8, 14, 10),

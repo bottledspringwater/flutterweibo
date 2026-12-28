@@ -216,12 +216,12 @@ class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
   }
 
   Widget _section(List<Widget> children) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+        padding: const EdgeInsets.fromLTRB(appPageGutter, 0, appPageGutter, 6),
         child: AppSection(children: children),
       );
 
   Widget _nameField(String label) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        padding: const EdgeInsets.fromLTRB(appPageGutter, 4, appPageGutter, 12),
         child: AppTextField(
           controller: _name,
           label: label,
@@ -405,7 +405,7 @@ class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
           shrinkWrap: true, children: [_nameField(strings.favoriteTagName)]),
       _View.delete => ListView(
             shrinkWrap: true,
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(appPageGutter),
             children: [
               SafeEmojiText(_tag!.name, style: theme.textTheme.titleMedium),
               const SizedBox(height: 6),
@@ -422,14 +422,16 @@ class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 16, 8),
+          padding:
+              const EdgeInsets.fromLTRB(appPageGutter, 0, appPageGutter, 8),
           child: Text(title, style: theme.textTheme.titleLarge),
         ),
         Flexible(fit: paged ? FlexFit.tight : FlexFit.loose, child: editor),
         if (_error case final message?)
           Flexible(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              padding: const EdgeInsets.symmetric(
+                  horizontal: appPageGutter, vertical: 4),
               child: Semantics(
                 liveRegion: true,
                 child: Text(message,
@@ -439,7 +441,8 @@ class _FavoriteTagEditorState extends State<FavoriteTagEditor> {
           ),
         if (canSave || delete || _view != _View.manage)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            padding:
+                const EdgeInsets.fromLTRB(appPageGutter, 4, appPageGutter, 0),
             child: Wrap(
               spacing: 8,
               runSpacing: 4,

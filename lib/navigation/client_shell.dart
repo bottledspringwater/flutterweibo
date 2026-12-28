@@ -47,8 +47,12 @@ class ClientShell extends StatefulWidget {
     }
     return math.max(
       paddingBottom,
-      MediaQuery.viewPaddingOf(context).bottom +
-          GlassBottomNavigation.overlayClearance,
+      GlassBottomNavigation.effectiveHeightOf(
+        context,
+        useViewPadding: true,
+        nativeCornerRadiusDp:
+            AdaptiveShellLayoutScope.displayCornerRadiusDpOf(context),
+      ),
     );
   }
 
@@ -250,7 +254,7 @@ extension _ShellView on ClientShellController {
       widget.unread.hasInteractions || widget.unread.hasChatsUnread;
 
   Widget _unreadIcon(IconData icon, bool show) =>
-      Badge(isLabelVisible: show, child: Icon(icon));
+      AppUnreadBadge(isLabelVisible: show, child: Icon(icon));
 
   Widget _bottomNavigation(BuildContext context) {
     final strings = AppLocalizations.of(context) ??
@@ -528,18 +532,24 @@ extension _ShellView on ClientShellController {
                   )));
           final workspace = MasterDetailPostWorkspace(
               enabled: useMasterDetail, child: Builder(builder: buildWorkspace));
-          return AdaptiveShellLayoutScope(
-            hasBottomBar: !useRail,
-            child: !useRail
-                ? workspace
-                : Row(children: [
-                    _adaptiveRail(context),
-                    const VerticalDivider(width: 1, thickness: 1),
-                    Expanded(
-                      child: MediaQuery.removePadding(
-                          context: context, removeLeft: true, child: workspace),
-                    ),
-                  ]),
+          final shellChild = !useRail
+              ? workspace
+              : Row(children: [
+                  _adaptiveRail(context),
+                  const VerticalDivider(width: 1, thickness: 1),
+                  Expanded(
+                    child: MediaQuery.removePadding(
+                        context: context, removeLeft: true, child: workspace),
+                  ),
+                ]);
+          return ValueListenableBuilder<double?>(
+            valueListenable: DisplayCornerRadius.listenable,
+            child: shellChild,
+            builder: (_, cornerRadiusDp, child) => AdaptiveShellLayoutScope(
+              hasBottomBar: !useRail,
+              displayCornerRadiusDp: cornerRadiusDp,
+              child: child!,
+            ),
           );
         },
       );

@@ -4,7 +4,6 @@ import '../../reading/cached_image.dart';
 import '../../widgets/auto_pagination.dart';
 import '../../l10n/ui_text.dart';
 import '../../ui/app_ui.dart';
-import '../../ui/app_theme_data.dart' show appCapsuleRadius, appInputRadius;
 import 'package:material_ui/material_ui.dart';
 import '../../emoji/safe_emoji_text.dart';
 import '../../feed/post_card.dart';

@@ -20,6 +20,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import android.view.RoundedCorner
 import android.view.ViewConfiguration
 import android.provider.Settings
 import android.content.ContentValues
@@ -406,6 +407,22 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                     "longPressTimeoutMs" -> result.success(ViewConfiguration.getLongPressTimeout())
+                    "displayCornerRadiusDp" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            val insets = window?.decorView?.rootWindowInsets
+                            val bottomLeft = insets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_LEFT)?.radius ?: 0
+                            val bottomRight = insets?.getRoundedCorner(RoundedCorner.POSITION_BOTTOM_RIGHT)?.radius ?: 0
+                            val radiusPx = maxOf(bottomLeft, bottomRight)
+                            val density = resources.displayMetrics.density
+                            if (radiusPx > 0 && density > 0f) {
+                                result.success(radiusPx.toDouble() / density.toDouble())
+                            } else {
+                                result.success(null)
+                            }
+                        } else {
+                            result.success(null)
+                        }
+                    }
                     else -> result.notImplemented()
                 }
             }

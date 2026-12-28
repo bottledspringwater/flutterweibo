@@ -113,11 +113,11 @@ class _MentionProfilePageState extends State<MentionProfilePage> {
                       ProfilePage(uid: uid, getJson: widget.getJson))));
     }
     return Scaffold(
-      appBar: AppBar(title: Text('@${widget.target.name}')),
-      body: Center(
-          child: _loading
-              ? const CircularProgressIndicator()
-              : AppStateView(
+      appBar: AppPageBar(title: Text('@${widget.target.name}')),
+      body: _loading
+          ? const AppLoadingIndicator.centered()
+          : Center(
+              child: AppStateView(
                   title: _error ?? Copy.unableToLoadPleaseTryAgainLater,
                   onRetry: _resolve)),
     );

@@ -22,16 +22,8 @@ class WeiboNotificationBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final number = complete ? preferences?.badgeCount(kind, count) : null;
-    return Badge(
-        isLabelVisible: (count ?? 0) > 0,
-        label: number == null
-            ? null
-            : Text(
-                number > 99 ? '99+' : '$number',
-                style: const TextStyle(
-                    fontFeatures: [FontFeature.tabularFigures()]),
-              ),
-        child: child);
+    return AppUnreadBadge(
+        isLabelVisible: (count ?? 0) > 0, count: number, child: child);
   }
 }
 

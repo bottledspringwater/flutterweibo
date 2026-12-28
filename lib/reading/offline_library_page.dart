@@ -256,7 +256,7 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
       return _offline(context, activeTab: true);
     }
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppPageBar(
         title: Text(s.offlineAndHistory),
         actions: _tab == _ReadingTab.offline
             ? _offlineActions(s)
@@ -470,7 +470,7 @@ class _OfflineLibraryPageState extends State<OfflineLibraryPage> {
       ]);
     }
     return Scaffold(
-      appBar: AppBar(title: Text(s.offlineLibrary), actions: actions),
+      appBar: AppPageBar(title: Text(s.offlineLibrary), actions: actions),
       bottomNavigationBar: selectionBar,
       body: body,
     );

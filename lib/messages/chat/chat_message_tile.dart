@@ -7,7 +7,6 @@ import '../../l10n/ui_text.dart';
 import '../../feed/feed_data.dart' show extractBareWebLinks;
 import '../../profile/profile_navigation.dart';
 import '../../reading/cached_image.dart';
-import '../../ui/app_theme_data.dart' show appCardRadius;
 import '../../ui/app_ui.dart';
 import '../chat_api.dart';
 import '../chat_links.dart';
