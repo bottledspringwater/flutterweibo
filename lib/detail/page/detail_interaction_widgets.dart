@@ -456,77 +456,92 @@ class DetailInteractionEntryBody extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    CommentImageHeader(
+                      thumbnail: entry.images.isEmpty
+                          ? null
+                          : CommentImages(
+                              key: ValueKey(entry.id),
+                              images: entry.images,
+                            ),
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onTap: onOpenAuthor,
-                                child: UserName(
-                                  name: entry.author,
-                                  isPostAuthor: isComment &&
-                                      isSameWeiboUid(entry.uid, postAuthorUid),
-                                  identity: entry.identity,
-                                  style: theme.textTheme.titleSmall,
-                                ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTap: onOpenAuthor,
+                                    child: UserName(
+                                      name: entry.author,
+                                      isPostAuthor: isComment &&
+                                          isSameWeiboUid(entry.uid, postAuthorUid),
+                                      identity: entry.identity,
+                                      style: theme.textTheme.titleSmall,
+                                    ),
+                                  ),
+                                  if (!isComment)
+                                    EntryMetaLine(entry: entry, style: mutedStyle),
+                                ],
                               ),
-                              if (!isComment)
-                                EntryMetaLine(entry: entry, style: mutedStyle),
-                            ],
-                          ),
+                            ),
+                            if (!isComment && hasRepostMenu)
+                              IconButton(
+                                key: ValueKey('repost-menu-${entry.id}'),
+                                tooltip: strings.repostOptions,
+                                icon: _repostMoreIcon,
+                                iconSize: 20,
+                                padding: EdgeInsets.zero,
+                                constraints: _repostMoreConstraints,
+                                style: _repostMoreStyle,
+                                onPressed: repostLikeBusy ? null : onOpenRepostMenu,
+                              ),
+                          ],
                         ),
-                        if (!isComment && hasRepostMenu)
-                          IconButton(
-                            key: ValueKey('repost-menu-${entry.id}'),
-                            tooltip: strings.repostOptions,
-                            icon: _repostMoreIcon,
-                            iconSize: 20,
-                            padding: EdgeInsets.zero,
-                            constraints: _repostMoreConstraints,
-                            style: _repostMoreStyle,
-                            onPressed: repostLikeBusy ? null : onOpenRepostMenu,
+                        if (entry.text.isNotEmpty)
+                          Padding(
+                            padding: EdgeInsets.only(top: isComment ? 3 : 4),
+                            child: FilterableSelection(
+                              enableTranslation: true,
+                              onTap: onTap,
+                              child: Builder(builder: (linkContext) {
+                                final scope = entry.webLinks.isEmpty
+                                    ? null
+                                    : PostEmbedScope.of(linkContext);
+                                return EmojiText(
+                                  entry.text,
+                                  mentions: entry.mentionLinks,
+                                  superTopicLinks: entry.superTopicLinks,
+                                  observed: entry.emojiImages,
+                                  webLinks: entry.webLinks,
+                                  onOpenWeb: scope == null
+                                      ? null
+                                      : (uri) =>
+                                          scope.onOpenWeb(linkContext, uri),
+                                  imageLinkAction: (label, uri) =>
+                                      isInlinePostImageLabel(label) &&
+                                              isPostImageLink(uri)
+                                          ? () => unawaited(openInlineImageLink(
+                                              linkContext, uri))
+                                          : null,
+                                  style: theme.textTheme.bodyMedium
+                                      ?.copyWith(height: 1.45),
+                                );
+                              }),
+                            ),
+                          )
+                        else if (isComment && entry.images.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: CommentPureImageLabel(
+                              images: entry.images,
+                              style: theme.textTheme.bodyMedium?.copyWith(height: 1.45),
+                            ),
                           ),
                       ],
                     ),
-                    if (entry.text.isNotEmpty)
-                      Padding(
-                        padding: EdgeInsets.only(top: isComment ? 3 : 4),
-                        child: FilterableSelection(
-                          enableTranslation: true,
-                          onTap: onTap,
-                          child: Builder(builder: (linkContext) {
-                            final scope = entry.webLinks.isEmpty
-                                ? null
-                                : PostEmbedScope.of(linkContext);
-                            return EmojiText(
-                              entry.text,
-                              mentions: entry.mentionLinks,
-                              superTopicLinks: entry.superTopicLinks,
-                              observed: entry.emojiImages,
-                              webLinks: entry.webLinks,
-                              onOpenWeb: scope == null
-                                  ? null
-                                  : (uri) =>
-                                      scope.onOpenWeb(linkContext, uri),
-                              imageLinkAction: (label, uri) =>
-                                  isInlinePostImageLabel(label) &&
-                                          isPostImageLink(uri)
-                                      ? () => unawaited(openInlineImageLink(
-                                          linkContext, uri))
-                                      : null,
-                              style: theme.textTheme.bodyMedium
-                                  ?.copyWith(height: 1.45),
-                            );
-                          }),
-                        ),
-                      ),
-                    if (entry.images.isNotEmpty)
-                      CommentImages(
-                          key: ValueKey(entry.id), images: entry.images),
                     if (isComment)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),

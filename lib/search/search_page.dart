@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../detail/post_detail_api.dart';
 import 'hot_search_api.dart';
 import 'hot_search_feed.dart';
+import 'hot_search_preferences.dart';
 import 'search_api.dart';
 import 'search_history_store.dart';
 import 'page/search_page_actions.dart';
@@ -222,8 +223,13 @@ class _SearchPageState extends SearchPageStateBase
                                           tabController:
                                               hotRefreshController.tab,
                                           initialCategory: hotBoard,
-                                          onCategoryChanged: (board) =>
-                                              hotBoard = board,
+                                          onCategoryChanged: (board) {
+                                            hotBoard = board;
+                                            unawaited(
+                                                HotSearchPreferences.setBoard(
+                                                        board)
+                                                    .catchError((Object _) {}));
+                                          },
                                           leading: recentVisible
                                               ? recentSearches(context)
                                               : null,

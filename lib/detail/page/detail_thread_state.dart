@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/app_ui.dart';
+import '../detail_order_settings.dart';
 import '../post_detail_api.dart';
 import '../sub_comment_sheet.dart';
 
@@ -283,6 +284,8 @@ abstract class DetailThreadState extends State<DetailInteractionRow> {
     if (order == (pendingOrder ?? replyOrder)) return;
     _cancelLocate();
     widget.onDeferredTargetReady?.call(null);
+    unawaited(
+        DetailOrderSettings.setReplyOrder(order).catchError((Object _) {}));
     unawaited(load(order: order));
   }
 }

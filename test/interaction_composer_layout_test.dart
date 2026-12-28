@@ -8,12 +8,15 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/detail/action_composer.dart';
+import 'package:flutterweibo/detail/composer_preferences.dart';
 import 'package:flutterweibo/detail/original_post_draft.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
 import 'package:flutterweibo/emoji/emoji_text.dart';
 
 void main() {
+  setUp(() => ComposerPreferences.resetForTest());
+
   for (final repost in [false, true]) {
     testWidgets('interaction quote placement repost=$repost and icon toolbar',
         (tester) async {

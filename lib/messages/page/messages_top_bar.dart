@@ -5,6 +5,7 @@ import '../../navigation/home_board_navigation.dart';
 import '../../navigation/tab_swipe_pages.dart';
 import '../../l10n/ui_text.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../ui/top_bar_metrics.dart';
 import '../messages_api.dart';
 import '../notification_category_selector.dart';
 
@@ -23,8 +24,10 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
     this.markAllReadAction,
     this.markingAllRead = false,
     this.page,
+    this.toolbarHeight,
   });
 
+  final double? toolbarHeight;
   final MessageKind? selected;
   final bool hasChats;
   final int category;
@@ -43,7 +46,8 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
   static const _markActionWidePad = EdgeInsetsDirectional.only(end: 4);
 
   @override
-  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+  Size get preferredSize =>
+      Size.fromHeight(toolbarHeight ?? TopBarMetrics.fromDispatcher().outerToolbarHeight);
 
   Widget _categorySelector(
     MessageKind kind, {
@@ -77,6 +81,8 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
+    final metrics = TopBarMetrics.of(context);
+    final effectiveHeight = toolbarHeight ?? metrics.outerToolbarHeight;
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
     return LayoutBuilder(builder: (context, constraints) {
@@ -85,6 +91,8 @@ class MessagesTopBar extends StatelessWidget implements PreferredSizeWidget {
       final narrow = width <= 400;
       final hasMarkAction = markAllReadAction != null || markingAllRead;
       return HomeStyleTopBar(
+        toolbarHeight: effectiveHeight,
+        topPullUp: metrics.topPullUp,
         tabs: HomeStyleTabs<MessageKind?>(
           id: 'messages',
           compact: narrow,

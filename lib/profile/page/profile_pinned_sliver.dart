@@ -8,10 +8,14 @@ import 'package:flutter/rendering.dart'
         SliverGeometry;
 import 'package:material_ui/material_ui.dart';
 
+import '../../ui/app_ui.dart';
+
 const coverBaseHeight = 100.0;
 const profileAvatarSize = 64.0;
 const avatarRing = 3.0;
-const tabStripHeight = kToolbarHeight + 1;
+
+double profileTabStripHeight(BuildContext context) =>
+    TopBarMetrics.of(context).innerToolbarHeight + appCardDividerThickness;
 
 /// Passes inner edge motion to the outer header as overscroll.
 class ProfileInnerScrollPhysics extends ScrollPhysics {

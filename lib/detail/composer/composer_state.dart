@@ -12,6 +12,7 @@ import '../../l10n/ui_text.dart';
 import '../../ui/app_ui.dart';
 import '../action_composer.dart' show ActionComposer;
 import '../composer_entity_picker.dart';
+import '../composer_preferences.dart';
 import '../drafts_box_page.dart';
 import '../original_post_draft.dart';
 import '../post_visibility.dart';
@@ -32,7 +33,9 @@ abstract class ComposerStateBase extends State<ActionComposer> {
       OriginalPostDraft(text: widget.initialText);
   late final textController = EmojiSafeTextEditingController(text: persisted.text);
   late var photos = [...persisted.photos];
-  late bool originalPhotos = persisted.originalPhotos;
+  late bool originalPhotos = persisted.photos.isNotEmpty
+      ? persisted.originalPhotos
+      : ComposerPreferences.originalPhotos.value;
   int? photosTotalBytes;
   int _photoBytesRevision = 0;
   late var postVisibility = persisted.visibility;

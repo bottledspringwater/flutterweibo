@@ -461,7 +461,9 @@ class _SuperTopicDetailPageState extends State<SuperTopicDetailPage> {
             : _selected;
     if (!channelIds.contains(selectedChannel)) channelIds.add(selectedChannel);
     return Scaffold(
-      appBar: AppBar(
+      appBar: AppPageBar(
+          allowGlass: false,
+          showBottomDivider: false,
           automaticallyImplyLeading: false,
           leading: GlassCircleButton.maybeLeadingOf(context),
           title: topic == null || topic.name.isEmpty

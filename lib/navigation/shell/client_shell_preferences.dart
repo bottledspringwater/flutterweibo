@@ -65,7 +65,10 @@ class ClientShellPreferences {
   static const lastBoardPreference = 'weibo.appearance.home_last_boards';
   static const notificationCategoriesPreference =
       'weibo.appearance.notification_categories';
+  static const lastMessagesTabPreference =
+      'weibo.appearance.last_messages_tab';
   static const longPressToComposeKey = 'weibo.appearance.long_press_to_compose';
+  static const validMessagesTabs = {'direct', 'mentions', 'comments', 'likes'};
 
   final Map<String, String?> _values;
 
@@ -86,6 +89,7 @@ class ClientShellPreferences {
       defaultBoardPreference,
       lastBoardPreference,
       notificationCategoriesPreference,
+      lastMessagesTabPreference,
     ];
     final entries = await Future.wait(keys.map((key) async {
       try {
@@ -153,6 +157,41 @@ class ClientShellPreferences {
 
   Map<String, String> get lastHomeBoards =>
       _readOwnerBoards(lastBoardPreference);
+
+  String? get lastMessagesTab {
+    final saved = _values[lastMessagesTabPreference];
+    return validMessagesTabs.contains(saved) ? saved : null;
+  }
+
+  static String encodeMessagesTab(MessageKind? kind) => switch (kind) {
+        null => 'direct',
+        MessageKind.reposts => 'mentions',
+        MessageKind.comments => 'comments',
+        MessageKind.likes => 'likes',
+      };
+
+  static ({bool showChats, MessageKind kind}) decodeMessagesTab(
+    String? raw, {
+    required bool hasChats,
+  }) =>
+      switch (raw) {
+        'direct' when hasChats => (
+            showChats: true,
+            kind: MessageKind.reposts,
+          ),
+        'comments' => (
+            showChats: false,
+            kind: MessageKind.comments,
+          ),
+        'likes' => (
+            showChats: false,
+            kind: MessageKind.likes,
+          ),
+        _ => (
+            showChats: false,
+            kind: MessageKind.reposts,
+          ),
+      };
 
   static int? validNotificationCategory(MessageKind kind, Object? raw) {
     if (raw is! int || raw < 0) return null;

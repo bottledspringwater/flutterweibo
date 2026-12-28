@@ -13,7 +13,11 @@ import '../supertopic_api.dart';
 void showSuperTopicText(BuildContext context, Object title, String body) {
   Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => Scaffold(
-            appBar: AppBar(title: UiText(title)),
+            appBar: AppPageBar(
+              allowGlass: false,
+              showBottomDivider: false,
+              title: UiText(title),
+            ),
             body: SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: SafeEmojiSelectableText(body),

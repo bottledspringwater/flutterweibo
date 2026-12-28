@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../detail/action_composer.dart';
+import '../../detail/composer_preferences.dart';
 import '../../detail/original_post_draft.dart';
 import '../../feed/feed_data.dart';
 import '../../l10n/ui_text.dart';
@@ -58,7 +59,8 @@ Future<bool> composeSuperTopicPost({
   if (!context.mounted) return false;
 
   Future<void> pendingSave = Future.value();
-  var syncToProfile = state.canSyncToProfile;
+  var syncToProfile =
+      state.canSyncToProfile && ComposerPreferences.superTopicSyncToProfile.value;
   Future<void> save(OriginalPostDraft value) {
     final write = pendingSave.then((_) async {
       requireCurrent();
@@ -80,13 +82,18 @@ Future<bool> composeSuperTopicPost({
               original: draft,
               store: store,
               showVisibility: false,
-              hasUnsavedOptions: syncToProfile != state.canSyncToProfile,
+              hasUnsavedOptions: false,
               extraOptions: state.canSyncToProfile
                   ? AppSwitchRow(
                       title: ui(context, Copy.superTopicSyncToProfile),
                       value: syncToProfile,
-                      onChanged: (value) =>
-                          setOptionsState(() => syncToProfile = value),
+                      onChanged: (value) {
+                        setOptionsState(() => syncToProfile = value);
+                        unawaited(
+                            ComposerPreferences.setSuperTopicSyncToProfile(
+                                    value)
+                                .catchError((Object _) {}));
+                      },
                     )
                   : null,
               onDraftChanged: save,

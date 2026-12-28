@@ -19,6 +19,7 @@ import 'poster/poster_image.dart';
 import 'poster/poster_options.dart';
 
 export 'poster/poster_options.dart';
+export 'poster/poster_options_settings.dart';
 
 final _leadingAt = RegExp(r'^@+');
 

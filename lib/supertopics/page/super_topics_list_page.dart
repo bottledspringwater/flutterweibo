@@ -16,6 +16,7 @@ import '../../widgets/status_bar_scroll_to_top.dart';
 import '../supertopic_actions.dart';
 import '../supertopic_api.dart';
 import '../supertopic_cache.dart';
+import '../super_topic_preferences.dart';
 
 import 'super_topic_detail_page.dart';
 import 'topic_shared.dart';
@@ -63,7 +64,7 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
   late final _search =
       EmojiSafeTextEditingController(text: widget.initialQuery);
   late String _query = widget.initialQuery.trim();
-  bool _followed = false;
+  bool _followed = SuperTopicPreferences.followedTab.value;
   final _lists = <String, TopicListState>{};
   Object? _ownerGeneration;
 
@@ -233,6 +234,10 @@ class _SuperTopicsPageState extends State<SuperTopicsPage> {
       if (followed != null) _followed = followed;
       if (query != null) _query = query.trim();
     });
+    if (followed != null) {
+      unawaited(
+          SuperTopicPreferences.setFollowedTab(followed).catchError((Object _) {}));
+    }
     if (!_list.attempted && !_list.loading) unawaited(_load(reset: true));
   }
 

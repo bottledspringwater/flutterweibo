@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutterweibo/detail/detail_order_settings.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
 import 'package:flutterweibo/detail/comment_images.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
@@ -19,6 +20,8 @@ import 'package:flutterweibo/reading/reading_text_settings.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 
 void main() {
+  setUp(() => DetailOrderSettings.resetForTest());
+
   testWidgets('known replies expand under their parent and can be reopened',
       (tester) async {
     var replyRequests = 0;

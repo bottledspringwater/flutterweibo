@@ -55,6 +55,8 @@ Future<String> _fetchSubtitle(Uri uri) async {
 
 mixin VideoQualityAndSubtitles on VideoPlaybackCore {
   String? selectedQualityId;
+  bool _sessionQualitySelected = false;
+  bool _qualityExhausted = false;
   bool _switchingQuality = false;
   bool _subtitleSheetOpen = false;
   bool get trackMenuOpen => _switchingQuality || _subtitleSheetOpen;
@@ -81,6 +83,7 @@ mixin VideoQualityAndSubtitles on VideoPlaybackCore {
 
   @override
   void onPlaybackQualityExhausted() {
+    _qualityExhausted = true;
     if (!manualQualityActive) return;
     selectedQualityId = null;
     clearAutoPlayOverride();
@@ -126,7 +129,12 @@ mixin VideoQualityAndSubtitles on VideoPlaybackCore {
           ]);
       if (!current() || picked == null) return;
       final next = picked == 'auto' ? null : picked;
-      if (next == selectedQualityId) return;
+      final changed = next != selectedQualityId;
+      _sessionQualitySelected = true;
+      _qualityExhausted = false;
+      unawaited(
+          VideoPlaybackSettings.setPreferredQuality(next).catchError((Object _) {}));
+      if (!changed) return;
       final position = player?.value.position;
       _autoPlayOverride = player?.value.isPlaying ?? true;
       selectedQualityId = next;
@@ -180,7 +188,13 @@ mixin VideoQualityAndSubtitles on VideoPlaybackCore {
     _loadingSubtitleUrl = null;
     _subtitleCuesByUrl.clear();
     clearAutoPlayOverride();
-    selectedQualityId = widget.initialSession?.qualityId;
+    _sessionQualitySelected = false;
+    _qualityExhausted = false;
+    selectedQualityId = widget.initialSession?.qualityId ??
+        PostVideoQualityOption.resolvePreferredId(
+          VideoPlaybackSettings.preferredQuality.value,
+          currentVideo.qualities,
+        );
     _sessionSubtitleOverride = null;
     final preferred = widget.initialSession?.subtitleMode ??
         VideoPlaybackSettings.subtitleMode.value;
@@ -197,6 +211,14 @@ mixin VideoQualityAndSubtitles on VideoPlaybackCore {
     final previousUrl = _track?.url;
     final previousMode = subtitleMode;
     super.applyRefreshedVideo(fresh);
+    if (!_sessionQualitySelected &&
+        !_qualityExhausted &&
+        widget.initialSession?.qualityId == null) {
+      selectedQualityId = PostVideoQualityOption.resolvePreferredId(
+        VideoPlaybackSettings.preferredQuality.value,
+        currentVideo.qualities,
+      );
+    }
     final preferred = _sessionSubtitleOverride ??
         widget.initialSession?.subtitleMode ??
         VideoPlaybackSettings.subtitleMode.value;

@@ -322,11 +322,11 @@ void main() {
             findsNothing);
       }
       final list = tester.widget<ListView>(timeline);
-      expect(list.padding!.resolve(TextDirection.ltr).top, 80);
+      expect(list.padding!.resolve(TextDirection.ltr).top, 68);
       expect(list.padding!.resolve(TextDirection.ltr).bottom, greaterThan(20));
       final refresh = find.descendant(
           of: page, matching: find.bySubtype<RefreshIndicator>());
-      expect(tester.widget<RefreshIndicator>(refresh).edgeOffset, 80);
+      expect(tester.widget<RefreshIndicator>(refresh).edgeOffset, 68);
 
       final scroll = list.controller!;
       await tester.drag(timeline, const Offset(0, -240));

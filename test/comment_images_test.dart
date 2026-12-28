@@ -455,32 +455,39 @@ void main() {
 
     Map<String, State<CachedImage>> checkExpandedPhotos() {
       final expected = [
-        ('2', '主评论', ['parent']),
-        ('3', '第一条回复', ['expanded', 'a']),
-        ('4', '第二条回复', ['other']),
+        ('2', '主评论', ['parent'], 54.0),
+        ('3', '第一条回复', ['expanded', 'a'], 44.0),
+        ('4', '第二条回复', ['other'], 44.0),
       ];
       expect(find.byType(CommentImages), findsNWidgets(expected.length));
       final states = <String, State<CachedImage>>{};
-      for (final (id, author, photos) in expected) {
+      for (final (id, author, photos, expectedSize) in expected) {
         final group = find.byWidgetPredicate(
           (widget) => widget is CommentImages && widget.key == ValueKey(id),
         );
-        final authorLeft = tester.getTopLeft(find.text(author)).dx;
+        final authorTopLeft = tester.getTopLeft(find.text(author));
         final groupRect = tester.getRect(group);
-        expect(groupRect.left, closeTo(authorLeft, 0.01));
-        final tiles =
+        expect(groupRect.left, greaterThan(authorTopLeft.dx));
+        expect(groupRect.top, closeTo(authorTopLeft.dy, 1.0));
+        expect(groupRect.width, closeTo(expectedSize, 0.01));
+        expect(groupRect.height, closeTo(expectedSize, 0.01));
+        final tile =
             find.descendant(of: group, matching: find.byType(CachedImage));
-        expect(tiles, findsNWidgets(photos.length));
-        for (final (tileIndex, photo) in photos.indexed) {
-          final tile = tiles.at(tileIndex);
-          expect(tester.widget<CachedImage>(tile).url, url(photo));
-          final rect = tester.getRect(tile);
-          expect(rect.left, greaterThanOrEqualTo(authorLeft));
-          expect(rect.right, lessThanOrEqualTo(groupRect.right));
-          expect(rect.right, lessThanOrEqualTo(320));
-          expect(rect.width, rect.height);
-          states[photo] = tester.state<State<CachedImage>>(tile);
+        expect(tile, findsOneWidget);
+        expect(tester.widget<CachedImage>(tile).url, url(photos.first));
+        final rect = tester.getRect(tile);
+        expect(rect.right, lessThanOrEqualTo(320));
+        expect(rect.width, closeTo(rect.height, 0.01));
+        if (photos.length > 1) {
+          expect(
+            find.descendant(
+              of: group,
+              matching: find.text('+${photos.length - 1}'),
+            ),
+            findsOneWidget,
+          );
         }
+        states[photos.first] = tester.state<State<CachedImage>>(tile);
       }
       expect(tester.takeException(), isNull);
       return states;
@@ -513,7 +520,7 @@ void main() {
     final secondExpanded = checkExpandedPhotos();
     expect(secondExpanded['parent'], same(firstExpanded['parent']),
         reason: 'parent keeps its mounted CachedImage across collapse/expand');
-    for (final photo in ['other', 'a', 'expanded']) {
+    for (final photo in ['other', 'expanded']) {
       expect(secondExpanded[photo], isNotNull, reason: photo);
     }
   });
@@ -954,16 +961,18 @@ void main() {
         supportedLocales: const [Locale('zh'), Locale('en')],
         home: Scaffold(body: CommentImages(images: fiveImages)),
       ));
-      expect(find.byType(CachedImage), findsNWidgets(5));
-      final tiles = find.byType(CachedImage);
-      expect(tester.widgetList<CachedImage>(tiles).map((tile) => tile.url),
-          fiveImages.map((image) => image.thumbnailUrl));
-      await tester.tap(tiles.at(2));
+      expect(find.byType(CachedImage), findsOneWidget);
+      final tile = find.byType(CachedImage);
+      expect(tester.widget<CachedImage>(tile).url,
+          fiveImages.first.thumbnailUrl);
+      expect(find.text('+4'), findsOneWidget);
+      expect(tester.getSize(find.byType(CommentImages)), const Size(54, 54));
+      await tester.tap(tile);
       await tester.pumpAndSettle();
       final viewer = tester.widget<ImageViewer>(find.byType(ImageViewer));
       expect(viewer.images, hasLength(5));
-      expect(viewer.initialIndex, 2);
-      expect(find.text('3 / 5'), findsOneWidget);
+      expect(viewer.initialIndex, 0);
+      expect(find.text('1 / 5'), findsOneWidget);
     });
   });
 
@@ -1607,14 +1616,19 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Collapsed preview: only the parent comment has CommentImages (3 tiles).
+      // Collapsed preview: only the parent comment has CommentImages (cover +2 badge).
       expect(find.text('问问Gemini'), findsOneWidget);
       expect(find.byType(CommentImages), findsOneWidget);
       expect(
         find.descendant(
             of: find.byType(CommentImages),
             matching: find.byType(LivePhotoIndicator)),
-        findsNWidgets(3),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+            of: find.byType(CommentImages), matching: find.text('+2')),
+        findsOneWidget,
       );
 
       // Expand replies: still only the parent comment has CommentImages.
@@ -1629,7 +1643,12 @@ void main() {
         find.descendant(
             of: find.byType(CommentImages),
             matching: find.byType(LivePhotoIndicator)),
-        findsNWidgets(3),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+            of: find.byType(CommentImages), matching: find.text('+2')),
+        findsOneWidget,
       );
     });
   });

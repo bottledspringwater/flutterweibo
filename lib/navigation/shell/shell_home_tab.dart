@@ -125,7 +125,8 @@ extension ShellHomeTab on ClientShellController {
     scrollTravel = scrollTravel * delta < 0 ? delta : scrollTravel + delta;
     final hide = !barsHidden &&
         scrollTravel >= 32 &&
-        metrics.pixels - metrics.minScrollExtent > kToolbarHeight;
+        metrics.pixels - metrics.minScrollExtent >
+            TopBarMetrics.of(context).outerToolbarHeight;
     final show = barsHidden && scrollTravel <= -16;
     if (hide || show) {
       scrollTravel = 0;
@@ -215,6 +216,7 @@ extension ShellHomeTab on ClientShellController {
       );
 
   Widget homeTopBar(BuildContext context) => HomeStyleTopBar(
+        topPullUp: TopBarMetrics.of(context).topPullUp,
         tabs: _homeTabs(),
         actions: [
           IconButton(

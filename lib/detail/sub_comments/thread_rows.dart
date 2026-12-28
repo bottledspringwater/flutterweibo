@@ -119,49 +119,61 @@ class ThreadCommentRow extends StatelessWidget {
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    Row(children: [
-                      Expanded(
-                          child: GestureDetector(
-                              onTap: openAuthor,
-                              behavior: HitTestBehavior.opaque,
-                              child: UserName(
-                                  name: entry.author,
-                                  isPostAuthor:
-                                      isSameWeiboUid(entry.uid, postAuthorUid),
-                                  compactAuthorBadge: inline,
-                                  identity: entry.identity,
-                                  style: theme.textTheme.labelLarge))),
-                    ]),
-                    if (entry.text.isNotEmpty)
-                      Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: FilterableSelection(
-                              enableTranslation: true,
-                              onTap: rowTap,
-                              child: EmojiText(entry.text,
-                                  mentions: entry.mentionLinks,
-                                  superTopicLinks: entry.superTopicLinks,
-                                  observed: entry.emojiImages,
-                                  webLinks: entry.webLinks,
-                                  onOpenWeb: embed == null
-                                      ? null
-                                      : (uri) =>
-                                          embed.onOpenWeb(context, uri),
-                                  imageLinkAction: (label, uri) =>
-                                      isInlinePostImageLabel(label) &&
-                                              isPostImageLink(uri)
-                                          ? () => unawaited(
-                                              openInlineImageLink(
-                                                  context, uri))
-                                          : null,
-                                  style: theme.textTheme.bodyMedium))),
-                    if (entry.images.isNotEmpty)
-                      CommentImages(
-                          key: ValueKey(entry.id),
-                          images: entry.images,
-                          maxSingleWidth: inline ? 96 : 120,
-                          maxTwoWidth: inline ? 188 : 216,
-                          maxMultiWidth: inline ? 204 : 240),
+                    CommentImageHeader(
+                      thumbnail: entry.images.isEmpty
+                          ? null
+                          : CommentImages(
+                              key: ValueKey(entry.id),
+                              images: entry.images,
+                              size: inline ? 44 : 54,
+                            ),
+                      children: [
+                        Row(children: [
+                          Expanded(
+                              child: GestureDetector(
+                                  onTap: openAuthor,
+                                  behavior: HitTestBehavior.opaque,
+                                  child: UserName(
+                                      name: entry.author,
+                                      isPostAuthor:
+                                          isSameWeiboUid(entry.uid, postAuthorUid),
+                                      compactAuthorBadge: inline,
+                                      identity: entry.identity,
+                                      style: theme.textTheme.labelLarge))),
+                        ]),
+                        if (entry.text.isNotEmpty)
+                          Padding(
+                              padding: const EdgeInsets.only(top: 2),
+                              child: FilterableSelection(
+                                  enableTranslation: true,
+                                  onTap: rowTap,
+                                  child: EmojiText(entry.text,
+                                      mentions: entry.mentionLinks,
+                                      superTopicLinks: entry.superTopicLinks,
+                                      observed: entry.emojiImages,
+                                      webLinks: entry.webLinks,
+                                      onOpenWeb: embed == null
+                                          ? null
+                                          : (uri) =>
+                                              embed.onOpenWeb(context, uri),
+                                      imageLinkAction: (label, uri) =>
+                                          isInlinePostImageLabel(label) &&
+                                                  isPostImageLink(uri)
+                                              ? () => unawaited(
+                                                  openInlineImageLink(
+                                                      context, uri))
+                                              : null,
+                                      style: theme.textTheme.bodyMedium)))
+                        else if (entry.images.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: CommentPureImageLabel(
+                              images: entry.images,
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ),
+                      ],
+                    ),
                     Padding(
                       padding: const EdgeInsets.only(top: 3),
                       child: Row(

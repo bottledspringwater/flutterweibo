@@ -366,51 +366,57 @@ extension _ShellView on ClientShellController {
     required bool messages,
     required bool home,
     required Set<NavigationOption> options,
-  }) =>
-      !hasOuterBar
-          ? null
-          : PreferredSize(
-              preferredSize: const Size.fromHeight(kToolbarHeight),
-              child: Builder(
-                builder: (context) => GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  excludeFromSemantics: true,
-                  onTap: options.contains(NavigationOption.bannerTop) &&
-                          !showBoardPanel
-                      ? scrollToTop
-                      : null,
-                  child: messages
-                      ? notificationTopBar(context)
-                      : home
-                          ? homeTopBar(context)
-                          : AppBar(
-                              automaticallyImplyLeading: false,
-                              title: Text(
-                                currentDestination == ShellPage.account
-                                    ? (widget.authenticated
-                                            ? accountDisplayName
-                                            : null) ??
-                                        ui(context, Copy.me)
-                                    : ui(context, Copy.notifications),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                key: ValueKey(currentDestination),
-                              ),
-                              actions: [
-                                if (messages)
-                                  if (markAllReadAction(context) case final a?)
-                                    a,
-                                if (currentDestination == ShellPage.account)
-                                  IconButton(
-                                    tooltip: ui(context, Copy.settings),
-                                    onPressed: openSettings,
-                                    icon: const Icon(Icons.settings_outlined),
-                                  ),
-                              ],
-                            ),
-                ),
-              ),
-            );
+  }) {
+    if (!hasOuterBar) return null;
+    final metrics = TopBarMetrics.of(context);
+    final barHeight = metrics.outerToolbarHeight;
+    return PreferredSize(
+      preferredSize: Size.fromHeight(barHeight),
+      child: Builder(
+        builder: (context) => GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          excludeFromSemantics: true,
+          onTap: options.contains(NavigationOption.bannerTop) &&
+                  !showBoardPanel
+              ? scrollToTop
+              : null,
+          child: messages
+              ? notificationTopBar(context)
+              : home
+                  ? homeTopBar(context)
+                  : AppPageBar(
+                      allowGlass: false,
+                      showBottomDivider: false,
+                      toolbarHeight: barHeight,
+                      topPullUp: metrics.topPullUp,
+                      automaticallyImplyLeading: false,
+                      title: Text(
+                        currentDestination == ShellPage.account
+                            ? (widget.authenticated
+                                    ? accountDisplayName
+                                    : null) ??
+                                ui(context, Copy.me)
+                            : ui(context, Copy.notifications),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        key: ValueKey(currentDestination),
+                      ),
+                      actions: [
+                        if (messages)
+                          if (markAllReadAction(context) case final a?)
+                            a,
+                        if (currentDestination == ShellPage.account)
+                          IconButton(
+                            tooltip: ui(context, Copy.settings),
+                            onPressed: openSettings,
+                            icon: const Icon(Icons.settings_outlined),
+                          ),
+                      ],
+                    ),
+        ),
+      ),
+    );
+  }
 
   Widget buildShell(BuildContext context) => ListenableBuilder(
         listenable: appearance,
@@ -423,6 +429,7 @@ extension _ShellView on ClientShellController {
           final glassEnabled = HomeStyleTopBar.usesGlass(context);
           final messages = currentDestination == ShellPage.messages;
           final deviceInsets = MediaQuery.of(context);
+          final barHeight = TopBarMetrics.of(context).outerToolbarHeight;
     final width = deviceInsets.size.width;
     final useRail = width >= kAdaptiveRailBreakpoint;
     final useMasterDetail = width >= kMasterDetailBreakpoint;
@@ -452,7 +459,7 @@ extension _ShellView on ClientShellController {
                         bottom: false,
                         child: Builder(builder: (context) {
                           final insets = MediaQuery.of(context);
-                          final top = deviceInsets.padding.top + kToolbarHeight;
+                          final top = deviceInsets.padding.top + barHeight;
                           Widget root(ShellPage page, Widget child) {
                             if (page == ShellPage.home) {
                               return Padding(
@@ -464,7 +471,7 @@ extension _ShellView on ClientShellController {
                                   context: context,
                                   removeTop: true,
                                   child: HomeFeedTopInset(
-                                    value: glassEnabled ? top : kToolbarHeight,
+                                    value: glassEnabled ? top : barHeight,
                                     child: child,
                                   ),
                                 ),

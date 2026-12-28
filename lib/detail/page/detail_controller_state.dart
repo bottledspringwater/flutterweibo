@@ -1,3 +1,4 @@
+import 'package:flutterweibo/detail/detail_order_settings.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/diagnostics/diagnostic_log.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
@@ -11,7 +12,7 @@ class DetailEntryState {
   bool loading = false, attempted = false, hasMore = true;
   bool retryRefresh = false;
   int page = 1;
-  DetailOrder order = DetailOrder.hot;
+  DetailOrder order = DetailOrderSettings.commentOrder.value;
   FeedCursor? cursor;
   int requestVersion = 0;
   double offset = 0;

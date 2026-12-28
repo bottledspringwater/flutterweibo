@@ -11,6 +11,7 @@ import '../l10n/ui_text.dart';
 import '../ui/app_ui.dart';
 import 'composer/composer_state.dart';
 import 'composer/composer_widgets.dart';
+import 'composer_preferences.dart';
 import 'original_post_draft.dart';
 import 'post_actions.dart';
 
@@ -222,7 +223,9 @@ class _ActionComposerState extends ComposerStateBase {
     setState(() {
       photos.removeAt(index);
       if (photos.isEmpty) {
-        originalPhotos = persisted.originalPhotos;
+        originalPhotos = persisted.photos.isNotEmpty
+            ? persisted.originalPhotos
+            : ComposerPreferences.originalPhotos.value;
       }
     });
     unawaited(refreshPhotoBytes());
@@ -231,6 +234,8 @@ class _ActionComposerState extends ComposerStateBase {
 
   void _toggleOriginalPhotos() {
     setState(() => originalPhotos = !originalPhotos);
+    unawaited(
+        ComposerPreferences.setOriginalPhotos(originalPhotos).catchError((Object _) {}));
     draftChanged();
   }
 

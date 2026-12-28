@@ -143,7 +143,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
       builder: (context, owner, _) => owner == controller.localOwner
           ? _buildDetail(context)
           : Scaffold(
-              appBar: AppBar(
+              appBar: AppPageBar(
+                allowGlass: false,
+                showBottomDivider: false,
                 automaticallyImplyLeading: false,
                 leading: GlassCircleButton.maybeLeadingOf(context),
               ),
@@ -201,7 +203,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
               : null,
           liked: controller.liked == true,
         ),
-        appBar: AppBar(
+        appBar: AppPageBar(
+          allowGlass: false,
+          showBottomDivider: false,
           automaticallyImplyLeading: false,
           leading: GlassCircleButton.maybeLeadingOf(context),
           actionsPadding: _actionsPadding,

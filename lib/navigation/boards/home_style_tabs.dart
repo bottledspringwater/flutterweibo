@@ -178,45 +178,49 @@ class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
         ? null
         : _slidingCenter(entries, currentPage);
 
-    return SizedBox(
-      height: kToolbarHeight,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Stack(
-          children: [
-            Row(
-              key: _rowKey,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < entries.length; i++)
-                  _buildTab(
-                    theme: theme,
-                    colors: colors,
-                    tab: entries[i].key,
-                    label: entries[i].value,
-                    activation: currentPage == null
-                        ? 0.0
-                        : (1.0 - (currentPage - i).abs()).clamp(0.0, 1.0),
-                    showStaticIndicator: slidingCenterX == null &&
-                        currentPage != null &&
-                        (livePage != null
-                            ? i == currentPage.round()
-                            : entries[i].key == widget.selected),
-                  ),
-              ],
-            ),
-            if (slidingCenterX != null)
-              Positioned(
-                left: slidingCenterX - 12,
-                bottom: 1,
-                child: IgnorePointer(
-                  child: _ActiveTabIndicator(
-                    indicatorKey: ValueKey('${widget.id}-active-sliding'),
-                    color: colors.primary,
+    return LayoutBuilder(
+      builder: (context, constraints) => SizedBox(
+        height: constraints.maxHeight.isFinite
+            ? constraints.maxHeight
+            : TopBarMetrics.of(context).innerToolbarHeight,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Stack(
+            children: [
+              Row(
+                key: _rowKey,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < entries.length; i++)
+                    _buildTab(
+                      theme: theme,
+                      colors: colors,
+                      tab: entries[i].key,
+                      label: entries[i].value,
+                      activation: currentPage == null
+                          ? 0.0
+                          : (1.0 - (currentPage - i).abs()).clamp(0.0, 1.0),
+                      showStaticIndicator: slidingCenterX == null &&
+                          currentPage != null &&
+                          (livePage != null
+                              ? i == currentPage.round()
+                              : entries[i].key == widget.selected),
+                    ),
+                ],
+              ),
+              if (slidingCenterX != null)
+                Positioned(
+                  left: slidingCenterX - 12,
+                  bottom: 1,
+                  child: IgnorePointer(
+                    child: _ActiveTabIndicator(
+                      indicatorKey: ValueKey('${widget.id}-active-sliding'),
+                      color: colors.primary,
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -316,7 +320,12 @@ class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
         color: color,
       ),
     );
-    return widget.labelBuilder?.call(tab, text) ?? text;
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: TopBarMetrics.of(context).tabLabelBottomInset,
+      ),
+      child: widget.labelBuilder?.call(tab, text) ?? text,
+    );
   }
 }
 

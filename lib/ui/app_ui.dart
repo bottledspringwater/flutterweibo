@@ -42,3 +42,4 @@ export 'bottom_safe_inset.dart';
 export 'glass_top_actions.dart';
 export 'status_bar_scrim.dart';
 export 'system_long_press.dart';
+export 'top_bar_metrics.dart';

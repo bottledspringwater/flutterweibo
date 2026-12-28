@@ -417,10 +417,17 @@ void main() {
       await tester.pump();
       final raw = await tester.runAsync<String>(() async =>
           await prefsFile.exists() ? await prefsFile.readAsString() : '');
-      if (raw != null &&
-          raw.contains('notification_categories') &&
-          raw.contains('reposts') &&
-          raw.contains('comments')) {
+      if (raw == null || raw.isEmpty) continue;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final values = decoded['values'] as Map<String, dynamic>?;
+      final encodedCategories =
+          values?['weibo.appearance.notification_categories'] as String?;
+      if (encodedCategories == null) continue;
+      final categories =
+          jsonDecode(encodedCategories) as Map<String, dynamic>;
+      if (categories['reposts'] == 3 &&
+          categories['comments'] == 2 &&
+          values?['weibo.appearance.last_messages_tab'] == 'comments') {
         flushedToDisk = true;
         break;
       }
@@ -453,18 +460,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('消息'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('@我的评论'), findsOneWidget);
-    expect(
-        preloadedOpened.lastWhere((e) => e.kind == MessageKind.reposts).category,
-        3);
-    await tester.tap(find.text('评论'));
-    await tester.pumpAndSettle();
     expect(find.byTooltip('发出的评论'), findsOneWidget);
     expect(
         preloadedOpened
             .lastWhere((e) => e.kind == MessageKind.comments)
             .category,
         2);
+    await tester.tap(find.text('@我的'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('@我的评论'), findsOneWidget);
+    expect(
+        preloadedOpened.lastWhere((e) => e.kind == MessageKind.reposts).category,
+        3);
 
     // Case B: restarted without preferences prop (async _restorePreferences).
     await tester.pumpWidget(const SizedBox.shrink());
@@ -473,15 +480,15 @@ void main() {
     final deferredOpened = <({MessageKind kind, int category})>[];
     await tester.pumpWidget(buildShell(null, deferredOpened));
     await tester.tap(find.byTooltip('消息'));
-    for (var i = 0; i < 40 && find.byTooltip('@我的评论').evaluate().isEmpty; i++) {
+    for (var i = 0; i < 40 && find.byTooltip('发出的评论').evaluate().isEmpty; i++) {
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 15)));
       await tester.pumpAndSettle();
     }
-    expect(find.byTooltip('@我的评论'), findsOneWidget);
-    await tester.tap(find.text('评论'));
-    await tester.pumpAndSettle();
     expect(find.byTooltip('发出的评论'), findsOneWidget);
+    await tester.tap(find.text('@我的'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('@我的评论'), findsOneWidget);
 
     // Case C: standalone MessagesPage remembers initialCategory & fires onCategoryChanged.
     int? standaloneChanged;

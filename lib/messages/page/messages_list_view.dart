@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../detail/comment_images.dart';
 import '../../feed/feed_list.dart' show ReadingFeedButton;
 import '../../feed/filtered_content.dart';
 import '../../identity/user_name.dart';
@@ -268,7 +269,11 @@ class _NotificationEntryRow extends StatelessWidget {
             identity: entry.identity,
           ),
         ),
-        body: messageRowBody(
+        body: messageRowTextBody(context, entry, embedded: embedded),
+        headerTrailing: entry.images.isEmpty
+            ? null
+            : CommentImages(key: ValueKey(entry.id), images: entry.images),
+        footer: messageRowFooter(
           context,
           entry,
           kind: kind,

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:flutterweibo/detail/detail_order_settings.dart';
 import 'package:flutterweibo/detail/edit_history.dart';
 import 'package:flutterweibo/detail/page/detail_controller_paging.dart';
 import 'package:flutterweibo/detail/page/detail_controller_post_loader.dart';
@@ -401,6 +402,10 @@ class PostDetailController extends ChangeNotifier {
     final tab = selected;
     final state = lists[tab]!;
     if (state.order == order || mutating) return;
+    if (tab == DetailTab.comments) {
+      unawaited(
+          DetailOrderSettings.setCommentOrder(order).catchError((Object _) {}));
+    }
     final anchor = computeSortOrderScrollAnchor(scroll, tabsKey);
     final targetOffset = anchor.targetOffset;
     update(() {

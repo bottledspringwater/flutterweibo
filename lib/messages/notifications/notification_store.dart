@@ -232,6 +232,55 @@ class NotificationStore {
                 tx, prefs.copy(quietHours: value));
           }));
 
+  Future<List<int>> restoreBackupPreferences({
+    required bool enabled,
+    required bool inAppBadges,
+    required MutedChatBadgeStyle mutedChatBadge,
+    required Set<NotificationKind> kinds,
+    required bool wifiOnly,
+    required bool keepAlive,
+    required bool hideDetails,
+    required bool quietHours,
+  }) =>
+      _withBusyRetry(() async => (await _db).transaction((tx) async {
+            final old = await readNotificationPreferences(tx);
+            final normalizedKinds = Set<NotificationKind>.unmodifiable(kinds);
+            final retiring = old.enabled != enabled ||
+                old.kinds.length != normalizedKinds.length ||
+                !old.kinds.containsAll(normalizedKinds);
+            if (retiring) {
+              await retireNotificationIds(tx, old.ids);
+            }
+            if (!old.hideDetails && hideDetails) {
+              await tx.delete('outbox', where: 'chatId IS NOT NULL');
+              await retireChatNotificationIds(tx);
+              if (!retiring) {
+                await retireNotificationIds(tx, [
+                  for (final kind in const [
+                    NotificationKind.comments,
+                    NotificationKind.mentions,
+                  ])
+                    old.idBase + kind.index,
+                ]);
+              }
+            }
+            final next = old.copy(
+              enabled: enabled,
+              inAppBadges: inAppBadges,
+              mutedChatBadge: mutedChatBadge,
+              kinds: normalizedKinds,
+              wifiOnly: wifiOnly,
+              keepAlive: keepAlive,
+              hideDetails: hideDetails,
+              quietHours: quietHours,
+              clearInboxPoll: retiring || (old.hideDetails && !hideDetails),
+              epoch: retiring ? generateNotificationToken(_random) : null,
+              idBase: retiring ? generateNotificationIdBase(_random) : null,
+            );
+            await writeNotificationPreferences(tx, next, invalidate: retiring);
+            return retiring ? old.ids : <int>[];
+          }));
+
   /// Foreground presence window. The runtime refreshes it every
   /// [foregroundRefreshInterval], so SQLite writes stay rare while background
   /// workers still yield for the whole time the app is visible.

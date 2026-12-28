@@ -10,6 +10,7 @@ import 'package:flutterweibo/navigation/shell/client_shell_controller.dart';
 import 'package:flutterweibo/navigation/shell/client_shell_preferences.dart';
 import 'package:flutterweibo/navigation/shell/shell_board_controller.dart';
 import 'package:flutterweibo/navigation/shell/shell_messages_tab.dart';
+import 'package:flutterweibo/settings/backup/backup_settings.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:flutterweibo/widgets/status_bar_scroll_to_top.dart';
 
@@ -166,6 +167,13 @@ extension ClientShellLifecycle on ClientShellController {
     if (!editedComposeGuard) {
       composeGuard.value = preferences.longPressToCompose;
     }
+    final restoredMessagesTab =
+        !editedMessagesTab && handledNavigationRequestId == null
+            ? ClientShellPreferences.decodeMessagesTab(
+                preferences.lastMessagesTab,
+                hasChats: widget.chatsBuilder != null,
+              )
+            : null;
     setState(() {
       navigationRestored = true;
       shellPreferences = preferences;
@@ -173,6 +181,10 @@ extension ClientShellLifecycle on ClientShellController {
       storedPins = preferences.pinnedBoardKeys;
       defaultHomeBoards = preferences.defaultHomeBoards;
       lastHomeBoards = preferences.lastHomeBoards;
+      if (restoredMessagesTab case final tab?) {
+        showChats = tab.showChats;
+        notificationKind = tab.kind;
+      }
       for (final entry in preferences.notificationCategories.entries) {
         if (!editedNotificationCategories.contains(entry.key)) {
           notificationCategories[entry.key] = entry.value;
@@ -299,6 +311,102 @@ extension ClientShellLifecycle on ClientShellController {
     _enqueuePreferenceWrite(
         ClientShellPreferences.notificationCategoriesPreference, encoded);
   }
+
+  void saveLastMessagesTab(MessageKind? kind) => _enqueuePreferenceWrite(
+        ClientShellPreferences.lastMessagesTabPreference,
+        ClientShellPreferences.encodeMessagesTab(kind),
+      );
+
+  Future<void> _persistShellValues(Map<String, String> values) async {
+    final provided = mounted ? widget.preferences : null;
+    final op = pendingPreferenceWrite.then((_) async {
+      for (final entry in values.entries) {
+        await ClientShellPreferences.persist(entry.key, entry.value);
+      }
+      provided?.rememberAll(values);
+      shellPreferences?.rememberAll(values);
+    });
+    pendingPreferenceWrite = op.catchError((Object _) {});
+    await op;
+  }
+
+  BackupShellBridge buildBackupShellBridge() => BackupShellBridge(
+        readNavigationOptions: () => Set<NavigationOption>.of(navigationOptions.value),
+        writeNavigationOptions: (next) async {
+          final values = {
+            for (final option in NavigationOption.values)
+              option.storageKey: '${next.contains(option)}',
+          };
+          await _persistShellValues(values);
+          if (!mounted) return;
+          for (final option in NavigationOption.values) {
+            _updateNavigationOption(option, next.contains(option));
+          }
+        },
+        readLongPressToCompose: () => composeGuard.value,
+        writeLongPressToCompose: (enabled) async {
+          await _persistShellValues({
+            ClientShellPreferences.longPressToComposeKey: '$enabled',
+          });
+          editedComposeGuard = true;
+          composeGuard.value = enabled;
+        },
+        readNotificationCategories: () => {
+          for (final entry in notificationCategories.entries)
+            entry.key.name: entry.value,
+        },
+        writeNotificationCategories: (next) async {
+          final normalized = <MessageKind, int>{};
+          for (final kind in const [
+            MessageKind.reposts,
+            MessageKind.comments,
+          ]) {
+            if (next[kind.name] case final raw?) {
+              if (ClientShellPreferences.validNotificationCategory(kind, raw)
+                  case final valid?) {
+                normalized[kind] = valid;
+              }
+            }
+          }
+          final encoded = jsonEncode({
+            for (final entry in normalized.entries)
+              entry.key.name: entry.value,
+          });
+          await _persistShellValues({
+            ClientShellPreferences.notificationCategoriesPreference: encoded,
+          });
+          editedNotificationCategories
+            ..clear()
+            ..addAll(normalized.keys);
+          if (!mounted) return;
+          setState(() {
+            notificationCategories
+              ..clear()
+              ..addAll(normalized);
+          });
+        },
+        readLastMessagesTab: () =>
+            ClientShellPreferences.encodeMessagesTab(selectedMessageTab),
+        writeLastMessagesTab: (tab) async {
+          if (tab == null ||
+              !ClientShellPreferences.validMessagesTabs.contains(tab)) {
+            return;
+          }
+          await _persistShellValues({
+            ClientShellPreferences.lastMessagesTabPreference: tab,
+          });
+          editedMessagesTab = true;
+          final decoded = ClientShellPreferences.decodeMessagesTab(
+            tab,
+            hasChats: widget.chatsBuilder != null,
+          );
+          if (!mounted) return;
+          setState(() {
+            showChats = decoded.showChats;
+            notificationKind = decoded.kind;
+          });
+        },
+      );
 
   Future<void> setLongPressToCompose(bool enabled) async {
     editedComposeGuard = true;

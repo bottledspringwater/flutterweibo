@@ -84,7 +84,13 @@ class ClientShellController {
     HomeTopBarGlassSettings.enabled,
   ]);
 
-  MessageKind notificationKind = MessageKind.reposts;
+  bool editedMessagesTab = false;
+
+  late final _initialMessagesTab = ClientShellPreferences.decodeMessagesTab(
+    widget.preferences?.lastMessagesTab,
+    hasChats: widget.chatsBuilder != null,
+  );
+  late MessageKind notificationKind = _initialMessagesTab.kind;
   final feedScrolls = <int, ScrollController>{};
   ScrollController feedScroll(int id) =>
       feedScrolls.putIfAbsent(id, ScrollController.new);
@@ -103,7 +109,7 @@ class ClientShellController {
     for (final kind in MessageKind.values) kind: ScrollController(),
   };
   final chatsScroll = ScrollController();
-  bool showChats = false;
+  late bool showChats = _initialMessagesTab.showChats;
   bool openedMessages = false;
   final accountScroll = ScrollController();
   Timer? pendingBottomTap;

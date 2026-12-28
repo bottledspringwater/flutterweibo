@@ -7,6 +7,7 @@ import '../../ui/app_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../emoji/safe_emoji_text.dart';
 import '../hot_search_api.dart';
+import '../hot_search_preferences.dart';
 import '../search_api.dart';
 import '../search_controller.dart';
 import '../search_page.dart';
@@ -38,7 +39,7 @@ abstract class SearchPageStateBase extends State<SearchPage> {
   final tabPageProgress = ValueNotifier<double?>(null);
   final hotScroll = ScrollController();
   final suggestionScroll = ScrollController();
-  HotSearchBoard hotBoard = HotSearchBoard.realtime;
+  HotSearchBoard hotBoard = HotSearchPreferences.board.value;
   Timer? suggestionTimer;
   SearchSuggestions suggestionData = const SearchSuggestions();
   int suggestionRequest = 0;

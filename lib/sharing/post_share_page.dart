@@ -81,7 +81,8 @@ class _PostSharePageState extends State<PostSharePage> {
   final _shareButton = GlobalKey();
   late final _session = widget.session ?? PosterSession(widget.store);
   late WeiboPost _post = widget.initial;
-  final _options = ValueNotifier<PosterOptions>(defaultPosterOptions);
+  final _options =
+      ValueNotifier<PosterOptions>(PosterOptionsSettings.current);
   final _multiImage = ValueNotifier<bool>(false);
   var _ratio = posterBasePixelRatio;
   ModalRoute<void>? _route;
@@ -94,6 +95,7 @@ class _PostSharePageState extends State<PostSharePage> {
   List<DetailEntry> _capturedComments = const [];
   Future<void>? _hotCommentsRequest;
   String? _hotCommentsNotice;
+  bool _autoLoadedHotComments = false;
   bool _closing = false;
 
   static List<DetailEntry> _nonEmptyComments(List<DetailEntry> entries) {
@@ -125,6 +127,13 @@ class _PostSharePageState extends State<PostSharePage> {
     super.didChangeDependencies();
     _route = ModalRoute.of<void>(context);
     _refresh ??= _completePost();
+    if (!_autoLoadedHotComments &&
+        _options.value.includeHotComments &&
+        _hotComments.isEmpty &&
+        widget.getJson != null) {
+      _autoLoadedHotComments = true;
+      _loadHotComments(silent: true);
+    }
   }
 
   @override
@@ -209,7 +218,7 @@ class _PostSharePageState extends State<PostSharePage> {
   }) {
     if (!_active) return;
     final current = _options.value;
-    _options.value = (
+    final updated = (
       background: background ?? current.background,
       stackImages: stackImages ?? current.stackImages,
       showImages: showImages ?? current.showImages,
@@ -217,6 +226,8 @@ class _PostSharePageState extends State<PostSharePage> {
       showQr: showQr ?? current.showQr,
       includeHotComments: includeHotComments ?? current.includeHotComments,
     );
+    _options.value = updated;
+    unawaited(PosterOptionsSettings.save(updated).catchError((Object _) {}));
     if (includeHotComments == true) _loadHotComments();
     if (includeHotComments == false) _hotCommentsNotice = null;
   }
@@ -237,14 +248,14 @@ class _PostSharePageState extends State<PostSharePage> {
     }
   }
 
-  void _loadHotComments() {
+  void _loadHotComments({bool silent = false}) {
     if (_hotComments.isNotEmpty || _hotCommentsRequest != null) return;
-    _hotCommentsRequest = _fetchHotComments().whenComplete(() {
+    _hotCommentsRequest = _fetchHotComments(silent: silent).whenComplete(() {
       _hotCommentsRequest = null;
     });
   }
 
-  Future<void> _fetchHotComments() async {
+  Future<void> _fetchHotComments({bool silent = false}) async {
     final getJson = widget.getJson;
     String? message;
     try {
@@ -262,11 +273,11 @@ class _PostSharePageState extends State<PostSharePage> {
           return;
         }
       }
-      if (_active) message = _strings.posterHotCommentsEmpty;
+      if (_active && !silent) message = _strings.posterHotCommentsEmpty;
     } catch (error) {
       if (_active) {
         debugPrint('Post poster hot comments failed: ${error.runtimeType}');
-        message = _strings.posterHotCommentsFailed;
+        if (!silent) message = _strings.posterHotCommentsFailed;
       }
     }
     if (message == null || !_options.value.includeHotComments) return;

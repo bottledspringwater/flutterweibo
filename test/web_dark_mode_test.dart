@@ -120,6 +120,8 @@ Widget _localizedApp({
     );
 
 void main() {
+  setUp(() => WebDarkModeSettings.resetForTest());
+
   test('WebDarkMode formats CSS colors and pre-inversion canvas accurately', () {
     expect(WebDarkMode.colorToCssHex(const Color(0xFF121316)), '#121316');
     expect(WebDarkMode.colorToCssHex(const Color(0xFF000000)), '#000000');

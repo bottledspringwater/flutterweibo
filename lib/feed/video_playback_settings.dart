@@ -43,6 +43,8 @@ abstract final class VideoPlaybackSettings {
   static const _muteVideoKey = 'weibo.media.mute_video';
   static const _muteLiveStreamKey = 'weibo.media.mute_live_stream';
   static const _muteLivePhotoKey = 'weibo.media.mute_live_photo';
+  static const _preferredQualityKey = 'weibo.media.preferred_quality';
+  static final _validQualityId = RegExp(r'^[a-z0-9_-]{1,32}$');
   static const _subtitleModeKey = 'weibo.media.subtitle_mode';
   static const _loopVideoKey = 'weibo.media.loop_video';
   static const _gesturesEnabledKey = 'weibo.media.gestures_enabled';
@@ -57,6 +59,7 @@ abstract final class VideoPlaybackSettings {
   static final _muteVideo = ValueNotifier<bool>(false);
   static final _muteLiveStream = ValueNotifier<bool>(false);
   static final _muteLivePhoto = ValueNotifier<bool>(false);
+  static final _preferredQuality = ValueNotifier<String?>(null);
   static final _subtitleMode =
       ValueNotifier<VideoSubtitleMode>(VideoSubtitleMode.off);
   static final _loopVideo = ValueNotifier<bool>(false);
@@ -80,6 +83,7 @@ abstract final class VideoPlaybackSettings {
 
   static bool initialMutedFor({required bool isLive}) =>
       isLive ? _muteLiveStream.value : _muteVideo.value;
+  static ValueListenable<String?> get preferredQuality => _preferredQuality;
   static ValueListenable<VideoSubtitleMode> get subtitleMode => _subtitleMode;
   static ValueListenable<bool> get loopVideo => _loopVideo;
   static ValueListenable<bool> get gesturesEnabled => _gesturesEnabled;
@@ -172,6 +176,7 @@ abstract final class VideoPlaybackSettings {
       readRaw(_pageExitBehaviorKey),
       readRaw(_floatingPositionKey),
       readRaw(_subtitleModeKey),
+      readRaw(_preferredQualityKey),
     ]);
     _muteVideo.value = boolValues[0];
     _muteLivePhoto.value = boolValues[1];
@@ -192,11 +197,27 @@ abstract final class VideoPlaybackSettings {
     _pageExitBehavior.value =
         _parseExitBehavior(layoutRaw[1]) ?? VideoExitBehavior.off;
     _floatingPosition.value = _parseFloatingPosition(layoutRaw[2]);
+    _preferredQuality.value = _normalizePreferredQuality(layoutRaw[4]);
     _subtitleMode.value = switch (layoutRaw[3]) {
       'primary' => VideoSubtitleMode.primary,
       'translated' => VideoSubtitleMode.translated,
       _ => VideoSubtitleMode.off,
     };
+  }
+
+  static String? _normalizePreferredQuality(String? raw) {
+    final id = raw?.trim().toLowerCase();
+    if (id == null || id == 'auto' || !_validQualityId.hasMatch(id)) {
+      return null;
+    }
+    return id;
+  }
+
+  static Future<void> setPreferredQuality(String? value) async {
+    final normalized = _normalizePreferredQuality(value);
+    _preferredQuality.value = normalized;
+    await AppPreferencesStore.instance
+        .write(_preferredQualityKey, normalized ?? '', legacy: _storage);
   }
 
   static Future<void> setSubtitleMode(VideoSubtitleMode value) async {
@@ -299,6 +320,7 @@ abstract final class VideoPlaybackSettings {
     bool muteVideo = false,
     bool muteLiveStream = false,
     bool muteLivePhoto = false,
+    String? preferredQuality,
     VideoSubtitleMode subtitleMode = VideoSubtitleMode.off,
     bool loopVideo = false,
     bool gesturesEnabled = true,
@@ -313,6 +335,7 @@ abstract final class VideoPlaybackSettings {
     _muteVideo.value = muteVideo;
     _muteLiveStream.value = muteLiveStream;
     _muteLivePhoto.value = muteLivePhoto;
+    _preferredQuality.value = _normalizePreferredQuality(preferredQuality);
     _subtitleMode.value = subtitleMode;
     _loopVideo.value = loopVideo;
     _gesturesEnabled.value = gesturesEnabled;

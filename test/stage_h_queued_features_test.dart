@@ -687,7 +687,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AppGlassBar), findsOneWidget);
     final inset = find.byKey(const ValueKey('test-content-inset'));
-    expect(tester.getSize(inset).height, 24 + kToolbarHeight);
+    expect(tester.getSize(inset).height,
+        24 + TopBarMetrics.of(tester.element(inset)).outerToolbarHeight);
     expect(tester.getTopLeft(inset).dy, 0);
     expect(
         tester
@@ -717,7 +718,8 @@ void main() {
         .onDestinationSelected(0);
     await tester.pumpAndSettle();
     expect(find.byType(AppGlassBar), findsNothing);
-    expect(tester.getSize(inset).height, kToolbarHeight);
+    expect(tester.getSize(inset).height,
+        TopBarMetrics.of(tester.element(inset)).outerToolbarHeight);
     expect(tester.getTopLeft(inset).dy, 24);
     await HomeTopBarGlassSettings.setEnabled(true);
   });

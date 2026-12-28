@@ -194,6 +194,8 @@ Future<void> pumpUntil(WidgetTester tester, bool Function() done) async {
 }
 
 void main() {
+  setUp(() => PosterOptionsSettings.resetForTest());
+
   void networkImageTest(String description, WidgetTesterCallback body) {
     testWidgets(description, (tester) async {
       try {

@@ -8,10 +8,11 @@ import '../l10n/ui_text.dart';
 import '../ui/app_ui.dart';
 import 'emoji_catalog.dart';
 import 'emoji_catalog_store.dart';
+import 'emoji_picker_preferences.dart';
 import 'emoji_text.dart';
 import 'safe_emoji_text.dart';
 
-enum EmojiPickerTab { recent, popular, others, themes, more }
+export 'emoji_picker_preferences.dart' show EmojiPickerTab;
 
 AppLocalizations _strings(BuildContext context) =>
     AppLocalizations.of(context) ??
@@ -139,6 +140,10 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
     if (!_searching && activeTab != null) {
       _selectedTab = activeTab;
       _userSelectedTab = true;
+      if (EmojiPickerPreferences.tab.value != activeTab) {
+        unawaited(
+            EmojiPickerPreferences.setTab(activeTab).catchError((Object _) {}));
+      }
     }
     unawaited(AppHaptics.tap(context));
     widget.controller.value = next;
@@ -146,8 +151,9 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
     unawaited(widget.store.recordUse(token));
   }
 
-  EmojiPickerTab? _selectedTab;
-  bool _userSelectedTab = false;
+  EmojiPickerTab? _selectedTab = EmojiPickerPreferences.tab.value;
+  bool _userSelectedTab = EmojiPickerPreferences.tab.value != null;
+  bool _tappedTabInSession = false;
   bool _searching = false;
   final _searchController = EmojiSafeTextEditingController();
   final _searchFocus = FocusNode();
@@ -206,10 +212,15 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
               child: AppPillButton(
                 label: Text(_localizeEmojiCategory(context, category(tab))),
                 selected: selected == tab,
-                onPressed: () => setState(() {
-                  _selectedTab = tab;
-                  _userSelectedTab = true;
-                }),
+                onPressed: () {
+                  setState(() {
+                    _selectedTab = tab;
+                    _userSelectedTab = true;
+                    _tappedTabInSession = true;
+                  });
+                  unawaited(
+                      EmojiPickerPreferences.setTab(tab).catchError((Object _) {}));
+                },
               ),
             ),
         ]),
@@ -337,7 +348,12 @@ class _EmojiPickerPanelState extends State<EmojiPickerPanel> {
       if (sections.more.isNotEmpty) EmojiPickerTab.more,
     ];
     final selected = _userSelectedTab && tabs.contains(_selectedTab)
-        ? _selectedTab!
+        ? (_selectedTab == EmojiPickerTab.recent &&
+                recent.isEmpty &&
+                tabs.length > 1 &&
+                !_tappedTabInSession
+            ? tabs[1]
+            : _selectedTab!)
         : recent.isEmpty && tabs.length > 1
             ? tabs[1]
             : EmojiPickerTab.recent;

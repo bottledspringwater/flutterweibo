@@ -166,6 +166,7 @@ mixin SearchPageBanner on SearchPageStateBase, SearchPageActions {
     final label = l10n(context).searchFilter;
     return AppPillButton(
       key: const ValueKey('search-filter'),
+      compact: true,
       icon: filter.isActive ? Icons.filter_alt : Icons.filter_alt_outlined,
       selected: filter.isActive,
       label: Text(filter.isActive ? '$label·${filter.activeCount}' : label,
@@ -218,7 +219,12 @@ mixin SearchPageBanner on SearchPageStateBase, SearchPageActions {
   PreferredSizeWidget searchBanner(BuildContext context) {
     final shell = widget.embedded ? Scaffold.maybeOf(context) : null;
     final textHeight = MediaQuery.textScalerOf(context).scale(16);
-    final toolbarHeight = (textHeight + 24).clamp(kToolbarHeight, 96.0);
+    final metrics = TopBarMetrics.of(context);
+    final searchBar = TopBarMetrics.searchToolbar(
+      platform: Theme.of(context).platform,
+      safeTop: MediaQuery.paddingOf(context).top,
+      scaledText16: textHeight,
+    );
     final leading = shell?.hasDrawer == true
         ? iconAction(
             tooltip: ui(context, Copy.openNavigationMenu),
@@ -248,12 +254,15 @@ mixin SearchPageBanner on SearchPageStateBase, SearchPageActions {
             onPressed: submit,
             icon: const Icon(Icons.arrow_forward_rounded)));
     if (kinds.length == 1) {
-      return AppBar(
+      return AppPageBar(
+        allowGlass: false,
+        showBottomDivider: false,
         automaticallyImplyLeading: !widget.embedded,
         leading: leading,
         centerTitle: false,
         titleSpacing: appPageGutter,
-        toolbarHeight: toolbarHeight,
+        toolbarHeight: searchBar.outerHeight,
+        topPullUp: searchBar.topPullUp,
         title: field,
       );
     }
@@ -261,14 +270,15 @@ mixin SearchPageBanner on SearchPageStateBase, SearchPageActions {
     final showScopes = kinds.length > 1;
     final chipHeight =
         filter.isActive ? (textHeight + 22).clamp(50.0, 88.0) : 0.0;
-    final bottomHeight = (showScopes ? kToolbarHeight : 0.0) + chipHeight;
+    final bottomHeight = (showScopes ? metrics.scopeStripHeight : 0.0) + chipHeight;
     final strings = l10n(context);
     return HomeStyleTopBar(
       tabs: Padding(
         padding: const EdgeInsets.symmetric(horizontal: appPageGutter),
         child: field,
       ),
-      toolbarHeight: toolbarHeight,
+      toolbarHeight: searchBar.outerHeight,
+      topPullUp: searchBar.topPullUp,
       automaticallyImplyLeading: !widget.embedded,
       leading: leading,
       bottom: bottomHeight == 0
@@ -279,7 +289,9 @@ mixin SearchPageBanner on SearchPageStateBase, SearchPageActions {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (showScopes)
-                    LayoutBuilder(
+                    SizedBox(
+                      height: metrics.scopeStripHeight,
+                      child: LayoutBuilder(
                         builder: (context, constraints) => Row(
                               children: [
                                 Expanded(child: scopeTabs(context)),
@@ -293,7 +305,9 @@ mixin SearchPageBanner on SearchPageStateBase, SearchPageActions {
                                   ),
                                 ),
                               ],
-                            )),
+                            ),
+                      ),
+                    ),
                   if (filter.isActive)
                     SizedBox(
                         height: chipHeight,

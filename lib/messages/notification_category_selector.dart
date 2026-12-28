@@ -52,6 +52,7 @@ class NotificationCategorySelector extends StatelessWidget {
     return Tooltip(
       message: ui(context, options[selected].$1),
       child: AppPillButton(
+        compact: true,
         label: FittedBox(
           fit: BoxFit.scaleDown,
           alignment: AlignmentDirectional.centerStart,

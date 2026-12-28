@@ -27,12 +27,12 @@ export 'profile_header_sections.dart';
 extension ProfileHeaderView on ProfilePageController {
   List<Widget> otherTopActions(BuildContext context) => [
         PositionedDirectional(
-          top: MediaQuery.paddingOf(context).top + 8,
+          top: TopBarMetrics.of(context).floatingActionTop,
           start: 8,
           child: const GlassCircleButton.back(),
         ),
         PositionedDirectional(
-          top: MediaQuery.paddingOf(context).top + 8,
+          top: TopBarMetrics.of(context).floatingActionTop,
           end: 8,
           child: GlassActionGroup(actions: [
             if (Theme.of(context).platform != TargetPlatform.iOS)
@@ -59,7 +59,7 @@ extension ProfileHeaderView on ProfilePageController {
   Widget selfTopActions(BuildContext context) {
     final strings = profileStrings(context);
     return PositionedDirectional(
-      top: MediaQuery.paddingOf(context).top + 8,
+      top: TopBarMetrics.of(context).floatingActionTop,
       end: 10,
       child: ProfileSelfTopActionsBar(
         selfChromeOpacity: selfChromeOpacity,

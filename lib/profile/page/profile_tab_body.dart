@@ -127,7 +127,7 @@ extension ProfileTabBody on ProfilePageController {
       sliver: SliverLayoutBuilder(builder: (context, constraints) {
         final height = constraints.viewportMainAxisExtent -
             MediaQuery.paddingOf(context).top -
-            tabStripHeight;
+            profileTabStripHeight(context);
         return SliverToBoxAdapter(
           child: ProfileSelfTabViewport(
             height: height,

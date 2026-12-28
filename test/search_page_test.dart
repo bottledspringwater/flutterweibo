@@ -4,11 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/identity/user_name.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/search/hot_search_preferences.dart';
 import 'package:flutterweibo/search/search_api.dart';
 import 'package:flutterweibo/search/search_page.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 
 void main() {
+  setUp(() => HotSearchPreferences.resetForTest());
+
   testWidgets(
       'hot search dropdown selects independent boards and starts a post search',
       (tester) async {

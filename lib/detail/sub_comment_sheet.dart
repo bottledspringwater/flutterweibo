@@ -12,6 +12,7 @@ import '../reading/reading_history.dart';
 import '../ui/app_ui.dart';
 import '../widgets/auto_pagination.dart';
 import 'comment_like_menu.dart';
+import 'detail_order_settings.dart';
 import 'page/sub_comment_widgets.dart';
 import 'post_actions.dart';
 import 'post_detail_api.dart';
@@ -216,6 +217,8 @@ class _SubCommentSheetState extends SubCommentStateBase {
   void _handleOrderChanged(DetailOrder order) {
     locating = false;
     locateExhausted = false;
+    unawaited(
+        DetailOrderSettings.setReplyOrder(order).catchError((Object _) {}));
     unawaited(load(order: order));
   }
 

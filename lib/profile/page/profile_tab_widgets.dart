@@ -44,7 +44,9 @@ class ProfileSessionUnavailableScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(
+        appBar: AppPageBar(
+          allowGlass: false,
+          showBottomDivider: false,
           automaticallyImplyLeading: false,
           leading: GlassCircleButton.maybeLeadingOf(context),
           actions: [
@@ -200,12 +202,13 @@ class ProfileEmbeddedBottomSpacerSliver extends StatelessWidget {
   Widget build(BuildContext context) => SliverLayoutBuilder(
         builder: (context, constraints) {
           final topPadding = MediaQuery.paddingOf(context).top;
+          final stripHeight = profileTabStripHeight(context);
           final minBody = math.max(
             0.0,
-            constraints.viewportMainAxisExtent - topPadding - tabStripHeight,
+            constraints.viewportMainAxisExtent - topPadding - stripHeight,
           );
           final headerAndTabs =
-              collapseOffsetOf(context) + topPadding + tabStripHeight;
+              collapseOffsetOf(context) + topPadding + stripHeight;
           final currentBody = math.max(
             0.0,
             constraints.precedingScrollExtent - headerAndTabs,

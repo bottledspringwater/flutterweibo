@@ -6,6 +6,17 @@ enum MutedChatBadgeStyle { mutedGray, hidden }
 
 enum NotificationKind { comments, likes, mentions, followers, direct, groups }
 
+typedef BackupNotificationPreferences = ({
+  bool enabled,
+  bool inAppBadges,
+  MutedChatBadgeStyle mutedChatBadge,
+  Set<NotificationKind> kinds,
+  bool wifiOnly,
+  bool keepAlive,
+  bool hideDetails,
+  bool quietHours,
+});
+
 class NotificationIdentity {
   const NotificationIdentity(
       {required this.uid, required this.fingerprint, required this.userAgent});

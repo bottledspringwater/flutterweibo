@@ -12,6 +12,7 @@ import 'package:flutterweibo/detail/article_reader_page.dart';
 import 'package:flutterweibo/detail/original_post_draft.dart';
 import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
 import 'package:flutterweibo/emoji/emoji_picker.dart';
+import 'package:flutterweibo/emoji/emoji_picker_preferences.dart';
 import 'package:flutterweibo/emoji/emoji_text.dart';
 import 'package:flutterweibo/emoji/safe_emoji_text.dart';
 import 'package:flutterweibo/emoji/unicode_emoji_runs.dart';
@@ -33,6 +34,7 @@ const _afcPost = '📅 2026/27亚冠二级联赛\n🆚 上海申花的1/8决赛\
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => EmojiPickerPreferences.resetForTest());
 
   const sample = '🏰🎀ྀི ';
   const marks = '\u0F80\u0F72';

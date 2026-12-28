@@ -42,6 +42,8 @@ PostVideo _video({bool cc = true, bool translated = false}) {
 }
 
 void main() {
+  setUp(() => VideoPlaybackSettings.resetForTest());
+
   test('tiers prefer AVC and keep subtitles out of streams', () {
     final video = _video(translated: true);
     expect(video.qualities.map((q) => q.id), ['1080p', '720p']);

@@ -1,29 +1,39 @@
+import '../../detail/composer_preferences.dart';
 import '../../detail/detail_action_bar_settings.dart';
+import '../../detail/detail_order_settings.dart';
+import '../../emoji/emoji_picker_preferences.dart';
 import '../../feed/feed_actions_settings.dart';
 import '../../feed/feed_refresh_settings.dart';
 import '../../feed/ip_location_settings.dart';
 import '../../feed/keyword_filters.dart';
+import '../../feed/models/post_video_tracks.dart';
 import '../../feed/repost_grouping_settings.dart';
 import '../../feed/timeline_image_settings.dart';
-import '../../feed/models/post_video_tracks.dart';
 import '../../feed/video_playback_settings.dart';
 import '../../identity/identity_display_settings.dart';
 import '../../l10n/app_language.dart';
+import '../../messages/notifications/notification_settings.dart';
 import '../../navigation/app_theme.dart';
 import '../../navigation/home_top_bar_glass_settings.dart';
+import '../../navigation/shell/client_shell_preferences.dart';
 import '../../navigation/tab_swipe_settings.dart';
 import '../../navigation/top_tab_double_tap_settings.dart';
 import '../../profile/subscription_store.dart';
 import '../../reading/reading_position_settings.dart';
 import '../../reading/reading_text_settings.dart';
+import '../../search/hot_search_preferences.dart';
+import '../../session/web_dark_mode.dart';
+import '../../sharing/post_share_poster.dart';
+import '../../supertopics/super_topic_preferences.dart';
 import '../../ui/app_haptics.dart';
 import '../background_blur_settings.dart';
 import '../photo_exif_settings.dart';
+import 'backup_extended_settings.dart';
 import 'backup_payload.dart';
 
-enum BackupRestoreFailure { accountChanged, loginRequired, rollbackFailed }
+export 'backup_extended_settings.dart' show BackupShellBridge;
 
-typedef BackupWrite = Future<void> Function();
+enum BackupRestoreFailure { accountChanged, loginRequired, rollbackFailed }
 
 /// Connects the portable schema to the live app settings. The account closure
 /// binds a settings visit to its original login and shell.
@@ -41,6 +51,12 @@ class BackupSettings {
     AppTheme? theme,
     AppLanguage? language,
     IdentityDisplaySettings? identity,
+    this.shell,
+    this.readStorageLimitMb,
+    this.writeStorageLimitMb,
+    this.notifications,
+    this.readChatConversations,
+    this.writeChatConversations,
   })  : theme = theme ?? AppTheme.instance,
         language = language ?? AppLanguage.instance,
         identity = identity ?? IdentityDisplaySettings.instance;
@@ -57,6 +73,12 @@ class BackupSettings {
   final AppTheme theme;
   final AppLanguage language;
   final IdentityDisplaySettings identity;
+  final BackupShellBridge? shell;
+  final int Function()? readStorageLimitMb;
+  final Future<void> Function(int)? writeStorageLimitMb;
+  final NotificationSettings? notifications;
+  final Future<BackupChatConversations?> Function()? readChatConversations;
+  final Future<void> Function(BackupChatConversations)? writeChatConversations;
 
   void _checkCurrent() {
     if (!isCurrent()) throw BackupRestoreFailure.accountChanged;
@@ -65,6 +87,8 @@ class BackupSettings {
   Future<BackupPayload> capture() async {
     _checkCurrent();
     final store = subscriptions;
+    final notificationFuture = notifications?.readBackupPreferences();
+    final chatFuture = readChatConversations?.call();
     await Future.wait([
       if (store != null) store.initialize(),
       filters.initialize(),
@@ -72,7 +96,10 @@ class BackupSettings {
       images.initializePreferences(),
       identity.restore(),
     ]);
+    final capturedNotifications = await notificationFuture;
+    final capturedChats = await chatFuture;
     _checkCurrent();
+    final navOptions = shell?.readNavigationOptions();
     return BackupPayload.capture(
       subscriptions: store == null
           ? null
@@ -87,6 +114,8 @@ class BackupSettings {
         showPlaceholder: filters.showPlaceholder,
       ),
       boards: readBoards(),
+      notifications: capturedNotifications,
+      chatConversations: capturedChats,
       preferences: (
         theme: theme.mode,
         pureBlack: theme.pureBlack,
@@ -128,6 +157,30 @@ class BackupSettings {
         videoPageExit: VideoPlaybackSettings.pageExitBehavior.value,
         stripPhotoExif: PhotoExifSettings.enabled.value,
         backgroundBlur: BackgroundBlurSettings.enabled.value,
+        hideBarsOnScroll:
+            navOptions?.contains(NavigationOption.hideBarsOnScroll),
+        bannerTapTop: navOptions?.contains(NavigationOption.bannerTop),
+        bottomTapTop: navOptions?.contains(NavigationOption.bottomTop),
+        bottomDoubleRefresh:
+            navOptions?.contains(NavigationOption.bottomRefresh),
+        bottomDoubleTapTopOnly:
+            navOptions?.contains(NavigationOption.bottomDoubleTapTopOnly),
+        searchHotFeed: navOptions?.contains(NavigationOption.searchHotFeed),
+        longPressToCompose: shell?.readLongPressToCompose(),
+        notificationCategories: shell?.readNotificationCategories(),
+        storageLimitMb: readStorageLimitMb?.call(),
+        posterOptions: PosterOptionsSettings.current,
+        videoPreferredQuality: VideoPlaybackSettings.preferredQuality.value,
+        detailCommentOrder: DetailOrderSettings.commentOrder.value,
+        detailReplyOrder: DetailOrderSettings.replyOrder.value,
+        webDarkMode: WebDarkModeSettings.enabled.value,
+        composerOriginalPhotos: ComposerPreferences.originalPhotos.value,
+        superTopicSyncToProfile:
+            ComposerPreferences.superTopicSyncToProfile.value,
+        searchHotBoard: HotSearchPreferences.board.value,
+        superTopicsFollowedTab: SuperTopicPreferences.followedTab.value,
+        emojiPickerTab: EmojiPickerPreferences.tab.value,
+        lastMessagesTab: shell?.readLastMessagesTab(),
       ),
     );
   }
@@ -302,6 +355,15 @@ class BackupSettings {
           () => writePageLimit(old.timelinePages));
       await write(() => language.select(value.language),
           () => language.select(old.language));
+      await restoreExtendedBackupSettings(
+        write: write,
+        next: next,
+        previous: previous,
+        shell: shell,
+        writeStorageLimitMb: writeStorageLimitMb,
+        notifications: notifications,
+        writeChatConversations: writeChatConversations,
+      );
       _checkCurrent();
     } catch (_) {
       var rollbackFailed = false;

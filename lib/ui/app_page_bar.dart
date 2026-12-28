@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../navigation/home_top_bar_glass_settings.dart';
 import 'app_glass.dart';
 import 'app_theme_data.dart';
+import 'top_bar_metrics.dart';
 
 /// Unified navigation bar for secondary pages matching [HomeStyleTopBar].
 class AppPageBar extends StatelessWidget implements PreferredSizeWidget {
@@ -16,7 +17,8 @@ class AppPageBar extends StatelessWidget implements PreferredSizeWidget {
     this.automaticallyImplyLeading = true,
     this.actions,
     this.bottom,
-    this.toolbarHeight = kToolbarHeight,
+    this.toolbarHeight,
+    this.topPullUp,
     this.titleSpacing,
     this.centerTitle,
     this.leadingWidth,
@@ -32,7 +34,8 @@ class AppPageBar extends StatelessWidget implements PreferredSizeWidget {
   final bool automaticallyImplyLeading;
   final List<Widget>? actions;
   final PreferredSizeWidget? bottom;
-  final double toolbarHeight;
+  final double? toolbarHeight;
+  final double? topPullUp;
   final double? titleSpacing;
   final bool? centerTitle;
   final double? leadingWidth;
@@ -43,8 +46,10 @@ class AppPageBar extends StatelessWidget implements PreferredSizeWidget {
   final bool allowGlass;
 
   @override
-  Size get preferredSize =>
-      Size.fromHeight(toolbarHeight + (bottom?.preferredSize.height ?? 0));
+  Size get preferredSize => Size.fromHeight(
+        (toolbarHeight ?? TopBarMetrics.fromDispatcher().outerToolbarHeight) +
+            (bottom?.preferredSize.height ?? 0),
+      );
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
@@ -65,32 +70,44 @@ class AppPageBar extends StatelessWidget implements PreferredSizeWidget {
                   ),
                 )
               : null;
-          final bar = AppBar(
-            automaticallyImplyLeading: automaticallyImplyLeading,
-            leading: leading,
-            leadingWidth: leadingWidth,
-            titleSpacing: titleSpacing,
-            centerTitle: centerTitle,
-            toolbarHeight: toolbarHeight,
-            title: title,
-            actions: actions,
-            actionsPadding: actionsPadding,
-            bottom: bottom,
-            backgroundColor: glass
-                ? Colors.transparent
-                : (backgroundColor ?? colors.surface),
-            systemOverlayStyle: systemOverlayStyle ??
-                (glass
-                    ? (theme.brightness == Brightness.dark
-                        ? SystemUiOverlayStyle.light
-                        : SystemUiOverlayStyle.dark)
-                    : null),
-            surfaceTintColor: Colors.transparent,
-            scrolledUnderElevation: 0,
-            elevation: 0,
-            shape: border,
+          final metrics = TopBarMetrics.of(context);
+          final bottomHeight = bottom?.preferredSize.height ?? 0.0;
+          final pullUp =
+              topPullUp ?? (toolbarHeight == null ? metrics.topPullUp : 0.0);
+          return AdaptiveTopBarLayout(
+            topPullUp: pullUp,
+            bottomHeight: bottomHeight,
+            fallbackInnerToolbarHeight:
+                (toolbarHeight ?? metrics.outerToolbarHeight) + pullUp,
+            builder: (context, innerHeight) {
+              final bar = AppBar(
+                automaticallyImplyLeading: automaticallyImplyLeading,
+                leading: leading,
+                leadingWidth: leadingWidth,
+                titleSpacing: titleSpacing,
+                centerTitle: centerTitle,
+                toolbarHeight: innerHeight,
+                title: title,
+                actions: actions,
+                actionsPadding: actionsPadding,
+                bottom: bottom,
+                backgroundColor: glass
+                    ? Colors.transparent
+                    : (backgroundColor ?? colors.surface),
+                systemOverlayStyle: systemOverlayStyle ??
+                    (glass
+                        ? (theme.brightness == Brightness.dark
+                            ? SystemUiOverlayStyle.light
+                            : SystemUiOverlayStyle.dark)
+                        : null),
+                surfaceTintColor: Colors.transparent,
+                scrolledUnderElevation: 0,
+                elevation: 0,
+                shape: border,
+              );
+              return glass ? AppGlassBar(child: bar) : bar;
+            },
           );
-          return glass ? AppGlassBar(child: bar) : bar;
         },
       );
 }

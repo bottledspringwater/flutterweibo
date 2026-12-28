@@ -17,6 +17,7 @@ import '../../identity/identity_display_settings.dart';
 import '../../l10n/app_language.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
+import '../../messages/chat/chat_conversation_prefs.dart';
 import '../../reading/reading_position_settings.dart';
 import '../../reading/reading_text_settings.dart';
 import '../../settings/backup/backup_restore_page.dart';
@@ -353,6 +354,15 @@ extension ShellSettingsSheets on ClientShellController {
           mounted &&
           owner == boardOwner &&
           generation == widget.backupSessionGeneration?.call(),
+      shell: buildBackupShellBridge(),
+      readStorageLimitMb: widget.readingStore == null
+          ? null
+          : () => widget.readingStore!.usage.value.limitMb,
+      writeStorageLimitMb: widget.readingStore?.setStorageLimit,
+      notifications: widget.backgroundNotifications,
+      readChatConversations: () => ChatConversationPrefs.exportForBackup(owner),
+      writeChatConversations: (data) =>
+          ChatConversationPrefs.restoreFromBackup(owner, data),
     );
     await openSettingsPage(
         settingsContext, BackupRestorePage(settings: service));

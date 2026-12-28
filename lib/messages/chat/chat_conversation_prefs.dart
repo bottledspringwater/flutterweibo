@@ -7,9 +7,18 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../settings/app_preferences_store.dart';
 import '../chat_api.dart';
 
+typedef BackupChatConversations = ({
+  Map<String, int> pinnedAtMs,
+  Set<String> mutedKeys,
+});
+
 class ChatConversationPrefs extends ChangeNotifier {
   ChatConversationPrefs(this.uid, {AppPreferencesStore? store})
-      : _store = store ?? AppPreferencesStore.instance;
+      : _store = store ?? AppPreferencesStore.instance {
+    _liveInstances.add(WeakReference(this));
+  }
+
+  static final _liveInstances = <WeakReference<ChatConversationPrefs>>[];
 
   static const _legacyStorage = FlutterSecureStorage(
     aOptions: AndroidOptions(resetOnError: false, storageNamespace: 'weibo_ui'),
@@ -68,6 +77,64 @@ class ChatConversationPrefs extends ChangeNotifier {
   static Future<Set<String>> readMutedKeysForUid(String uid,
           {AppPreferencesStore? store}) async =>
       _muted(await _read(uid, store ?? AppPreferencesStore.instance));
+
+  static Future<BackupChatConversations?> exportForBackup(String uid,
+      {AppPreferencesStore? store}) async {
+    if (!_validUid.hasMatch(uid)) return null;
+    final data = await _read(uid, store ?? AppPreferencesStore.instance);
+    return (
+      pinnedAtMs: Map<String, int>.unmodifiable(_entries<int>(data['pinnedAtMs'])),
+      mutedKeys: _muted(data),
+    );
+  }
+
+  static Future<void> restoreFromBackup(
+    String uid,
+    BackupChatConversations value, {
+    AppPreferencesStore? store,
+  }) async {
+    if (!_validUid.hasMatch(uid)) return;
+    final targetStore = store ?? AppPreferencesStore.instance;
+    final existing = await _read(uid, targetStore);
+    final hiddenTokens = _entries<String>(existing['hiddenTokens']);
+    final pinnedAtMs = {
+      for (final entry in value.pinnedAtMs.entries)
+        if (_validKey.hasMatch(entry.key) && entry.value >= 0)
+          entry.key: entry.value,
+    };
+    final mutedKeys = [
+      for (final key in value.mutedKeys)
+        if (_validKey.hasMatch(key)) key,
+    ];
+    await targetStore.write(
+      storageKey(uid),
+      jsonEncode({
+        'pinnedAtMs': pinnedAtMs,
+        'mutedKeys': mutedKeys,
+        'hiddenTokens': hiddenTokens,
+      }),
+      legacy: _legacyStorage,
+    );
+    await _notifyLiveInstances(uid, targetStore);
+  }
+
+  static Future<void> _notifyLiveInstances(
+    String uid,
+    AppPreferencesStore targetStore,
+  ) async {
+    _liveInstances.removeWhere(
+      (ref) => ref.target == null || ref.target!._disposed,
+    );
+    final active = [
+      for (final ref in _liveInstances)
+        if (ref.target case final instance?
+            when !instance._disposed &&
+                instance.uid == uid &&
+                identical(instance._store, targetStore))
+          instance,
+    ];
+    await Future.wait([for (final instance in active) instance.load()]);
+  }
 
   static Map<String, T> _entries<T>(Object? value) => {
         if (value is Map<String, dynamic>)

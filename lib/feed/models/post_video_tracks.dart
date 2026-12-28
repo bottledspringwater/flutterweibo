@@ -1,5 +1,6 @@
 import '../../performance/fast_patterns.dart';
 
+final _qualityNumberPattern = RegExp(r'^(\d+)p?$');
 final _subtitleKey = RegExp(r'^zh_media_subtitle_(?!manual$)(.+)$');
 final _byteOrderMark = RegExp(r'^\uFEFF');
 final _subtitleSeparator = RegExp(r'\n[ \t]*\n+');
@@ -30,6 +31,37 @@ class PostVideoQualityOption {
   final int? qualityIndex, width, height, bitrate;
 
   int get _resolution => int.tryParse(id.replaceFirst('p', '')) ?? height ?? 0;
+
+  static String? resolvePreferredId(
+    String? preferredId,
+    List<PostVideoQualityOption> qualities,
+  ) {
+    if (preferredId == null || preferredId.isEmpty || qualities.isEmpty) {
+      return null;
+    }
+    final target = preferredId.trim().toLowerCase();
+    if (target.isEmpty || target == 'auto') return null;
+    for (final quality in qualities) {
+      if (quality.id == target) return quality.id;
+    }
+    final match = _qualityNumberPattern.firstMatch(target);
+    if (match == null) return null;
+    final targetRes = int.tryParse(match[1]!);
+    if (targetRes == null || targetRes <= 0) return null;
+
+    PostVideoQualityOption? best, lowest;
+    for (final quality in qualities) {
+      final resolution = quality._resolution;
+      if (resolution <= 0) continue;
+      if (lowest == null || resolution < lowest._resolution) lowest = quality;
+      if (resolution <= targetRes &&
+          (best == null || resolution > best._resolution)) {
+        best = quality;
+      }
+    }
+    return best?.id ?? lowest?.id;
+  }
+
   static List<PostVideoQualityOption> mergeAll(
       Iterable<PostVideoQualityOption> a, Iterable<PostVideoQualityOption> b) {
     final grouped = <String, PostVideoQualityOption>{};

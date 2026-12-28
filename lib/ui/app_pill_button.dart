@@ -53,6 +53,36 @@ class AppPillButton extends StatelessWidget {
                     ? colors.primaryContainer
                     : colors.surfaceContainerHigh;
     const radius = BorderRadius.all(Radius.circular(appCapsuleRadius));
+    final pill = DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: radius,
+      ),
+      child: ConstrainedBox(
+        constraints:
+            BoxConstraints(minHeight: compact ? 32 : 44, minWidth: 44),
+        child: Padding(
+          padding: compact
+              ? const EdgeInsets.symmetric(horizontal: 11, vertical: 5)
+              : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (icon != null) ...[
+              Icon(icon, size: 18, color: foreground),
+              const SizedBox(width: 6),
+            ],
+            Flexible(
+              child: DefaultTextStyle(
+                style: theme.textTheme.labelLarge!.copyWith(
+                  color: foreground,
+                  fontWeight: FontWeight.w600,
+                ),
+                child: label,
+              ),
+            ),
+          ]),
+        ),
+      ),
+    );
     return Semantics(
       button: true,
       enabled: active,
@@ -68,34 +98,12 @@ class AppPillButton extends StatelessWidget {
                   unawaited(AppHaptics.selection(context));
                 onPressed!();
               },
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: radius,
-          ),
-          child: ConstrainedBox(
-            constraints:
-                BoxConstraints(minHeight: compact ? 40 : 44, minWidth: 44),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                if (icon != null) ...[
-                  Icon(icon, size: 18, color: foreground),
-                  const SizedBox(width: 6),
-                ],
-                Flexible(
-                  child: DefaultTextStyle(
-                    style: theme.textTheme.labelLarge!.copyWith(
-                      color: foreground,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    child: label,
-                  ),
-                ),
-              ]),
-            ),
-          ),
-        ),
+        child: compact
+            ? ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 38, minWidth: 44),
+                child: Center(widthFactor: 1, heightFactor: 1, child: pill),
+              )
+            : pill,
       ),
     );
   }

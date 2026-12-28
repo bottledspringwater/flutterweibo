@@ -19,6 +19,7 @@ import 'package:flutterweibo/reading/cached_image.dart';
 import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/reading/reading_thumbnail.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
+import 'package:flutterweibo/ui/app_ui.dart';
 
 void main() {
   testWidgets('root viewport keeps its height with either toolbar',
@@ -38,8 +39,14 @@ void main() {
     final actions =
         PostActionsApi(getJson: (_) async => {}, postForm: (_, __) async => {});
     FlutterSecureStorage.setMockInitialValues({});
-    Widget embedded(String title) =>
-        Scaffold(appBar: AppBar(title: Text(title)));
+    Widget embedded(String title) => Builder(
+          builder: (context) => Scaffold(
+            appBar: AppPageBar(
+              toolbarHeight: TopBarMetrics.of(context).outerToolbarHeight,
+              title: Text(title),
+            ),
+          ),
+        );
     final authenticated = ValueNotifier(false);
     addTearDown(authenticated.dispose);
     await tester.pumpWidget(MaterialApp(
@@ -106,7 +113,7 @@ void main() {
       expect(tester.getRect(stack), bounds);
       final toolbar = find.byType(AppBar);
       expect(toolbar, findsOneWidget);
-      expect(tester.getSize(toolbar).height, 87);
+      expect(tester.getSize(toolbar).height, 71);
       if (index == 3) expect(find.text('Mentions'), findsOneWidget);
       await tester.pumpAndSettle();
       expect(tester.getRect(stack), bounds);

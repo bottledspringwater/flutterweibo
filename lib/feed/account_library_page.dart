@@ -492,7 +492,8 @@ class _AccountLibraryPageState extends State<AccountLibraryPage> {
                     ),
                 ],
                 bottom: PreferredSize(
-                  preferredSize: const Size.fromHeight(kToolbarHeight),
+                  preferredSize:
+                      Size.fromHeight(TopBarMetrics.of(context).scopeStripHeight),
                   child: HomeStyleTabs<AccountLibraryTab>(
                     id: 'library',
                     labels: {

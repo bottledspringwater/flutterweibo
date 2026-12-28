@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import '../../feed/feed_data.dart';
+import '../detail_order_settings.dart';
 import '../post_detail_api.dart';
 
 class SubCommentCacheSnapshot {
@@ -29,7 +30,7 @@ class SubCommentCacheSnapshot {
       SubCommentCacheSnapshot(
           replies: const {},
           hasMore: false,
-          order: DetailOrder.hot,
+          order: DetailOrderSettings.replyOrder.value,
           totalCount: math.max(entry.replyCount ?? 0, entry.replies.length),
           fetchedAt: DateTime.fromMillisecondsSinceEpoch(0),
           loaded: false);

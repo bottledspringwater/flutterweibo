@@ -36,10 +36,12 @@ extension ShellMessagesTab on ClientShellController {
     if (haptic) unawaited(AppHaptics.selection(context));
     FocusManager.instance.primaryFocus?.unfocus();
     cancelBottomTap();
+    editedMessagesTab = true;
     setState(() {
       showChats = kind == null;
       if (kind != null) notificationKind = kind;
     });
+    saveLastMessagesTab(kind);
     ensureSelectedMessageTabVisible();
   }
 

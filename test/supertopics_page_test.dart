@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutterweibo/detail/action_composer.dart';
+import 'package:flutterweibo/detail/composer_preferences.dart';
 import 'package:flutterweibo/detail/original_post_draft.dart';
 import 'package:flutterweibo/detail/post_actions.dart';
+import 'package:flutterweibo/supertopics/super_topic_preferences.dart';
 import 'package:flutterweibo/supertopics/supertopic_actions.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
@@ -49,6 +51,11 @@ Widget app(Widget page) => MaterialApp(
     );
 
 void main() {
+  setUp(() {
+    SuperTopicPreferences.resetForTest();
+    ComposerPreferences.resetForTest();
+  });
+
   testWidgets(
       'renders native feed and switches only supplied channel containers',
       (tester) async {

@@ -96,6 +96,37 @@ class NotificationSettings extends ChangeNotifier {
     await _changed([]);
   }
 
+  Future<BackupNotificationPreferences> readBackupPreferences() async {
+    final prefs = await store.read();
+    return (
+      enabled: prefs.enabled,
+      inAppBadges: prefs.inAppBadges,
+      mutedChatBadge: prefs.mutedChatBadge,
+      kinds: Set<NotificationKind>.unmodifiable(prefs.kinds),
+      wifiOnly: prefs.wifiOnly,
+      keepAlive: prefs.keepAlive,
+      hideDetails: prefs.hideDetails,
+      quietHours: prefs.quietHours,
+    );
+  }
+
+  Future<void> restoreBackupPreferences(
+      BackupNotificationPreferences value) async {
+    final hasPermission = await delivery.granted();
+    final effectiveEnabled = value.enabled && hasPermission;
+    final cancelled = await store.restoreBackupPreferences(
+      enabled: effectiveEnabled,
+      inAppBadges: value.inAppBadges,
+      mutedChatBadge: value.mutedChatBadge,
+      kinds: value.kinds,
+      wifiOnly: value.wifiOnly,
+      keepAlive: value.keepAlive,
+      hideDetails: value.hideDetails,
+      quietHours: value.quietHours,
+    );
+    await _changed(cancelled, seedBaseline: effectiveEnabled);
+  }
+
   Future<void> setQuietHours(bool value) async {
     await store.setQuietHours(value);
     await _changed([]);

@@ -1,13 +1,48 @@
 import 'dart:async';
 import 'dart:collection';
 
-import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart'
+    hide AndroidOptions;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../l10n/app_localizations.dart';
+import '../settings/app_preferences_store.dart';
 import 'web_dark_mode_scripts.dart';
 
 export 'web_dark_mode_scripts.dart';
+
+abstract final class WebDarkModeSettings {
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(resetOnError: false, storageNamespace: 'weibo_ui'),
+    iOptions: IOSOptions(accountName: 'weibo_ui'),
+  );
+  static const _key = 'weibo.appearance.web_dark_mode';
+  static final _enabled = ValueNotifier<bool>(true);
+
+  static ValueListenable<bool> get enabled => _enabled;
+
+  static Future<void> load() async {
+    try {
+      final raw =
+          await AppPreferencesStore.instance.read(_key, legacy: _storage);
+      _enabled.value = raw != 'false';
+    } catch (_) {
+      _enabled.value = true;
+    }
+  }
+
+  static Future<void> setEnabled(bool value) async {
+    _enabled.value = value;
+    await AppPreferencesStore.instance.write(_key, '$value', legacy: _storage);
+  }
+
+  @visibleForTesting
+  static void resetForTest({bool enabled = true}) {
+    _enabled.value = enabled;
+  }
+}
 
 /// Deterministic dark-mode adaptation for in-app WebView pages.
 class WebDarkMode {
@@ -113,7 +148,7 @@ class WebDarkMode {
 /// Per-page controller managing serialized dark-mode sync and paint masking.
 class WebDarkModeController extends ChangeNotifier {
   InAppWebViewController? _web;
-  bool _useOriginalColors = false;
+  bool _useOriginalColors = !WebDarkModeSettings.enabled.value;
   bool _maskUntilPaint = false;
   bool _enabled = false;
   Color _darkSurface = const Color(0xFF121316);
@@ -174,10 +209,6 @@ class WebDarkModeController extends ChangeNotifier {
   ) {
     if (_disposed) return;
     var stateChanged = false;
-    if (theme.brightness != Brightness.dark && _useOriginalColors) {
-      _useOriginalColors = false;
-      stateChanged = true;
-    }
     _updateTarget(theme);
     final surfaceArgb = _darkSurface.toARGB32();
     final changed =
@@ -209,6 +240,8 @@ class WebDarkModeController extends ChangeNotifier {
   ) {
     if (_disposed || theme.brightness != Brightness.dark) return;
     _useOriginalColors = !_useOriginalColors;
+    unawaited(
+        WebDarkModeSettings.setEnabled(!_useOriginalColors).catchError((Object _) {}));
     _updateTarget(theme);
     _lastEffectiveDark = _enabled;
     _lastSurfaceArgb = _darkSurface.toARGB32();

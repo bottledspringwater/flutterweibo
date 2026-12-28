@@ -93,13 +93,15 @@ void main() {
     final homeLabel =
         find.descendant(of: homeTabs, matching: find.byType(Text)).first;
     final homeStyle = tester.widget<Text>(homeLabel).style;
-    expect(tester.getSize(homeTabs).height, kToolbarHeight);
+    expect(tester.getSize(homeTabs).height,
+        TopBarMetrics.of(tester.element(homeTabs)).innerToolbarHeight);
     expect(find.byType(AppGlassBar), findsOneWidget);
 
     await tester.tap(_bottomTab('搜索'));
     await tester.pumpAndSettle();
     final searchTabs = find.byType(HomeStyleTabs<SearchKind>);
-    expect(tester.getSize(searchTabs).height, kToolbarHeight);
+    expect(tester.getSize(searchTabs).height,
+        TopBarMetrics.of(tester.element(searchTabs)).scopeStripHeight);
     expect(tester.widget<Text>(find.text('综合')).style, homeStyle);
     expect(find.byType(AppGlassBar), findsOneWidget);
     expect(tester.getBottomLeft(find.byType(TextField)).dy,
@@ -112,7 +114,8 @@ void main() {
     await tester.tap(_bottomTab('消息'));
     await tester.pumpAndSettle();
     final messagesTabs = find.byType(HomeStyleTabs<MessageKind?>);
-    expect(tester.getSize(messagesTabs).height, kToolbarHeight);
+    expect(tester.getSize(messagesTabs).height,
+        TopBarMetrics.of(tester.element(messagesTabs)).innerToolbarHeight);
     expect(tester.widget<Text>(find.text('@我的')).style, homeStyle);
     expect(find.byType(AppGlassBar), findsOneWidget);
     final filter = find.byType(NotificationCategorySelector);
@@ -362,15 +365,21 @@ void main() {
 
       await tester.tap(_bottomTab('消息'));
       await tester.pumpAndSettle();
-      _expectMessageTab(tester, MessageKind.reposts, filter: '@我的微博');
-      await _swipePage(tester, _messagePages, next: true);
-      _expectMessageTab(tester, MessageKind.reposts, filter: '@我的微博');
-      await tester.tap(find.text('评论').hitTestable());
+      final initialMsgKind = remount ? MessageKind.comments : MessageKind.reposts;
+      final initialMsgFilter = remount ? '收到的评论' : '@我的微博';
+      final msgTapLabel = remount ? '@我的' : '评论';
+      final targetMsgKind = remount ? MessageKind.reposts : MessageKind.comments;
+      final targetMsgFilter = remount ? '@我的微博' : '收到的评论';
+      final targetMsgPage = remount ? 1 : 2;
+      _expectMessageTab(tester, initialMsgKind, filter: initialMsgFilter);
+      await _swipePage(tester, _messagePages, next: !remount);
+      _expectMessageTab(tester, initialMsgKind, filter: initialMsgFilter);
+      await tester.tap(find.text(msgTapLabel).hitTestable());
       await tester.pumpAndSettle();
-      _expectMessageTab(tester, MessageKind.comments, filter: '收到的评论');
+      _expectMessageTab(tester, targetMsgKind, filter: targetMsgFilter);
       expect(
         tester.widget<PageView>(_messagePager()).controller!.page,
-        2,
+        targetMsgPage,
       );
     }
   });
