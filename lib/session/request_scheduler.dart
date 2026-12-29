@@ -131,6 +131,7 @@ RequestPriority readPriority(Uri uri, {bool background = false}) {
   if (background) return RequestPriority.maintenance;
   if (const {
     '/ajax/profile/detail',
+    '/ajax/profile/info',
     '/ajax/statuses/longtext',
     '/statuses/extend',
     '/api/config/list',
@@ -154,7 +155,19 @@ class RequestScheduler {
     for (final _ in RequestPriority.values) Queue<Completer<void>>()
   ];
   int _active = 0, _strikes = 0, _revision = 0;
-  DateTime? _until, _last;
+  DateTime? _until, _serverUntil, _last;
+  bool _serverLimited = false;
+  int get pauseRevision => _revision;
+
+  bool _extendServer(DateTime? until) {
+    if (until == null ||
+        !until.isAfter(clock.now()) ||
+        (_serverUntil != null && !until.isAfter(_serverUntil!))) return false;
+    _serverLimited = true;
+    _serverUntil = until;
+    return true;
+  }
+
   bool get isRateLimited => _until?.isAfter(clock.now()) == true;
   DateTime? get rateLimitedUntil => isRateLimited ? _until : null;
   Future<void> _persisted = Future.value();
@@ -166,10 +179,14 @@ class RequestScheduler {
   }
 
   void inherit(RequestScheduler other) {
+    var changed = _extendServer(other._serverUntil);
     if (other.isRateLimited &&
         (_until == null || other._until!.isAfter(_until!))) {
       _until = other._until;
       _strikes = other._strikes;
+      changed = true;
+    }
+    if (changed) {
       _save();
     }
   }
@@ -183,14 +200,20 @@ class RequestScheduler {
   }
 
   void _save() {
-    final deadline = _until!.millisecondsSinceEpoch;
+    final names = [
+      if (_until != _serverUntil) '${_until!.millisecondsSinceEpoch}',
+      if (_serverLimited && _serverUntil!.isAfter(clock.now()))
+        's_${_serverUntil!.millisecondsSinceEpoch}',
+    ];
     final owners = _owners.toList();
     _persisted = _persisted.then((_) async {
       for (final hash in owners) {
         try {
           final dir = await _folder(hash);
           await dir.create(recursive: true);
-          await File('${dir.path}/$deadline').create();
+          for (final name in names) {
+            await File('${dir.path}/$name').create();
+          }
         } on Object {
           // Memory protection remains effective if storage fails.
         }
@@ -204,13 +227,16 @@ class RequestScheduler {
         final dir = await _folder(hash);
         if (!await dir.exists()) continue;
         await for (final file in dir.list(followLinks: false)) {
-          final ms = int.tryParse(file.uri.pathSegments.last);
+          final name = file.uri.pathSegments.last;
+          final server = name.startsWith('s_');
+          final ms = int.tryParse(server ? name.substring(2) : name);
           if (ms == null || file is! File) continue;
           final until = DateTime.fromMillisecondsSinceEpoch(ms);
           if (!until.isAfter(clock.now())) {
             await file.delete();
-          } else if (_until == null || until.isAfter(_until!)) {
-            _until = until;
+          } else {
+            if (server) _extendServer(until);
+            if (_until == null || until.isAfter(_until!)) _until = until;
           }
         }
       } on Object {
@@ -219,7 +245,7 @@ class RequestScheduler {
     }
   }
 
-  void noteRateLimit([Duration? retryAfter]) {
+  void noteRateLimit([Duration? retryAfter, bool serverConfirmed = false]) {
     RequestStats.app.limits++;
     _revision++;
     final delay = Duration(minutes: 1 << _strikes.clamp(0, 5));
@@ -227,10 +253,11 @@ class RequestScheduler {
     final next = clock
         .now()
         .add(retryAfter != null && retryAfter > delay ? retryAfter : delay);
-    if (_until == null || next.isAfter(_until!)) {
-      _until = next;
-      _save();
-    }
+    final serverChanged =
+        (serverConfirmed || retryAfter != null) && _extendServer(next);
+    final extended = _until == null || next.isAfter(_until!);
+    if (extended) _until = next;
+    if (extended || serverChanged) _save();
     for (final queue in _queues) {
       while (queue.isNotEmpty) {
         queue.removeFirst().completeError(_denied());
@@ -238,20 +265,60 @@ class RequestScheduler {
     }
   }
 
+  // A 403 can be identified as a challenge only after decoding its body.
+  // Promote that response without charging another backoff strike.
+  void confirmServerPause(DateTime deadline) {
+    if (!_extendServer(deadline)) return;
+    _revision++;
+    if (_until == null || deadline.isAfter(_until!)) _until = deadline;
+    _save();
+  }
+
   Future<void> clearRateLimit() {
-    _until = null;
+    _resetPause();
+    return _deletePauses(authOnly: false, revision: _revision);
+  }
+
+  void _resetPause() {
+    _until = _serverUntil = null;
+    _serverLimited = false;
     _strikes = 0;
+  }
+
+  Future<void> clearAuthRateLimit({int? upToRevision}) {
+    final revision = upToRevision ?? _revision;
+    if (_revision != revision) return _persisted;
+    return _deletePauses(authOnly: true, revision: revision);
+  }
+
+  Future<void> _deletePauses({required bool authOnly, int? revision}) {
     final owners = _owners.toList();
     final dirFn = directory;
     _persisted = _persisted.then((_) async {
+      if (authOnly) {
+        if (_revision != revision) return;
+        await _restore();
+        if (_revision != revision) return;
+        if (_serverLimited && _serverUntil!.isAfter(clock.now())) {
+          _until = _serverUntil;
+        } else {
+          _resetPause();
+        }
+      } else if (_revision == revision) {
+        _resetPause();
+      }
       if (dirFn == null) return;
       for (final hash in owners) {
         try {
           final dir = await _folder(hash);
           if (!await dir.exists()) continue;
           await for (final entry in dir.list(followLinks: false)) {
+            if (authOnly && _revision != revision) return;
+            final name = entry.uri.pathSegments.last;
+            final server = name.startsWith('s_');
+            if (server && authOnly) continue;
             if (entry is File &&
-                int.tryParse(entry.uri.pathSegments.last) != null) {
+                int.tryParse(server ? name.substring(2) : name) != null) {
               await entry.delete();
             }
           }
@@ -317,7 +384,9 @@ class RequestScheduler {
     }
     try {
       guard();
-      if (_owners.isNotEmpty) await _restore();
+      if (_owners.isNotEmpty) {
+        await (_persisted = _persisted.then((_) => _restore()));
+      }
       guard();
       if (useBackgroundWork) {
         final now = clock.now();

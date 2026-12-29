@@ -38,7 +38,7 @@ class PostCard extends StatefulWidget {
       this.exactTimestamp = false,
       this.showBottomDivider = true,
       this.timelineImages = false,
-      this.showFullTextLink = false,
+      this.showFullTextLink = true,
       this.canBookmark = true,
       this.showEditBadge = true,
       this.onNotInterested,
@@ -491,7 +491,9 @@ class _PostCardState extends State<PostCard>
                                   ),
                               ]),
                               if (post.text.isNotEmpty ||
-                                  (widget.showFullTextLink && post.isLongText))
+                                  (!widget.detailLayout &&
+                                      widget.showFullTextLink &&
+                                      post.isLongText))
                                 Padding(
                                     padding: const EdgeInsets.only(top: 12),
                                     child: _postText(

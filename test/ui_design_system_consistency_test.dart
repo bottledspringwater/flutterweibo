@@ -13,7 +13,6 @@ import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/navigation/glass_bottom_navigation.dart';
 import 'package:flutterweibo/navigation/home_top_bar_glass_settings.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
-import 'package:flutterweibo/ui/app_glass.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 
 Widget _app(Widget body) => wrapWithAppLiquidGlass(MaterialApp(

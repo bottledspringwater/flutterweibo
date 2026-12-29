@@ -327,6 +327,8 @@ void main() {
   test('system links accept only Weibo hosts and known shortcuts', () {
     expect(systemWeiboLink('see https://m.weibo.cn/status/123。')?.path,
         '/status/123');
+    const fx = 'https://mapp.api.weibo.cn/fx/abcdef.html';
+    expect(systemWeiboLink(fx), Uri.parse(fx));
     expect(systemWeiboLink('https://weibo.com.example.org/123'), isNull);
     for (final id in ['compose', 'search', 'messages', 'saved']) {
       expect(systemShortcut({'type': 'shortcut', 'id': id}), id);

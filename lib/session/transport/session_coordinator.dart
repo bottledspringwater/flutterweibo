@@ -27,7 +27,8 @@ class SessionTransportCoordinator {
 
   bool get isRateLimited => scheduler.isRateLimited;
   DateTime? get rateLimitedUntil => scheduler.rateLimitedUntil;
-  void noteRateLimit([Duration? delay]) => scheduler.noteRateLimit(delay);
+  void noteRateLimit([Duration? delay, bool serverConfirmed = false]) =>
+      scheduler.noteRateLimit(delay, serverConfirmed);
   void noteSuccess() => scheduler.noteSuccess();
   void release() => scheduler.release();
   Future<void> acquire(
@@ -96,7 +97,8 @@ class SessionTransportCoordinator {
     if (isDirectory && !key.startsWith('directory:$directoryRevision:')) return;
     final data = asMap(json['data']);
     final valid = isDirectory
-        ? (data['channel'] is List || (json['groups'] ?? data['groups']) is List)
+        ? (data['channel'] is List ||
+            (json['groups'] ?? data['groups']) is List)
         : switch (site) {
             WeiboSite.mobile => weiboFlag(data['login']) == true &&
                 isPositiveNumericId('${data['uid'] ?? ''}'),

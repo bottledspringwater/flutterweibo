@@ -28,6 +28,14 @@ class WebSession extends ChangeNotifier {
   final RequestScope? requestScope;
   late final _localScheduler = RequestScheduler();
   RequestScheduler get requests => requestScope?.current ?? _localScheduler;
+  static const _loginTokenCookieNames = {
+    'SSOLoginState',
+    'MLOGIN',
+    'ALF',
+    'ALC',
+    'SCF',
+  };
+
   final CookieBackup? _backup;
   bool _hydrated = false;
   bool persistenceFailed = false;
@@ -225,13 +233,31 @@ class WebSession extends ChangeNotifier {
           }
         }
         if (!current()) return false;
+        final wasHydrated = _hydrated;
         _hydrated = true;
         var cookies = _withKnownMetadata(await _store.read(controller));
         if (controller == null &&
             _webFlows == 0 &&
-            restoredMissing.isNotEmpty) {
-          // WebKit may acknowledge writes before the next read sees them.
+            (!wasHydrated || restoredMissing.isNotEmpty)) {
+          // Cold start trusts valid encrypted backup over an unverified native
+          // SUB, and WebKit may acknowledge writes before the next read sees them.
           final now = DateTime.now().millisecondsSinceEpoch;
+          if (!wasHydrated) {
+            final backupSub = _knownCookies
+                .where((c) => c.name == 'SUB' && _usable(c, now))
+                .firstOrNull;
+            final nativeSub = cookies
+                .where((c) => c.name == 'SUB' && _usable(c, now))
+                .firstOrNull;
+            if (_shouldPreferBackupSub(
+                _knownCookies, native, backupSub, nativeSub, now)) {
+              await _store.restoreCookie(backupSub!);
+              cookies = [
+                ...cookies.where((c) => c.name != 'SUB'),
+                backupSub,
+              ];
+            }
+          }
           for (final c in restoredMissing) {
             if (_usable(c, now) && !cookies.any((x) => x.name == c.name)) {
               cookies.add(c);
@@ -272,6 +298,33 @@ class WebSession extends ChangeNotifier {
     });
     _writes = operation.then((_) {});
     return operation;
+  }
+
+  bool _shouldPreferBackupSub(
+    List<Cookie> known,
+    List<Cookie> nativeBeforeRestore,
+    Cookie? backupSub,
+    Cookie? nativeSub,
+    int now,
+  ) {
+    if (backupSub == null ||
+        nativeSub == null ||
+        nativeSub.value == backupSub.value) {
+      return false;
+    }
+    final backupHasToken = known.any(
+        (c) => _loginTokenCookieNames.contains(c.name) && _usable(c, now));
+    final nativeHasToken = nativeBeforeRestore.any(
+        (c) => _loginTokenCookieNames.contains(c.name) && _usable(c, now));
+    if (backupHasToken && !nativeHasToken) return true;
+    final backupHasSubp =
+        known.any((c) => c.name == 'SUBP' && _usable(c, now));
+    final nativeHasSubp =
+        nativeBeforeRestore.any((c) => c.name == 'SUBP' && _usable(c, now));
+    return !nativeHasToken &&
+        !nativeHasSubp &&
+        (backupHasSubp ||
+            (backupSub.expiresDate != null && nativeSub.expiresDate == null));
   }
 
   List<Cookie> _withKnownMetadata(List<Cookie> native) =>

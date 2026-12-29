@@ -1,6 +1,7 @@
 import '../performance/fast_patterns.dart';
 import '../l10n/copy.dart';
 import 'dart:async';
+import 'dart:io' show IOException;
 import 'package:flutter/foundation.dart';
 import 'web_session.dart';
 import '../profile/profile_api.dart';
@@ -15,6 +16,7 @@ class AccountSession extends ChangeNotifier {
       required this.getJson,
       this.fetchName,
       this.silentRenew,
+      this.wasRenewTransient,
       this.knownUid,
       this.fetchProfile,
       this.diagnostics,
@@ -32,6 +34,7 @@ class AccountSession extends ChangeNotifier {
   final Future<UserProfile> Function(String uid)? fetchProfile;
   final Future<String> Function(String uid)? fetchName;
   final Future<bool> Function(String expectedUid)? silentRenew;
+  final bool Function()? wasRenewTransient;
   final String? Function()? knownUid;
   final DiagnosticLog? diagnostics;
   final DateTime Function() _now;
@@ -114,6 +117,7 @@ class AccountSession extends ChangeNotifier {
     _observedGeneration = generation;
     bool current() =>
         !_disposed && request == _request && generation == session.generation;
+    var transientRenewal = false;
     final wasKnown = status == AccountStatus.expired || uid != null;
     final span = diagnostics?.begin(DiagnosticEvent.sessionCheck,
         target: reason ?? DiagnosticTarget.manualCheck,
@@ -140,8 +144,19 @@ class AccountSession extends ChangeNotifier {
         triedSilentRenew = true;
         try {
           renewed = await renew(candidateUid) && current();
-        } catch (_) {
-          // Keep the original authentication result if SSO is unavailable.
+        } catch (error) {
+          transientRenewal = error is TimeoutException ||
+              error is IOException ||
+              (error is FeedException &&
+                  (error.effectiveKind == FeedErrorKind.network ||
+                      error.effectiveKind == FeedErrorKind.timeout));
+        }
+        if (current() &&
+            !renewed &&
+            (transientRenewal || wasRenewTransient?.call() == true)) {
+          transientRenewal = true;
+          throw const FeedException(Copy.unableToConnectToWeiboCheckYour,
+              kind: FeedErrorKind.network);
         }
         return renewed;
       }
@@ -232,12 +247,12 @@ class AccountSession extends ChangeNotifier {
         }
       }
     } catch (_) {
-      if (current() && status != AccountStatus.expired) {
+      if (current() && (transientRenewal || status != AccountStatus.expired)) {
         status = AccountStatus.unavailable;
       }
     } finally {
       if (current()) {
-        _lastCheck = _now();
+        _lastCheck = transientRenewal ? null : _now();
         span?.finish(switch (status) {
           AccountStatus.authenticated => DiagnosticOutcome.authenticated,
           AccountStatus.guest => DiagnosticOutcome.guest,

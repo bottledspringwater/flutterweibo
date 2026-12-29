@@ -7,7 +7,6 @@ import '../chat_api.dart';
 import '../chat_links.dart';
 import '../chat_remote_api.dart';
 
-final _whitespace = RegExp(r'\s');
 final _whitespaceRun = RegExp(r'\s+');
 
 ChatReplyRef mergeReplyRef(ChatReplyRef? existing, ChatReplyRef incoming) {
@@ -27,6 +26,10 @@ const _chatFallbackSentinels = {
 
 String localizeChatFallback(BuildContext context, String text) {
   final trimmed = text.trim();
+  if (Localizations.maybeLocaleOf(context)?.languageCode == 'en' &&
+      (trimmed == '你撤回了一条消息' || trimmed == '对方撤回了一条消息')) {
+    return lookupAppLocalizations(const Locale('en')).chatRecalled;
+  }
   if (_chatFallbackSentinels.contains(trimmed)) {
     return ui(context, trimmed);
   }
@@ -49,8 +52,12 @@ const strippedCardPlaceholders = {
 bool isRedundantCardText(String trimmed, List<ChatLink> links) {
   if (links.isEmpty) return false;
   if (strippedCardPlaceholders.contains(trimmed)) return true;
-  final barePostId =
-      trimmed.contains(_whitespace) ? null : sharedWeiboPostId(trimmed);
+  final tokens = trimmed.split(_whitespaceRun);
+  final barePostId = tokens.length == 1 ||
+          (tokens.length == 2 &&
+              strippedCardPlaceholders.contains(tokens.first))
+      ? sharedWeiboPostId(tokens.last)
+      : null;
   return links.any((link) {
     final target = unwrapWeiboRedirectUrl(link.url) ?? link.url;
     return trimmed == link.title.trim() ||

@@ -7,8 +7,11 @@ import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/app/content_link_router.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
+import 'package:flutterweibo/emoji/emoji_text.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/feed/video_viewer.dart';
+import 'package:flutterweibo/feed/weibo_live_api.dart';
+import 'package:flutterweibo/messages/chat_links.dart';
 import 'package:flutterweibo/supertopics/supertopic_link.dart';
 import 'package:flutterweibo/feed/image_viewer.dart';
 import 'package:flutterweibo/feed/post_card.dart';
@@ -121,6 +124,79 @@ void _expectAlbum(WidgetTester tester) {
 }
 
 void main() {
+  final fx = Uri.parse(
+      'https://mapp.api.weibo.cn/fx/ba242b24e86a65e16f1e16033b041ce1.html');
+  const destination = 'https://m.weibo.cn/status/5377459008832479';
+  test('fx accepts only official shortener URLs and defers image resolution',
+      () {
+    expect(isWeiboShortenerUri(fx), isTrue);
+    expect(
+        isWeiboShortenerChatUrl('http://share.api.weibo.cn/fx/abc_12'), isTrue);
+    for (final uri in [
+      null,
+      fx.replace(port: 8080),
+      fx.replace(userInfo: 'u'),
+      fx.replace(scheme: 'ftp'),
+      fx.replace(host: 'example.org'),
+      fx.replace(path: '/fx/short'),
+      fx.replace(path: '/fx/abcdef.jpg')
+    ]) {
+      expect(isWeiboShortenerUri(uri), isFalse);
+    }
+    expect(isPostImageLink(fx), isTrue);
+    expect(weiboImagesFromInlineUri(fx), isEmpty);
+  });
+  test('raw fx URL uses the label and destination from url_struct', () {
+    final post = WeiboPost.fromJson({
+      'idstr': '5381459194153430',
+      'text_raw': '转发 $fx',
+      'url_struct': [
+        {
+          'short_url': fx.toString(),
+          'long_url': destination,
+          'url_title': '网页链接'
+        }
+      ],
+    });
+    expect(post.text, '转发 网页链接');
+    expect(post.shortLinks.values.single, destination);
+  });
+  test('fx ignores redirects beyond 16 KiB and blocked wrapped targets',
+      () async {
+    for (final body in [
+      "${' ' * 16384}location.replace('$destination')",
+      'location.replace("https://weibo.cn/sinaurl?u=http%3A%2F%2Flocalhost")',
+    ]) {
+      final client = _ScriptedClient({
+        fx: _ScriptedResponse(statusCode: 200, body: body),
+      });
+      expect(
+          await WeiboLiveApi(clientFactory: () => client)
+              .resolveShortLinkRedirect(fx),
+          isNull);
+      expect(client.requested, [fx]);
+    }
+  });
+  for (final body in [
+    null,
+    '<meta http-equiv="refresh" content="0;url=$destination">',
+    'window.location.href = "$destination"',
+  ]) {
+    test('fx resolves ${body ?? "HTTP Location"} without fetching the post',
+        () async {
+      final client = _ScriptedClient({
+        fx: _ScriptedResponse(
+            statusCode: body == null ? 302 : 200,
+            location: body == null ? destination : null,
+            contentType: ContentType.html,
+            body: body ?? ''),
+      });
+      final api = WeiboLiveApi(clientFactory: () => client);
+      expect(await api.resolveShortLinkRedirect(fx), Uri.parse(destination));
+      expect(client.requested, [fx]);
+    });
+  }
+
   group('inline album recovery', () {
     const id = '5380716074632878';
     final mobile = {
@@ -498,6 +574,127 @@ void main() {
     expect(viewer.images.single.fullUrl, _image);
   });
 
+  test('detects truncation without a raw suffix', () {
+    for (final fields in [
+      {
+        'continue_tag': {'id': 1}
+      },
+      {
+        'longText': {'longTextContent': '完整正文'}
+      },
+      {'text': '正文<a href="/status/123">全文</a>'},
+      {'text': '正文<a href="#" data-url="/detail/123"> 查看全文 </a>'},
+      {'text': '正文<span class="expand">展开</span>'},
+    ]) {
+      final post = WeiboPost.fromJson({'text_raw': '正文', ...fields});
+      expect(post.isLongText, isTrue, reason: '$fields');
+    }
+    expect(
+        WeiboPost.fromJson({
+          'text': '<a href="/article/123">全文</a><span>展开</span>',
+        }).isLongText,
+        isFalse);
+  });
+
+  test('detail expansion clears both truncation maps', () async {
+    final api = PostDetailApi(
+        getJson: (_) async => {
+              'ok': 1,
+              'data': {
+                'idstr': '123',
+                'isLongText': true,
+                'longText': {'longTextContent': '完整正文'},
+                'continue_tag': {'id': 1},
+              },
+            });
+    final detail = await api.fetchPost('123');
+    expect(detail.post.text, '完整正文');
+    expect(detail.post.isLongText, isFalse);
+  });
+
+  testWidgets('invisible suffixes leave a single tappable marker',
+      (tester) async {
+    for (final (text, expected, label) in [
+      ('正文 \u200b\u200b\u200b', '正文……查看全文', '查看全文'),
+      ('正文…全文\u200b', '正文…全文', '全文'),
+    ]) {
+      var opened = false;
+      await tester.pumpWidget(_app(PostCard(
+        post: WeiboPost(id: '123', author: '作者', text: text, isLongText: true),
+        showMetrics: false,
+        onOpen: () => opened = true,
+      )));
+      final line = _richLine(expected);
+      expect(_span(line, label).recognizer, isNotNull);
+      await _tapLabel(tester, line, label);
+      expect(opened, isTrue);
+    }
+  });
+
+  testWidgets('collapsed ellipsis does not inherit a hidden link',
+      (tester) async {
+    final base = '文' * 140;
+    await tester.pumpWidget(_app(PostCard(
+      post: WeiboPost(
+        id: '123',
+        author: '作者',
+        text: '${base}链接${'后' * 50}',
+        shortLinks: {'140:142': _short},
+      ),
+      showMetrics: false,
+      onOpen: () {},
+    )));
+    final line = _richLine('$base……查看全文');
+    final body = find.ancestor(of: line, matching: find.byType(EmojiText));
+    expect(tester.widget<EmojiText>(body).webLinks, isEmpty);
+    expect(_span(line, '查看全文').recognizer, isNotNull);
+  });
+
+  testWidgets('cached previews protect tokens and detail keeps the full body',
+      (tester) async {
+    final prefix = '文' * 138;
+    final tail = '后' * 55;
+    for (final token in ['网页链接', '[微笑]', '@读者甲', '@É·读者', '#话题#', 'e\u0301' * 3]) {
+      final text = '$prefix$token $tail';
+      final post = postFromSnapshot(postToSnapshot(WeiboPost(
+        id: '123',
+        author: '作者',
+        text: text,
+        shortLinks: {if (token == '网页链接') '138:142': _short},
+      )));
+      var opened = false;
+      await tester.pumpWidget(_app(PostCard(
+        post: post,
+        showMetrics: false,
+        onOpen: () => opened = true,
+      )));
+      final base = token.startsWith('e') ? prefix + 'e\u0301' * 2 : prefix;
+      final line = _richLine('$base……查看全文');
+      expect(_span(line, '查看全文').recognizer, isNotNull);
+      await _tapLabel(tester, line, '查看全文');
+      expect(opened, isTrue);
+      await tester.pumpWidget(_app(PostCard(
+        post: post,
+        showMetrics: false,
+        detailLayout: true,
+      )));
+      expect(_richLine(text), findsOneWidget);
+    }
+  });
+
+  testWidgets('preview uses six lines or eight for short lines',
+      (tester) async {
+    for (final (line, count) in [('一二三四五六七八', 6), ('短句', 8)]) {
+      final text = List.filled(10, line).join('\n');
+      final base = List.filled(count, line).join('\n');
+      await tester.pumpWidget(_app(PostCard(
+        post: WeiboPost(id: '123', author: '作者', text: text),
+        showMetrics: false,
+      )));
+      expect(_richLine('$base……查看全文'), findsOneWidget);
+    }
+  });
+
   testWidgets('long posts without a marker show an inline full-text link',
       (tester) async {
     var opened = false;
@@ -505,7 +702,6 @@ void main() {
       post: const WeiboPost(
           id: '123', author: '读者', text: '还有后续', isLongText: true),
       showMetrics: false,
-      showFullTextLink: true,
       onOpen: () => opened = true,
     )));
     expect(find.byType(TextButton), findsNothing);
@@ -547,7 +743,6 @@ void main() {
     await tester.pumpWidget(_app(const PostCard(
       post: WeiboPost(id: '123', author: '读者', text: '还有后续', isLongText: true),
       showMetrics: false,
-      showFullTextLink: true,
       detailLayout: true,
     )));
     expect(_richLine('还有后续'), findsOneWidget);

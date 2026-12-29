@@ -37,7 +37,7 @@ class FeedList extends StatefulWidget {
       this.onRefresh,
       this.bottomOverlayClearance,
       this.detailApi,
-      this.showFullTextLink = false,
+      this.showFullTextLink = true,
       this.enableReturnToReading = true,
       this.emptyTitle = Copy.noPostsYet});
   final Object emptyTitle;

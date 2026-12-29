@@ -22,6 +22,7 @@ const _hosts = {
   'www.weibo.com',
   'm.weibo.cn',
   'share.api.weibo.cn',
+  'mapp.api.weibo.cn',
   'card.weibo.com'
 };
 final _links = RegExp(r'https?://[^\s<>"，。！？、【】（）]+', caseSensitive: false);

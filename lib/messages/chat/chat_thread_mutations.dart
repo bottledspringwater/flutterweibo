@@ -6,12 +6,14 @@ import '../../session/app_mutation_bus.dart';
 import '../chat_api.dart';
 import '../chat_links.dart';
 import '../message_cache.dart';
+import 'chat_notice_classifier.dart';
 import 'chat_shared_helpers.dart';
 import 'chat_thread_actions.dart';
 
 ChatMessage deletedChatMessageRecord(
   ChatMessage item, {
   String? text,
+  bool? isNotice,
   String? senderUid,
   List<ChatLink>? links,
   DateTime? sentAt,
@@ -23,8 +25,9 @@ ChatMessage deletedChatMessageRecord(
       text: text ?? '',
       mine: item.mine,
       senderAvatar: item.senderAvatar,
-      showMemberAvatar: item.showMemberAvatar,
-      isNotice: item.isNotice,
+      showMemberAvatar: false,
+      isNotice: isNotice ??
+          (item.isNotice || (text != null && isOfficialChatNoticeText(text))),
       deleted: true,
       links: links ?? const <ChatLink>[],
       reply: null,
@@ -299,7 +302,11 @@ class ChatThreadMutations {
         if (recall) {
           writeMessages([
             for (final item in currentMessages)
-              if (item.id != id) item else deletedChatMessageRecord(item),
+              if (item.id != id)
+                item
+              else
+                deletedChatMessageRecord(item,
+                    text: '你撤回了一条消息', isNotice: true),
           ]);
         } else {
           locallyDeletedIds.add(id);

@@ -183,7 +183,10 @@ void main() {
                 matching: find.byType(DecoratedBox))
             .first)
         .decoration as BoxDecoration;
-    expect(decoration.color, Theme.of(context).scaffoldBackgroundColor);
+    expect(
+      decoration.color,
+      Theme.of(context).scaffoldBackgroundColor.withValues(alpha: .82),
+    );
     expect(Theme.of(context).brightness, Brightness.dark);
   });
 }

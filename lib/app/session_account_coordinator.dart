@@ -318,6 +318,12 @@ mixin SessionAccountCoordinator
   Future<void> _prepareOfflineLanding(int attempt, Future<void> identity,
       Future<({bool seen, bool inProgress})?>? welcomeFlags) async {
     await identity;
+    final restoredFingerprint = mobileSession.loginFingerprint;
+    if (restoredFingerprint != null &&
+        (offlineMessageUid == null ||
+            offlineMessageFingerprint != restoredFingerprint)) {
+      await readMessageOwner(attempt);
+    }
     if (!mounted ||
         attempt != restoreAttempt ||
         changingSession ||
@@ -494,12 +500,11 @@ mixin SessionAccountCoordinator
     if (sessionFingerprint != fingerprint) {
       sessionFingerprint = fingerprint;
       if (accountSession.isLoggedIn &&
-          !restoring &&
           !changingSession &&
           fingerprint != null) {
         bindNotificationIdentity();
         unawaited(saveMessageOwner(accountSession.uid));
-        refreshSavedAccount();
+        if (!restoring) refreshSavedAccount();
       }
     }
     if (mounted) setState(() {});

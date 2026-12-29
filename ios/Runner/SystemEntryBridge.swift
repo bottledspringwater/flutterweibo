@@ -38,7 +38,7 @@ final class SystemEntryBridge {
       return sendShortcut(String(url.path.dropFirst()))
     }
     guard scheme == "flutterweibo" || (["http", "https"].contains(scheme) &&
-      ["weibo.com", "www.weibo.com", "m.weibo.cn", "share.api.weibo.cn", "card.weibo.com"]
+      ["weibo.com", "www.weibo.com", "m.weibo.cn", "share.api.weibo.cn", "mapp.api.weibo.cn", "card.weibo.com"]
         .contains(url.host?.lowercased() ?? "")) else { return false }
     send(["type": "url", "url": url.absoluteString])
     return true

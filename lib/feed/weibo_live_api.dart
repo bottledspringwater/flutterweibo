@@ -5,6 +5,7 @@ import 'dart:io';
 import '../l10n/app_localizations.dart';
 import '../session/weibo_site.dart';
 import 'feed_data.dart';
+import 'weibo_short_link_resolver.dart';
 
 final _rateLimitMessage = RegExp(r'请求过于频繁|访问频次超过限制|too many requests|rate[_ -]?limit',
     caseSensitive: false);
@@ -494,68 +495,14 @@ class WeiboLiveApi {
     );
   }
 
-  static bool _isShortOrSinaurlUri(Uri uri) {
-    final host = uri.host.toLowerCase();
-    if (host == 't.cn') return true;
-    return const {'weibo.cn', 'm.weibo.cn', 'weibo.com', 'www.weibo.com'}
-            .contains(host) &&
-        uri.path.toLowerCase().startsWith('/sinaurl');
-  }
-
-  /// Resolves a `t.cn` or `/sinaurl` short URL (max 5 redirect hops) without
+  /// Resolves a Weibo short URL (max 5 redirect hops) without
   /// executing HTML/JS.
-  Future<Uri?> resolveShortLinkRedirect(Uri uri) async {
-    if (!_isShortOrSinaurlUri(uri)) return uri;
-    final client = _clientFactory();
-    try {
-      var current = uri.replace(scheme: 'https');
-      final seen = <Uri>{};
-      for (var hop = 0; hop < 5; hop++) {
-        if (!seen.add(current)) return null;
-        final request = await client.getUrl(current).timeout(_timeout);
-        request.followRedirects = false;
-        request.headers
-            .set(HttpHeaders.userAgentHeader, WeiboSite.mobileUserAgent);
-        request.headers
-            .set(HttpHeaders.acceptLanguageHeader, WeiboSite.acceptLanguage);
-        request.headers.set(HttpHeaders.refererHeader, 'https://m.weibo.cn/');
-        final response = await request.close().timeout(_timeout);
-        const redirects = {301, 302, 303, 307, 308};
-        final location = response.headers.value(HttpHeaders.locationHeader);
-        await response.listen((_) {}).cancel();
-        if (!redirects.contains(response.statusCode) || location == null) {
-          return _isShortOrSinaurlUri(current) ? null : current;
-        }
-        final resolvedNext = current.resolve(location);
-        if (webUrl(resolvedNext.toString()) == null ||
-            _isBlockedHost(resolvedNext.host)) {
-          return null;
-        }
-        final unwrapped = unwrapWeiboInlineRedirectUrl(resolvedNext.toString());
-        final next = unwrapped != null
-            ? (Uri.tryParse(unwrapped) ?? resolvedNext)
-            : resolvedNext;
-        current = next.scheme == 'http' ? next.replace(scheme: 'https') : next;
-        if (!_isShortOrSinaurlUri(current)) {
-          return current;
-        }
-      }
-      return null;
-    } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  static bool _isBlockedHost(String host) {
-    final lower = host.toLowerCase();
-    return lower == 'localhost' ||
-        lower == '127.0.0.1' ||
-        lower == '::1' ||
-        lower == '0.0.0.0' ||
-        lower.endsWith('.local');
-  }
+  Future<Uri?> resolveShortLinkRedirect(Uri uri) =>
+      resolveWeiboShortLinkRedirect(
+        uri,
+        clientFactory: _clientFactory,
+        timeout: _timeout,
+      );
 
   static String? _cleanText(Object? value) {
     if (value is! String) return null;

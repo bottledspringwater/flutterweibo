@@ -320,7 +320,8 @@ void main() {
         find.ancestor(of: notice, matching: find.byType(Card)), findsNothing);
     final text = tester.widget<Text>(notice);
     expect(text.textAlign, TextAlign.center);
-    expect(text.maxLines, 1);
+    expect(text.maxLines, 4);
+    expect(text.softWrap, isTrue);
     expect(text.overflow, TextOverflow.ellipsis);
     expect(find.text('快来第一个发言， 争夺今日的“早鸟”标识'), findsOneWidget);
     expect(find.text('粉丝群'), findsOneWidget);
@@ -1163,6 +1164,80 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         await tester.pump();
       });
+    });
+  }
+
+  for (final lazy in [false, true]) {
+    testWidgets(
+        lazy
+            ? 'expands fx lazily into one group post card'
+            : 'merges personal page text and status into one group post card',
+        (tester) async {
+      const page = 'http://weibo.com/p/1000001616779081_Ryb7NhquO';
+      const fx =
+          'https://mapp.api.weibo.cn/fx/ba242b24e86a65e16f1e16033b041ce1.html';
+      const chat = (
+        id: '90',
+        group: true,
+        request: false,
+        title: '分享群',
+        preview: '',
+        unread: 0,
+        avatar: null,
+        ext: null
+      );
+      final status = {
+        'idstr': '5381459194153430',
+        'user': {'idstr': '1616779081', 'screen_name': 'LD__DL'},
+        'text': '微博正文',
+      };
+      final expanded = <Uri>[];
+      final api = ChatApi(
+          uid: '1',
+          sendText: (_, __) async {},
+          getJson: (uri) async {
+            if (uri.path == '/api/groupchat/list') {
+              return {
+                'ok': 1,
+                'data': {
+                  'msgs': [
+                    {
+                      'id': '11',
+                      'sender_id': '2',
+                      'sender_screen_name': '群友甲',
+                      'text': lazy ? fx : '分享微博 $page',
+                      if (!lazy)
+                        'url_objects': [
+                          {'url_long': page, 'title': '网页链接', 'status': status}
+                        ],
+                    }
+                  ]
+                }
+              };
+            }
+            if (uri.path.startsWith('/statuses/show'))
+              return {'ok': 1, 'data': status};
+            return {'ok': 1, 'data': <String, dynamic>{}};
+          });
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('zh'),
+        supportedLocales: const [Locale('zh'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: PostEmbedScope(
+            onOpenWeb: (_, __) {},
+            resolveShortLink: (uri) async {
+              expanded.add(uri);
+              return Uri.parse('https://m.weibo.cn/status/5381459194153430');
+            },
+            child: ChatThread(api: api, chat: chat)),
+      ));
+      await tester.pumpAndSettle();
+      expect(expanded, [if (lazy) Uri.parse(fx)]);
+      expect(find.text('LD__DL'), findsOneWidget);
+      expect(find.text('微博正文'), findsOneWidget);
+      expect(find.textContaining('网页链接'), findsNothing);
+      expect(find.textContaining(page), findsNothing);
+      expect(find.byIcon(Icons.link), findsNothing);
     });
   }
 

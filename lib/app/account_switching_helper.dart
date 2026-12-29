@@ -177,6 +177,7 @@ mixin AccountSwitchingHelper
     FloatingVideoManager.instance.close();
     resetEditHistoryOwner(null, previousUid);
     resumeWork.cancel();
+    otherSavedFingerprintsClear();
     coldStartFeedPending = false;
     skippedColdStartFeed = null;
     widget.reading?.owner.value = null;

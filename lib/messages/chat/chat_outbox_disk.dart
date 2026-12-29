@@ -45,6 +45,35 @@ class ChatOutboxDisk {
 
   File marker(String id) => File('${_sent.path}/$id');
 
+  File photoMarker(String id, String name) {
+    if (!name.startsWith('$id-') || name.contains('/')) {
+      throw const FormatException();
+    }
+    return marker(name);
+  }
+
+  Future<void> markPhotoDelivered(String id, String name) async {
+    try {
+      await _sent.create(recursive: true);
+      await photoMarker(id, name).create();
+    } on FileSystemException {
+      // A missing staged copy also records progress if the index write fails.
+    }
+  }
+
+  Future<void> clearPhotoMarkers(String id) async {
+    // Earlier photos may no longer be listed in the compacted index.
+    try {
+      await for (final entry in _sent.list(followLinks: false)) {
+        if (entry is File && entry.uri.pathSegments.last.startsWith('$id-')) {
+          await entry.delete();
+        }
+      }
+    } on FileSystemException {
+      // The index has already been committed.
+    }
+  }
+
   Future<void> markDelivered(String id) async {
     await _sent.create(recursive: true);
     await marker(id).create();

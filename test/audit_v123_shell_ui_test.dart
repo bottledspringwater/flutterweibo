@@ -208,7 +208,7 @@ void main() {
       expect(find.text('Skip'), findsOneWidget);
 
       await tester.tap(find.text('Skip'));
-      await tester.tap(find.text('Skip'));
+      await tester.tap(find.text('Skip'), warnIfMissed: false);
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 100)));
       await tester.pumpAndSettle();

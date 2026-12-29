@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../feed/feed_controller.dart';
 import '../feed/feed_data.dart';
 import '../feed/home_boards.dart';
+import '../profile/subscription_feed.dart';
 import '../settings/app_preferences_store.dart';
 import 'feed_probe_state.dart';
 
@@ -152,9 +153,17 @@ mixin BoardCatalogCoordinator on FeedProbeState {
         : HomeBoardsApi((uri) => uri.host == 'weibo.com'
             ? desktopTransport.getJson(uri, background: true)
             : transport.getJson(uri, background: true));
+    final desktopApi = force
+        ? HomeBoardsApi((uri) => SpecialFollowCache.read(uid, uri, getSessionJson))
+        : HomeBoardsApi((uri) => SpecialFollowCache.read(
+            uid,
+            uri,
+            (request) => request.host == 'weibo.com'
+                ? desktopTransport.getJson(request, background: true)
+                : transport.getJson(request, background: true)));
     final results = await Future.wait([
       read(() => api.discoverMobile(signedIn: true)),
-      if (canReadDesktop) read(() => api.discoverDesktop(uid)),
+      if (canReadDesktop) read(() => desktopApi.discoverDesktop(uid)),
     ]);
     if (!current()) return;
     final mobileBoards = results.first;

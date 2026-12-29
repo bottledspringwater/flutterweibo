@@ -21,6 +21,11 @@ class DetailActionBar extends StatelessWidget {
     this.likeCount = 0,
   });
 
+  /// Read inside the extended Scaffold body, where Flutter includes the
+  /// measured action row and its device-specific bottom inset.
+  static double bottomClearanceOf(BuildContext context) =>
+      MediaQuery.paddingOf(context).bottom;
+
   final VoidCallback? onRepost, onComment, onLike, onBookmark;
   final bool liked, favorited;
   final int repostCount, likeCount;
@@ -28,16 +33,10 @@ class DetailActionBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return DecoratedBox(
+    return AppGlassBottomBar(
       key: const Key('detail-action-bar'),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(
-            top: BorderSide(
-          color: appCardDividerColor(theme),
-          width: appCardDividerThickness,
-        )),
-      ),
+      surfaceColor: theme.colorScheme.surface,
+      borderColor: appCardDividerColor(theme),
       child: LayoutBuilder(builder: (context, constraints) {
         return ValueListenableBuilder<double?>(
           valueListenable: DisplayCornerRadius.listenable,

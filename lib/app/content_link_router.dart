@@ -18,7 +18,11 @@ import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
 import '../messages/chat_attachment_loader.dart';
 import '../messages/chat_links.dart'
-    show sharedWeiboPostId, sharedWeiboProfileId, unwrapWeiboRedirectUrl;
+    show
+        isWeiboShortenerUri,
+        sharedWeiboPostId,
+        sharedWeiboProfileId,
+        unwrapWeiboRedirectUrl;
 import '../messages/webim_transport.dart';
 import '../profile/follow_groups.dart';
 import '../profile/profile_api.dart';
@@ -150,6 +154,11 @@ mixin ContentLinkRouter {
         sessionChanges: _embedSessions,
       ),
     ));
+    if (generation == _embedGeneration() &&
+        session.canOpenContent &&
+        session.loginFingerprint != null) {
+      await session.reassertKnownCookies();
+    }
   }
 
   Future<PostVideo?> resolveLinkedVideo(String mid, PostVideo video) async {
@@ -166,12 +175,7 @@ mixin ContentLinkRouter {
     resolveVideo: resolveLinkedVideo,
   );
 
-  bool _isShortLink(Uri uri) {
-    final host = uri.host.toLowerCase();
-    return host == 't.cn' ||
-        (const {'weibo.cn', 'm.weibo.cn'}.contains(host) &&
-            uri.path.toLowerCase().startsWith('/sinaurl'));
-  }
+  bool _isShortLink(Uri uri) => isWeiboShortenerUri(uri);
 
   Future<Uri?> _resolveShortLink(Uri target) async {
     var current = target;

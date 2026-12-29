@@ -58,87 +58,84 @@ mixin HomeFeedsCoordinator
     });
   }
 
-  Future<FeedPage> _loadFollowing(FeedCursor? cursor) async {
-    if (cursor != null && !cursor.parameters.containsKey('list_id')) {
-      return weiboApi.fetchFeed(FeedKind.following, cursor);
-    }
-    final uid = accountSession.uid;
-    final mobile = mobileSession.generation;
-    try {
-      try {
-        return await desktopApi.fetchFeed(latest: false, cursor: cursor);
-      } on FeedException catch (error) {
-        if (!error.needsSession ||
-            error.rateLimited ||
-            error.effectiveKind == FeedErrorKind.accountChanged ||
-            error.displayMessage == Copy.yourAccountHasChanged ||
-            !mounted ||
-            changingSession ||
-            !accountSession.isLoggedIn ||
-            uid == null ||
-            mobileSession.generation != mobile ||
-            !await renewDesktopSession(uid)) {
-          rethrow;
-        }
-        return await desktopApi.fetchFeed(latest: false, cursor: cursor);
-      }
-    } catch (desktopError) {
-      final isAccountChanged = desktopError is FeedException &&
-          (desktopError.effectiveKind == FeedErrorKind.accountChanged ||
-              desktopError.displayMessage == Copy.yourAccountHasChanged);
-      if (cursor == null &&
-          !changingSession &&
-          accountSession.isLoggedIn &&
-          mobileSession.hasCookies &&
-          !transport.isRateLimited &&
-          !isAccountChanged) {
-        try {
-          return await weiboApi.fetchFeed(FeedKind.following, null);
-        } catch (_) {
-          // Preserve the primary desktop failure details when mobile fallback also fails.
-        }
-      }
-      throw desktopError;
+  static const _accountChanged = FeedException(Copy.yourAccountHasChanged,
+      needsSession: true, kind: FeedErrorKind.accountChanged);
+
+  bool _mobileOwnerCurrent(String uid, int mobile) =>
+      mounted &&
+      !changingSession &&
+      accountSession.isLoggedIn &&
+      accountSession.uid == uid &&
+      mobileSession.generation == mobile;
+
+  void _checkTimelineOwner(String uid, int mobile, int desktop) {
+    if (!_mobileOwnerCurrent(uid, mobile) ||
+        desktopSession.generation != desktop) {
+      throw _accountChanged;
     }
   }
 
-  Future<FeedPage> _loadLatest(FeedCursor? cursor) async {
+  Future<void> _verifyDesktopTimelineOwner(
+      String uid, int mobile, int desktop) async {
+    _checkTimelineOwner(uid, mobile, desktop);
+    if (verifiedTimelineSession == (uid, mobile, desktop)) return;
+    final identity = await desktopTransport.getJson(
+        Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
+    _checkTimelineOwner(uid, mobile, desktop);
+    requireSuccess(identity);
+    if ('${identity['data']}' != uid) {
+      throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
+          needsSession: true);
+    }
+    desktopSession.requestScope?.verified(uid);
+    verifiedTimelineSession = (uid, mobile, desktop);
+  }
+
+  Future<FeedPage> _loadFollowing(FeedCursor? cursor) =>
+      _loadTimeline(cursor, latest: false);
+
+  Future<FeedPage> _loadLatest(FeedCursor? cursor) =>
+      _loadTimeline(cursor, latest: true);
+
+  Future<FeedPage> _loadTimeline(FeedCursor? cursor,
+      {required bool latest}) async {
     final uid = accountSession.uid;
     final mobile = mobileSession.generation;
-    if (widget.reading == null) {
-      return desktopApi.fetchFeed(latest: true, cursor: cursor);
-    }
-    if (!accountSession.isLoggedIn || uid == null || changingSession) {
+    if (uid == null || !_mobileOwnerCurrent(uid, mobile)) {
       throw const FeedException(Copy.logInToViewYourFollowingFeed,
           needsSession: true);
     }
-    Future<FeedPage> fetchDesktop() async {
-      final desktop = desktopSession.generation;
-      bool current() =>
-          mounted &&
-          !changingSession &&
-          accountSession.isLoggedIn &&
-          accountSession.uid == uid &&
-          mobileSession.generation == mobile &&
-          desktopSession.generation == desktop;
-      if (verifiedTimelineSession != (uid, mobile, desktop)) {
-        final identity = await desktopTransport.getJson(
-            Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
-        requireSuccess(identity);
-        if ('${identity['data']}' != uid || !current()) {
-          throw const FeedException(Copy.yourDesktopLoginBelongsToADifferent,
-              needsSession: true);
-        }
-        desktopSession.requestScope?.verified(uid);
-        verifiedTimelineSession = (uid, mobile, desktop);
-      }
-      final page = await desktopApi.fetchFeed(latest: true, cursor: cursor);
-      if (!current()) {
-        throw const FeedException(Copy.yourAccountHasChanged,
-            needsSession: true);
-      }
+
+    Future<FeedPage> fetchMobileFollowing() async {
+      final page = await weiboApi.fetchFeed(FeedKind.following, cursor);
+      if (!_mobileOwnerCurrent(uid, mobile)) throw _accountChanged;
       return page;
     }
+
+    // Only following can continue a mobile page. Latest always uses desktop.
+    if (!latest &&
+        cursor != null &&
+        !cursor.parameters.containsKey('list_id')) {
+      return fetchMobileFollowing();
+    }
+
+    Future<FeedPage> fetchDesktop() async {
+      final desktop = desktopSession.generation;
+      await _verifyDesktopTimelineOwner(uid, mobile, desktop);
+      _checkTimelineOwner(uid, mobile, desktop);
+      if (cursor?.parameters['list_id'] case final id? when id != '10001$uid') {
+        throw _accountChanged;
+      }
+      final page =
+          await desktopApi.fetchFeed(latest: latest, cursor: cursor, uid: uid);
+      _checkTimelineOwner(uid, mobile, desktop);
+      return page;
+    }
+
+    bool changed(Object error) =>
+        error is FeedException &&
+        (error.effectiveKind == FeedErrorKind.accountChanged ||
+            error.displayMessage == Copy.yourAccountHasChanged);
 
     try {
       try {
@@ -146,30 +143,26 @@ mixin HomeFeedsCoordinator
       } on FeedException catch (error) {
         if (!error.needsSession ||
             error.rateLimited ||
-            error.effectiveKind == FeedErrorKind.accountChanged ||
-            error.displayMessage == Copy.yourAccountHasChanged ||
-            mobileSession.generation != mobile ||
+            changed(error) ||
+            !_mobileOwnerCurrent(uid, mobile) ||
             !await renewDesktopSession(uid)) rethrow;
         return await fetchDesktop();
       }
     } catch (error) {
-      final changed = error is FeedException &&
-          (error.effectiveKind == FeedErrorKind.accountChanged ||
-              error.displayMessage == Copy.yourAccountHasChanged);
-      if (cursor == null &&
-          !changed &&
-          mounted &&
-          !changingSession &&
-          accountSession.isLoggedIn &&
-          accountSession.uid == uid &&
-          mobileSession.generation == mobile &&
-          mobileSession.hasCookies &&
-          !transport.isRateLimited) {
-        try {
-          return await weiboApi.fetchFeed(FeedKind.following, null);
-        } catch (_) {
-          // Preserve the desktop error if both sources fail.
-        }
+      if (latest ||
+          cursor != null ||
+          changed(error) ||
+          (error is FeedException && error.rateLimited) ||
+          !_mobileOwnerCurrent(uid, mobile) ||
+          !mobileSession.hasCookies ||
+          transport.isRateLimited) {
+        rethrow;
+      }
+      try {
+        return await fetchMobileFollowing();
+      } catch (mobileError) {
+        if (changed(mobileError)) rethrow;
+        // Preserve the desktop error if both sources fail.
       }
       rethrow;
     }
@@ -253,6 +246,7 @@ mixin HomeFeedsCoordinator
                   board.key != 'super-topic' &&
                   cursor == null &&
                   !changed &&
+                  !(error is FeedException && error.rateLimited && persistent) &&
                   mounted &&
                   !changingSession &&
                   accountSession.isLoggedIn &&

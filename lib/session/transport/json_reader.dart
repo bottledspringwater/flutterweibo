@@ -16,6 +16,19 @@ import 'transport_connection.dart';
 import 'transport_policy.dart';
 import 'weibo_json_codec.dart';
 
+bool _authRedirect(Uri uri, HttpClientResponse response) {
+  try {
+    final location = response.headers.value(HttpHeaders.locationHeader);
+    if (location == null) return true;
+    final host = uri.resolve(location).host;
+    return host.isEmpty ||
+        const ['weibo.cn', 'weibo.com', 'sina.com.cn']
+            .any((domain) => host == domain || host.endsWith('.$domain'));
+  } catch (_) {
+    return true;
+  }
+}
+
 extension TransportJsonReads on TransportConnection {
   /// Reads [uri], which the caller has already checked against the
   /// current site's read allowlist.
@@ -135,11 +148,17 @@ extension TransportJsonReads on TransportConnection {
     final desktopConfig = session.site == WeiboSite.desktop &&
         uri.path == '/ajax/statuses/config';
     var notedRateLimit = false;
+    DateTime? provisionalDeadline;
     Duration? retryAfter;
-    void recordRateLimit([Duration? delay]) {
+    void recordRateLimit([Duration? delay, bool serverConfirmed = false]) {
       if (!notedRateLimit) {
         notedRateLimit = true;
-        coordinator.noteRateLimit(delay ?? retryAfter);
+        coordinator.noteRateLimit(delay ?? retryAfter, serverConfirmed);
+        if (!serverConfirmed)
+          provisionalDeadline = coordinator.rateLimitedUntil;
+      } else if (serverConfirmed && provisionalDeadline != null) {
+        coordinator.scheduler.confirmServerPause(provisionalDeadline!);
+        provisionalDeadline = null;
       }
     }
 
@@ -202,16 +221,20 @@ extension TransportJsonReads on TransportConnection {
           statusCode = http = response.statusCode;
           lastStatusCode = statusCode;
           retryAfter = serverDelay(response);
-          if (rateLimitStatuses.contains(statusCode) &&
-              !(desktopConfig && statusCode == 403)) {
-            recordRateLimit(retryAfter);
+          if (retryAfter != null ||
+              hardRateStatuses.contains(statusCode) ||
+              (statusCode == 403 && !desktopConfig)) {
+            recordRateLimit(
+                retryAfter, retryAfter != null || statusCode != 403);
           }
           if (session.generation == generation &&
               (statusCode == 401 ||
                   isRedirectStatus(statusCode) ||
                   (desktopConfig && statusCode == 403))) {
             coordinator.invalidateIdentityCache();
-            session.reportAuthenticationRejection(generation);
+            if (!isRedirectStatus(statusCode) || _authRedirect(uri, response)) {
+              session.reportAuthenticationRejection(generation);
+            }
           }
           if (session.generation != generation ||
               isRedirectStatus(statusCode)) {
@@ -286,7 +309,7 @@ extension TransportJsonReads on TransportConnection {
           DiagnosticLog.numericCode(ok);
       final isRateCode = restrictedResponse(json);
       if (isRateCode) {
-        recordRateLimit();
+        recordRateLimit(null, true);
       }
       final outcome = switch (ok) {
         -100 || '-100' => DiagnosticOutcome.needsSession,
@@ -311,8 +334,10 @@ extension TransportJsonReads on TransportConnection {
       );
       return json;
     } on FeedException catch (error) {
-      if (acquired && error.rateLimited && !coordinator.isRateLimited) {
-        recordRateLimit();
+      if (acquired &&
+          (decoding && error.effectiveKind == FeedErrorKind.wafChallenge ||
+              error.rateLimited && !coordinator.isRateLimited)) {
+        recordRateLimit(null, true);
       }
       final enriched =
           error.withContext(endpoint: safePath, source: diagSource.name);

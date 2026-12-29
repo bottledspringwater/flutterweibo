@@ -139,6 +139,8 @@ class PostDetailApi {
         post.remove('text_raw');
         post['text'] = content;
         post['isLongText'] = false;
+        post.remove('longText');
+        post.remove('continue_tag');
       } catch (error) {
         stopExtras = stopsFetch(error);
         warning = Copy.couldNotLoadTheFullPostShowing;

@@ -73,10 +73,18 @@ class LatestTimeline {
   }
 
   bool remove(String id) {
-    final before = posts.length;
-    posts.removeWhere((post) => post.id == id);
-    if (posts.length == before) return false;
-    gaps.remove(id);
+    final index = posts.indexWhere((post) => post.id == id);
+    if (index < 0) return false;
+    posts.removeAt(index);
+    if (gaps.containsKey(id)) {
+      final gap = gaps.remove(id);
+      if (index < posts.length) {
+        final nextId = posts[index].id;
+        if (!gaps.containsKey(nextId)) gaps[nextId] = gap;
+      } else if (gap != null && older == null) {
+        older = gap;
+      }
+    }
     if (anchor == id) anchor = null;
     return true;
   }

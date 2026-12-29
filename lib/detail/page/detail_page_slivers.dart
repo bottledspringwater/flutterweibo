@@ -9,6 +9,7 @@ import '../../widgets/auto_pagination.dart';
 import '../post_actions.dart';
 import '../post_detail_api.dart';
 
+import 'detail_action_bar.dart';
 import 'detail_interaction_row.dart';
 import 'detail_mutations.dart';
 import 'post_detail_controller.dart';
@@ -26,24 +27,20 @@ class DetailDeferredTargetOverlay extends StatelessWidget {
   Widget build(BuildContext context) => Positioned(
         left: 16,
         right: 16,
-        bottom: 0,
-        child: SafeArea(
-          top: false,
-          left: false,
-          right: false,
-          child: Padding(
-            padding: _bottomPadding,
-            child: Align(
-              alignment: Alignment.bottomCenter,
-              heightFactor: 1,
-              widthFactor: 1,
-              child: AppPillButton(
-                  key: _pillKey,
-                  compact: true,
-                  icon: Icons.arrow_downward_rounded,
-                  label: Text(label),
-                  onPressed: onPressed),
-            ),
+        bottom: DetailActionBar.bottomClearanceOf(context),
+        child: Padding(
+          padding: _bottomPadding,
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1,
+            widthFactor: 1,
+            child: AppPillButton(
+                key: _pillKey,
+                frosted: true,
+                compact: true,
+                icon: Icons.arrow_downward_rounded,
+                label: Text(label),
+                onPressed: onPressed),
           ),
         ),
       );
@@ -153,7 +150,8 @@ class DetailFoldedCommentsFooter extends StatelessWidget {
       body = Row(key: _loadingKey, mainAxisSize: MainAxisSize.min, children: [
         _spinner,
         _spinnerGap,
-        Flexible(child: Text(strings.detailLoadingFoldedComments, style: muted)),
+        Flexible(
+            child: Text(strings.detailLoadingFoldedComments, style: muted)),
       ]);
     } else if (state.foldedError != null) {
       body = Column(key: _errorKey, mainAxisSize: MainAxisSize.min, children: [
@@ -199,7 +197,8 @@ List<Widget> buildDetailInteractionSlivers({
   required String postId,
   required Future<Map<String, dynamic>> Function(Uri) getJson,
   required Future<DetailEntries> Function(String commentId,
-      {String? authorUid, FeedCursor? cursor, DetailOrder order}) fetchReplies,
+          {String? authorUid, FeedCursor? cursor, DetailOrder order})
+      fetchReplies,
   required String? focusCommentId,
   required String? focusParentCommentId,
   required DetailEntry? focusParent,
@@ -254,10 +253,12 @@ List<Widget> buildDetailInteractionSlivers({
       : (DetailEntry target) =>
           controller.replyToComment(actions, target, refreshTopList: false);
   final onRepostEntry = isReposts && actions != null && !mutating
-      ? (WeiboPost post) => controller.composeForPost(actions, post, repost: true)
+      ? (WeiboPost post) =>
+          controller.composeForPost(actions, post, repost: true)
       : null;
   final onCommentEntry = isReposts && actions != null && !mutating
-      ? (WeiboPost post) => controller.composeForPost(actions, post, repost: false)
+      ? (WeiboPost post) =>
+          controller.composeForPost(actions, post, repost: false)
       : null;
   final onReply = isComments && actions != null && !mutating
       ? (DetailEntry comment) =>
@@ -314,9 +315,12 @@ List<Widget> buildDetailInteractionSlivers({
   final focusedThread = parentId == null || deleted.contains(parentId)
       ? null
       : buildRow(
-          targetInList ?? focusParent ?? DetailEntry(id: parentId, author: '', text: ''),
+          targetInList ??
+              focusParent ??
+              DetailEntry(id: parentId, author: '', text: ''),
           key: ValueKey(('focus-thread', parentId, threadEpoch)),
-          focusReplyId: controller.notificationDrawerOpened ? null : focusCommentId,
+          focusReplyId:
+              controller.notificationDrawerOpened ? null : focusCommentId,
           deferredTargetReady: onDeferredTargetReady,
           placeholder: targetInList == null && focusParent == null,
         );
@@ -332,7 +336,8 @@ List<Widget> buildDetailInteractionSlivers({
           const SliverToBoxAdapter(child: SizedBox(height: 10)),
         if (focusedThread != null)
           SliverToBoxAdapter(
-              child: KeyedSubtree(key: controller.notificationKey, child: focusedThread)),
+              child: KeyedSubtree(
+                  key: controller.notificationKey, child: focusedThread)),
         if (hasNotificationFocus)
           SliverToBoxAdapter(
               child: DetailNotificationHighlight(
@@ -348,11 +353,14 @@ List<Widget> buildDetailInteractionSlivers({
               final row = buildRow(rows[index]);
               if (index != firstFoldedIndex) return row;
               return Column(mainAxisSize: MainAxisSize.min, children: [
-                DetailFoldedCommentsDivider(label: strings.detailFoldedCommentsDivider),
+                DetailFoldedCommentsDivider(
+                    label: strings.detailFoldedCommentsDivider),
                 row,
               ]);
             }),
-        if (state.loading || state.error != null || state.hasMore ||
+        if (state.loading ||
+            state.error != null ||
+            state.hasMore ||
             ((focusedId == null || rows.isNotEmpty) && showEnd))
           SliverToBoxAdapter(
               child: PaginationFooter(
@@ -362,7 +370,8 @@ List<Widget> buildDetailInteractionSlivers({
                   error: state.error,
                   diagnosticTag: state.diagnosticTag,
                   onLoadMore: () => controller.loadEntries(selected),
-                  onRetry: () => controller.loadEntries(selected, refresh: state.retryRefresh),
+                  onRetry: () => controller.loadEntries(selected,
+                      refresh: state.retryRefresh),
                   endLabel: state.entries.isEmpty
                       ? switch (selected) {
                           DetailTab.reposts => Copy.noRepostsYet,
@@ -375,14 +384,18 @@ List<Widget> buildDetailInteractionSlivers({
             !state.loading &&
             !state.hasMore &&
             state.error == null &&
-            (state.foldedLoading || state.foldedError != null || showFoldedPrompt))
+            (state.foldedLoading ||
+                state.foldedError != null ||
+                showFoldedPrompt))
           SliverToBoxAdapter(
               child: DetailFoldedCommentsFooter(
                   state: state,
                   strings: strings,
                   trendsText: controller.meaningfulTrendsText(state.trendsText),
-                  onLoadFoldedComments: mutating ? null : controller.loadFoldedComments)),
-        if (controller.sortAnchorSpacer case final spacer? when state.loading && state.entries.isEmpty)
+                  onLoadFoldedComments:
+                      mutating ? null : controller.loadFoldedComments)),
+        if (controller.sortAnchorSpacer case final spacer?
+            when state.loading && state.entries.isEmpty)
           SliverToBoxAdapter(child: SizedBox(height: spacer)),
       ]),
     ),

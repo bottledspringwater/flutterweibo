@@ -154,6 +154,7 @@ class MessagesNotificationListView extends StatelessWidget {
               progress: (controller.items.length, controller.nextCursor),
               onLoadMore: controller.more,
               child: AppRefreshIndicator(
+                edgeOffset: MediaQuery.paddingOf(context).top,
                 onRefresh: onRefresh,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: onScrollNotification,
@@ -256,9 +257,8 @@ class _NotificationEntryRow extends StatelessWidget {
           onTap: onTapSender,
           child: CachedAvatar(
             url: entry.avatar,
-            child: entry.avatar == null
-                ? const Icon(Icons.person_outline)
-                : null,
+            child:
+                entry.avatar == null ? const Icon(Icons.person_outline) : null,
           ),
         ),
         title: GestureDetector(

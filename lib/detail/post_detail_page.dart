@@ -176,6 +176,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
         ReadingScope.of(context)?.owner.value != null && localizations != null;
     final strings = localizations ??
         lookupAppLocalizations(Localizations.localeOf(context));
+    final topBarHeight = MediaQuery.paddingOf(context).top +
+        TopBarMetrics.of(context).outerToolbarHeight;
     final interactionSlivers = buildDetailInteractionSlivers(
       controller: controller,
       state: state,
@@ -197,7 +199,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
     return StatusBarScrollToTop(
       controller: () => controller.scroll,
       child: Scaffold(
-        extendBody: false,
+        extendBody: true,
+        extendBodyBehindAppBar: true,
         bottomNavigationBar: DetailActionBar(
           onRepost: enabled && controller.detail?.canRepost != false
               ? () => controller.compose(actions, repost: true)
@@ -218,23 +221,6 @@ class _PostDetailPageState extends State<PostDetailPage> {
           actions: [
             GlassActionGroup(
               actions: [
-                GlassTopAction(
-                  key: const ValueKey('detail-top-bookmark'),
-                  tooltip: ui(
-                      context,
-                      controller.favorited
-                          ? Copy.removeBookmark
-                          : Copy.bookmark),
-                  icon: Icon(
-                    controller.favorited
-                        ? Icons.bookmark_rounded
-                        : Icons.bookmark_border_rounded,
-                    color: controller.favorited
-                        ? Theme.of(context).colorScheme.primary
-                        : null,
-                  ),
-                  onPressed: onBookmark,
-                ),
                 ShareButton(
                   inGlassGroup: true,
                   getJson: widget.api.getJson,
@@ -293,6 +279,7 @@ class _PostDetailPageState extends State<PostDetailPage> {
                 progress: controller.tabSwipeProgress,
                 onSelected: (tab) => controller.select(tab, haptic: false),
                 child: AppRefreshIndicator(
+                  edgeOffset: topBarHeight,
                   controller: controller.refreshController,
                   onRefresh: controller.refresh,
                   child: AutoPagination(
@@ -316,7 +303,8 @@ class _PostDetailPageState extends State<PostDetailPage> {
                         controller: controller.scroll,
                         physics: const AlwaysScrollableScrollPhysics(),
                         slivers: [
-                          ...DetailPostHeader(controller, _openPost)
+                          ...DetailPostHeader(controller, _openPost,
+                                  topInset: topBarHeight)
                               .slivers(context),
                           SliverHorizontalSlide(
                             progress: controller.tabSwipeProgress,
@@ -325,6 +313,12 @@ class _PostDetailPageState extends State<PostDetailPage> {
                               slivers: interactionSlivers,
                             ),
                           ),
+                          // Scaffold supplies the measured dock including safe insets.
+                          SliverToBoxAdapter(
+                              child: Builder(
+                                  builder: (context) => SizedBox(
+                                      height: DetailActionBar.bottomClearanceOf(
+                                          context)))),
                         ],
                       ),
                     ),
@@ -373,11 +367,12 @@ class _DetailTopBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) => ValueListenableBuilder<bool>(
         valueListenable: controller.showTopBarAuthor,
         builder: (context, showAuthor, _) => AppPageBar(
-          allowGlass: false,
+          allowGlass: true,
           showBottomDivider: false,
           automaticallyImplyLeading: false,
           leading: GlassCircleButton.maybeLeadingOf(context),
-          centerTitle: true,
+          centerTitle: false,
+          titleSpacing: 4,
           title: showAuthor ? _author(context) : null,
           actionsPadding: const EdgeInsetsDirectional.only(end: 8),
           actions: actions,

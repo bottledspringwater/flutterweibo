@@ -12,26 +12,12 @@ import '../weibo_live_api.dart' show localizeWeiboMediaTitle;
 import 'floating_video_manager.dart';
 import 'floating_video_session.dart';
 
-/// Shared chrome for the floating window, audio pill and collapsed handle.
-BoxDecoration floatingDecoration(
-  BorderRadius borderRadius, {
-  bool translucent = true,
-}) =>
-    BoxDecoration(
-      color: translucent ? Colors.black.withValues(alpha: .88) : Colors.black,
-      borderRadius: borderRadius,
-      border: Border.all(
-        color: Colors.white.withValues(alpha: .22),
-        width: .8,
-      ),
-      boxShadow: [
-        BoxShadow(
+List<BoxShadow> _floatingShadow(double blur) => [
+      BoxShadow(
           color: Colors.black.withValues(alpha: .42),
-          blurRadius: translucent ? 16 : 18,
-          offset: const Offset(0, 6),
-        ),
-      ],
-    );
+          blurRadius: blur,
+          offset: const Offset(0, 6)),
+    ];
 
 class FloatingMiniIconButton extends StatelessWidget {
   const FloatingMiniIconButton({
@@ -111,7 +97,8 @@ class FloatingPlayPauseButton extends StatelessWidget {
         valueListenable: controller,
         builder: (context, value, _) => FloatingMiniIconButton(
           tooltip: ui(context, value.isPlaying ? Copy.pause : Copy.play),
-          icon: value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          icon:
+              value.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
           onPressed: () {
             onPress?.call();
             unawaited(FloatingVideoManager.instance.togglePlayPause());
@@ -133,12 +120,13 @@ class FloatingCollapsedHandle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const radius = Radius.circular(24);
-    return DecoratedBox(
-      decoration: floatingDecoration(
-        dockedLeft
-            ? const BorderRadius.horizontal(right: radius)
-            : const BorderRadius.horizontal(left: radius),
-      ),
+    return AppDarkGlassSurface(
+      alpha: .74,
+      fallbackAlpha: .88,
+      boxShadow: _floatingShadow(16),
+      borderRadius: dockedLeft
+          ? const BorderRadius.horizontal(right: radius)
+          : const BorderRadius.horizontal(left: radius),
       child: ValueListenableBuilder<VideoPlayerValue>(
         valueListenable: session.controller,
         builder: (context, value, _) => Row(
@@ -202,9 +190,12 @@ class FloatingAudioPill extends StatelessWidget {
         localizeWeiboMediaTitle(session.video.title, strings);
     return Material(
       color: Colors.transparent,
-      child: DecoratedBox(
+      child: AppDarkGlassSurface(
         key: const ValueKey('floating-audio-pill'),
-        decoration: floatingDecoration(BorderRadius.circular(29)),
+        alpha: .74,
+        fallbackAlpha: .88,
+        boxShadow: _floatingShadow(16),
+        borderRadius: BorderRadius.circular(29),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Row(
@@ -276,9 +267,12 @@ class FloatingVideoWindow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
-        decoration: floatingDecoration(
-          BorderRadius.circular(14),
-          translucent: false,
+        decoration: BoxDecoration(
+          color: Colors.black,
+          border:
+              Border.all(color: Colors.white.withValues(alpha: .22), width: .8),
+          boxShadow: _floatingShadow(18),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(13.2),
@@ -365,9 +359,8 @@ class FloatingVideoWindow extends StatelessWidget {
                     onPress: onInteract,
                   ),
                   FloatingMiniIconButton(
-                    tooltip: session.muted
-                        ? strings.videoUnmute
-                        : strings.videoMute,
+                    tooltip:
+                        session.muted ? strings.videoUnmute : strings.videoMute,
                     icon: session.muted
                         ? Icons.volume_off_rounded
                         : Icons.volume_up_rounded,
@@ -390,7 +383,8 @@ class _ProgressBar extends StatelessWidget {
   final VideoPlayerController controller;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<VideoPlayerValue>(
+  Widget build(BuildContext context) =>
+      ValueListenableBuilder<VideoPlayerValue>(
         valueListenable: controller,
         builder: (context, value, _) => LinearProgressIndicator(
           minHeight: 2.5,

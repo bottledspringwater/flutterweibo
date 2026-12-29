@@ -21,7 +21,9 @@ import 'post_detail_controller.dart';
 
 /// Uses the shared detail card so embeds, selection and metadata stay in sync.
 class DetailPostHeader {
-  const DetailPostHeader(this.controller, this.openPost);
+  const DetailPostHeader(this.controller, this.openPost,
+      {required this.topInset});
+  final double topInset;
   final PostDetailController controller;
   final ValueChanged<WeiboPost> openPost;
 
@@ -98,6 +100,7 @@ class DetailPostHeader {
     final colors = Theme.of(context).colorScheme;
     final inputs = controller.inputs;
     return [
+      SliverToBoxAdapter(child: SizedBox(height: topInset)),
       if (controller.loading)
         const SliverToBoxAdapter(child: LinearProgressIndicator()),
       SliverToBoxAdapter(
@@ -141,7 +144,7 @@ class DetailPostHeader {
                     ? controller.errorDiagnosticTag
                     : null)),
       PinnedBelowStatusBarSliver(
-          topInset: 0,
+          topInset: topInset,
           child: KeyedSubtree(
               key: controller.tabsKey, child: _buildTabs(context))),
     ];

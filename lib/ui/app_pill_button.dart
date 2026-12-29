@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../emoji/safe_emoji_text.dart';
+import 'app_glass.dart';
 import 'app_haptics.dart';
 import 'app_pressable.dart';
 import 'app_theme_data.dart';
@@ -19,13 +20,14 @@ class AppPillButton extends StatelessWidget {
     this.destructive = false,
     this.showBorder = true,
     this.compact = false,
+    this.frosted = false,
   });
 
   final Widget label;
   final VoidCallback? onPressed;
   final bool? selected;
   final IconData? icon;
-  final bool showBorder, compact;
+  final bool showBorder, compact, frosted;
   final bool prominent, haptic, destructive;
 
   @override
@@ -53,36 +55,44 @@ class AppPillButton extends StatelessWidget {
                     ? colors.primaryContainer
                     : colors.surfaceContainerHigh;
     const radius = BorderRadius.all(Radius.circular(appCapsuleRadius));
-    final pill = DecoratedBox(
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: radius,
-      ),
-      child: ConstrainedBox(
-        constraints:
-            BoxConstraints(minHeight: compact ? 32 : 44, minWidth: 44),
-        child: Padding(
-          padding: compact
-              ? const EdgeInsets.symmetric(horizontal: 11, vertical: 5)
-              : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (icon != null) ...[
-              Icon(icon, size: 18, color: foreground),
-              const SizedBox(width: 6),
-            ],
-            Flexible(
-              child: DefaultTextStyle(
-                style: theme.textTheme.labelLarge!.copyWith(
-                  color: foreground,
-                  fontWeight: FontWeight.w600,
-                ),
-                child: label,
+    final content = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: compact ? 32 : 44, minWidth: 44),
+      child: Padding(
+        padding: compact
+            ? const EdgeInsets.symmetric(horizontal: 11, vertical: 5)
+            : const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (icon != null) ...[
+            Icon(icon, size: 18, color: foreground),
+            const SizedBox(width: 6),
+          ],
+          Flexible(
+            child: DefaultTextStyle(
+              style: theme.textTheme.labelLarge!.copyWith(
+                color: foreground,
+                fontWeight: FontWeight.w600,
               ),
+              child: label,
             ),
-          ]),
-        ),
+          ),
+        ]),
       ),
     );
+    final pill = frosted &&
+            selected != true &&
+            !prominent &&
+            !destructive &&
+            active
+        ? AppGlassPillSurface(
+            borderRadius: radius,
+            tintColor: background,
+            borderSide:
+                BorderSide(color: appSurfaceBorder(colors).color, width: .5),
+            elevation: theme.brightness == Brightness.dark ? 1.5 : 2,
+            child: content)
+        : DecoratedBox(
+            decoration: BoxDecoration(color: background, borderRadius: radius),
+            child: content);
     return Semantics(
       button: true,
       enabled: active,
@@ -182,18 +192,15 @@ class AppFloatingPill extends StatelessWidget {
         ),
       ),
     );
-    return Material(
+    return AppGlassPillSurface(
       elevation: dark ? 1.5 : 2.5,
-      shadowColor: colors.shadow.withValues(alpha: dark ? .28 : .22),
-      surfaceTintColor: Colors.transparent,
-      color: colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-          borderRadius: radius,
-          side: BorderSide(
-              color: amoled
-                  ? colors.outlineVariant
-                  : colors.outlineVariant.withValues(alpha: dark ? .45 : .60),
-              width: appDividerThickness)),
+      tintColor: colors.surfaceContainerLow,
+      borderRadius: radius,
+      borderSide: BorderSide(
+          color: amoled
+              ? colors.outlineVariant
+              : colors.outlineVariant.withValues(alpha: dark ? .45 : .60),
+          width: appDividerThickness),
       child: !hasDismiss
           ? actionButton
           : Row(mainAxisSize: MainAxisSize.min, children: [

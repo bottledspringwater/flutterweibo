@@ -477,6 +477,16 @@ extension _ShellView on ClientShellController {
                                 ),
                               );
                             }
+                            if (page == ShellPage.messages && glassEnabled) {
+                              return MediaQuery(
+                                data: insets.copyWith(
+                                  padding: insets.padding.copyWith(top: top),
+                                  viewPadding: insets.viewPadding.copyWith(
+                                      top: deviceInsets.viewPadding.top),
+                                ),
+                                child: child,
+                              );
+                            }
                             if (_usesOuterBar(page)) {
                               return Padding(
                                 padding: EdgeInsets.only(top: top),

@@ -6,6 +6,63 @@ import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_links.dart';
 
 void main() {
+  const page = 'http://weibo.com/p/1000001616779081_Ryb7NhquO';
+  const detail = 'https://m.weibo.cn/detail/5381459194153430';
+  const fx =
+      'https://mapp.api.weibo.cn/fx/ba242b24e86a65e16f1e16033b041ce1.html';
+  test('personal page and nested status share one rich HTTPS card', () {
+    final links = parseChatLinks('<a href="$page">网页链接</a>', {
+      'url_objects': [
+        {
+          'url_long': page,
+          'title': '网页链接',
+          'status': {
+            'idstr': '5381459194153430',
+            'text': '正文',
+            'user': {'screen_name': 'LD__DL'}
+          }
+        }
+      ]
+    });
+    expect(links.single, (url: detail, title: 'LD__DL: 正文'));
+    expect(sharedWeiboPostId(links.single.url), '5381459194153430');
+  });
+
+  test('fx aliases yield to status and long URLs', () {
+    for (final target in [
+      {
+        'status': {'idstr': '5377459008832479'}
+      },
+      {'url_long': 'https://m.weibo.cn/detail/5377459008832479'},
+    ]) {
+      final links = parseChatLinks(fx, {
+        'url_objects': [
+          {'url_short': fx, ...target}
+        ]
+      });
+      expect(links.single.url, 'https://m.weibo.cn/detail/5377459008832479');
+    }
+    for (final host in ['mapp', 'share']) {
+      final bare = '$host.api.weibo.cn/fx/abcdef.html';
+      expect(parseChatLinks(bare, {}).single.url, 'https://$bare');
+    }
+  });
+
+  test('legacy personal-page duplicates collapse on cache read', () {
+    final message = chatMessageFromCache({
+      'id': '1',
+      'sender': '群友',
+      'text': '',
+      'mine': false,
+      'showAvatar': true,
+      'links': [
+        {'url': detail, 'title': 'LD__DL: 正文'},
+        {'url': page, 'title': '网页链接'},
+      ],
+    });
+    expect(message.links.single, (url: detail, title: 'LD__DL: 正文'));
+  });
+
   test('deduplicates protocol-relative and cleartext short links', () {
     const post = 'weibo.com/1699432410/5101234567890125';
     final links = parseChatLinks('<a href="//t.cn/A6video">网页链接</a>', {
@@ -204,6 +261,20 @@ void main() {
     final cached = chatMessageToCache(messages.first);
     expect(
         chatMessageToCache(chatMessageFromCache(cached))['isNotice'], isTrue);
+    for (final text in ['你撤回了一条消息', '风险提示：谨防诈骗']) {
+      final legacy = chatMessageFromCache({
+        ...cached,
+        'isNotice': false,
+        'showAvatar': true,
+        'text': text,
+        'links': [
+          {'url': 'https://help.weibo.com/rules'}
+        ],
+      });
+      expect(legacy.isNotice, isTrue);
+      expect(legacy.showMemberAvatar, isFalse);
+      expect(legacy.links, isEmpty);
+    }
     cached.remove('isNotice');
     expect(
         chatMessageToCache(chatMessageFromCache(cached))['isNotice'], isFalse);

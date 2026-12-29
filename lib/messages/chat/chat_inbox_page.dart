@@ -153,7 +153,8 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
 
   void _zeroAllUnread() {
     if (!_items.values.any((item) => item.unread > 0)) return;
-    setState(() => _items.updateAll((_, item) => markChatConversationRead(item)));
+    setState(
+        () => _items.updateAll((_, item) => markChatConversationRead(item)));
     unawaited(_snapshot?.write(_items.values));
   }
 
@@ -344,9 +345,7 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
   Future<void> _reloadPrefs(ChatApi api, ChatConversation chat,
       {required bool wasMuted}) async {
     await _prefs.load();
-    if (_isCurrentApi(api) &&
-        chat.group &&
-        _prefs.isMuted(chat) != wasMuted) {
+    if (_isCurrentApi(api) && chat.group && _prefs.isMuted(chat) != wasMuted) {
       _observeGroupUnread(_items.values);
     }
   }
@@ -543,9 +542,9 @@ class _ChatInboxState extends State<ChatInbox> with MessageSync<ChatInbox> {
                         title: strings.tabletSelectChatPrompt,
                       ),
                     )
-                  : MediaQuery.removePadding(
-                      context: context,
-                      removeLeft: true,
+                  : SafeArea(
+                      bottom: false,
+                      right: false,
                       child: ChatThread(
                         key: ValueKey(
                           (

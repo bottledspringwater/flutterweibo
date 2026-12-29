@@ -59,6 +59,7 @@
                 <data android:host="www.weibo.com" />
                 <data android:host="m.weibo.cn" />
                 <data android:host="share.api.weibo.cn" />
+                <data android:host="mapp.api.weibo.cn" />
                 <data android:host="card.weibo.com" />
             </intent-filter>
             <intent-filter>

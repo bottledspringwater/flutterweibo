@@ -81,11 +81,14 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
     if (previous.url.startsWith('http://') && url.startsWith('https://')) {
       final old = Uri.tryParse(previous.url);
       final next = Uri.tryParse(url);
-      if (old != null &&
-          next != null &&
-          old.host.toLowerCase() == next.host.toLowerCase() &&
-          old.path == next.path &&
-          old.query == next.query) nextUrl = url;
+      if (key.startsWith('post:') ||
+          key.startsWith('profile:') ||
+          key.startsWith('live:') ||
+          (old != null &&
+              next != null &&
+              old.host.toLowerCase() == next.host.toLowerCase() &&
+              old.path == next.path &&
+              old.query == next.query)) nextUrl = url;
     }
     final nextTitle = title.isNotEmpty &&
             (previous.title.isEmpty ||
@@ -200,7 +203,10 @@ List<ChatLink> parseChatLinks(String body, Map<String, dynamic> row) {
       final useStatusLabel = status.isNotEmpty &&
           (derivedStatusUrl == canonical ||
               (canonicalPostId != null && canonicalPostId == derivedPostId));
-      add(canonical, useStatusLabel ? _statusTitle(status, title) : title);
+      final preferredUrl = useStatusLabel && canonical.startsWith('http://')
+          ? derivedStatusUrl
+          : canonical;
+      add(preferredUrl, useStatusLabel ? _statusTitle(status, title) : title);
     } else {
       final fallback = short ?? targets.firstOrNull;
       if (fallback != null) {

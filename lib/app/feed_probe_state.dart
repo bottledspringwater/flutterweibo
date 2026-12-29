@@ -54,7 +54,8 @@ abstract class FeedProbeState extends State<FeedProbePage>
       (ownedSsoRenewer = SilentSsoRenewer(
           mobileSession: mobileSession,
           desktopSession: desktopSession,
-          ssoVault: ssoVault));
+          ssoVault: ssoVault,
+          restoreSavedSso: _restoreSavedSsoForUid));
   late final savedAccounts = widget.savedAccounts ?? SavedAccountsStore();
   late final draftsBox = widget.draftsBox ?? DraftsBoxStore(draftStorage);
   late final draftSessionChanges =
@@ -89,12 +90,37 @@ abstract class FeedProbeState extends State<FeedProbePage>
           !desktopTransport.isRateLimited);
   late final weiboApi = WeiboApi(getJson: getSessionJson);
   ({int generation, String? serverUid, bool needsSession})? lastAccountConfig;
+  final Set<String> _otherSavedFingerprints = {};
+  void otherSavedFingerprintsClear() => _otherSavedFingerprints.clear();
+
+  Future<void> _restoreSavedSsoForUid(String uid) async {
+    try {
+      final accounts = await savedAccounts.load();
+      final match = accounts.where((a) => a.uid == uid).firstOrNull;
+      if (match == null) return;
+      final restored = usableSsoCookies([
+        ...match.ssoCookies,
+        ...match.desktopCookies,
+        ...match.mobileCookies.where((c) => c.name != 'SUB'),
+      ]);
+      if (restored.isNotEmpty) {
+        await ssoVault.restoreToNative(restored);
+      }
+    } catch (_) {
+      // Saved-account fallback is optional; continue with existing vault state.
+    }
+  }
+
   late final accountSession = AccountSession(
       session: mobileSession,
       silentRenew: (expectedUid) => ssoRenewer.renewMobile(expectedUid),
+      wasRenewTransient: () => ssoRenewer.lastMobileTransient,
       knownUid: () => offlineMessageUid != null &&
               (mobileSession.loginFingerprint == null ||
-                  mobileSession.loginFingerprint == offlineMessageFingerprint)
+                  mobileSession.loginFingerprint ==
+                      offlineMessageFingerprint ||
+                  !_otherSavedFingerprints
+                      .contains(mobileSession.loginFingerprint))
           ? offlineMessageUid
           : null,
       getJson: (uri) async {
@@ -228,15 +254,49 @@ abstract class FeedProbeState extends State<FeedProbePage>
       await messageIdentityWrites;
       final saved = await draftStorage.read(key: _messageIdentity);
       final owner = _savedAccountPattern.firstMatch(saved ?? '');
+      var resolvedUid = owner?.group(1);
+      var resolvedFingerprint = owner?.group(2);
+      final otherFingerprints = <String>{};
+      final currentFingerprint = mobileSession.loginFingerprint;
+      if (resolvedUid == null ||
+          (currentFingerprint != null &&
+              currentFingerprint != resolvedFingerprint)) {
+        try {
+          final accounts = await savedAccounts.load();
+          for (final account in accounts) {
+            if (resolvedUid == null &&
+                currentFingerprint != null &&
+                account.loginFingerprint == currentFingerprint) {
+              resolvedUid = account.uid;
+              resolvedFingerprint = account.loginFingerprint;
+            } else if (resolvedUid != null && account.uid != resolvedUid) {
+              otherFingerprints.add(account.loginFingerprint);
+            }
+          }
+        } catch (_) {
+          // Ignore saved-accounts storage failures during offline identity lookup.
+        }
+      }
       if (mounted &&
           attempt == restoreAttempt &&
           !changingSession &&
           offlineMessageUid == null &&
-          owner != null) {
+          resolvedUid != null &&
+          resolvedFingerprint != null) {
         setState(() {
-          offlineMessageUid = owner.group(1);
-          offlineMessageFingerprint = owner.group(2);
+          _otherSavedFingerprints
+            ..clear()
+            ..addAll(otherFingerprints);
+          offlineMessageUid = resolvedUid;
+          offlineMessageFingerprint = resolvedFingerprint;
         });
+      } else if (mounted &&
+          attempt == restoreAttempt &&
+          !changingSession &&
+          otherFingerprints.isNotEmpty) {
+        _otherSavedFingerprints
+          ..clear()
+          ..addAll(otherFingerprints);
       }
     } catch (_) {
       // Offline access requires an owner previously verified on this device.

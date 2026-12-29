@@ -10,6 +10,8 @@ import 'package:flutterweibo/messages/chat/chat_notice_classifier.dart';
 import 'package:flutterweibo/messages/chat/chat_outbox_store.dart';
 import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_pages.dart';
+import 'package:flutterweibo/messages/message_cache.dart';
+import 'package:flutterweibo/messages/message_sync.dart';
 import 'package:material_ui/material_ui.dart';
 
 const _chat = (
@@ -55,6 +57,24 @@ void main() {
   test('official notices match whole lines, including ordinary DM types', () {
     for (final text in [
       '你撤回了一条消息',
+      '"Alice"撤回了一条消息',
+      '你撤回了一条消息 重新编辑',
+      '该消息已撤回',
+      '已撤回一条成员消息。',
+      'The other\n person recalled a message.',
+      '对方未关注你，在对方回复你之前只能发送一条消息',
+      '在收到对方回复之前，你只能发送一条消息',
+      '由于对方的隐私设置，你无法发送私信',
+      '消息已发出，但被对方拒收了',
+      '对方已开启私信保护，无法接收消息',
+      '风险提示：注意安全',
+      '温馨提示：请勿转账',
+      '尊敬的用户，群聊是网络公共空间。请遵守社区规则',
+      'Alice、Bob、Carol、David、Ella、Frank、Grace邀请Harry加入了群聊',
+      'Alice修改群名称为测试',
+      '群主将Alice移出了群聊',
+      '已解除全员禁言',
+      'Alice已成为新群主',
       '管理员撤回了一条成员消息',
       '你已关注Alice，现在可以开始聊天了！',
       '你们已经成为好友, 现在可以开始聊天',
@@ -64,6 +84,7 @@ void main() {
       '安全提示：谨防诈骗',
       '系统提示:请确认',
       '防骗提醒：不要转账',
+      'AliceMk3 邀请 某车站、用户100001 加入了群',
       'Alice加入了群聊',
       'Bob退出了群聊',
       'Alice被移出群聊',
@@ -74,12 +95,74 @@ void main() {
       expect(_notice(text), isTrue, reason: text);
       expect(_notice(text, type: 321, subtype: 0), isTrue);
     }
+    expect(_notice('对方未关注你是什么意思'), isFalse);
     expect(_notice('你撤回了一条消息吗'), isFalse);
     expect(_notice('普通消息', type: 321), isFalse);
     expect(_notice('普通消息', type: 321, subtype: 1), isTrue);
     expect(_notice(' ', sender: ''), isFalse);
     expect(_notice('提示', sender: ''), isFalse);
     expect(_notice('', sender: '0'), isTrue);
+  });
+
+  testWidgets('legacy deleted chats distinguish recalls from retained text',
+      (tester) async {
+    for (final body in ['', '旧私信']) {
+      final dir = (await tester
+          .runAsync(() => Directory.systemTemp.createTemp('chat-offline-')))!;
+      addTearDown(() => dir.delete(recursive: true));
+      final store = (await tester
+          .runAsync(() async => MessageCache(directory: () async => dir)))!;
+      const chat = _chat;
+      final snapshot = store.thread('12', chat);
+      await tester.runAsync(() => snapshot.write([
+            (
+              id: '1',
+              sender: '联系人',
+              senderUid: null,
+              text: body,
+              mine: false,
+              senderAvatar: null,
+              showMemberAvatar: false,
+              isNotice: false,
+              deleted: true,
+              links: [],
+              image: null,
+              attachment: null,
+              reply: null,
+              reactions: const [],
+              sentAt: null,
+            ),
+          ]));
+      final (network, started) = (await tester.runAsync(
+          () async => (Completer<Map<String, dynamic>>(), Completer<void>())))!;
+      final api = ChatApi(
+        uid: '12',
+        sendText: (_, __) async {},
+        getJson: (_) {
+          started.complete();
+          return network.future;
+        },
+      );
+      await tester.runAsync(() async {
+        await tester.pumpWidget(MaterialApp(
+            locale: const Locale('zh'),
+            supportedLocales: const [Locale('zh'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: ChatThread(api: api, chat: chat, cache: store)));
+        await started.future;
+      });
+      await tester.pump();
+      if (body.isEmpty) {
+        final recall = find.text('联系人撤回了一条消息');
+        expect(tester.widget<Text>(recall).textAlign, TextAlign.center);
+        expect(find.byType(Card), findsNothing);
+      } else {
+        expect(find.text('旧私信'), findsOneWidget);
+        expect(find.byType(DeletedMessageLabel), findsOneWidget);
+        expect(find.text('已被删除'), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
   });
 
   test('media wins over flags and structured cards block heuristics', () {
@@ -89,6 +172,11 @@ void main() {
       {'sys_type': '2'},
       {'is_system': 1},
       {'is_system': true},
+      {'is_system': '1'},
+      {'is_recall': '1'},
+      {'recalled': true},
+      {'msg_status': 3},
+      {'recall_status': '1'},
     ]) {
       expect(_notice('x', row: row), isTrue);
       expect(_notice('x', row: row, image: true), isFalse);
@@ -128,6 +216,47 @@ void main() {
       expect(message.isNotice, isTrue);
       expect(message.links, isEmpty);
       expect(message.showMemberAvatar, isFalse);
+    }
+  });
+
+  test(
+      'help links stay in notices while shared posts and live rooms stay cards',
+      () async {
+    for (final (prefix, label, url, notice) in [
+      ('你撤回了一条消息 ', '重新编辑', 'https://help.weibo.com/edit', true),
+      ('风险提示：', '查看帮助', 'https://help.weibo.com/help', true),
+      ('尊敬的用户，群聊是网络公共空间。', '社区规则', 'https://help.weibo.com/policy', true),
+      ('风险提示：', '查看微博', 'https://m.weibo.cn/detail/123', false),
+      ('温馨提示：', '查看直播', 'https://live.weibo.com/12345678', false),
+    ]) {
+      final api = ChatApi(
+          uid: '1',
+          sendText: (_, __) async {},
+          getJson: (_) async => {
+                'ok': 1,
+                'data': {
+                  'msgs': [
+                    {
+                      'id': '1',
+                      'sender_id': '2',
+                      'text': '$prefix<a href="$url">$label</a>',
+                      'url_objects': [
+                        {
+                          'info': {'url': url, 'title': label}
+                        }
+                      ]
+                    },
+                  ]
+                },
+              });
+      for (final chat in [_chat, _group]) {
+        final message = (await api.history(chat)).single;
+        expect(message.isNotice, notice, reason: url);
+        expect(message.links, notice ? isEmpty : isNotEmpty, reason: url);
+        expect(
+            chatMessageFromCache(chatMessageToCache(message)).isNotice, notice,
+            reason: url);
+      }
     }
   });
 

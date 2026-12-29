@@ -229,7 +229,7 @@ void main() {
     result.completeError(TimeoutException('result lost after submit'));
     await tester.pumpAndSettle();
     expect(settings.writeUnconfirmed, isTrue);
-    await tester.tap(edit);
+    await tester.tap(edit, warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing);
     await tester.tap(find.byTooltip('Refresh'));

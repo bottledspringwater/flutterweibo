@@ -342,10 +342,16 @@ class ChatThreadController extends ChatThreadActions {
         if (item.deleted || old?.deleted == true) {
           messageReplies.remove(item.id);
         }
+        if (old != null && old.deleted && !item.deleted && item.isNotice) {
+          incoming[item.id] = item;
+          continue;
+        }
         incoming[item.id] = old != null && (item.deleted || old.deleted)
             ? deletedChatMessageRecord(
                 old,
-                text: old.text,
+                text: item.text.trim().isNotEmpty && item.text != '此消息类型暂不支持显示'
+                    ? item.text
+                    : old.text,
                 senderUid: old.senderUid ?? item.senderUid,
                 links:
                     !old.deleted && old.links.isEmpty ? item.links : old.links,

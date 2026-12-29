@@ -3,8 +3,12 @@ import '../../performance/fast_patterns.dart';
 
 final _liveIdPattern = RegExp(r'^[a-zA-Z0-9:_-]{4,80}$');
 final _shareHtmlPath = RegExp(r'^/share/(?:\d+,)?([1-9]\d{0,19})\.html$');
+final _weiboFxShortPath =
+    RegExp(r'^/fx/[A-Za-z0-9_-]{6,64}(?:\.html)?$', caseSensitive: false);
+final _weiboPageStatusToken =
+    RegExp(r'^1000\d{2}([1-9]\d{4,19})_([A-Za-z0-9]{1,20})$');
 final _urlPattern = RegExp(
-  r'''(?:https?|sinaweibo)://[^\s<>"'，。！？、；：）】《》「」]+|(?<![a-zA-Z0-9._/@:-])(?:(?:m|www)\.)?(?:weibo\.(?:com|cn)|t\.cn)/[^\s<>"'，。！？、；：）】《》「」]+''',
+  r'''(?:https?|sinaweibo)://[^\s<>"'，。！？、；：）】《》「」]+|(?<![a-zA-Z0-9._/@:-])(?:(?:(?:m|www)\.)?weibo\.(?:com|cn)|(?:mapp|share)\.api\.weibo\.cn|t\.cn)/[^\s<>"'，。！？、；：）】《》「」]+''',
   caseSensitive: false,
 );
 final _trailingPunctuation = RegExp(r'[.,!?;:)\]]+$');
@@ -114,7 +118,8 @@ String? unwrapWeiboRedirectUrl(String value) {
             (path == '/sinaurl' ||
                 path.startsWith('/sinaurl/') ||
                 path == '/openapp')) ||
-        const {'share.api.weibo.cn', 'open.weibo.com'}.contains(host)) {
+        const {'share.api.weibo.cn', 'mapp.api.weibo.cn', 'open.weibo.com'}
+            .contains(host)) {
       final params = _safeQueryParams(uri);
       final target = params['u'] ??
           params['toasturl'] ??
@@ -141,13 +146,21 @@ bool isCanonicalWeiboChatUrl(String url) {
   return uri != null && weiboLiveIdFromUri(uri) != null;
 }
 
-bool isWeiboShortenerChatUrl(String url) {
-  final uri = Uri.tryParse(url);
-  if (uri == null) return false;
-  final host = uri.host.toLowerCase();
+bool isWeiboShortenerChatUrl(String url) =>
+    isWeiboShortenerUri(Uri.tryParse(url));
+
+bool isWeiboShortenerUri(Uri? uri) {
+  if (uri == null ||
+      !const {'http', 'https'}.contains(uri.scheme) ||
+      uri.userInfo.isNotEmpty ||
+      uri.hasPort) return false;
+  final host = uri.host;
   return host == 't.cn' ||
-      (const {'weibo.cn', 'm.weibo.cn'}.contains(host) &&
-          uri.path.toLowerCase().startsWith('/sinaurl'));
+      (const {'weibo.cn', 'm.weibo.cn', 'weibo.com', 'www.weibo.com'}
+              .contains(host) &&
+          uri.path.toLowerCase().startsWith('/sinaurl')) ||
+      (const {'mapp.api.weibo.cn', 'share.api.weibo.cn'}.contains(host) &&
+          _weiboFxShortPath.hasMatch(uri.path));
 }
 
 String? normalizedChatWebUrl(Object? value) {
@@ -181,7 +194,10 @@ bool isInlineChatReferenceLink(String url, String title) {
 
 String? shortenerCanonicalChatKey(String url) {
   final uri = Uri.tryParse(url);
-  if (uri == null || !isWeiboShortenerChatUrl(url)) return null;
+  if (uri == null || !isWeiboShortenerUri(uri)) return null;
+  if (_weiboFxShortPath.hasMatch(uri.path) && uri.host != 't.cn') {
+    return 'fx:${uri.host.toLowerCase()}${uri.path.toLowerCase()}';
+  }
   if (uri.host.toLowerCase() == 't.cn') {
     try {
       final seg = uri.pathSegments.where((s) => s.isNotEmpty).firstOrNull;
@@ -277,6 +293,10 @@ String? sharedWeiboPostId(String value) => _sharedWeiboPost(value)?.id;
     if (isChatNumericId20(qid)) {
       return (id: qid!, slug: qid);
     }
+    if (qid != null) {
+      final decoded = _decodeBase62PostSlug(qid);
+      if (decoded != null) return decoded;
+    }
     final match = _shareHtmlPath.firstMatch(uri.path);
     if (match != null) {
       final id = match.group(1)!;
@@ -291,7 +311,8 @@ String? sharedWeiboPostId(String value) => _sharedWeiboPost(value)?.id;
   if (segments == null) return null;
   final second = segments.second;
   if (second == null) {
-    if (!const {'detail', 'status'}.contains(segments.first)) return null;
+    if (!const {'detail', 'status', 'statuses'}.contains(segments.first))
+      return null;
     final params = _safeQueryParams(uri);
     final qid = params['id'] ?? params['mid'] ?? params['mblogid'];
     if (qid == null || qid.isEmpty) return null;
@@ -301,7 +322,15 @@ String? sharedWeiboPostId(String value) => _sharedWeiboPost(value)?.id;
     return _decodeBase62PostSlug(qid);
   }
   final prefix = segments.first;
-  if (!const {'detail', 'status'}.contains(prefix) && !_isDigits20(prefix)) {
+  if (prefix == 'p') {
+    final match = _weiboPageStatusToken.firstMatch(second);
+    if (match == null || !isChatNumericUid5To20(match.group(1))) return null;
+    final slug = match.group(2)!;
+    if (isChatNumericId20(slug)) return (id: slug, slug: slug);
+    return _decodeBase62PostSlug(slug);
+  }
+  if (!const {'detail', 'status', 'statuses'}.contains(prefix) &&
+      !_isDigits20(prefix)) {
     return null;
   }
   if (isChatNumericId20(second)) return (id: second, slug: second);

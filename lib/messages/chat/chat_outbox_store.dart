@@ -147,9 +147,26 @@ class ChatOutboxStore {
       }
       if (await disk.marker(item.localId).exists()) {
         delivered.add(item);
-      } else {
-        current.add(item);
+        continue;
       }
+      if (item.photoPaths.isNotEmpty) {
+        final remaining = <String>[];
+        for (final path in item.photoPaths) {
+          final file = File(path);
+          final marker = disk.photoMarker(item.localId, file.uri.pathSegments.last);
+          if (await file.exists() && !await marker.exists()) remaining.add(path);
+        }
+        if (remaining.isEmpty) {
+          delivered.add(item);
+          continue;
+        }
+        if (remaining.first != item.photoPaths.first) {
+          item.text = '';
+          item.reply = null;
+        }
+        item.photoPaths = remaining;
+      }
+      current.add(item);
     }
     return current;
   }
@@ -182,6 +199,7 @@ class ChatOutboxStore {
       for (final path in old.paths) {
         await deleteChatFileQuietly(File(path));
       }
+      if (old.photoPaths.isNotEmpty) await disk.clearPhotoMarkers(old.localId);
       await deleteChatFileQuietly(disk.marker(old.localId));
     }
   }
@@ -299,8 +317,8 @@ class ChatOutboxStore {
       try {
         final rows = await _read(disk, retired);
         final index = rows.indexWhere((e) => e.localId == item.localId);
-        if (index < 0) return _sync(rows);
-        retired.add(rows.removeAt(index));
+        if (index >= 0) retired.add(rows.removeAt(index));
+        if (retired.isEmpty) return _sync(rows);
         await _commit(disk, rows, retired);
       } catch (_) {
         if (!delivered) rethrow;
@@ -365,6 +383,10 @@ class ChatOutboxStore {
           if (consumed) item.reply = null;
         },
         onDiscardUnstoredPhoto: (file) async {
+          await deleteChatFileQuietly(file);
+          if (persistsMedia) {
+            await _disk!.markPhotoDelivered(item.localId, file.uri.pathSegments.last);
+          }
           if (item.photoPaths.isEmpty) {
             await remove(item, delivered: true);
             return;
@@ -374,7 +396,6 @@ class ChatOutboxStore {
             row.text = item.text;
             row.reply = item.reply;
           });
-          await deleteChatFileQuietly(file);
         },
       );
       if (result == null) return null;

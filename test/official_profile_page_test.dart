@@ -144,7 +144,8 @@ void main() {
             .element(find.byKey(const ValueKey('profile-edit-description'))))
         .clearSnackBars();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('profile-edit-description')));
+    await tester.tap(find.byKey(const ValueKey('profile-edit-description')),
+        warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing);
     await tester.tap(find.byTooltip('Refresh'));

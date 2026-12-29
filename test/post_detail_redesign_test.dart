@@ -126,7 +126,7 @@ void main() {
   });
 
   testWidgets(
-      '1A+1B: sticky tabs pin beneath AppBar, author reveals on scroll, and top bookmark syncs with dock',
+      '1A+1B: sticky tabs pin beneath AppBar, author reveals on scroll, and bookmark stays in the dock',
       (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -147,12 +147,12 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // Initially at offset 0: AppBar has no title, top-right bookmark present.
+    // Initially at offset 0: AppBar has no title, bookmark only in the dock.
     expect(tester.widget<AppBar>(find.byType(AppBar)).title, isNull);
     expect(find.byKey(const ValueKey('detail-topbar-author')), findsNothing);
     final topBookmark = find.byKey(const ValueKey('detail-top-bookmark'));
     final bottomBookmark = find.byKey(const ValueKey('action-bookmark'));
-    expect(topBookmark, findsOneWidget);
+    expect(topBookmark, findsNothing);
     expect(bottomBookmark, findsOneWidget);
 
     // Scroll deep into the 25-comment list.
@@ -161,7 +161,7 @@ void main() {
     scroll.controller!.jumpTo(420);
     await tester.pumpAndSettle();
 
-    // Author identity fades into AppBar center, and detail-tabs pins flush below AppPageBar.
+    // Author identity fades beside the back button, and detail-tabs pins flush below AppPageBar.
     final topAuthor = find.byKey(const ValueKey('detail-topbar-author'));
     expect(topAuthor, findsOneWidget);
     expect(find.descendant(of: topAuthor, matching: find.byType(CachedAvatar)),
@@ -169,19 +169,20 @@ void main() {
     expect(find.descendant(of: topAuthor, matching: find.text('胶片观测站')),
         findsOneWidget);
 
+    expect(tester.widget<AppBar>(find.byType(AppBar)).centerTitle, isFalse);
+    expect(tester.getTopLeft(topAuthor).dx,
+        lessThan(tester.getCenter(find.byType(AppPageBar)).dx));
+    expect(tester.getBottomRight(topAuthor).dx,
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(GlassActionGroup)).dx));
+
     final appBarBottom = tester.getBottomLeft(find.byType(AppPageBar)).dy;
     final tabsTop =
         tester.getTopLeft(find.byKey(const ValueKey('detail-tabs'))).dy;
     expect(tabsTop, closeTo(appBarBottom, 0.5));
 
-    // Toggle bookmark from top bar -> both top & dock icons update to bookmarked.
-    await tester.tap(topBookmark);
+    await tester.tap(bottomBookmark);
     await tester.pumpAndSettle();
     expect(writes, ['/api/statuses/createfav']);
-    expect(
-        find.descendant(
-            of: topBookmark, matching: find.byIcon(Icons.bookmark_rounded)),
-        findsOneWidget);
     expect(
         find.descendant(
             of: bottomBookmark, matching: find.byIcon(Icons.bookmark_rounded)),

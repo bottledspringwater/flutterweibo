@@ -10,14 +10,18 @@ import '../feed/feed_data.dart';
 import '../feed/image_viewer.dart';
 import '../feed/keyword_filters.dart';
 import '../feed/media_viewer_surface.dart';
+import '../feed/post_embed_scope.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
+import '../messages/chat_links.dart'
+    show isWeiboShortenerUri, sharedWeiboPostId, sharedWeiboProfileId;
 import '../reading/cached_image.dart';
 import '../reading/reading_text_settings.dart';
+import '../session/content_web_page.dart' show isWeiboContentUri;
 import '../ui/app_ui.dart';
 import 'article/article_parser.dart';
 
-typedef ArticleHtmlLoader = Future<String?> Function(Uri);
+export '../feed/post_embed_scope.dart' show ArticleHtmlLoader;
 
 class ArticleReaderPage extends StatefulWidget {
   const ArticleReaderPage({
@@ -88,8 +92,7 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
   Uri? get _articleUri {
     final article = widget.article;
     final target = Uri.tryParse(article.url ?? '');
-    final resolvedId =
-        articleIdFromUrl(target) ?? extractArticleId(article.id);
+    final resolvedId = articleIdFromUrl(target) ?? extractArticleId(article.id);
     return resolvedId == null
         ? null
         : Uri.https('weibo.com', '/ttarticle/p/show', {'id': resolvedId});
@@ -133,6 +136,17 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
 
   Future<void> _openInDefaultBrowser(Uri uri) async {
     if (!_current) return;
+    if (widget.openExternalLink == null) {
+      final scope = PostEmbedScope.of(context);
+      if (scope != null &&
+          (isWeiboShortenerUri(uri) ||
+              sharedWeiboPostId(uri.toString()) != null ||
+              sharedWeiboProfileId(uri.toString()) != null ||
+              isWeiboContentUri(uri))) {
+        scope.onOpenWeb(context, uri);
+        return;
+      }
+    }
     final launcher = widget.openExternalLink ??
         (Uri target) => launchUrl(target, mode: LaunchMode.externalApplication);
     try {
@@ -186,6 +200,8 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('zh'));
     if (!_current) return const Scaffold();
+    final topInset = MediaQuery.paddingOf(context).top +
+        TopBarMetrics.of(context).outerToolbarHeight;
     final article = widget.article;
     final displayTitle = article.title.trim().isNotEmpty &&
             article.title.trim() != strings.articleCardLabel
@@ -218,7 +234,7 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
     final prose = theme.textTheme.bodyLarge?.copyWith(height: 1.65);
     Widget scrollContent = SingleChildScrollView(
       physics: canRetry ? const AlwaysScrollableScrollPhysics() : null,
-      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+      padding: EdgeInsets.fromLTRB(20, 18 + topInset, 20, 28),
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 640),
@@ -267,7 +283,8 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
                   Padding(
                     padding: const EdgeInsets.only(top: 16),
                     child: switch (block.kind) {
-                      ArticleBlockKind.image => _illustration(images, imageIndex++),
+                      ArticleBlockKind.image =>
+                        _illustration(images, imageIndex++),
                       ArticleBlockKind.heading => _buildRichText(
                           block.spans,
                           scaler: scaler,
@@ -360,12 +377,15 @@ class _ArticleReaderPageState extends State<ArticleReaderPage> {
     );
     if (canRetry) {
       scrollContent = AppRefreshIndicator(
+        edgeOffset: topInset,
         onRefresh: _refresh,
         child: scrollContent,
       );
     }
     return Scaffold(
-      appBar: AppBar(
+      extendBodyBehindAppBar: true,
+      appBar: AppPageBar(
+        allowGlass: true,
         title: Text(strings.articleCardLabel),
         actions: [
           if (canOpen)

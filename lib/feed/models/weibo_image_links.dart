@@ -5,6 +5,17 @@ import 'weibo_primitives.dart';
 
 const postImageLinkLabel = '查看图片';
 
+final _fxShortPath =
+    RegExp(r'^/fx/[A-Za-z0-9_-]{6,64}(?:\.html)?$', caseSensitive: false);
+
+bool isFeedShortLink(Uri uri) =>
+    uri.host == 't.cn' ||
+    (const {'mapp.api.weibo.cn', 'share.api.weibo.cn'}.contains(uri.host) &&
+        const {'http', 'https'}.contains(uri.scheme) &&
+        uri.userInfo.isEmpty &&
+        !uri.hasPort &&
+        _fxShortPath.hasMatch(uri.path));
+
 final _countedPostImageLabel = RegExp(r'^查看\s*\d+\s*张图片$');
 final _picSeparator = RegExp(r'[,\s]+');
 
@@ -155,7 +166,7 @@ List<PostImage> weiboImagesFromInlineUri(Uri uri) {
   final target = Uri.parse(raw);
   final ids = extractWeiboPicIdsFromUri(target);
   if (ids.isNotEmpty) return ids.map((id) => weiboImageFromPicId(id)!).toList();
-  if (target.host == 't.cn' || !isPostImageUrl(target)) return const [];
+  if (isFeedShortLink(target) || !isPostImageUrl(target)) return const [];
   if (target.host == 'sinaimg.cn' || target.host.endsWith('.sinaimg.cn')) {
     final stem = target.pathSegments.last.split('.').first.split('&').first;
     final id = _validWeiboPicId(stem);
@@ -252,10 +263,10 @@ bool isPostImageUrl(Uri uri) =>
         _imageExtension.hasMatch(uri.path));
 
 bool isPostImageLink(Uri uri) {
-  if (uri.host == 't.cn' || isPostImageUrl(uri)) return true;
+  if (isFeedShortLink(uri) || isPostImageUrl(uri)) return true;
   final unwrapped = unwrapWeiboInlineRedirectUrl(uri.toString());
   final target = unwrapped != null ? (Uri.tryParse(unwrapped) ?? uri) : uri;
-  if (target.host == 't.cn' || isPostImageUrl(target)) return true;
+  if (isFeedShortLink(target) || isPostImageUrl(target)) return true;
   final host = target.host.toLowerCase();
   if (!_isWeiboHost(host)) return false;
   return host == 'photo.weibo.com' ||

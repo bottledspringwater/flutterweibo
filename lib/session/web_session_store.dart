@@ -54,21 +54,31 @@ List<Cookie> mergeKnownCookieMetadata(
   final merged = <Cookie>[];
   for (final cookie in native) {
     var candidate = cookie;
-    if (cookie.isSessionOnly == null &&
-        (cookie.domain == null || cookie.path == null)) {
+    final missingCoreAttrs = cookie.isSessionOnly == null &&
+        (cookie.domain == null || cookie.path == null);
+    final missingUnexpiredExpiry = cookie.expiresDate == null;
+    if (missingCoreAttrs || missingUnexpiredExpiry) {
       for (final known in knownCookies) {
         if (known.name == cookie.name &&
             known.value == cookie.value &&
             (cookie.domain == null || known.domain == cookie.domain)) {
+          final preserveKnownExpiry =
+              known.expiresDate != null && known.expiresDate! > now;
+          final resolvedExpires = cookie.expiresDate ??
+              (missingCoreAttrs || preserveKnownExpiry
+                  ? known.expiresDate
+                  : null);
           candidate = Cookie(
             name: cookie.name,
             value: cookie.value ?? known.value,
             domain: cookie.domain ?? known.domain,
             path: cookie.path ?? known.path,
-            expiresDate: cookie.expiresDate ?? known.expiresDate,
+            expiresDate: resolvedExpires,
             isSecure: cookie.isSecure ?? known.isSecure,
             isHttpOnly: cookie.isHttpOnly ?? known.isHttpOnly,
-            isSessionOnly: cookie.isSessionOnly ?? known.isSessionOnly,
+            isSessionOnly: missingUnexpiredExpiry && preserveKnownExpiry
+                ? false
+                : (cookie.isSessionOnly ?? known.isSessionOnly),
             sameSite: cookie.sameSite ?? known.sameSite,
           );
           break;
@@ -171,7 +181,13 @@ class NativeSessionCookieStore extends SessionCookieStore {
   @override
   Future<String> userAgent() async {
     if (site != WeiboSite.desktop) {
-      return InAppWebViewController.getDefaultUserAgent();
+      try {
+        final ua = await InAppWebViewController.getDefaultUserAgent();
+        if (ua.trim().isNotEmpty) return ua;
+      } catch (_) {
+        // Fall back to the platform mobile UA if WebView init fails at startup.
+      }
+      return WeiboSite.mobileUserAgent;
     }
     String? defaultUa;
     try {

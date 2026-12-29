@@ -88,14 +88,6 @@ class ChatThreadMedia {
     return request;
   }
 
-  bool _isExpandableShortLink(Uri? uri) {
-    if (uri == null) return false;
-    final host = uri.host.toLowerCase();
-    return host == 't.cn' ||
-        (const {'weibo.cn', 'm.weibo.cn'}.contains(host) &&
-            uri.path.toLowerCase().startsWith('/sinaurl'));
-  }
-
   Widget _sharedPostCard(String id, ChatLink link) {
     final resolved = _resolvedPosts[id];
     if (resolved == null &&
@@ -177,7 +169,7 @@ class ChatThreadMedia {
       final willExpand = sharedWeiboPostId(normalized) == null &&
           embed?.resolveShortLink != null &&
           uri != null &&
-          _isExpandableShortLink(uri);
+          isWeiboShortenerUri(uri);
       if (!willExpand) {
         claimedBySource.putIfAbsent(syncKey, () => 'sync:$syncKey');
       }
@@ -208,7 +200,7 @@ class ChatThreadMedia {
     }
     final uri = Uri.tryParse(normalized);
     final resolver = embed?.resolveShortLink;
-    if (resolver != null && uri != null && _isExpandableShortLink(uri)) {
+    if (resolver != null && uri != null && isWeiboShortenerUri(uri)) {
       if (!_shortLinkResolutions.containsKey(normalized) &&
           _shortLinkResolutions.length >= 128) {
         _shortLinkResolutions.remove(_shortLinkResolutions.keys.first);

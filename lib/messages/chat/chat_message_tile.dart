@@ -11,6 +11,7 @@ import '../../ui/app_ui.dart';
 import '../chat_api.dart';
 import '../chat_links.dart';
 import '../message_sync.dart';
+import 'chat_notice_classifier.dart';
 import 'chat_shared_helpers.dart';
 import 'chat_thread_controller.dart';
 import 'chat_thread_media.dart';
@@ -101,19 +102,39 @@ class ChatMessageTile extends StatelessWidget {
         (message.text == '此消息类型暂不支持显示' ||
             links.any((link) => sharedWeiboProfileId(link.url) == null));
     final notice = message.isNotice && !hasEnrichedCard;
-    if (notice && !message.deleted) {
+    final trimmed = message.text.trim();
+    final hasRetainedDeletedBody = message.deleted &&
+        !notice &&
+        trimmed.isNotEmpty &&
+        trimmed != '此消息类型暂不支持显示' &&
+        !isOfficialChatNoticeText(trimmed);
+    if (notice || (message.deleted && !hasRetainedDeletedBody)) {
+      var rawNoticeText = message.text;
+      if (message.deleted && (trimmed.isEmpty || trimmed == '此消息类型暂不支持显示')) {
+        final sender = message.sender.trim();
+        if (message.mine) {
+          rawNoticeText = '你撤回了一条消息';
+        } else if (sender.isNotEmpty) {
+          rawNoticeText =
+              Localizations.maybeLocaleOf(context)?.languageCode == 'en'
+                  ? '$sender: ${strings.chatRecalled}'
+                  : '${sender}撤回了一条消息';
+        } else {
+          rawNoticeText = '对方撤回了一条消息';
+        }
+      }
       return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 6),
         child: SizedBox(
           width: double.infinity,
           child: SafeEmojiText(
             localizeChatFallback(
               context,
-              message.text.replaceAll(_whitespaceRun, ' ').trim(),
+              rawNoticeText.replaceAll(_whitespaceRun, ' ').trim(),
             ),
             textAlign: TextAlign.center,
-            maxLines: 1,
-            softWrap: false,
+            maxLines: 4,
+            softWrap: true,
             overflow: TextOverflow.ellipsis,
             style: Theme.of(context)
                 .textTheme
@@ -136,8 +157,9 @@ class ChatMessageTile extends StatelessWidget {
         message.sender.trim().isNotEmpty;
     final sender = SafeEmojiText(localizeChatFallback(context, message.sender),
         style: Theme.of(context).textTheme.labelSmall);
-    final replyRef =
-        message.deleted ? null : _resolvedReplyRef(context, message, strings);
+    final replyRef = message.deleted
+        ? null
+        : _resolvedReplyRef(context, message, strings);
     const radius = BorderRadius.all(Radius.circular(appCardRadius));
     final card = AnimatedContainer(
         key: ValueKey('chat-highlight-${message.id}'),
@@ -172,8 +194,7 @@ class ChatMessageTile extends StatelessWidget {
                   EmojiText(renderedText,
                       webLinks: extractBareWebLinks(renderedText),
                       onOpenWeb: media.openInlineUri),
-                if (message.attachment case final attachment?
-                    when !message.deleted)
+                if (message.attachment case final attachment? when !message.deleted)
                   media.attachmentBubble(message, attachment),
                 if (!message.deleted && message.image != null)
                   media.messageImage(message.image!),
@@ -186,11 +207,11 @@ class ChatMessageTile extends StatelessWidget {
     final bubble = message.deleted
         ? card
         : AppLongPressDetector(
-            key: ValueKey('chat-bubble-${message.id}'),
-            behavior: HitTestBehavior.opaque,
-            onLongPress: () => sheets.openMessageMenu(message),
-            child: card,
-          );
+              key: ValueKey('chat-bubble-${message.id}'),
+              behavior: HitTestBehavior.opaque,
+              onLongPress: () => sheets.openMessageMenu(message),
+              child: card,
+            );
     final reactions = message.deleted
         ? const <ChatMessageReaction>[]
         : controller.effectiveReactions(message);

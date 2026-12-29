@@ -11,7 +11,6 @@ import '../../reading/cached_image.dart';
 import '../../ui/app_ui.dart';
 import '../../widgets/auto_pagination.dart';
 import '../chat_api.dart';
-import '../chat_composer.dart';
 import '../chat_draft_store.dart';
 import '../chat_links.dart';
 import '../chat_remote_api.dart';
@@ -23,6 +22,7 @@ import 'chat_message_tile.dart';
 import 'chat_shared_helpers.dart';
 import 'chat_thread_actions.dart';
 import 'chat_thread_controller.dart';
+import 'chat_thread_dock.dart';
 import 'chat_thread_media.dart';
 import 'chat_thread_navigation.dart';
 import 'chat_thread_sheets.dart';
@@ -181,12 +181,14 @@ class _ChatThreadState extends State<ChatThread>
     });
   }
 
-  Widget _searchResults(BuildContext context, AppLocalizations strings) {
+  Widget _searchResults(
+      BuildContext context, AppLocalizations strings, double topInset) {
     final matches = _query.isEmpty
         ? const <ChatMessage>[]
         : controller.messages.reversed
             .where((message) =>
                 !message.deleted &&
+                !message.isNotice &&
                 (message.text.toLowerCase().contains(_query) ||
                     controller.effectiveLinks(message).any((link) =>
                         link.title.toLowerCase().contains(_query) ||
@@ -210,7 +212,7 @@ class _ChatThreadState extends State<ChatThread>
         child: ListView(
           key: const PageStorageKey('chat-thread-search'),
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(12),
+          padding: EdgeInsets.fromLTRB(0, topInset, 0, 12),
           keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           children: [
             for (final message in matches)
@@ -333,12 +335,17 @@ class _ChatThreadState extends State<ChatThread>
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(Localizations.localeOf(context));
     _lastInputValue = controller.input.text;
+    final topInset = MediaQuery.paddingOf(context).top +
+        TopBarMetrics.of(context).outerToolbarHeight;
+    final banner =
+        controller.webImNeedsSession && !controller.webImBannerDismissed;
     return PopScope(
       canPop: !_searching,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && _searching) _closeSearch();
       },
       child: Scaffold(
+        extendBodyBehindAppBar: true,
         appBar: AppPageBar(
           title: _searching
               ? TextField(
@@ -392,12 +399,14 @@ class _ChatThreadState extends State<ChatThread>
           ],
         ),
         body: SafeArea(
+          top: false,
           child: _searching
-              ? _searchResults(context, strings)
+              ? _searchResults(context, strings, topInset)
               : Column(children: [
-                  if (controller.webImNeedsSession &&
-                      !controller.webImBannerDismissed)
-                    _sheets.webImSessionBanner(strings),
+                  if (banner)
+                    Padding(
+                        padding: EdgeInsets.only(top: topInset),
+                        child: _sheets.webImSessionBanner(strings)),
                   Expanded(
                     child: Stack(
                       children: [
@@ -418,7 +427,8 @@ class _ChatThreadState extends State<ChatThread>
                               key: const PageStorageKey('chat-thread-messages'),
                               physics: const AlwaysScrollableScrollPhysics(),
                               reverse: true,
-                              padding: const EdgeInsets.all(12),
+                              padding: EdgeInsets.fromLTRB(
+                                  12, 12 + (banner ? 0 : topInset), 12, 12),
                               children: [
                                 for (final failed
                                     in controller.failedOutbox.reversed)
@@ -471,6 +481,7 @@ class _ChatThreadState extends State<ChatThread>
                             bottom: 12,
                             child: AppPillButton(
                               key: const ValueKey('chat-jump-to-latest'),
+                              frosted: true,
                               compact: true,
                               showBorder: false,
                               selected:
@@ -488,101 +499,14 @@ class _ChatThreadState extends State<ChatThread>
                       ],
                     ),
                   ),
-                  if (controller.pickedFile case final file?)
-                    AppRow(
-                      key: const Key('chat-file-preview'),
-                      showChevron: false,
-                      icon: Icons.attach_file,
-                      titleWidget: SafeEmojiText(
-                        file.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: IconButton(
-                        tooltip: strings.chatRemoveFile,
-                        onPressed: controller.sending || controller.picking
-                            ? null
-                            : controller.removeFile,
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  if (controller.photos.isNotEmpty)
-                    SizedBox(
-                        key: const Key('chat-photo-preview'),
-                        height: 96,
-                        child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            padding: const EdgeInsetsDirectional.only(
-                                start: 12, top: 8),
-                            children: [
-                              for (final (i, photo)
-                                  in controller.photos.indexed)
-                                Padding(
-                                    padding: const EdgeInsetsDirectional.only(
-                                        end: 8),
-                                    child: SizedBox.square(
-                                        dimension: 88,
-                                        child: Stack(children: [
-                                          Positioned.fill(
-                                              child: ClipRRect(
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                          appMediaThumbRadius),
-                                                  child: Image.file(photo,
-                                                      fit: BoxFit.cover,
-                                                      errorBuilder: (_, __,
-                                                              ___) =>
-                                                          const Icon(Icons
-                                                              .image_outlined)))),
-                                          Positioned(
-                                              top: 0,
-                                              right: 0,
-                                              child: IconButton.filledTonal(
-                                                  tooltip: strings
-                                                      .composerRemovePhoto,
-                                                  onPressed:
-                                                      controller.sending ||
-                                                              controller.picking
-                                                          ? null
-                                                          : () => controller
-                                                              .removePhotoAt(i),
-                                                  icon: const Icon(Icons.close,
-                                                      size: 18))),
-                                        ]))),
-                            ])),
-                  if (controller.replyTarget case final target?)
-                    _replyPreview(target, strings),
-                  if (controller.sendError case final message?
-                      when message != controller.readError ||
-                          controller.awayFromLatest)
-                    Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: UiText(message)),
-                  ChatComposer(
-                    controller: controller.input,
-                    focusNode: controller.inputFocus,
-                    enabled: !controller.sending && !controller.picking,
-                    sending: controller.sending,
-                    canSend: controller.draftReady &&
-                        !controller.loading &&
-                        (controller.input.text.trim().isNotEmpty ||
-                            controller.photos.isNotEmpty ||
-                            controller.pickedFile != null),
-                    onTakePhoto: widget.api.sendPhoto == null
-                        ? null
-                        : controller.takePhoto,
-                    onPickPhoto: widget.api.sendPhoto == null
-                        ? null
-                        : controller.pickPhoto,
-                    onPickFile: widget.api.sendFile == null
-                        ? null
-                        : controller.pickFile,
-                    onRecordVoice:
-                        controller.canRecord ? controller.sendVoice : null,
-                    voiceOwner: controller.threadIdentity,
-                    onChanged: _inputChanged,
-                    onSend: controller.send,
-                  ),
+                  ChatThreadDock(
+                      controller: controller,
+                      api: widget.api,
+                      strings: strings,
+                      onChanged: _inputChanged,
+                      replyPreview: controller.replyTarget == null
+                          ? null
+                          : _replyPreview(controller.replyTarget!, strings)),
                 ]),
         ),
       ),

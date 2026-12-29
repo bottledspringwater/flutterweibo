@@ -4,6 +4,24 @@ import 'package:flutterweibo/messages/chat_links.dart';
 import 'package:flutterweibo/sharing/share_content.dart';
 
 void main() {
+  test('recognizes personal page posts and statuses only', () {
+    for (final url in [
+      'http://weibo.com/p/1000001616779081_Ryb7NhquO',
+      'https://weibo.com/p/1000001616779081_5381459194153430',
+      'https://weibo.com/statuses/Ryb7NhquO',
+      'https://weibo.com/statuses?id=Ryb7NhquO',
+      'https://share.api.weibo.cn/share?mid=Ryb7NhquO',
+    ]) {
+      expect(sharedWeiboPostId(url), '5381459194153430', reason: url);
+    }
+    for (final prefix in ['100808', '100101', '230940']) {
+      expect(
+          sharedWeiboPostId(
+              'https://weibo.com/p/${prefix}1616779081_Ryb7NhquO'),
+          isNull);
+    }
+  });
+
   test('post shares author, plain excerpt and canonical link without fetching',
       () {
     final content = ShareContent.post(WeiboPost.fromJson({

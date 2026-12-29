@@ -71,8 +71,9 @@ mixin DesktopSessionCoordinator on FeedProbeState, BoardCatalogCoordinator {
     if (!current()) return Future.value(false);
     return _desktopRenewals.putIfAbsent(uid, () async {
       try {
+        final pauseRevision = desktopSession.requests.pauseRevision;
         if (!await ssoRenewer.renewDesktop(uid) || !current()) return false;
-        await _desktopVerified(uid);
+        await _desktopVerified(uid, authPauseRevision: pauseRevision);
         return current();
       } finally {
         _desktopRenewals.remove(uid);
@@ -80,11 +81,12 @@ mixin DesktopSessionCoordinator on FeedProbeState, BoardCatalogCoordinator {
     });
   }
 
-  Future<void> _desktopVerified(String uid) async {
+  Future<void> _desktopVerified(String uid, {int? authPauseRevision}) async {
     desktopSession.requestScope?.verified(uid);
     desktopAccountCheck = null;
     verifiedTimelineSession = null;
-    await desktopSession.requests.clearRateLimit();
+    await desktopSession.requests
+        .clearAuthRateLimit(upToRevision: authPauseRevision);
     if (mounted && !changingSession && accountSession.verifiedUid == uid)
       refreshSavedAccount();
   }
@@ -124,6 +126,7 @@ mixin DesktopSessionCoordinator on FeedProbeState, BoardCatalogCoordinator {
       if (!current()) return;
       await ssoVault.restoreToNative();
       if (!current()) return;
+      final pauseRevision = desktopSession.requests.pauseRevision;
       final route = MaterialPageRoute<bool>(
           builder: (_) => SessionPage(
               session: desktopSession,
@@ -138,7 +141,8 @@ mixin DesktopSessionCoordinator on FeedProbeState, BoardCatalogCoordinator {
       await desktopSession.restore();
       if (current() &&
           !desktopSession.restoreFailed &&
-          desktopSession.loginFingerprint != null) await _desktopVerified(uid);
+          desktopSession.loginFingerprint != null)
+        await _desktopVerified(uid, authPauseRevision: pauseRevision);
     } finally {
       _reverifyingDesktop = false;
     }
@@ -167,6 +171,7 @@ mixin DesktopSessionCoordinator on FeedProbeState, BoardCatalogCoordinator {
       if (!verified && current()) {
         await ssoVault.restoreToNative();
         if (!current()) return;
+        final pauseRevision = desktopSession.requests.pauseRevision;
         final route = MaterialPageRoute<bool>(
             builder: (_) => SessionPage(
                 session: desktopSession, expectedUid: uid, autoReturn: true));
@@ -179,7 +184,7 @@ mixin DesktopSessionCoordinator on FeedProbeState, BoardCatalogCoordinator {
         if (current() &&
             !desktopSession.restoreFailed &&
             desktopSession.loginFingerprint != null) {
-          await _desktopVerified(uid);
+          await _desktopVerified(uid, authPauseRevision: pauseRevision);
           verified = true;
         }
       }

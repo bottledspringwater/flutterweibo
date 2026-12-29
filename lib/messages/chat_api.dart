@@ -263,34 +263,56 @@ Map<String, dynamic> chatMessageToCache(ChatMessage message) => {
       ],
     };
 
-ChatMessage chatMessageFromCache(Map<String, dynamic> row) => (
-      id: row['id'] as String,
-      sender: row['sender'] as String,
-      senderUid: row['senderUid'] is String &&
-              isPositiveNumericId(row['senderUid'] as String)
-          ? row['senderUid'] as String
-          : null,
-      text: row['text'] as String,
-      mine: row['mine'] as bool,
-      senderAvatar: row['avatar'] as String?,
-      showMemberAvatar: row['showAvatar'] as bool,
-      isNotice: row['isNotice'] == true,
-      deleted: row['deleted'] == true,
-      links: parseChatLinks('', {'url_objects': row['links']}),
-      reply: row['deleted'] == true ? null : _cachedReply(row['reply']),
-      reactions: row['deleted'] == true
-          ? const []
-          : parseChatReactions(row['reactions']),
-      image: row['deleted'] == true ? null : _chatImage(row['image']),
-      attachment: row['deleted'] == true
-          ? null
-          : ChatFileAttachment.parse(row['attachment']),
-      sentAt: switch (row['sentAt']) {
-        final int ms => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true),
-        final String raw => parseChatMessageTime(raw),
-        _ => null,
-      },
-    );
+bool _isSharedWeiboContentLink(ChatLink link) =>
+    sharedWeiboPostId(link.url) != null ||
+    weiboLiveIdFromUri(Uri.tryParse(link.url)) != null;
+
+bool _isNonNoticeChatLink(ChatLink link) =>
+    sharedWeiboProfileId(link.url) == null &&
+    !const {
+      'help.weibo.com',
+      'kefu.weibo.com',
+      'service.account.weibo.com',
+    }.contains(Uri.tryParse(link.url)?.host.toLowerCase());
+
+ChatMessage chatMessageFromCache(Map<String, dynamic> row) {
+  final deleted = row['deleted'] == true;
+  final image = deleted ? null : _chatImage(row['image']);
+  final attachment =
+      deleted ? null : ChatFileAttachment.parse(row['attachment']);
+  final rawLinks = parseChatLinks('', {'url_objects': row['links']});
+  final text = row['text'] as String;
+  final notice = row['isNotice'] == true ||
+      (!deleted &&
+          image == null &&
+          attachment == null &&
+          !rawLinks.any(_isNonNoticeChatLink) &&
+          isOfficialChatNoticeText(text));
+  return (
+    id: row['id'] as String,
+    sender: row['sender'] as String,
+    senderUid: row['senderUid'] is String &&
+            isPositiveNumericId(row['senderUid'] as String)
+        ? row['senderUid'] as String
+        : null,
+    text: text,
+    mine: row['mine'] as bool,
+    senderAvatar: row['avatar'] as String?,
+    showMemberAvatar: (row['showAvatar'] as bool) && !notice && !deleted,
+    isNotice: notice,
+    deleted: deleted,
+    links: notice ? const <ChatLink>[] : rawLinks,
+    reply: deleted ? null : _cachedReply(row['reply']),
+    reactions: deleted ? const [] : parseChatReactions(row['reactions']),
+    image: image,
+    attachment: attachment,
+    sentAt: switch (row['sentAt']) {
+      final int ms => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true),
+      final String raw => parseChatMessageTime(raw),
+      _ => null,
+    },
+  );
+}
 
 PostImage? _chatImage(Object? value) {
   final attachment = asMap(value),
@@ -509,6 +531,8 @@ class ChatApi {
         hasImage: image != null,
         hasAttachment: attachment != null,
         hasContentLink: hasContentLink,
+        hasNonNoticeLink: rawLinks.any(_isNonNoticeChatLink),
+        hasSharedContentLink: rawLinks.any(_isSharedWeiboContentLink),
       );
       final links = notice ? const <ChatLink>[] : rawLinks;
       final sentAt = parseChatMessageTime(

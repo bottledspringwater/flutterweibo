@@ -8,11 +8,19 @@ class DesktopFeedApi {
   DesktopFeedApi({required this.getJson});
   final Future<Map<String, dynamic>> Function(Uri uri) getJson;
 
-  Future<FeedPage> fetchFeed({required bool latest, FeedCursor? cursor}) async {
+  Future<FeedPage> fetchFeed(
+      {required bool latest, FeedCursor? cursor, String? uid}) async {
     String? listId;
     if (!latest) {
       listId = cursor?.parameters['list_id'];
-      if (listId == null) {
+      if (uid != null && isPositiveNumericId(uid)) {
+        final expectedListId = '10001$uid';
+        if (listId != null && listId != expectedListId) {
+          throw const FeedException(Copy.yourAccountHasChanged,
+              needsSession: true, kind: FeedErrorKind.accountChanged);
+        }
+        listId = expectedListId;
+      } else if (listId == null) {
         final identity = await getJson(
             Uri.https('weibo.com', '/ajax/statuses/config', {'type': 'uid'}));
         requireSuccess(identity);

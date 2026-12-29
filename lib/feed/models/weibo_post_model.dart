@@ -243,7 +243,10 @@ class WeiboPost {
           ? null
           : DateTime.now().microsecondsSinceEpoch,
       visibilityLabel: visibilityLabel.isEmpty ? null : visibilityLabel,
-      isLongText: weiboFlag(json['isLongText']) == true,
+      isLongText: weiboFlag(json['isLongText']) == true ||
+          asMap(json['longText']).isNotEmpty ||
+          asMap(json['continue_tag']).isNotEmpty ||
+          markup.hasFullTextMarker,
       receivedAt: DateTime.now(),
       editCount: _parseEditCount(json),
       feedContext: includeRetweet

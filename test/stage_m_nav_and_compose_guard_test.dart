@@ -22,7 +22,6 @@ import 'package:flutterweibo/messages/notification_category_selector.dart';
 import 'package:flutterweibo/reading/reading_position.dart';
 import 'package:flutterweibo/search/search_api.dart';
 import 'package:flutterweibo/search/search_page.dart';
-import 'package:flutterweibo/ui/app_glass.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 
 const _guardKey = 'weibo.appearance.long_press_to_compose';
@@ -75,7 +74,10 @@ void main() {
                   matching: find.byType(DecoratedBox))
               .first)
           .decoration as BoxDecoration;
-      expect(decoration.color, theme.scaffoldBackgroundColor);
+      expect(
+          decoration.color,
+          theme.scaffoldBackgroundColor
+              .withValues(alpha: black ? .86 : .82));
       expect(find.byIcon(Icons.home), findsOneWidget);
     });
   }

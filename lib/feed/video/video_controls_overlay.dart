@@ -136,15 +136,12 @@ class VideoControlsOverlay extends StatelessWidget {
           key: const ValueKey('video-center-play-button'),
           borderRadius: BorderRadius.circular(32),
           onPressed: playback.toggle,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: Colors.black.withValues(alpha: .56),
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: Colors.white.withValues(alpha: .22),
-                width: 1,
-              ),
-            ),
+          child: AppDarkGlassSurface(
+            circular: true,
+            alpha: .62,
+            fallbackAlpha: .68,
+            borderColor: Colors.white.withValues(alpha: .22),
+            borderWidth: 1,
             child: const SizedBox.square(
               dimension: 64,
               child: Icon(
@@ -174,12 +171,12 @@ class VideoControlsOverlay extends StatelessWidget {
                   key: const ValueKey('video-rotate-prompt-pill'),
                   borderRadius: BorderRadius.circular(20),
                   onPressed: () => playback.enterFullscreen(orientation),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: .66),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.white24, width: 1),
-                    ),
+                  child: AppDarkGlassSurface(
+                    borderRadius: BorderRadius.circular(20),
+                    alpha: .64,
+                    fallbackAlpha: .72,
+                    borderColor: Colors.white24,
+                    borderWidth: 1,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 8),
@@ -287,9 +284,12 @@ class VideoControlsOverlay extends StatelessWidget {
   Widget _playbackControls(BuildContext context, VideoPlayerValue value) =>
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-              color: Colors.black54, borderRadius: BorderRadius.circular(12)),
+        child: AppDarkGlassSurface(
+          borderRadius: BorderRadius.circular(14),
+          alpha: .64,
+          fallbackAlpha: .72,
+          borderColor: Colors.white.withValues(alpha: .16),
+          borderWidth: .6,
           child: Padding(
             padding: EdgeInsets.fromLTRB(
                 8, playback.isLive ? 6 : 0, 8, playback.isLive ? 6 : 0),

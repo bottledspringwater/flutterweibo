@@ -8,7 +8,8 @@ import 'package:flutterweibo/messages/chat_api.dart';
 import 'package:flutterweibo/messages/chat_pages.dart';
 import 'package:flutterweibo/messages/chat_recall_settings.dart';
 import 'package:flutterweibo/messages/chat_remote_api.dart';
-import 'package:flutterweibo/messages/message_sync.dart';
+import 'package:flutterweibo/messages/chat/chat_message_tile.dart';
+import 'package:flutterweibo/emoji/safe_emoji_text.dart';
 import 'package:flutterweibo/sharing/share_menu.dart';
 import 'package:flutterweibo/text/mention_links.dart';
 import 'package:flutterweibo/text/topic_links.dart';
@@ -153,7 +154,44 @@ Future<void> _tapSpan(
   await tester.pumpAndSettle();
 }
 
+Finder _centeredNotice(String text) => find.byWidgetPredicate((widget) =>
+    widget is SafeEmojiText &&
+    widget.data == text &&
+    widget.textAlign == TextAlign.center);
+
 void main() {
+  testWidgets('legacy cached rows render as centered notices', (tester) async {
+    await ChatFixture().open(tester, {..._message, 'text': 'hello'});
+    final tile = tester.widget<ChatMessageTile>(find.byType(ChatMessageTile));
+    final cached = chatMessageToCache(tile.message);
+    for (final deleted in [false, true]) {
+      final message = chatMessageFromCache({
+        ...cached,
+        'deleted': deleted,
+        'isNotice': false,
+        'text': deleted ? '' : '对方撤回了一条消息',
+      });
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: ChatMessageTile(
+            message: message,
+            strings: tile.strings,
+            controller: tile.controller,
+            media: tile.media,
+            sheets: tile.sheets,
+            linkCards: const [],
+            highlightedMessageId: null,
+            onScrollToMessage: (_) {},
+          )),
+          localizationsDelegates: const [AppLocalizations.delegate]));
+      expect(find.byType(Card), findsNothing);
+      expect(
+          _centeredNotice(
+              deleted ? 'Alice: Message recalled' : 'Message recalled'),
+          findsOneWidget);
+    }
+  });
+
   testWidgets('shared post hides a redundant URL and forwards the post link',
       (tester) async {
     final fixture = ChatFixture();
@@ -307,8 +345,8 @@ void main() {
     expect(ChatRecallSettings.hasConfirmedOnce, isTrue);
     expect(fixture.writes.single.$1, '/webim/2/direct_messages/recall.json');
     expect(fixture.writes.single.$2, {'id': '501'});
-    expect(find.text('Message recalled'), findsOneWidget);
-    expect(find.byType(DeletedMessageLabel), findsOneWidget);
+    expect(find.byType(Card), findsNothing);
+    expect(_centeredNotice('Message recalled'), findsOneWidget);
     expect(_bubble, findsNothing);
     expect(find.text('Recent'), findsNothing);
 

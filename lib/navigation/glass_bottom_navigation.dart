@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ui/app_glass.dart';
 import '../ui/app_pressable.dart';
 import '../ui/bottom_safe_inset.dart';
 
@@ -98,7 +99,7 @@ Widget wrapWithAppLiquidGlass(Widget child) => LiquidGlassWidgets.wrap(
       child: child,
     );
 
-/// Clean, solid icon-only bottom navigation bar.
+/// Icon-only navigation with a frosted or solid background.
 class GlassBottomNavigation extends StatelessWidget {
   const GlassBottomNavigation({
     super.key,
@@ -163,11 +164,9 @@ class GlassBottomNavigation extends StatelessWidget {
     final muted = colors.onSurface.withValues(alpha: .56);
     final borderColor = colors.outlineVariant.withValues(alpha: .45);
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: theme.scaffoldBackgroundColor,
-        border: Border(top: BorderSide(color: borderColor, width: .5)),
-      ),
+    return AppGlassBottomBar(
+      surfaceColor: theme.scaffoldBackgroundColor,
+      borderColor: borderColor,
       child: SafeArea(
         top: false,
         bottom: false,

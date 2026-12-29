@@ -1,5 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show IOException;
+
+import '../feed/feed_data.dart';
+import '../l10n/copy.dart';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart'
@@ -153,7 +157,12 @@ class SsoCookieVault {
   }
 
   Future<List<Cookie>> captureFromNative() => _serial(() async {
-        final cookies = await _native();
+        final native = await _native();
+        final stored = usableSsoCookies(
+            await _backup.read().catchError((Object _) => const <Cookie>[]));
+        final cookies = List<Cookie>.unmodifiable({
+          for (final cookie in [...stored, ...native]) _key(cookie): cookie,
+        }.values);
         await _backup.write(cookies);
         return cookies;
       });
@@ -187,6 +196,7 @@ class SilentSsoRenewer {
     required this.mobileSession,
     required this.desktopSession,
     required this.ssoVault,
+    this.restoreSavedSso,
     DiagnosticLog? diagnostics,
     HeadlessInAppWebView Function()? createWebView,
     DateTime Function()? now,
@@ -200,6 +210,13 @@ class SilentSsoRenewer {
 
   final WebSession mobileSession, desktopSession;
   final SsoCookieVault ssoVault;
+  final Future<void> Function(String uid)? restoreSavedSso;
+  final _transient = <_RenewalKey>{};
+  String? _lastMobileUid;
+  bool get lastMobileTransient =>
+      _transient.contains((WeiboSite.mobile, _lastMobileUid));
+  bool wasLastFailureTransient(WeiboSite site, String uid) =>
+      _transient.contains((site, uid));
   final DiagnosticLog _diagnostics;
   final HeadlessInAppWebView Function()? _create;
   final DateTime Function() _now;
@@ -215,7 +232,11 @@ class SilentSsoRenewer {
       _renew(WeiboSite.mobile, expectedUid);
   Future<bool> renewDesktop(String expectedUid) =>
       _renew(WeiboSite.desktop, expectedUid);
-  void resetCooldown() => _failures.clear();
+  void resetCooldown() {
+    _failures.clear();
+    _transient.clear();
+  }
+
   void dispose() {
     _disposed = true;
     final active = _active;
@@ -223,6 +244,7 @@ class SilentSsoRenewer {
   }
 
   Future<bool> _renew(WeiboSite site, String uid) {
+    if (site == WeiboSite.mobile) _lastMobileUid = uid;
     final target = site == WeiboSite.mobile ? mobileSession : desktopSession;
     if (_disposed ||
         (!useBackgroundWork && _attempt == null && !_allowInTests) ||
@@ -240,18 +262,25 @@ class SilentSsoRenewer {
         desktop == desktopSession.generation &&
         target.canOpenContent;
     return _pending.putIfAbsent(key, () {
+      final pauseRevision = target.requests.pauseRevision;
+      _transient.remove(key);
       final result = _tail.then((_) async {
         if (!current()) return false;
         var success = false;
+        var transient = false;
         try {
           success =
               await (_attempt?.call(site, uid) ?? _visit(target, uid, current));
-        } catch (_) {
-          // Renewal is optional. Never log WebView errors containing URLs or cookies.
+        } catch (error) {
+          transient = error is TimeoutException ||
+              error is IOException ||
+              (error is FeedException &&
+                  (error.effectiveKind == FeedErrorKind.network ||
+                      error.effectiveKind == FeedErrorKind.timeout));
         }
         if (!current()) return false;
         if (success) {
-          await target.requests.clearRateLimit();
+          await target.requests.clearAuthRateLimit(upToRevision: pauseRevision);
           if (!current()) return false;
           _failures.remove(key);
           _diagnostics.record(
@@ -259,6 +288,9 @@ class SilentSsoRenewer {
               source: site == WeiboSite.mobile
                   ? DiagnosticSource.mobile
                   : DiagnosticSource.desktop);
+        } else if (transient) {
+          _failures.remove(key);
+          _transient.add(key);
         } else {
           _failures[key] = _now();
         }
@@ -281,13 +313,24 @@ class SilentSsoRenewer {
     'SUS',
     'LT'
   };
-  Future<bool> _prepare(WebSession target, bool Function() current) async {
+  Future<bool> _prepare(
+      WebSession target, String expectedUid, bool Function() current) async {
+    if (await _hasCredentials(target, current)) return current();
+    final restore = restoreSavedSso;
+    if (restore == null || !current()) return false;
+    await restore(expectedUid);
+    return current() && await _hasCredentials(target, current);
+  }
+
+  Future<bool> _hasCredentials(
+      WebSession target, bool Function() current) async {
     await ssoVault.restoreToNative();
     if (!current()) return false;
     for (final session in [mobileSession, desktopSession]) {
       if (!session.canOpenContent) return false;
       await session.restore();
-      if (!current() || session.restoreFailed) return false;
+      if (!current()) return false;
+      if (session.restoreFailed) throw StateError('Session unavailable');
     }
     final other = target == mobileSession ? desktopSession : mobileSession;
     final stored = await ssoVault.readStored();
@@ -333,7 +376,19 @@ class SilentSsoRenewer {
 
     final mobile = target == mobileSession;
     final urls = mobile ? _mobileUrls : _desktopUrls;
-    final timer = Timer(const Duration(seconds: 12), () => finish(false));
+    var sawConfirmedReject = false;
+    var sawTransportFailure = false;
+    var timedOut = false;
+    void transportFailure() {
+      if (!live()) return;
+      sawTransportFailure = true;
+      finish(false);
+    }
+
+    final timer = Timer(const Duration(seconds: 12), () {
+      timedOut = true;
+      finish(false);
+    });
     HeadlessInAppWebView? view;
     Timer? redirect;
     var index = 0;
@@ -359,6 +414,7 @@ class SilentSsoRenewer {
       if (!live() || verifying || url == null || !_allowed(url)) return;
       redirect?.cancel();
       if (_interactive(url)) {
+        sawConfirmedReject = true;
         redirect = Timer(
             const Duration(milliseconds: 1200), () => advance(controller));
         return;
@@ -378,16 +434,21 @@ class SilentSsoRenewer {
           unverified = false;
           final ready = await target.restore(controller: controller);
           if (!live() || !ready || target.loginFingerprint == null)
-            return finish(false);
+            return transportFailure();
           await ssoVault.captureFromNative();
           finish(target.loginFingerprint != null);
           return;
+        }
+        if (result?.error == null && result?.value == false) {
+          sawConfirmedReject = true;
+        } else {
+          sawTransportFailure = true;
         }
         await rollback();
         verifying = false;
         await advance(controller);
       } catch (_) {
-        finish(false);
+        transportFailure();
       }
     }
 
@@ -401,12 +462,12 @@ class SilentSsoRenewer {
         if (_create != null && live())
           await loaded(controller, await controller.getUrl());
       } catch (_) {
-        finish(false);
+        transportFailure();
       }
     };
 
     Future<void> start() async {
-      if (!await _prepare(target, live) || !live()) return finish(false);
+      if (!await _prepare(target, uid, live) || !live()) return finish(false);
       script = await rootBundle.loadString('assets/login_status.js');
       if (!live()) return;
       final ua = mobile ? null : await desktopSession.resolveUserAgent();
@@ -425,6 +486,12 @@ class SilentSsoRenewer {
                     ? NavigationActionPolicy.ALLOW
                     : NavigationActionPolicy.CANCEL,
             onLoadStop: loaded,
+            onReceivedError: (_, request, error) {
+              if (request.isForMainFrame == true) transportFailure();
+            },
+            onReceivedHttpError: (_, request, response) {
+              if (request.isForMainFrame == true) transportFailure();
+            },
           );
       // The native dispose call is a no-op until run completes. A view
       // starting after the deadline must close without navigating.
@@ -439,15 +506,23 @@ class SilentSsoRenewer {
       }
       if (!live()) return finish(false);
       final controller = web.webViewController;
-      if (controller == null) return finish(false);
+      if (controller == null) return transportFailure();
       await advance(controller);
     }
 
     mobileSession.addListener(checkGeneration);
     desktopSession.addListener(checkGeneration);
     try {
-      unawaited(start().catchError((Object _) => finish(false)));
-      return await done.future;
+      unawaited(start().catchError((Object _) => transportFailure()));
+      final success = await done.future;
+      if (!success &&
+          !sawConfirmedReject &&
+          (timedOut || sawTransportFailure)) {
+        if (timedOut) throw TimeoutException('SSO renewal timed out');
+        throw const FeedException(Copy.unableToConnectToWeiboCheckYour,
+            kind: FeedErrorKind.network);
+      }
+      return success;
     } finally {
       timer.cancel();
       redirect?.cancel();

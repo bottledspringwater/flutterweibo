@@ -98,7 +98,8 @@ String _preferAlbum(String existing, String candidate) =>
         ? existing
         : candidate;
 
-const _shortPattern = r'https?://t\.cn/[A-Za-z0-9_-]+';
+const _shortPattern =
+    r'https?://(?:t\.cn/[A-Za-z0-9_-]+|(?:mapp|share)\.api\.weibo\.cn/fx/[A-Za-z0-9_-]{6,64}(?:\.html)?(?![A-Za-z0-9_./-]))';
 final _shortLink = RegExp(_shortPattern, caseSensitive: false);
 final _fullTextPath = RegExp(r'^/(?:status|detail)/');
 final _hashTopic = RegExp(r'^#[^#\n]+#$');
@@ -149,6 +150,24 @@ class PostMarkup {
   late final bool hasAnchors = source.contains('<a') || source.contains('<A');
   late final dom.DocumentFragment fragment = html.parseFragment(source);
 
+  bool get hasFullTextMarker {
+    if (!hasAnchors && !source.contains('<span')) return false;
+    for (final element in fragment.querySelectorAll('a, span.expand')) {
+      final label = element.text.trim();
+      if (element.localName == 'span') {
+        if (const {'展开', '全文', '查看全文', '展开全文'}.contains(label)) return true;
+        continue;
+      }
+      if (!const {'全文', '查看全文', '展开全文'}.contains(label)) continue;
+      for (final key in const ['href', 'data-url']) {
+        final url = element.attributes[key]?.trim();
+        if (url == null) continue;
+        if (_fullTextPath.hasMatch(Uri.tryParse(url)?.path ?? url)) return true;
+      }
+    }
+    return false;
+  }
+
   Map<String, String> mentions(String text) =>
       hasAnchors ? mentionLinksFromFragment(fragment, text: text) : const {};
 
@@ -174,10 +193,10 @@ class PostMarkup {
             : Map<String, String>.unmodifiable(bare)
       );
     }
-    bool isShort(String url) => Uri.parse(url).host == 't.cn';
+    bool isShort(String url) => isFeedShortLink(Uri.parse(url));
     String linkKey(String url) {
       final uri = Uri.parse(url);
-      return uri.host == 't.cn' ? uri.path : url;
+      return isFeedShortLink(uri) ? '${uri.host}${uri.path}' : url;
     }
 
     final targets =
@@ -207,7 +226,7 @@ class PostMarkup {
           for (final source in sources) {
             final parsedSource = Uri.tryParse(source);
             if (parsedSource != null &&
-                parsedSource.host != 't.cn' &&
+                !isFeedShortLink(parsedSource) &&
                 isPostImageLink(parsedSource)) {
               directImages.add(source);
             }
@@ -397,7 +416,7 @@ class PostMarkup {
             links.putIfAbsent(
                 key,
                 () => target != null &&
-                        (Uri.parse(url).host == 't.cn' || target.video)
+                        (isFeedShortLink(Uri.parse(url)) || target.video)
                     ? target.url
                     : url);
           }

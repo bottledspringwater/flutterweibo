@@ -108,7 +108,7 @@ void main() {
     await FeedActionsSettings.load();
   });
 
-  testWidgets('detail AppBar keeps Back, Bookmark, Share and More with no initial title',
+  testWidgets('detail AppBar keeps Back, Share and More with no initial title',
       (tester) async {
     await _openDetail(tester);
     final bar = find.byType(AppBar);
@@ -120,19 +120,17 @@ void main() {
     final share = find.descendant(of: bar, matching: find.byType(ShareButton));
     final more = find.descendant(of: bar, matching: find.byTooltip('更多操作'));
     expect(back, findsOneWidget);
-    expect(bookmark, findsOneWidget);
+    expect(bookmark, findsNothing);
     expect(share, findsOneWidget);
     expect(more, findsOneWidget);
     final group =
         find.descendant(of: bar, matching: find.byType(GlassActionGroup));
     expect(group, findsOneWidget);
-    expect(find.ancestor(of: bookmark, matching: group), findsOneWidget);
     expect(find.ancestor(of: share, matching: group), findsOneWidget);
     expect(find.ancestor(of: more, matching: group), findsOneWidget);
     final center = tester.getCenter(bar).dx;
     expect(tester.getCenter(back).dx, lessThan(center));
-    expect(tester.getCenter(bookmark).dx, greaterThan(center));
-    expect(tester.getCenter(share).dx, greaterThan(tester.getCenter(bookmark).dx));
+    expect(tester.getCenter(share).dx, greaterThan(center));
     expect(tester.getCenter(more).dx, greaterThan(tester.getCenter(share).dx));
     await tester.tap(back);
     await tester.pumpAndSettle();
@@ -247,7 +245,7 @@ void main() {
           of: find.byType(PostDetailPage),
           matching: find.byType(BackdropFilter),
         ),
-        findsNothing);
+        findsNWidgets(2));
     final scroll =
         tester.widget<CustomScrollView>(find.byType(CustomScrollView));
     scroll.controller!.jumpTo(scroll.controller!.position.maxScrollExtent);
@@ -319,7 +317,16 @@ void main() {
       (tester) async {
     await _openDetail(tester, reduceTransparency: true, canRepost: false);
     expect(_inCapsule(find.byType(GlassContainer)), findsNothing);
-    final box = tester.widget<DecoratedBox>(_capsule);
+    final box = tester.widget<DecoratedBox>(
+      find.descendant(of: _capsule, matching: find.byType(DecoratedBox)).first,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(PostDetailPage),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
     expect((box.decoration as BoxDecoration).color!.a, 1);
     expect(_inCapsule(find.byType(BackdropFilter)), findsNothing);
     final repost = tester.widget<Semantics>(_inCapsule(find.byWidgetPredicate(

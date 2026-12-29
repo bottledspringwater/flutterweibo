@@ -413,6 +413,11 @@ class SpecialFollowCache {
   static final _accounts = <String, SpecialFollowCache>{};
   static void invalidate(String uid) => _accounts.remove(uid);
   static void clear() => _accounts.clear();
+  static void observeDirectory(String owner, Map<String, dynamic> json) {
+    if (owner.isNotEmpty && weiboFlag(json['ok']) == true) {
+      _for(owner)._directory(json);
+    }
+  }
   static SpecialFollowCache _for(String uid) =>
       _accounts.putIfAbsent(uid, SpecialFollowCache.new);
 
@@ -437,32 +442,32 @@ class SpecialFollowCache {
       return json;
     }
     final uid = uri.queryParameters['uid'];
-    if (uri.path != '/ajax/profile/detail' ||
+    if ((uri.path != '/ajax/profile/detail' && uri.path != '/ajax/profile/info') ||
         uid == null ||
         !isPositiveNumericId(uid)) return get(uri);
     final hit = cache._verified[uid];
     if (hit != null && _fresh(hit.$1)) return hit.$2;
     final members = await cache._resolve(get);
-    if (members != null) {
-      final special = members.contains(uid);
-      return {
-        'ok': 1,
-        'data': {
-          'uid': uid,
-          'special_follow': special,
-          'user': {'idstr': uid, 'special_follow': special}
-        }
-      };
-    }
+    Map<String, dynamic> answer(bool special) => {
+          'ok': 1,
+          'data': {
+            'uid': uid,
+            'special_follow': special,
+            'user': {'idstr': uid, 'special_follow': special},
+          },
+        };
+
+    if (members != null) return answer(members.contains(uid));
     final result = await get(uri);
     final data = asMap(result['data']);
     final user = asMap(data['user']);
-    final returned = user['idstr'] ?? user['id'] ?? data['uid'];
+    final ids = [data['uid'], user['idstr'], user['id']];
+    final special = weiboFlag(data['special_follow'] ?? user['special_follow']);
     if (weiboFlag(result['ok']) == true &&
-        (returned == null || '$returned' == uid) &&
-        weiboFlag(data['special_follow'] ?? user['special_follow']) != null) {
+        ids.every((id) => id == null || '$id' == uid) &&
+        special != null) {
       cache._verified.removeWhere((_, entry) => !_fresh(entry.$1));
-      cache._verified[uid] = (clock.now(), result);
+      cache._verified[uid] = (clock.now(), answer(special));
     }
     return result;
   }

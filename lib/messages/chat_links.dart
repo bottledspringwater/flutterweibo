@@ -5,6 +5,8 @@ export 'chat/chat_link_utils.dart'
         encodeWeiboPostSlug,
         firstSharedWeiboPost,
         isInlineChatReferenceLink,
+        isWeiboShortenerUri,
+        isWeiboShortenerChatUrl,
         officialWeiboChatUris,
         sharedWeiboPostId,
         sharedWeiboProfileId,

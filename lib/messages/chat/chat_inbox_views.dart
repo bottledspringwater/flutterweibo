@@ -378,6 +378,7 @@ class ChatInboxBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final onSurfaceVariant = Theme.of(context).colorScheme.onSurfaceVariant;
     return AppRefreshIndicator(
+      edgeOffset: MediaQuery.paddingOf(context).top,
       onRefresh: onRefresh,
       child: AutoPagination(
         enabled: !searching && ready && !loading && error == null && hasMore,
