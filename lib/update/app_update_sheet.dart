@@ -5,6 +5,7 @@ import 'ios_update_links.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../emoji/safe_emoji_spans.dart';
 import '../l10n/app_localizations.dart';
 import '../ui/app_ui.dart';
 import 'app_updater.dart';
@@ -29,7 +30,8 @@ class _UpdateSheet extends StatefulWidget {
 }
 
 class _UpdateSheetState extends State<_UpdateSheet> {
-  late final _mirror = TextEditingController(text: widget.updater.mirrorPrefix);
+  late final _mirror =
+      EmojiSafeTextEditingController(text: widget.updater.mirrorPrefix);
   bool _editing = false, _saving = false;
   String? _feedback;
   @override

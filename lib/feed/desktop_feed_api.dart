@@ -1,5 +1,6 @@
 import '../performance/fast_patterns.dart';
 import '../l10n/copy.dart';
+import '../session/weibo_site.dart';
 import 'feed_data.dart';
 
 /// Desktop's normal following feed and chronological following feed are distinct.
@@ -10,6 +11,19 @@ class DesktopFeedApi {
 
   Future<FeedPage> fetchFeed(
       {required bool latest, FeedCursor? cursor, String? uid}) async {
+    final scopeKey = latest ? 'desktop:latest' : 'desktop:following';
+    if (cursor != null) {
+      if (!cursor.matchesScope(expectedSite: WeiboSite.desktop)) {
+        throw const FeedException(Copy.unableToLoadYourFollowingFeedCheck);
+      }
+      if (!cursor.matchesScope(expectedUid: uid)) {
+        throw const FeedException(Copy.yourAccountHasChanged,
+            needsSession: true, kind: FeedErrorKind.accountChanged);
+      }
+      if (!cursor.matchesScope(expectedScope: scopeKey)) {
+        throw const FeedException(Copy.unableToLoadYourFollowingFeedCheck);
+      }
+    }
     String? listId;
     if (!latest) {
       listId = cursor?.parameters['list_id'];
@@ -70,8 +84,13 @@ class DesktopFeedApi {
         posts: page.posts,
         filteredAds: page.filteredAds,
         next: hasMore
-            ? FeedCursor(Map.unmodifiable(
-                {'max_id': max, if (listId != null) 'list_id': listId}))
+            ? FeedCursor(
+                Map.unmodifiable(
+                    {'max_id': max, if (listId != null) 'list_id': listId}),
+                site: WeiboSite.desktop,
+                ownerUid: viewerUid ??
+                    (uid != null && isPositiveNumericId(uid) ? uid : null),
+                scopeKey: scopeKey)
             : null);
   }
 }

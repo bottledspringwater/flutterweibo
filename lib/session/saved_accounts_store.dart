@@ -5,6 +5,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../performance/fast_patterns.dart';
 import '../feed/feed_data.dart';
+import 'session_credential_vault.dart';
 import 'web_session.dart';
 import 'weibo_site.dart';
 
@@ -28,10 +29,12 @@ class SecureSavedAccountsStorage implements SavedAccountsStorage {
   );
 
   @override
-  Future<String?> read() => _storage.read(key: _key);
+  Future<String?> read() => SessionCredentialVault.instance
+      .read('accounts.v1', legacy: _storage, legacyKey: _key);
 
   @override
-  Future<void> write(String value) => _storage.write(key: _key, value: value);
+  Future<void> write(String value) => SessionCredentialVault.instance
+      .write('accounts.v1', value, legacy: _storage, legacyKey: _key);
 }
 
 const ssoDomains = {

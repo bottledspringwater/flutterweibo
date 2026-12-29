@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart' show Locale;
 import '../../diagnostics/diagnostic_log.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
+import '../../session/weibo_site.dart';
 
 import 'weibo_primitives_and_text.dart';
 
@@ -50,8 +51,7 @@ bool restrictedResponse(Map<String, dynamic> json, {bool webIm = false}) {
           ((data is Map &&
                   data['url'] is String &&
                   (data['url'] as String).isNotEmpty) ||
-              message is String &&
-                  _frequentRequestMessage.hasMatch(message));
+              message is String && _frequentRequestMessage.hasMatch(message));
 }
 
 class FeedException implements Exception {
@@ -139,12 +139,28 @@ class FeedException implements Exception {
 }
 
 class FeedCursor {
-  const FeedCursor(this.parameters);
+  const FeedCursor(this.parameters, {this.site, this.ownerUid, this.scopeKey});
 
   final Map<String, String> parameters;
+  final WeiboSite? site;
+  final String? ownerUid;
+  final String? scopeKey;
+
+  /// Legacy cursors can only be checked against the fields they carry.
+  bool matchesScope({
+    WeiboSite? expectedSite,
+    String? expectedUid,
+    String? expectedScope,
+  }) =>
+      (site == null || expectedSite == null || site == expectedSite) &&
+      (ownerUid == null || expectedUid == null || ownerUid == expectedUid) &&
+      (scopeKey == null || expectedScope == null || scopeKey == expectedScope);
 
   bool sameAs(FeedCursor? other) =>
       other != null &&
+      site == other.site &&
+      ownerUid == other.ownerUid &&
+      scopeKey == other.scopeKey &&
       parameters.length == other.parameters.length &&
       parameters.entries
           .every((entry) => other.parameters[entry.key] == entry.value);

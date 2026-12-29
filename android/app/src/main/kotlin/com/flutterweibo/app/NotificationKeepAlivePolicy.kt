@@ -6,6 +6,7 @@ object NotificationKeepAlivePolicy {
     const val MAX_POLL_DELAY_MS = 8 * 3_600_000L
     const val EVENT_DEBOUNCE_MS = 60_000L
     const val FALLBACK_RETRY_DELAY_MS = 15 * 60_000L
+    const val POST_UPDATE_POLL_DELAY_MS = 180_000L
 
     const val SERVICE_CHECK_TIMEOUT_MS = 25_000L
     const val BROADCAST_CHECK_TIMEOUT_MS = 8_500L
@@ -23,6 +24,14 @@ object NotificationKeepAlivePolicy {
 
     fun shouldPreserveScheduleAfterServiceStop(enabled: Boolean, stopRequested: Boolean): Boolean =
         enabled && !stopRequested
+
+    /**
+     * An app update must not start a background check right away: the first
+     * foreground launch after the update needs to restore the login session
+     * without racing a headless poll over the same credential stores.
+     */
+    fun shouldScheduleOnlyOnBootOrUpdate(action: String?): Boolean =
+        action == "android.intent.action.MY_PACKAGE_REPLACED"
 
     fun clampDelayMs(requestedMs: Long): Long =
         requestedMs.coerceIn(MIN_POLL_DELAY_MS, MAX_POLL_DELAY_MS)

@@ -14,7 +14,9 @@ import '../performance/fast_patterns.dart';
 import '../diagnostics/diagnostic_log.dart';
 import '../performance/background_work.dart';
 import 'cookie_backup.dart';
+import 'native_cookie_access.dart';
 import 'saved_accounts_store.dart';
+import 'session_credential_vault.dart';
 import 'web_session.dart';
 import 'weibo_site.dart';
 
@@ -43,7 +45,7 @@ class _NativeCookies implements CookiePort {
 
   @override
   Future<List<Cookie>> getAll(String origin) => _withManager<List<Cookie>>(
-      const [], (manager) => manager.getCookies(url: WebUri(origin)));
+      const [], (_) => readNativeCookiesWithWarmup(WebUri(origin)));
 
   @override
   Future<void> setCookie(String origin, Cookie cookie) async {
@@ -70,9 +72,11 @@ class _SsoBackup implements CookieBackup {
     iOptions: IOSOptions(
         accessibility: KeychainAccessibility.first_unlock_this_device),
   );
+  static final _vault = SessionCredentialVault.instance;
   @override
   Future<List<Cookie>> read() async {
-    final value = await _storage.read(key: _key);
+    final value =
+        await _vault.read('cookies.sso', legacy: _storage, legacyKey: _key);
     if (value == null || value.isEmpty) return const [];
     return [
       for (final item in jsonDecode(value) as List) Cookie.fromMap(item)!
@@ -80,10 +84,12 @@ class _SsoBackup implements CookieBackup {
   }
 
   @override
-  Future<void> write(List<Cookie> cookies) => _storage.write(
-      key: _key, value: jsonEncode(cookies.map((c) => c.toMap()).toList()));
+  Future<void> write(List<Cookie> cookies) => _vault.write(
+      'cookies.sso', jsonEncode(cookies.map((c) => c.toMap()).toList()),
+      legacy: _storage, legacyKey: _key);
   @override
-  Future<void> clear() => _storage.delete(key: _key);
+  Future<void> clear() =>
+      _vault.delete('cookies.sso', legacy: _storage, legacyKey: _key);
 }
 
 class SsoCookieVault {

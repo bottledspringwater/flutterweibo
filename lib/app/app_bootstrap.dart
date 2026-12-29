@@ -35,6 +35,7 @@ import '../navigation/top_tab_double_tap_settings.dart';
 import '../performance/background_work.dart';
 import '../reading/reading_position_settings.dart';
 import '../search/hot_search_preferences.dart';
+import '../session/session_credential_vault.dart';
 import '../session/web_dark_mode.dart';
 import '../settings/app_preferences_store.dart';
 import '../settings/background_blur_settings.dart';
@@ -88,6 +89,7 @@ Future<void> runWeiboApp() async {
   configureStartupImageCache();
   registerStreamMuxerLicenses();
   await AppPreferencesStore.instance.preload();
+  await SessionCredentialVault.instance.preload();
   await SavedImageTracker.instance.preload();
   final loadedSecondaryEarly = AppPreferencesStore.instance.hasPersistedFile;
   final shellPreferences = ClientShellPreferences.load();

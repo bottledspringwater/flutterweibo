@@ -5,6 +5,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
+import 'native_cookie_access.dart';
 import 'weibo_site.dart';
 
 /// Returns whether a cookie value represents deletion or emptiness.
@@ -155,8 +156,8 @@ class NativeSessionCookieStore extends SessionCookieStore {
 
   @override
   Future<List<Cookie>> read(InAppWebViewController? controller) async {
-    final cookies = await CookieManager.instance()
-        .getCookies(url: _url, webViewController: controller);
+    final cookies =
+        await readNativeCookiesWithWarmup(_url, controller: controller);
     if (controller == null) return cookies;
     List<Cookie>? normalized;
     final now = DateTime.now().millisecondsSinceEpoch;

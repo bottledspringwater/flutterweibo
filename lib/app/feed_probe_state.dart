@@ -24,6 +24,7 @@ import '../session/account_session.dart';
 import '../session/guest_cookie_bootstrap.dart';
 import '../session/login_sessions.dart';
 import '../session/saved_accounts_store.dart';
+import '../session/session_credential_vault.dart';
 import '../session/sso_session_renewer.dart';
 import '../session/web_session.dart';
 import '../session/weibo_site.dart';
@@ -117,8 +118,7 @@ abstract class FeedProbeState extends State<FeedProbePage>
       wasRenewTransient: () => ssoRenewer.lastMobileTransient,
       knownUid: () => offlineMessageUid != null &&
               (mobileSession.loginFingerprint == null ||
-                  mobileSession.loginFingerprint ==
-                      offlineMessageFingerprint ||
+                  mobileSession.loginFingerprint == offlineMessageFingerprint ||
                   !_otherSavedFingerprints
                       .contains(mobileSession.loginFingerprint))
           ? offlineMessageUid
@@ -187,6 +187,7 @@ abstract class FeedProbeState extends State<FeedProbePage>
   String? displayedUid;
   late final messageCache = MessageCache(reading: widget.reading);
   static const _messageIdentity = 'message_cache_owner';
+  static const _vaultIdentity = 'identity.$_messageIdentity';
   String? offlineMessageUid, offlineMessageFingerprint;
   Future<void> messageIdentityWrites = Future.value();
 
@@ -207,11 +208,13 @@ abstract class FeedProbeState extends State<FeedProbePage>
     offlineMessageUid = uid;
     offlineMessageFingerprint = fingerprint;
     final operation = messageIdentityWrites.then((_) async {
+      final vault = SessionCredentialVault.instance;
       if (uid == null || fingerprint == null) {
-        await draftStorage.delete(key: _messageIdentity);
+        await vault.delete(_vaultIdentity,
+            legacy: draftStorage, legacyKey: _messageIdentity);
       } else {
-        await draftStorage.write(
-            key: _messageIdentity, value: '$uid:$fingerprint');
+        await vault.write(_vaultIdentity, '$uid:$fingerprint',
+            legacy: draftStorage, legacyKey: _messageIdentity);
       }
     });
     messageIdentityWrites = operation.catchError((Object _) {});
@@ -252,7 +255,8 @@ abstract class FeedProbeState extends State<FeedProbePage>
   Future<void> readMessageOwner(int attempt) async {
     try {
       await messageIdentityWrites;
-      final saved = await draftStorage.read(key: _messageIdentity);
+      final saved = await SessionCredentialVault.instance.read(_vaultIdentity,
+          legacy: draftStorage, legacyKey: _messageIdentity);
       final owner = _savedAccountPattern.firstMatch(saved ?? '');
       var resolvedUid = owner?.group(1);
       var resolvedFingerprint = owner?.group(2);

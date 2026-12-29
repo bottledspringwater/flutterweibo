@@ -162,6 +162,40 @@ Future<void> retireNotificationIds(DatabaseExecutor tx, List<int> ids) async {
   await batch.commit(noResult: true);
 }
 
+final _recoveryRandom = Random.secure();
+
+Future<NotificationPreferences> _recoverPreferences(
+  DatabaseExecutor db,
+  Object? rawJson, {
+  bool clearLease = false,
+}) async {
+  try {
+    return NotificationPreferences.fromJson(
+        decodeNotificationJsonMap(rawJson as String));
+  } on FormatException {
+    // Fall through to a clean default below.
+  } on TypeError {
+    // Wrong-typed column or JSON shape.
+  }
+  final fallback = NotificationPreferences(
+    epoch: generateNotificationToken(_recoveryRandom),
+    idBase: generateNotificationIdBase(_recoveryRandom),
+  );
+  try {
+    await db.update(
+      'config',
+      {
+        'json': jsonEncode(fallback.toJson()),
+        if (clearLease) ...{'lease': null, 'expires': 0},
+      },
+      where: 'id=1',
+    );
+  } catch (_) {
+    // Best effort: the handle may be read-only.
+  }
+  return fallback;
+}
+
 Future<NotificationConfigRow> readNotificationConfigRow(
     DatabaseExecutor db) async {
   final row = (await db.query(
@@ -170,11 +204,22 @@ Future<NotificationConfigRow> readNotificationConfigRow(
     where: 'id=1',
   ))
       .single;
-  return NotificationConfigRow(
+  final rawExpires = row['expires'];
+  var valid = true;
+  try {
     NotificationPreferences.fromJson(
-        decodeNotificationJsonMap(row['json'] as String)),
-    row['lease'] as String?,
-    row['expires'] as int,
+        decodeNotificationJsonMap(row['json'] as String));
+  } on FormatException {
+    valid = false;
+  } on TypeError {
+    valid = false;
+  }
+  final prefs =
+      await _recoverPreferences(db, row['json'], clearLease: !valid);
+  return NotificationConfigRow(
+    prefs,
+    valid && row['lease'] is String ? row['lease'] as String : null,
+    valid && rawExpires is int ? rawExpires : 0,
   );
 }
 
@@ -186,8 +231,7 @@ Future<NotificationPreferences> readNotificationPreferences(
     where: 'id=1',
   ))
       .single;
-  return NotificationPreferences.fromJson(
-      decodeNotificationJsonMap(row['json'] as String));
+  return _recoverPreferences(db, row['json']);
 }
 
 Future<void> writeNotificationPreferences(

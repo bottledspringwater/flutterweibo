@@ -84,7 +84,8 @@ class WebSession extends ChangeNotifier {
   List<Cookie> exportCookies() {
     if (!canOpenContent) return const [];
     final now = DateTime.now().millisecondsSinceEpoch;
-    final activeFingerprint = fingerprint(_cookies.where((c) => _usable(c, now)));
+    final activeFingerprint =
+        fingerprint(_cookies.where((c) => _usable(c, now)));
     final knownFingerprint =
         fingerprint(_knownCookies.where((c) => _usable(c, now)));
     final cookies =
@@ -224,8 +225,7 @@ class WebSession extends ChangeNotifier {
           for (final cookie in knownSnapshot) {
             if (!current()) return false;
             if (!_usable(cookie, now) ||
-                native.any(
-                    (c) => c.name == cookie.name && _usable(c, now))) {
+                native.any((c) => c.name == cookie.name && _usable(c, now))) {
               continue;
             }
             await _store.restoreCookie(cookie);
@@ -251,10 +251,28 @@ class WebSession extends ChangeNotifier {
                 .firstOrNull;
             if (_shouldPreferBackupSub(
                 _knownCookies, native, backupSub, nativeSub, now)) {
-              await _store.restoreCookie(backupSub!);
+              // Restore every companion auth cookie with the SUB so the
+              // backup SUB never stays paired with a visitor SUBP.
+              final companions = [
+                for (final c in _knownCookies)
+                  if (_isAuthCompanion(c.name) &&
+                      _usable(c, now) &&
+                      !native.any((n) =>
+                          n.name == c.name &&
+                          n.value == c.value &&
+                          _usable(n, now)))
+                    c,
+              ];
+              for (final c in companions) {
+                if (!current()) return false;
+                if (restoredMissing.any(
+                    (r) => r.name == c.name && r.value == c.value)) continue;
+                await _store.restoreCookie(c);
+              }
+              final names = {for (final c in companions) c.name};
               cookies = [
-                ...cookies.where((c) => c.name != 'SUB'),
-                backupSub,
+                ...cookies.where((c) => !names.contains(c.name)),
+                ...companions,
               ];
             }
           }
@@ -266,6 +284,22 @@ class WebSession extends ChangeNotifier {
         }
         final userAgent = _userAgent ?? await _store.userAgent();
         if (!current()) return false;
+        // A passive read must never replace a vault holding a usable SUB with
+        // a jar that lost it (cold or flaky WebKit); keep it in memory too.
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        final keepVault = controller == null &&
+            _webFlows == 0 &&
+            !_requiresClear &&
+            fingerprint(_knownCookies.where((c) => _usable(c, nowMs))) !=
+                null &&
+            fingerprint(cookies.where((c) => _usable(c, nowMs))) == null;
+        if (keepVault) {
+          cookies = [
+            ...cookies,
+            for (final c in _knownCookies)
+              if (_usable(c, nowMs) && !cookies.any((x) => x.name == c.name)) c,
+          ];
+        }
         _cookies = cookies;
         _knownCookies = List.of(cookies);
         _userAgent = userAgent;
@@ -274,7 +308,7 @@ class WebSession extends ChangeNotifier {
         persistenceFailed = false;
         var saveFailed = false;
         try {
-          await _backup?.write(cookies);
+          if (!keepVault) await _backup?.write(cookies);
         } catch (_) {
           saveFailed = true;
         }
@@ -300,6 +334,9 @@ class WebSession extends ChangeNotifier {
     return operation;
   }
 
+  static bool _isAuthCompanion(String name) =>
+      name == 'SUB' || name == 'SUBP' || _loginTokenCookieNames.contains(name);
+
   bool _shouldPreferBackupSub(
     List<Cookie> known,
     List<Cookie> nativeBeforeRestore,
@@ -312,13 +349,12 @@ class WebSession extends ChangeNotifier {
         nativeSub.value == backupSub.value) {
       return false;
     }
-    final backupHasToken = known.any(
-        (c) => _loginTokenCookieNames.contains(c.name) && _usable(c, now));
-    final nativeHasToken = nativeBeforeRestore.any(
-        (c) => _loginTokenCookieNames.contains(c.name) && _usable(c, now));
+    final backupHasToken = known
+        .any((c) => _loginTokenCookieNames.contains(c.name) && _usable(c, now));
+    final nativeHasToken = nativeBeforeRestore
+        .any((c) => _loginTokenCookieNames.contains(c.name) && _usable(c, now));
     if (backupHasToken && !nativeHasToken) return true;
-    final backupHasSubp =
-        known.any((c) => c.name == 'SUBP' && _usable(c, now));
+    final backupHasSubp = known.any((c) => c.name == 'SUBP' && _usable(c, now));
     final nativeHasSubp =
         nativeBeforeRestore.any((c) => c.name == 'SUBP' && _usable(c, now));
     return !nativeHasToken &&

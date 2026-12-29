@@ -94,7 +94,9 @@ class NotificationPreferences {
   final NotificationIdentity? identity;
   List<int> get ids =>
       [for (final kind in NotificationKind.values) idBase + kind.index];
+  static const int schemaVersion = 2;
   Map<String, dynamic> toJson() => {
+        'v': schemaVersion,
         'epoch': epoch,
         'base': idBase,
         'enabled': enabled,
@@ -113,30 +115,50 @@ class NotificationPreferences {
         if (lastMutedSignature != null) 'mutedSig': lastMutedSignature,
         'language': language
       };
-  factory NotificationPreferences.fromJson(Map<String, dynamic> row) =>
-      NotificationPreferences(
-          epoch: row['epoch'] as String,
-          idBase: row['base'] as int,
-          enabled: row['enabled'] == true,
-          inAppBadges: row['inAppBadges'] != false,
-          mutedChatBadge: row['mutedChatBadge'] == 'hidden'
-              ? MutedChatBadgeStyle.hidden
-              : MutedChatBadgeStyle.mutedGray,
-          wifiOnly: row['wifi'] == true,
-          hideDetails: row['hideDetails'] == true,
-          keepAlive: row['keepAlive'] == true,
-          quietHours: row['quietHours'] != false,
-          kinds: {
-            for (final kind in NotificationKind.values)
-              if ((row['kinds'] as List? ?? []).contains(kind.name)) kind
-          },
-          identity: NotificationIdentity.fromJson(row['identity']),
-          foregroundUntil: row['foreground'] as int? ?? 0,
-          lastInboxReadAtMs: row['inboxAtMs'] as int? ?? 0,
-          lastRawDirect: row['rawDirect'] as int?,
-          lastRawGroups: row['rawGroups'] as int?,
-          lastMutedSignature: row['mutedSig'] as String?,
-          language: row['language'] as String? ?? 'system');
+  factory NotificationPreferences.fromJson(Map<String, dynamic> row) {
+    int? whole(Object? v) => v is int
+        ? v
+        : v is num && v.isFinite && v == v.truncate()
+            ? v.toInt()
+            : v is String
+                ? int.tryParse(v)
+                : null;
+    int? nonNegative(Object? v) {
+      final n = whole(v);
+      return n == null || n < 0 ? null : n;
+    }
+
+    final epoch = row['epoch'];
+    final base = whole(row['base']);
+    if (epoch is! String || epoch.isEmpty || base == null) {
+      throw const FormatException('Invalid notification preferences');
+    }
+    final rawKinds = row['kinds'];
+    return NotificationPreferences(
+        epoch: epoch,
+        idBase: base,
+        enabled: row['enabled'] == true,
+        inAppBadges: row['inAppBadges'] != false,
+        mutedChatBadge: row['mutedChatBadge'] == 'hidden'
+            ? MutedChatBadgeStyle.hidden
+            : MutedChatBadgeStyle.mutedGray,
+        wifiOnly: row['wifi'] == true,
+        hideDetails: row['hideDetails'] == true,
+        keepAlive: row['keepAlive'] == true,
+        quietHours: row['quietHours'] != false,
+        kinds: {
+          for (final kind in NotificationKind.values)
+            if (rawKinds is List && rawKinds.contains(kind.name)) kind
+        },
+        identity: NotificationIdentity.fromJson(row['identity']),
+        foregroundUntil: nonNegative(row['foreground']) ?? 0,
+        lastInboxReadAtMs: nonNegative(row['inboxAtMs']) ?? 0,
+        lastRawDirect: nonNegative(row['rawDirect']),
+        lastRawGroups: nonNegative(row['rawGroups']),
+        lastMutedSignature:
+            row['mutedSig'] is String ? row['mutedSig'] as String : null,
+        language: row['language'] is String ? row['language'] as String : 'system');
+  }
   NotificationPreferences copy(
           {String? epoch,
           int? idBase,

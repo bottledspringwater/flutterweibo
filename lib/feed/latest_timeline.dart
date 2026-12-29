@@ -1,6 +1,7 @@
+import '../reading/reading_store.dart';
+import '../session/weibo_site.dart';
 import 'feed_data.dart';
 import 'post_snapshot.dart';
-import '../reading/reading_store.dart';
 
 typedef TimelineGap = ({String beforeId, FeedCursor? cursor});
 
@@ -14,33 +15,72 @@ class LatestTimeline {
   String? anchor;
 
   void restore(Map<String, dynamic> data, {List<WeiboPost>? decodedPosts}) {
+    // Keep the first overflow post until _trim can inspect its gap.
     posts = (decodedPosts ?? ReadingStore.decodePosts(data['posts']))
-        .take(maxPosts)
+        .take(maxPosts + 1)
         .toList();
-    final ids = posts.map((post) => post.id).toSet();
     final savedAnchor = data['anchor'];
-    anchor = ids.contains(savedAnchor) ? savedAnchor as String : null;
-    older = _cursor(data['older']);
+    anchor = savedAnchor is String ? savedAnchor : null;
+    older = _cursor(data['older'], data['olderMeta']);
+    final gapMeta = asMap(data['gapMeta']);
+    final savedGaps = asMap(data['gaps']);
     gaps.clear();
-    for (final MapEntry(:key, :value) in asMap(data['gaps']).entries) {
-      if (ids.contains(key)) gaps[key] = _cursor(value);
+    for (final post in posts) {
+      final id = post.id;
+      if (savedGaps.containsKey(id)) {
+        gaps[id] = _cursor(savedGaps[id], gapMeta[id]);
+      }
     }
+    _trim();
   }
 
-  static FeedCursor? _cursor(Object? raw) {
-    final fields = asMap(raw);
+  static FeedCursor? _cursor(Object? raw, Object? metadata) {
+    final saved = asMap(raw);
+    final parameters = saved['parameters'] ?? saved['params'];
+    final fields = parameters is Map ? asMap(parameters) : saved;
     if (fields.isEmpty || fields.values.any((value) => value is! String)) {
       return null;
     }
-    return FeedCursor(Map<String, String>.from(fields));
+    final rawMeta =
+        metadata ?? (parameters is Map ? saved['meta'] ?? saved : null);
+    if (rawMeta != null && rawMeta is! Map) return null;
+    final meta = asMap(rawMeta);
+    final site =
+        WeiboSite.values.where((s) => s.name == meta['site']).firstOrNull;
+    final owner = meta['ownerUid'];
+    final scope = meta['scopeKey'];
+    if ((meta['site'] != null && site == null) ||
+        (owner != null && owner is! String) ||
+        (scope != null && scope is! String)) {
+      return null;
+    }
+    return FeedCursor(Map<String, String>.unmodifiable(fields),
+        site: site, ownerUid: owner, scopeKey: scope);
   }
 
-  Map<String, dynamic> snapshot() => {
-        'posts': posts.map(postToSnapshot).toList(),
-        'older': older?.parameters,
-        'gaps': gaps.map((id, cursor) => MapEntry(id, cursor?.parameters)),
-        'anchor': anchor,
-      };
+  static Map<String, String>? _metadata(FeedCursor? cursor) {
+    final meta = {
+      if (cursor?.site case final site?) 'site': site.name,
+      if (cursor?.ownerUid case final uid?) 'ownerUid': uid,
+      if (cursor?.scopeKey case final scope?) 'scopeKey': scope,
+    };
+    return meta.isEmpty ? null : meta;
+  }
+
+  Map<String, dynamic> snapshot() {
+    final gapMeta = {
+      for (final entry in gaps.entries)
+        if (_metadata(entry.value) case final meta?) entry.key: meta,
+    };
+    return {
+      'posts': posts.map(postToSnapshot).toList(),
+      'older': older?.parameters,
+      if (_metadata(older) case final meta?) 'olderMeta': meta,
+      'gaps': gaps.map((id, cursor) => MapEntry(id, cursor?.parameters)),
+      if (gapMeta.isNotEmpty) 'gapMeta': gapMeta,
+      'anchor': anchor,
+    };
+  }
 
   String? get chronologicalHeadId =>
       posts.where((post) => post.pinned != true).firstOrNull?.id ??
@@ -80,8 +120,9 @@ class LatestTimeline {
       final gap = gaps.remove(id);
       if (index < posts.length) {
         final nextId = posts[index].id;
-        if (!gaps.containsKey(nextId)) gaps[nextId] = gap;
-      } else if (gap != null && older == null) {
+        // The upper cursor resumes immediately below the surviving predecessor.
+        if (gap != null || !gaps.containsKey(nextId)) gaps[nextId] = gap;
+      } else if (gap != null) {
         older = gap;
       }
     }
@@ -140,9 +181,9 @@ class LatestTimeline {
 
   void _trim() {
     if (posts.length > maxPosts) {
-      // Truncated older posts can be recovered by refreshing the timeline.
+      // Only a cursor at the cut still follows the last retained post.
+      older = gaps[posts[maxPosts].id];
       posts = posts.take(maxPosts).toList();
-      older = null;
     }
     final ids = posts.map((post) => post.id).toSet();
     gaps.removeWhere((id, _) => !ids.contains(id));

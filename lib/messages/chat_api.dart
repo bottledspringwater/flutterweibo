@@ -223,7 +223,23 @@ ChatReplyRef? _cachedReply(Object? value) {
   );
 }
 
+const chatCacheSchemaVersion = 2;
+
+int _chatCacheNoticeStamp(
+    {required String text, required bool isNotice, required bool deleted}) {
+  var h = 0x811c9dc5;
+  for (final u in '${isNotice ? 1 : 0}${deleted ? 1 : 0}|$text'.codeUnits) {
+    h = ((h ^ u) * 0x01000193) & 0xffffffff;
+  }
+  return h;
+}
+
 Map<String, dynamic> chatMessageToCache(ChatMessage message) => {
+      'schemaVersion': chatCacheSchemaVersion,
+      'noticeStamp': _chatCacheNoticeStamp(
+          text: message.text,
+          isNotice: message.isNotice,
+          deleted: message.deleted),
       'id': message.id,
       'sender': message.sender,
       if (message.senderUid != null) 'senderUid': message.senderUid,
@@ -282,12 +298,20 @@ ChatMessage chatMessageFromCache(Map<String, dynamic> row) {
       deleted ? null : ChatFileAttachment.parse(row['attachment']);
   final rawLinks = parseChatLinks('', {'url_objects': row['links']});
   final text = row['text'] as String;
-  final notice = row['isNotice'] == true ||
-      (!deleted &&
-          image == null &&
-          attachment == null &&
-          !rawLinks.any(_isNonNoticeChatLink) &&
-          isOfficialChatNoticeText(text));
+  final cachedNotice = row['isNotice'];
+  final trusted = row['schemaVersion'] == chatCacheSchemaVersion &&
+      cachedNotice is bool &&
+      row['noticeStamp'] ==
+          _chatCacheNoticeStamp(
+              text: text, isNotice: cachedNotice, deleted: deleted);
+  final notice = trusted
+      ? cachedNotice
+      : cachedNotice == true ||
+          (!deleted &&
+              image == null &&
+              attachment == null &&
+              !rawLinks.any(_isNonNoticeChatLink) &&
+              isOfficialChatNoticeText(text));
   return (
     id: row['id'] as String,
     sender: row['sender'] as String,
@@ -296,9 +320,9 @@ ChatMessage chatMessageFromCache(Map<String, dynamic> row) {
         ? row['senderUid'] as String
         : null,
     text: text,
-    mine: row['mine'] as bool,
+    mine: row['mine'] == true,
     senderAvatar: row['avatar'] as String?,
-    showMemberAvatar: (row['showAvatar'] as bool) && !notice && !deleted,
+    showMemberAvatar: row['showAvatar'] == true && !notice && !deleted,
     isNotice: notice,
     deleted: deleted,
     links: notice ? const <ChatLink>[] : rawLinks,
@@ -532,6 +556,8 @@ class ChatApi {
         hasAttachment: attachment != null,
         hasContentLink: hasContentLink,
         hasNonNoticeLink: rawLinks.any(_isNonNoticeChatLink),
+        hasReply: !deleted && parseChatReplyRef(row) != null,
+        hasReactions: !deleted && parseChatReactions(row).isNotEmpty,
         hasSharedContentLink: rawLinks.any(_isSharedWeiboContentLink),
       );
       final links = notice ? const <ChatLink>[] : rawLinks;

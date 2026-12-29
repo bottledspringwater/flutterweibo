@@ -48,6 +48,10 @@ class NotificationKeepAliveBootReceiver : BroadcastReceiver() {
         ) return
         val appContext = context.applicationContext
         if (!KeepAlive.preferences(appContext).getBoolean(KeepAlive.PREF_ENABLED, false)) return
+        if (NotificationKeepAlivePolicy.shouldScheduleOnlyOnBootOrUpdate(intent.action)) {
+            KeepAlive.schedulePollAlarm(appContext, NotificationKeepAlivePolicy.POST_UPDATE_POLL_DELAY_MS)
+            return
+        }
         if (!KeepAlive.tryStartFromBackground(appContext, KeepAlive.ACTION_START_OR_UPDATE)) {
             KeepAlive.schedulePollAlarm(appContext, NotificationKeepAlivePolicy.DEFAULT_POLL_DELAY_MS)
         }

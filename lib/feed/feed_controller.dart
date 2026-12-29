@@ -433,6 +433,7 @@ class FeedController extends ChangeNotifier {
     if (_owner != null) {
       if (!_timeline.remove(id)) return false;
       _publishTimelinePosts();
+      _next = _timeline.older;
       _persist();
       notifyListeners();
       return true;

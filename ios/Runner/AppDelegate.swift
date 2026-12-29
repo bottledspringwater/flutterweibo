@@ -56,10 +56,27 @@ import UniformTypeIdentifiers
     return mediaPlayback.supportedInterfaceOrientations(for: window)
   }
 
+  private func excludeApplicationSupportFromBackup(
+      cacheSubdirs: [String] = []) throws -> URL {
+    var support = try FileManager.default.url(
+        for: .applicationSupportDirectory, in: .userDomainMask,
+        appropriateFor: nil, create: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try support.setResourceValues(values)
+    for name in cacheSubdirs {
+      var cache = support.appendingPathComponent(name, isDirectory: true)
+      try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+      try cache.setResourceValues(values)
+    }
+    return support
+  }
+
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    try? _ = excludeApplicationSupportFromBackup()
     if let url = launchOptions?[.url] as? URL {
       SystemEntryBridge.shared.open(url)
     }
@@ -158,21 +175,17 @@ import UniformTypeIdentifiers
       name: "weibo/offline_storage",
       binaryMessenger: engineBridge.applicationRegistrar.messenger()
     )
-    offlineStorage.setMethodCallHandler { call, result in
+    offlineStorage.setMethodCallHandler { [weak self] call, result in
       guard call.method == "excludeCacheFromBackup" else {
         result(FlutterMethodNotImplemented)
         return
       }
+      guard let self = self else {
+        result(FlutterError(code: "offline_storage", message: nil, details: nil))
+        return
+      }
       do {
-        var support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try support.setResourceValues(values)
-        for name in ["reading-v1", "offline-v2"] {
-          var cache = support.appendingPathComponent(name, isDirectory: true)
-          try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-          try cache.setResourceValues(values)
-        }
+        _ = try self.excludeApplicationSupportFromBackup(cacheSubdirs: ["reading-v1", "offline-v2"])
         result(nil)
       } catch {
         result(FlutterError(code: "offline_storage", message: nil, details: nil))

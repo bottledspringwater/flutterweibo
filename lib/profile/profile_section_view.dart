@@ -14,6 +14,7 @@ import '../feed/post_card.dart';
 import '../feed/post_embed_cards.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
+import '../messages/chat_links.dart' show isWeiboShortenerUri;
 import '../session/content_web_page.dart';
 import '../supertopics/supertopic_link.dart';
 import '../widgets/auto_pagination.dart';
@@ -148,7 +149,7 @@ Future<void> openProfileSectionLink(BuildContext context, String uid,
                       : null),
               getJson: getJson)));
     } else if (['https', 'http'].contains(uri.scheme) && uri.userInfo.isEmpty) {
-      if (isWeiboContentUri(uri)) {
+      if (isWeiboContentUri(uri) || isWeiboShortenerUri(uri)) {
         final embed = context.getInheritedWidgetOfExactType<PostEmbedScope>();
         if (embed != null) {
           embed.onOpenWeb(context, uri);

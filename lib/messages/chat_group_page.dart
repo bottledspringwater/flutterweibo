@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_spans.dart';
 import '../identity/user_name.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/ui_text.dart';
@@ -82,14 +83,17 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
       title: strings.chatGroupEditDescription,
       cancelLabel: strings.cancel,
       confirmLabel: strings.postVisibilityApply,
-      content: TextFormField(
+      content: _OwnedTextField(
         initialValue: initial,
-        autofocus: true,
-        minLines: 3,
-        maxLines: 5,
-        maxLength: 200,
-        decoration: InputDecoration(labelText: strings.chatGroupDescription),
-        onChanged: (value) => description = value.trim(),
+        builder: (context, controller) => TextFormField(
+          controller: controller,
+          autofocus: true,
+          minLines: 3,
+          maxLines: 5,
+          maxLength: 200,
+          decoration: InputDecoration(labelText: strings.chatGroupDescription),
+          onChanged: (value) => description = value.trim(),
+        ),
       ),
     );
     if (!mounted || !accepted || info != _info || description == initial)
@@ -146,14 +150,15 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
       title: strings.chatGroupRename,
       cancelLabel: strings.cancel,
       confirmLabel: strings.postVisibilityApply,
-      content: Builder(
-          builder: (dialogContext) => TextFormField(
+      content: _OwnedTextField(
+          initialValue: initialName,
+          builder: (dialogContext, controller) => TextFormField(
                 textInputAction: TextInputAction.done,
                 onFieldSubmitted: (value) {
                   name = value.trim();
                   if (name.isNotEmpty) Navigator.of(dialogContext).pop(true);
                 },
-                initialValue: name,
+                controller: controller,
                 autofocus: true,
                 maxLength: 30,
                 decoration: InputDecoration(labelText: strings.chatGroupName),
@@ -349,4 +354,28 @@ class _ChatGroupPageState extends State<ChatGroupPage> {
             ]),
         ]));
   }
+}
+
+class _OwnedTextField extends StatefulWidget {
+  const _OwnedTextField({required this.initialValue, required this.builder});
+
+  final String initialValue;
+  final Widget Function(BuildContext, EmojiSafeTextEditingController) builder;
+
+  @override
+  State<_OwnedTextField> createState() => _OwnedTextFieldState();
+}
+
+class _OwnedTextFieldState extends State<_OwnedTextField> {
+  late final _controller =
+      EmojiSafeTextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _controller);
 }

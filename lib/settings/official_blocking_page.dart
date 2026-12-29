@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../emoji/safe_emoji_spans.dart';
 import '../performance/fast_patterns.dart';
 import '../ui/app_ui.dart';
 
@@ -180,7 +181,7 @@ class _AddBlockDialog extends StatefulWidget {
 }
 
 class _AddBlockDialogState extends State<_AddBlockDialog> {
-  final _controller = TextEditingController();
+  final _controller = EmojiSafeTextEditingController();
   bool _statuses = true, _interactions = true;
   bool _saving = false, _failed = false;
   bool get _valid {

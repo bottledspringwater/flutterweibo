@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../emoji/safe_emoji_spans.dart';
 import '../../l10n/app_localizations.dart';
 import '../../l10n/ui_text.dart';
 import '../../ui/app_ui.dart';
@@ -52,7 +53,7 @@ class TextControllerOwner extends StatefulWidget {
 }
 
 class _TextControllerOwnerState extends State<TextControllerOwner> {
-  final controller = TextEditingController();
+  final controller = EmojiSafeTextEditingController();
 
   @override
   void dispose() {

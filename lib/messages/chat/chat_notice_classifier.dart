@@ -63,6 +63,8 @@ bool isSystemChatNotice({
   bool hasContentLink = false,
   bool hasSharedContentLink = false,
   bool hasNonNoticeLink = false,
+  bool hasReply = false,
+  bool hasReactions = false,
 }) {
   if (hasImage || hasAttachment) return false;
   if (integer(row['dm_type']) == 9 ||
@@ -74,6 +76,7 @@ bool isSystemChatNotice({
       integer(row['msg_status']) == 3 ||
       integer(row['recall_status']) == 1 ||
       sender == '0') return true;
+  if (hasReply || hasReactions) return false;
   if (_hasCard(row)) return false;
   final objects = row['url_objects'];
   if (objects is List) {

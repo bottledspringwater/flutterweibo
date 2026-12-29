@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../emoji/safe_emoji_spans.dart';
 import '../../identity/user_name.dart';
 import '../../l10n/app_localizations.dart';
 import '../../reading/cached_image.dart';
@@ -25,7 +26,7 @@ class _MentionPicker extends StatefulWidget {
 }
 
 class _MentionPickerState extends State<_MentionPicker> {
-  final search = TextEditingController();
+  final search = EmojiSafeTextEditingController();
   late Future<ChatGroupInfo?> group = widget.loadGroup();
 
   @override

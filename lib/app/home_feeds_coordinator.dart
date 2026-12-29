@@ -10,6 +10,7 @@ import '../feed/home_boards.dart';
 import '../l10n/ui_text.dart';
 import '../session/account_session.dart';
 import '../session/app_mutation_bus.dart';
+import '../session/weibo_site.dart';
 import 'board_catalog_cache.dart';
 import 'desktop_session_coordinator.dart';
 import 'feed_probe_state.dart';
@@ -105,17 +106,35 @@ mixin HomeFeedsCoordinator
       throw const FeedException(Copy.logInToViewYourFollowingFeed,
           needsSession: true);
     }
+    if (cursor != null && cursor.ownerUid != null && cursor.ownerUid != uid) {
+      throw _accountChanged;
+    }
+    if (latest && cursor?.site == WeiboSite.mobile) {
+      throw const FeedException(Copy.unableToLoadYourFollowingFeedCheck);
+    }
 
+    const mobileScope = 'mobile:following';
     Future<FeedPage> fetchMobileFollowing() async {
+      if (cursor != null && !cursor.matchesScope(expectedScope: mobileScope)) {
+        throw const FeedException(Copy.unableToLoadYourFollowingFeedCheck);
+      }
       final page = await weiboApi.fetchFeed(FeedKind.following, cursor);
       if (!_mobileOwnerCurrent(uid, mobile)) throw _accountChanged;
-      return page;
+      final next = page.next;
+      if (next == null) return page;
+      return FeedPage(
+          posts: page.posts,
+          filteredAds: page.filteredAds,
+          next: FeedCursor(next.parameters,
+              site: WeiboSite.mobile, ownerUid: uid, scopeKey: mobileScope));
     }
 
     // Only following can continue a mobile page. Latest always uses desktop.
     if (!latest &&
         cursor != null &&
-        !cursor.parameters.containsKey('list_id')) {
+        (cursor.site == WeiboSite.mobile ||
+            (cursor.site == null &&
+                !cursor.parameters.containsKey('list_id')))) {
       return fetchMobileFollowing();
     }
 
@@ -195,10 +214,8 @@ mixin HomeFeedsCoordinator
             final owner = (accountSession.uid, mobileSession.generation);
             final (uid, mobile) = owner;
             var desktop = desktopSession.generation;
-            var enforceDesktopGeneration = board.usesDesktop &&
-                (cursor == null ||
-                    cursor.parameters.containsKey('list_id') ||
-                    !cursor.parameters.containsKey('gid'));
+            var enforceDesktopGeneration =
+                board.usesDesktop && !board.continuesMobileGroup(cursor);
             void checkOwner() {
               if (!mounted ||
                   changingSession ||
@@ -246,7 +263,9 @@ mixin HomeFeedsCoordinator
                   board.key != 'super-topic' &&
                   cursor == null &&
                   !changed &&
-                  !(error is FeedException && error.rateLimited && persistent) &&
+                  !(error is FeedException &&
+                      error.rateLimited &&
+                      persistent) &&
                   mounted &&
                   !changingSession &&
                   accountSession.isLoggedIn &&

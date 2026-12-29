@@ -83,6 +83,7 @@ class _ChatThreadState extends State<ChatThread>
 
   @override
   void dispose() {
+    _searchController.dispose();
     _media.dispose();
     _navigation.reset();
     controller.dispose();
@@ -127,6 +128,7 @@ class _ChatThreadState extends State<ChatThread>
           sheets: _sheets,
           highlightedMessageId: _navigation.highlightedMessageId,
           onScrollToMessage: _navigation.scrollToMessage);
+  final _searchController = EmojiSafeTextEditingController();
   bool _searching = false;
   String _query = '';
   void _messageFeedback(Object message,
@@ -175,6 +177,7 @@ class _ChatThreadState extends State<ChatThread>
   }
 
   void _closeSearch() {
+    _searchController.clear();
     setState(() {
       _searching = false;
       _query = '';
@@ -349,6 +352,7 @@ class _ChatThreadState extends State<ChatThread>
         appBar: AppPageBar(
           title: _searching
               ? TextField(
+                  controller: _searchController,
                   autofocus: true,
                   style: Theme.of(context).textTheme.bodyLarge,
                   textAlignVertical: TextAlignVertical.center,

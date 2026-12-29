@@ -1,3 +1,4 @@
+import '../emoji/safe_emoji_spans.dart';
 import '../session/request_scheduler.dart';
 import '../l10n/ui_text.dart';
 import 'dart:convert';
@@ -33,9 +34,9 @@ class DiagnosticReportPage extends StatefulWidget {
 }
 
 class _DiagnosticReportPageState extends State<DiagnosticReportPage> {
-  final _steps = TextEditingController();
-  final _expected = TextEditingController();
-  final _actual = TextEditingController();
+  final _steps = EmojiSafeTextEditingController();
+  final _expected = EmojiSafeTextEditingController();
+  final _actual = EmojiSafeTextEditingController();
   bool _previewing = false;
 
   @override

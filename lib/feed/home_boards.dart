@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart' show mapEquals;
+
 import '../l10n/copy.dart';
-import 'feed_data.dart';
+import '../session/weibo_site.dart';
 import '../supertopics/followed_topic_feed.dart';
+import 'feed_data.dart';
 
 final _boardIdPattern = RegExp(r'^[0-9][0-9A-Za-z_-]{0,119}$');
 
@@ -21,6 +24,14 @@ class HomeBoard {
 
   bool get usesDesktop => source == HomeSource.desktopGroup;
   bool get needsLogin => source != HomeSource.core;
+  String get _scopeKey => 'board:$key';
+
+  bool continuesMobileGroup(FeedCursor? cursor) =>
+      cursor != null &&
+      (cursor.site == WeiboSite.mobile ||
+          (cursor.site == null &&
+              cursor.parameters.containsKey('gid') &&
+              !cursor.parameters.containsKey('list_id')));
 
   bool get isFollowingGroup =>
       source == HomeSource.secret ||
@@ -177,11 +188,27 @@ class HomeBoardsApi {
     return _rows(json['groups'] ?? data['groups']);
   }
 
+  static void _checkCursor(HomeBoard board, FeedCursor? cursor, String? uid,
+      {bool mobileOnly = false}) {
+    if (cursor == null) return;
+    if (!cursor.matchesScope(expectedUid: uid)) {
+      throw const FeedException(Copy.yourAccountHasChanged,
+          needsSession: true, kind: FeedErrorKind.accountChanged);
+    }
+    if (!cursor.matchesScope(
+        expectedSite:
+            mobileOnly || !board.usesDesktop ? WeiboSite.mobile : null,
+        expectedScope: board._scopeKey)) {
+      throw const FeedException(Copy.thisFollowingFeedIsCurrentlyUnavailable);
+    }
+  }
+
   Future<FeedPage> fetch(HomeBoard board, FeedCursor? cursor,
       {String? uid}) async {
     if (board.key != 'super-topic') {
       return _fetchGroup(board, cursor, uid: uid);
     }
+    _checkCursor(board, cursor, uid);
     if (uid == null) {
       throw const FeedException(Copy.logInToViewFollowingGroups,
           needsSession: true);
@@ -208,6 +235,7 @@ class HomeBoardsApi {
     if (board.source != HomeSource.desktopGroup) {
       return _fetchGroup(board, cursor, uid: uid);
     }
+    _checkCursor(board, cursor, uid, mobileOnly: true);
     var gid = cursor?.parameters['gid'] ?? '';
     if (gid.isEmpty &&
         board.key.startsWith('desktop-group:') &&
@@ -241,11 +269,13 @@ class HomeBoardsApi {
       }
     }
     return _requestGroupFeed('m.weibo.cn', '/feed/group',
-        {...?cursor?.parameters, 'gid': gid}, cursor);
+        {...?cursor?.parameters, 'gid': gid}, cursor,
+        viewerUid: uid, scopeKey: board._scopeKey);
   }
 
   Future<FeedPage> _fetchGroup(HomeBoard board, FeedCursor? cursor,
       {String? uid}) async {
+    _checkCursor(board, cursor, uid);
     final params = <String, String>{...?cursor?.parameters};
     var host = 'm.weibo.cn';
     late String path;
@@ -272,10 +302,7 @@ class HomeBoardsApi {
       case HomeSource.secret:
         path = '/feed/private';
       case HomeSource.desktopGroup:
-        if (cursor != null &&
-            cursor.parameters.containsKey('gid') &&
-            !cursor.parameters.containsKey('list_id')) {
-          host = 'm.weibo.cn';
+        if (board.continuesMobileGroup(cursor)) {
           path = '/feed/group';
           break;
         }
@@ -331,13 +358,16 @@ class HomeBoardsApi {
         throw const FeedException(Copy.thisHomeFeedIsNoLongerAvailable);
     }
     return _requestGroupFeed(host, path, params, cursor,
+        scopeKey: board._scopeKey,
         followingFeed: path == '/ajax/feed/unreadfriendstimeline',
         viewerUid: uid);
   }
 
   Future<FeedPage> _requestGroupFeed(
       String host, String path, Map<String, String> params, FeedCursor? cursor,
-      {bool followingFeed = false, String? viewerUid}) async {
+      {required String scopeKey,
+      bool followingFeed = false,
+      String? viewerUid}) async {
     final json = await getJson(Uri.https(host, path, params));
     requireSuccess(json);
     final data = json['data'] is Map ? asMap(json['data']) : json;
@@ -360,11 +390,18 @@ class HomeBoardsApi {
     for (final key in ['gid', 'list_id']) {
       if (params[key] case final value?) next[key] = value;
     }
-    final continuation = FeedCursor(Map.unmodifiable(next));
+    // Scope was checked on entry. A legacy cursor may lack the new metadata
+    // even when the server repeated exactly the same pagination parameters.
+    final continuation = mapEquals(next, cursor?.parameters)
+        ? null
+        : FeedCursor(Map.unmodifiable(next),
+            site: host == 'weibo.com' ? WeiboSite.desktop : WeiboSite.mobile,
+            ownerUid: viewerUid,
+            scopeKey: scopeKey);
     return FeedPage(
         posts: parsed.posts,
         filteredAds: parsed.filteredAds,
-        next: continuation.sameAs(cursor) ? null : continuation);
+        next: continuation);
   }
 
   static Iterable<Map<String, dynamic>> _rows(Object? value) =>
