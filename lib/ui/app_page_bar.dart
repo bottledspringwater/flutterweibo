@@ -65,7 +65,11 @@ class AppPageBar extends StatelessWidget implements PreferredSizeWidget {
               ? Border(
                   bottom: BorderSide(
                     color: colors.outlineVariant.withValues(
-                        alpha: theme.brightness == Brightness.dark ? .36 : .45),
+                        alpha: appIsAmoled(colors)
+                            ? .56
+                            : (theme.brightness == Brightness.dark
+                                ? .36
+                                : .45)),
                     width: appDividerThickness,
                   ),
                 )
@@ -105,7 +109,10 @@ class AppPageBar extends StatelessWidget implements PreferredSizeWidget {
                 elevation: 0,
                 shape: border,
               );
-              return glass ? AppGlassBar(child: bar) : bar;
+              return glass
+                  ? AppGlassBar(
+                      showBottomDivider: showBottomDivider, child: bar)
+                  : bar;
             },
           );
         },

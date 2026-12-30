@@ -17,7 +17,6 @@ import 'package:flutterweibo/feed/feed_controller.dart';
 import 'package:flutterweibo/feed/post_card.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/reading/reading_text_settings.dart';
-import 'package:flutterweibo/ui/app_ui.dart';
 
 void main() {
   setUp(() => DetailOrderSettings.resetForTest());
@@ -489,7 +488,10 @@ void main() {
     await tester.tap(find.descendant(
         of: find.byType(BottomSheet), matching: find.text('查看微博详情')));
     await tester.pumpAndSettle();
-    expect(find.byType(GlassCircleButton), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(PostDetailPage), matching: find.byType(BackButton)),
+        findsOneWidget);
   });
   for (final terminal in [false, true]) {
     testWidgets('failed refresh retries page one after terminal=$terminal',
@@ -636,7 +638,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PostDetailPage), findsOneWidget);
     expect(find.text('完整正文'), findsOneWidget);
-    await tester.tap(find.byType(GlassCircleButton));
+    await tester.tap(find.descendant(
+        of: find.byType(PostDetailPage), matching: find.byType(BackButton)));
     await tester.pumpAndSettle();
     expect(find.text('点击这条正文'), findsOneWidget);
   });

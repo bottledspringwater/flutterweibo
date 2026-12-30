@@ -23,7 +23,6 @@ extension ProfileReadingController on ProfilePageController {
         'filter': sectionFilters[sectionId],
         'source': selectedSection == null ? null : sectionKey(selectedSection!),
         'original': originalOnly,
-        if (postFilterMode == ProfilePostFilter.liked) 'postFilter': 'liked',
       });
   ProfileSectionPage get _readingPage => showPosts
       ? ProfileSectionPage(posts: feed.posts, next: feed.nextCursor)

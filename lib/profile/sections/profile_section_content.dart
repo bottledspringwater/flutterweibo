@@ -29,7 +29,9 @@ const _liveVideoKeys = [
 /// Cards can contain pictures or links without containing a single mblog.
 /// Keep their content visible and retain the server's navigation destination.
 class ProfileSectionContent {
-  ProfileSectionContent({required this.album});
+  ProfileSectionContent(
+      {required this.album, this.filterLikedActivity = false});
+  final bool filterLikedActivity;
 
   final bool album;
   final posts = <String, WeiboPost>{};
@@ -46,7 +48,9 @@ class ProfileSectionContent {
     }
     final row = asMap(value);
     if (row.isEmpty) return;
-    if (isWeiboCommercialAd(row) || integer(row['deleted']) == 1) return;
+    if (isWeiboCommercialAd(row) ||
+        integer(row['deleted']) == 1 ||
+        (filterLikedActivity && isWeiboLikedActivityRow(row))) return;
     final mblog = asMap(row['mblog']);
     final postId = _origin(row, mblog) ?? inheritedPostId;
     // Photo-wall card47 has an associated mblog but represents one photo.

@@ -113,8 +113,7 @@ void main() {
     await _openDetail(tester);
     final bar = find.byType(AppBar);
     expect(tester.widget<AppBar>(bar).title, isNull);
-    final back =
-        find.descendant(of: bar, matching: find.byType(GlassCircleButton));
+    final back = find.descendant(of: bar, matching: find.byType(BackButton));
     final bookmark = find.descendant(
         of: bar, matching: find.byKey(const ValueKey('detail-top-bookmark')));
     final share = find.descendant(of: bar, matching: find.byType(ShareButton));
@@ -125,9 +124,9 @@ void main() {
     expect(more, findsOneWidget);
     final group =
         find.descendant(of: bar, matching: find.byType(GlassActionGroup));
-    expect(group, findsOneWidget);
-    expect(find.ancestor(of: share, matching: group), findsOneWidget);
-    expect(find.ancestor(of: more, matching: group), findsOneWidget);
+    expect(group, findsNothing);
+    expect(find.descendant(of: bar, matching: find.byType(GlassCircleButton)),
+        findsNothing);
     final center = tester.getCenter(bar).dx;
     expect(tester.getCenter(back).dx, lessThan(center));
     expect(tester.getCenter(share).dx, greaterThan(center));

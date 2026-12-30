@@ -13,6 +13,8 @@ import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/detail/sub_comment_sheet.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/l10n/ui_text.dart';
+import 'package:flutterweibo/profile/page/profile_pinned_sliver.dart'
+    show RenderPinnedBelowStatusBarSliver;
 import 'package:flutterweibo/reading/reading_history.dart';
 import 'package:flutterweibo/reading/reading_store.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
@@ -35,6 +37,8 @@ class PostDetailController extends ChangeNotifier {
 
   final refreshController = AppRefreshController();
   final scroll = ScrollController();
+  final showTopBarDivider = ValueNotifier<bool>(false);
+  bool _topBarFrameScheduled = false;
   final showTopBarAuthor = ValueNotifier<bool>(false);
   final tabSwipeProgress = ValueNotifier<double?>(null);
   final lists = {for (final tab in DetailTab.values) tab: DetailEntryState()};
@@ -158,11 +162,31 @@ class PostDetailController extends ChangeNotifier {
     }
   }
 
-  void _syncTopBarAuthor() {
-    final shouldShow = scroll.hasClients && scroll.offset >= 64.0;
-    if (showTopBarAuthor.value != shouldShow) {
-      showTopBarAuthor.value = shouldShow;
+  void _applyTopBarChrome() {
+    final hasClients = scroll.hasClients;
+    final offset = hasClients ? scroll.offset : 0.0;
+    final shouldShowAuthor = hasClients && offset >= 64.0;
+    if (showTopBarAuthor.value != shouldShowAuthor) {
+      showTopBarAuthor.value = shouldShowAuthor;
     }
+    final pinned = tabsKey.currentContext
+            ?.findAncestorRenderObjectOfType<RenderPinnedBelowStatusBarSliver>()
+            ?.isPinned ??
+        false;
+    final shouldShowDivider = hasClients && offset > 4.0 && !pinned;
+    if (showTopBarDivider.value != shouldShowDivider) {
+      showTopBarDivider.value = shouldShowDivider;
+    }
+  }
+
+  void _syncTopBarAuthor() {
+    _applyTopBarChrome();
+    if (_topBarFrameScheduled) return;
+    _topBarFrameScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _topBarFrameScheduled = false;
+      if (!_disposed && mounted) _applyTopBarChrome();
+    });
   }
 
   void start() {
@@ -223,6 +247,7 @@ class PostDetailController extends ChangeNotifier {
     scroll.removeListener(_syncTopBarAuthor);
     scroll.dispose();
     showTopBarAuthor.dispose();
+    showTopBarDivider.dispose();
     tabSwipeProgress.dispose();
     super.dispose();
   }

@@ -402,14 +402,23 @@ class ProfileApi {
   }
 
   Future<FeedPage> posts(String uid, String container, FeedCursor? cursor) {
-    Future<FeedPage> load() async => FeedPage.fromJson(
-            await getJson(Uri.https('m.weibo.cn', '/api/container/getIndex', {
-          'type': 'uid',
-          'value': uid,
-          'containerid': container,
-          'openApp': '0',
-          ...?cursor?.parameters,
-        })));
+    Future<FeedPage> load() async {
+      final page = FeedPage.fromJson(
+          await getJson(Uri.https('m.weibo.cn', '/api/container/getIndex', {
+        'type': 'uid',
+        'value': uid,
+        'containerid': container,
+        'openApp': '0',
+        ...?cursor?.parameters,
+      })));
+      if (!page.posts.any((p) => isLikedContextLabel(p.feedContext?.label)))
+        return page;
+      return FeedPage(posts: [
+        for (final post in page.posts)
+          if (!isLikedContextLabel(post.feedContext?.label)) post
+      ], next: page.next, filteredAds: page.filteredAds);
+    }
+
     return cursor == null ? cached(uid, ('posts', container), load) : load();
   }
 

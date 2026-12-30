@@ -61,6 +61,7 @@ class ProfileSectionsApi {
     }
     final name = section.desktopName ?? section.id;
     final content = ProfileSectionContent(
+        filterLikedActivity: name == 'feed',
         album: const {'album', 'albumDetail'}.contains(name) ||
             const {'相册', 'album', 'photos'}
                 .contains(section.label.trim().toLowerCase()));
@@ -102,7 +103,8 @@ class ProfileSectionsApi {
           return await _fetchMobileContainer(
             uid,
             fallback,
-            ProfileSectionContent(album: content.album),
+            ProfileSectionContent(
+                filterLikedActivity: name == 'feed', album: content.album),
             tagFallbackContainer: true,
           );
         } catch (mobileError) {
@@ -127,7 +129,8 @@ class ProfileSectionsApi {
         return await _fetchMobileContainer(
           uid,
           fallback,
-          ProfileSectionContent(album: content.album),
+          ProfileSectionContent(
+              filterLikedActivity: name == 'feed', album: content.album),
           tagFallbackContainer: true,
         );
       } catch (mobileError) {
@@ -188,32 +191,53 @@ class ProfileSectionsApi {
         }
       case 'feed':
       case 'article':
-        final data = await _request('weibo.com', '/ajax/statuses/mymblog', {
-          'uid': uid,
-          'page': '$page',
-          'feature': name == 'article' ? '10' : '0',
-          if (cursor?.parameters['since_id'] != null)
-            'since_id': cursor!.parameters['since_id']!,
-        });
-        content.collect(data['list']);
-        final rows = data['list'];
-        if (rows is! List ||
-            (rows.isNotEmpty &&
-                content.posts.isEmpty &&
-                rows.any((r) =>
-                    integer(asMap(r)['deleted']) != 1 &&
-                    !isWeiboCommercialAd(asMap(r))))) {
-          throw const FeedException(Copy.noUsableContentReturnedTryAgainLater);
+        var currentPage = page;
+        String? currentSince = cursor?.parameters['since_id'];
+        for (var attempt = 0; attempt < 3; attempt++) {
+          final data = await _request('weibo.com', '/ajax/statuses/mymblog', {
+            'uid': uid,
+            'page': '$currentPage',
+            'feature': name == 'article' ? '10' : '0',
+            if (currentSince != null) 'since_id': currentSince,
+          });
+          final rows = data['list'];
+          if (rows is! List) {
+            throw const FeedException(
+                Copy.noUsableContentReturnedTryAgainLater);
+          }
+          content.collect(rows);
+          if (rows.isNotEmpty &&
+              content.posts.isEmpty &&
+              rows.any((r) {
+                final map = asMap(r);
+                return integer(map['deleted']) != 1 &&
+                    !isWeiboCommercialAd(map) &&
+                    !(content.filterLikedActivity &&
+                        isWeiboLikedActivityRow(map));
+              })) {
+            throw const FeedException(
+                Copy.noUsableContentReturnedTryAgainLater);
+          }
+          if (weiboFlag(data['bottom_tips_visible']) == true)
+            return content.page(null);
+          final since = _continuation(data['since_id'], zeroEnds: true);
+          if (rows.isEmpty && (since == null || since == currentSince))
+            return content.page(null);
+          if (content.posts.isEmpty &&
+              rows.isNotEmpty &&
+              since != null &&
+              since != currentSince &&
+              attempt < 2) {
+            currentPage++;
+            currentSince = since;
+            continue;
+          }
+          return content.page(FeedCursor({
+            'page': '${currentPage + 1}',
+            if (since != null) 'since_id': since
+          }));
         }
-        if (weiboFlag(data['bottom_tips_visible']) == true)
-          return content.page(null);
-        final since = _continuation(data['since_id'], zeroEnds: true);
-        if (rows.isEmpty && since == null) return content.page(null);
-        // Filtered pages may be empty while the server still has older matches.
-        if (rows.isEmpty && since == cursor?.parameters['since_id'])
-          return content.page(null);
-        return content.page(FeedCursor(
-            {'page': '${page + 1}', if (since != null) 'since_id': since}));
+        return content.page(null);
       case 'audio':
       case 'newVideo':
       case 'videoLikes':

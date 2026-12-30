@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutterweibo/detail/post_detail_page.dart';
+import 'package:flutterweibo/profile/profile_liked_posts_page.dart';
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoPageRoute;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -2014,93 +2017,124 @@ void _selfProfileTests() {
           return _selfJson(uri);
         })));
     await tester.pumpAndSettle();
-    final filter = find.byKey(const ValueKey('profile-post-filter'));
-    await tester.tap(filter);
+    await tester.tap(find.byKey(const ValueKey('profile-actions')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('赞过的微博'));
     await tester.pumpAndSettle();
+    expect(find.byType(ProfileLikedPostsPage), findsOneWidget);
     expect(find.text('暂无点赞'), findsOneWidget);
-    await tester.tap(filter);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('全部微博'));
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('我的微博'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('profile-post-filter')));
+    await tester.pumpAndSettle();
+    expect(find.text('全部微博'), findsWidgets);
+    expect(find.text('原创微博'), findsOneWidget);
+    expect(find.text('赞过的微博'), findsNothing);
   });
 
-  for (final viaMenu in [true, false]) {
-    testWidgets(
-        'profile liked posts via ${viaMenu ? "menu" : "activity"} skip deleted rows and paginate',
+  test('mobile profile removes likes without losing cursor or ad count', () async {
+    final api = ProfileApi(getJson: (_) async => {
+      'ok': 1,
+      'data': {
+        'cardlistInfo': {'since_id': 'next'},
+        'cards': [
+          {'is_ad': 1},
+          {
+            'title': {'text': '赞了这条微博'},
+            'mblog': {'id': 1, 'text': '点赞动态'}
+          },
+          {'id': 2, 'text': '正文'}
+        ]
+      }
+    });
+    final page = await api.posts('12', 'posts', null);
+    expect(page.posts.single.id, '2');
+    expect(page.next?.parameters, {'since_id': 'next'});
+    expect(page.filteredAds, 1);
+  });
+
+  for (final bottom in [true, false]) {
+    testWidgets('profile filters liked activity with bottom=$bottom',
         (tester) async {
-      const title = '她昨天 14:41 赞过的微博 (19)';
-      final requests = <Uri>[];
+      final pages = <Map<String, String>>[];
       await tester.pumpWidget(_localized(ProfilePage(
           uid: '12',
           getJson: (uri) async {
-            if (uri.path == '/ajax/statuses/mymblog') {
-              return {
-                'ok': 1,
-                'data': {
-                  'bottom_tips_visible': true,
-                  'list': [
-                    {
-                      'title': {'text': title},
-                      'mblog': {
-                        'id': 100,
-                        'text': '塞纳河畔的第一缕阳光',
-                        'user': {'id': 34, 'screen_name': '夜色特调_弱弱 yowa'}
-                      }
-                    }
-                  ]
-                }
-              };
-            }
-            if (uri.path == '/ajax/statuses/likelist') {
-              requests.add(uri);
-              final page = uri.queryParameters['page'];
-              return {
-                'ok': 1,
-                'total_page': 3,
-                'data': {
-                  'list': [
-                    {'id': 99, 'text': '已删除内容', 'deleted': 1},
-                    if (page == '2')
-                      for (var i = 0; i < 8; i++)
-                        {'id': 200 + i, 'text': '喜欢的内容 $i'},
-                    if (page == '3') {'id': 300, 'text': '最后一条喜欢的内容'}
-                  ]
-                }
-              };
-            }
-            return _selfJson(uri);
+            if (uri.path != '/ajax/statuses/mymblog') return _selfJson(uri);
+            pages.add(uri.queryParameters);
+            final first = pages.length == 1;
+            return {
+              'ok': 1,
+              'data': {
+                'bottom_tips_visible': bottom || !first,
+                'since_id': '45',
+                'list': [
+                  {
+                    'title': {'text': '她昨天赞过的微博 (19)'},
+                    'mblog': {'id': 100, 'text': '包装点赞'}
+                  },
+                  {'id': 101, 'text': '普通点赞', 'mblogtypename': '赞了这条微博'},
+                  if (!first) {'id': 102, 'text': '第二页正文'}
+                ]
+              }
+            };
           })));
       await tester.pumpAndSettle();
-      expect(find.text('全部微博'), findsOneWidget);
-      expect(find.text('塞纳河畔的第一缕阳光'), findsOneWidget);
-      expect(find.textContaining('夜色特调_弱弱 yowa', findRichText: true),
-          findsWidgets);
-      final activity = find.text(title, findRichText: true);
-      expect(activity, findsOneWidget);
-      final filter = find.byKey(const ValueKey('profile-post-filter'));
-      if (viaMenu) {
-        await tester.tap(filter);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('赞过的微博'));
-      } else {
-        await tester.tap(activity);
-      }
-      await tester.pumpAndSettle();
-      expect(find.descendant(of: filter, matching: find.text('赞过的微博')),
-          findsOneWidget);
-      expect(find.text('喜欢的内容 0'), findsOneWidget);
-      expect(find.text('已删除内容'), findsNothing);
-      await tester.scrollUntilVisible(find.text('最后一条喜欢的内容'), 200);
-      await tester.pumpAndSettle();
-      expect(requests.map((uri) => uri.queryParameters), [
-        for (var page = 1; page <= 3; page++)
-          {'uid': '12', 'page': '$page', 'with_total': 'true'}
-      ]);
+      expect(pages.map((p) => p['page']), ['1', if (!bottom) '2']);
+      if (!bottom) expect(pages.last['since_id'], '45');
+      expect(find.text('包装点赞'), findsNothing);
+      expect(find.text('普通点赞'), findsNothing);
+      expect(find.text(bottom ? '暂无微博' : '第二页正文'), findsOneWidget);
     });
   }
+
+  testWidgets('profile actions open paginated likes and post details',
+      (tester) async {
+    final requests = <Uri>[];
+    await tester.pumpWidget(_localized(ProfilePage(
+        uid: '12',
+        getJson: (uri) async {
+          if (uri.path == '/ajax/statuses/likelist') {
+            requests.add(uri);
+            final page = uri.queryParameters['page'];
+            return {
+              'ok': 1,
+              'total_page': 3,
+              'data': {
+                'list': [
+                  {'id': 99, 'text': '已删除内容', 'deleted': 1},
+                  if (page == '2')
+                    for (var i = 0; i < 8; i++)
+                      {'id': 200 + i, 'text': '喜欢的内容 $i'},
+                  if (page == '3') {'id': 300, 'text': '最后一条喜欢的内容'}
+                ]
+              }
+            };
+          }
+          return _selfJson(uri);
+        })));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('profile-actions')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('赞过的微博'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileLikedPostsPage), findsOneWidget);
+    expect(find.text('喜欢的内容 1'), findsOneWidget);
+    expect(find.text('喜欢的内容 0'), findsOneWidget);
+    expect(find.text('已删除内容'), findsNothing);
+    await tester.scrollUntilVisible(find.text('最后一条喜欢的内容'), 200);
+    await tester.pumpAndSettle();
+    expect(requests.map((uri) => uri.queryParameters), [
+      for (var page = 1; page <= 3; page++)
+        {'uid': '12', 'page': '$page', 'with_total': 'true'}
+    ]);
+    await tester.ensureVisible(find.text('最后一条喜欢的内容'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('最后一条喜欢的内容'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PostDetailPage), findsOneWidget);
+  });
 
   testWidgets(
       'embedded self profile skips redundant follow and block state network calls',

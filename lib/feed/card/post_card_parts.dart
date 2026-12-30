@@ -252,20 +252,6 @@ Widget postAvatarFallback(BuildContext context, WeiboPost post) =>
         style:
             TextStyle(color: Theme.of(context).colorScheme.onPrimaryContainer));
 
-class ProfileLikedPostsTapScope extends InheritedWidget {
-  const ProfileLikedPostsTapScope(
-      {super.key, required this.onTap, required super.child});
-  final VoidCallback onTap;
-
-  static VoidCallback? maybeOf(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<ProfileLikedPostsTapScope>()
-      ?.onTap;
-
-  @override
-  bool updateShouldNotify(ProfileLikedPostsTapScope oldWidget) =>
-      onTap != oldWidget.onTap;
-}
-
 Widget? buildPostCardTopBadges(
   BuildContext context, {
   required WeiboPost post,
@@ -277,11 +263,8 @@ Widget? buildPostCardTopBadges(
   required Future<Map<String, dynamic>> Function(Uri)? getJson,
 }) {
   var feedContext = post.feedContext ?? fallback?.feedContext;
-  final isProfileLikedCard =
-      ProfileLikedPostsTapScope.maybeOf(context) != null &&
-          (feedContext?.label?.contains('赞') ?? false);
   if (scope != null ||
-      (ownerUid != null && post.authorUid == ownerUid && !isProfileLikedCard) ||
+      (ownerUid != null && post.authorUid == ownerUid) ||
       (pinned && feedContext?.label == strings.postPinned)) {
     feedContext = null;
   }
@@ -335,17 +318,7 @@ Widget _contextBadge(
                 style: theme.textTheme.labelSmall
                     ?.copyWith(fontSize: 12, height: 1.25, color: color))),
       ]);
-  if (info.targetUid == null) {
-    final openLiked = (info.label ?? '').contains('赞过')
-        ? ProfileLikedPostsTapScope.maybeOf(context)
-        : null;
-    if (openLiked == null) return badge;
-    return GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        key: ValueKey('post-context-likes-$id'),
-        onTap: openLiked,
-        child: badge);
-  }
+  if (info.targetUid == null) return badge;
   return GestureDetector(
       behavior: HitTestBehavior.opaque,
       key: ValueKey('post-context-link-$id'),

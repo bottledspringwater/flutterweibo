@@ -22,6 +22,22 @@ class _ExplodingMap extends MapBase<String, dynamic> {
 }
 
 void main() {
+  test('liked activity matches metadata on cards and embedded posts', () {
+    expect(isLikedContextLabel(null), isFalse);
+    expect(isLikedContextLabel('她昨天赞过的微博 (19)'), isTrue);
+    expect(isLikedContextLabel('赞了这条微博'), isTrue);
+    expect(isLikedContextLabel('点赞'), isFalse);
+    expect(isWeiboLikedActivityRow({'mblogtypename': '赞过的微博'}), isTrue);
+    expect(isWeiboLikedActivityRow({
+      'title': {'text': '赞过的微博'},
+      'mblog': {'id': 1}
+    }), isTrue);
+    expect(isWeiboLikedActivityRow({
+      'mblog': {'card_type_name': '赞了这条微博'}
+    }), isTrue);
+    expect(isWeiboLikedActivityRow({'id': 1, 'text': '赞过的微博'}), isFalse);
+  });
+
   test('article matching prefers IDs and normalized URLs over titles', () {
     const article = PostArticle(
         title: 'Channel story', id: '1', url: 'http://example.com/story/');

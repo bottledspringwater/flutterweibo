@@ -14,6 +14,7 @@ import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/l10n/ui_text.dart';
 import 'package:flutterweibo/profile/profile_page.dart';
 import 'package:flutterweibo/reading/cached_image.dart';
+import 'package:flutterweibo/sharing/share_menu.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -155,11 +156,27 @@ void main() {
     expect(topBookmark, findsNothing);
     expect(bottomBookmark, findsOneWidget);
 
-    // Scroll deep into the 25-comment list.
+    final bar = find.byType(AppPageBar);
+    expect(find.descendant(of: bar, matching: find.byType(GlassCircleButton)),
+        findsNothing);
+    expect(find.descendant(of: bar, matching: find.byType(GlassActionGroup)),
+        findsNothing);
+    expect(find.byType(ShareButton), findsOneWidget);
     final scroll =
         tester.widget<CustomScrollView>(find.byType(CustomScrollView));
-    scroll.controller!.jumpTo(420);
-    await tester.pumpAndSettle();
+    for (final (offset, visible) in [
+      (0.0, false),
+      (32.0, true),
+      (420.0, false)
+    ]) {
+      if (offset != 0) {
+        scroll.controller!.jumpTo(offset);
+        await tester.pumpAndSettle();
+      }
+      expect(scroll.controller!.offset, offset);
+      expect(tester.widget<AppPageBar>(bar).showBottomDivider, visible,
+          reason: 'offset $offset');
+    }
 
     // Author identity fades beside the back button, and detail-tabs pins flush below AppPageBar.
     final topAuthor = find.byKey(const ValueKey('detail-topbar-author'));
@@ -173,7 +190,7 @@ void main() {
     expect(tester.getTopLeft(topAuthor).dx,
         lessThan(tester.getCenter(find.byType(AppPageBar)).dx));
     expect(tester.getBottomRight(topAuthor).dx,
-        lessThanOrEqualTo(tester.getTopLeft(find.byType(GlassActionGroup)).dx));
+        lessThanOrEqualTo(tester.getTopLeft(find.byType(ShareButton)).dx));
 
     final appBarBottom = tester.getBottomLeft(find.byType(AppPageBar)).dy;
     final tabsTop =

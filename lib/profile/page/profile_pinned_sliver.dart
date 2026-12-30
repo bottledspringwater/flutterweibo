@@ -129,6 +129,7 @@ class RenderPinnedBelowStatusBarSliver extends RenderSliverSingleBoxAdapter {
 
   double _topInset;
   bool _pinned = false;
+  bool get isPinned => _pinned;
 
   set topInset(double value) {
     if (_topInset == value) return;

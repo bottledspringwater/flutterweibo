@@ -18,6 +18,19 @@ const _otherTitles = {
 
 String _text(Object? value) => value == null ? '' : plainText('$value').trim();
 
+bool isLikedContextLabel(String? label) =>
+    label != null && _likedContextTitle.hasMatch(label);
+
+bool isWeiboLikedActivityRow(Map<String, dynamic> row) {
+  bool matches(Map<String, dynamic> map) =>
+      isLikedContextLabel(_text(asMap(map['title'])['text'])) ||
+      isLikedContextLabel(_text(map['mblogtypename'])) ||
+      isLikedContextLabel(_text(map['card_type_name']));
+  if (matches(row)) return true;
+  final mblog = asMap(row['mblog']);
+  return mblog.isNotEmpty && matches(mblog);
+}
+
 bool isWeiboCommercialAd(Map<String, dynamic> json) {
   if (weiboFlag(json['isAd']) == true ||
       weiboFlag(json['is_ad']) == true ||

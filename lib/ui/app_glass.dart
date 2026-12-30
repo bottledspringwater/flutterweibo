@@ -47,13 +47,20 @@ LiquidGlassSettings appLiquidGlassSettings(
 }
 
 class AppGlassBar extends StatelessWidget {
-  const AppGlassBar({super.key, required this.child});
+  const AppGlassBar({
+    super.key,
+    required this.child,
+    this.showBottomDivider = true,
+  });
 
   final Widget child;
+  final bool showBottomDivider;
 
   @override
   Widget build(BuildContext context) => _glassSurface((context, active) {
         final colors = Theme.of(context).colorScheme;
+        final dark = Theme.of(context).brightness == Brightness.dark;
+        final dividerAlpha = appIsAmoled(colors) ? .56 : (dark ? .36 : .42);
         final surface = colors.surface;
         if (!active) {
           return ColoredBox(color: surface, child: child);
@@ -70,12 +77,15 @@ class AppGlassBar extends StatelessWidget {
               decoration: BoxDecoration(
                 color:
                     surface.withValues(alpha: appIsAmoled(colors) ? .86 : .82),
-                border: Border(
-                  bottom: BorderSide(
-                    color: colors.outlineVariant.withValues(alpha: .26),
-                    width: 0.5,
-                  ),
-                ),
+                border: showBottomDivider
+                    ? Border(
+                        bottom: BorderSide(
+                          color: colors.outlineVariant
+                              .withValues(alpha: dividerAlpha),
+                          width: 0.5,
+                        ),
+                      )
+                    : null,
               ),
               child: child,
             ),

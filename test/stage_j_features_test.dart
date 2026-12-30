@@ -429,7 +429,8 @@ void main() {
     expect(
         tester.widget<PostDetailPage>(find.byType(PostDetailPage)).initial.id,
         '123');
-    await tester.tap(find.byType(GlassCircleButton));
+    await tester.tap(find.descendant(
+        of: find.byType(PostDetailPage), matching: find.byType(BackButton)));
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pump();
     await tester.longPressAt(tester.getCenter(find.byType(PageView)));

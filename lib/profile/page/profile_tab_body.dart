@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../detail/post_detail_page.dart';
-import '../../feed/card/post_card_parts.dart' show ProfileLikedPostsTapScope;
 import '../../feed/feed_data.dart';
 import '../../feed/post_card.dart';
 import '../../l10n/app_localizations.dart';
@@ -203,14 +202,7 @@ extension ProfileTabBody on ProfilePageController {
                       getJson: sessionJson,
                       onOpen: () => _openPost(post),
                       onOpenRetweet: _openPost);
-                  return readingViewport.item(
-                      'post:${post.id}',
-                      widget.embedded
-                          ? card
-                          : ProfileLikedPostsTapScope(
-                              onTap: () =>
-                                  selectPostFilter(ProfilePostFilter.liked),
-                              child: card));
+                  return readingViewport.item('post:${post.id}', card);
                 }),
             SliverToBoxAdapter(
                 child: PaginationFooter(
@@ -221,15 +213,12 @@ extension ProfileTabBody on ProfilePageController {
               onLoadMore: feed.loadMore,
               onRetry: feed.retry,
               showEnd: userProfile != null,
-              endLabel: postFilterMode == ProfilePostFilter.liked &&
-                      feed.posts.isEmpty
-                  ? Copy.noLikedPostsYet
-                  : userProfile?.containerId == null &&
-                          !sections.any((s) => s.isPosts)
-                      ? Copy.postsAreUnavailableForThisUser2
-                      : feed.posts.isEmpty
-                          ? Copy.noPostsAvailable
-                          : Copy.youReAllCaughtUp,
+              endLabel: userProfile?.containerId == null &&
+                      !sections.any((s) => s.isPosts)
+                  ? Copy.postsAreUnavailableForThisUser2
+                  : feed.posts.isEmpty
+                      ? Copy.noPostsAvailable
+                      : Copy.youReAllCaughtUp,
             )),
           ],
       ];

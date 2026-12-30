@@ -69,7 +69,7 @@ class PostDetailPage extends StatefulWidget {
 }
 
 class _PostDetailPageState extends State<PostDetailPage> {
-  static const _moreIcon = Icon(Icons.more_vert);
+  static const _moreIcon = Icon(Icons.more_vert, size: 21);
 
   late final PostDetailController controller;
   late final Listenable _detailChanges =
@@ -146,11 +146,9 @@ class _PostDetailPageState extends State<PostDetailPage> {
       builder: (context, owner, _) => owner == controller.localOwner
           ? _buildDetail(context)
           : Scaffold(
-              appBar: AppPageBar(
+              appBar: const AppPageBar(
                 allowGlass: false,
                 showBottomDivider: false,
-                automaticallyImplyLeading: false,
-                leading: GlassCircleButton.maybeLeadingOf(context),
               ),
             ),
     );
@@ -219,53 +217,55 @@ class _PostDetailPageState extends State<PostDetailPage> {
         appBar: _DetailTopBar(
           controller: controller,
           actions: [
-            GlassActionGroup(
-              actions: [
-                ShareButton(
-                  inGlassGroup: true,
-                  getJson: widget.api.getJson,
-                  hotComments: _hotComments,
-                  content: ShareContent.validId(controller.post.id)
-                      ? ShareContent.post(controller.post)
-                      : null,
-                ),
-                if (controller.menuActionInProgress)
-                  SizedBox(
-                    width: 40,
-                    child: Center(
-                      child: Semantics(
-                        liveRegion: true,
-                        child: SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            semanticsLabel: (localizations ??
-                                    lookupAppLocalizations(
-                                        Localizations.localeOf(context)))
-                                .postActionInProgress,
-                          ),
-                        ),
+            ShareButton(
+              inPageBar: true,
+              getJson: widget.api.getJson,
+              hotComments: _hotComments,
+              content: ShareContent.validId(controller.post.id)
+                  ? ShareContent.post(controller.post)
+                  : null,
+            ),
+            if (controller.menuActionInProgress)
+              SizedBox(
+                width: 40,
+                height: 40,
+                child: Center(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: strings.postActionInProgress,
                       ),
                     ),
-                  )
-                else
-                  GlassTopAction(
-                    tooltip: ui(context, Copy.moreOptions),
-                    icon: _moreIcon,
-                    onPressed: actions != null ||
-                            localEnabled ||
-                            controller.isPostEdited ||
-                            controller.post.text.trim().isNotEmpty ||
-                            collectPostSaveableMedia(controller.post).isNotEmpty
-                        ? () => controller.openPostMenu(
-                              actions,
-                              enabled: enabled,
-                              localEnabled: localEnabled,
-                            )
-                        : null,
                   ),
-              ],
-            ),
+                ),
+              )
+            else
+              IconButton(
+                tooltip: ui(context, Copy.moreOptions),
+                constraints:
+                    const BoxConstraints.tightFor(width: 40, height: 40),
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+                style: IconButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.onSurface,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: _moreIcon,
+                onPressed: actions != null ||
+                        localEnabled ||
+                        controller.isPostEdited ||
+                        controller.post.text.trim().isNotEmpty ||
+                        collectPostSaveableMedia(controller.post).isNotEmpty
+                    ? () => controller.openPostMenu(
+                          actions,
+                          enabled: enabled,
+                          localEnabled: localEnabled,
+                        )
+                    : null,
+              ),
           ],
         ),
         body: SafeArea(
@@ -364,23 +364,25 @@ class _DetailTopBar extends StatelessWidget implements PreferredSizeWidget {
   Size get preferredSize => const AppPageBar().preferredSize;
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-        valueListenable: controller.showTopBarAuthor,
-        builder: (context, showAuthor, _) => AppPageBar(
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge(
+            [controller.showTopBarAuthor, controller.showTopBarDivider]),
+        builder: (context, _) => AppPageBar(
           allowGlass: true,
-          showBottomDivider: false,
-          automaticallyImplyLeading: false,
-          leading: GlassCircleButton.maybeLeadingOf(context),
+          showBottomDivider: controller.showTopBarDivider.value,
+          leadingWidth: 48,
           centerTitle: false,
           titleSpacing: 4,
-          title: showAuthor ? _author(context) : null,
-          actionsPadding: const EdgeInsetsDirectional.only(end: 8),
+          title: controller.showTopBarAuthor.value ? _author(context) : null,
+          actionsPadding: const EdgeInsetsDirectional.only(end: 6),
           actions: actions,
         ),
       );
 
   Widget _author(BuildContext context) {
     final post = controller.post;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
       duration: appReduceMotion(context)
@@ -401,17 +403,21 @@ class _DetailTopBar extends StatelessWidget implements PreferredSizeWidget {
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           CachedAvatar(
             url: post.avatarUrl,
-            radius: 12,
-            backgroundColor: Theme.of(context).colorScheme.primaryContainer,
+            radius: 13,
+            backgroundColor: colors.primaryContainer,
             child: postAvatarFallback(context, post),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 9),
           Flexible(
               child: SafeEmojiText(post.author,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w600))),
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    height: 1.2,
+                    color: colors.onSurface,
+                  ))),
         ]),
       ),
     );

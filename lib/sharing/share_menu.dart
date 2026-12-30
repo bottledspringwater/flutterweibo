@@ -151,9 +151,11 @@ class ShareButton extends StatefulWidget {
     this.getJson,
     this.hotComments,
     this.inGlassGroup = false,
+    this.inPageBar = false,
   });
   final ShareContent? content;
   final bool inGlassGroup;
+  final bool inPageBar;
   final PosterGetJson? getJson;
   final List<DetailEntry> Function()? hotComments;
   @override
@@ -183,6 +185,21 @@ class _ShareButtonState extends State<ShareButton> {
     if (widget.inGlassGroup) {
       return GlassTopAction(
           key: key, tooltip: strings.share, icon: icon, onPressed: onPressed);
+    }
+    if (widget.inPageBar) {
+      return IconButton(
+        key: key,
+        tooltip: strings.share,
+        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+        padding: EdgeInsets.zero,
+        visualDensity: VisualDensity.compact,
+        style: IconButton.styleFrom(
+          foregroundColor: Theme.of(context).colorScheme.onSurface,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: const Icon(Icons.ios_share_outlined, size: 20),
+        onPressed: onPressed,
+      );
     }
     return IconButton(
       key: key,

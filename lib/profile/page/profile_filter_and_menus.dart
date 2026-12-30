@@ -16,6 +16,7 @@ import '../../sharing/share_menu.dart';
 import '../../ui/app_ui.dart';
 import '../follow_group_editor.dart';
 import '../follow_groups.dart';
+import '../profile_liked_posts_page.dart';
 import '../profile_reading.dart';
 import 'profile_page_controller.dart';
 import 'profile_reading_controller.dart';
@@ -131,6 +132,11 @@ extension ProfileFilterAndMenus on ProfilePageController {
                         value: 'cover',
                         label: strings.profileViewCover,
                         icon: Icons.image_outlined),
+                  if (!restricted)
+                    AppSheetAction(
+                        value: 'likedPosts',
+                        label: strings.profileLikedPosts,
+                        icon: Icons.favorite_border_rounded),
                   if (profileReading?.loaded == true &&
                       profileReading!.isCurrent) ...[
                     AppSheetAction(
@@ -175,6 +181,8 @@ extension ProfileFilterAndMenus on ProfilePageController {
                   openAvatar();
                 case 'cover':
                   _openCovers();
+                case 'likedPosts':
+                  openLikedPosts();
                 case 'recordReading':
                   if (profileReading?.isCurrent == true)
                     await readingOption(record: !profileReading!.recording);
@@ -219,7 +227,6 @@ extension ProfileFilterAndMenus on ProfilePageController {
           ? strings.profileAllPosts
           : '${strings.profileAllPosts} (${uiCount(context, count)})',
       ProfilePostFilter.original => strings.profileOriginalPosts,
-      ProfilePostFilter.liked => strings.profileLikedPosts,
     };
     return AppChoiceMenuButton<ProfilePostFilter>(
       key: const ValueKey('profile-post-filter'),
@@ -234,13 +241,15 @@ extension ProfileFilterAndMenus on ProfilePageController {
         AppChoiceOption(
             value: ProfilePostFilter.original,
             label: strings.profileOriginalPosts),
-        if (!widget.embedded)
-          AppChoiceOption(
-              value: ProfilePostFilter.liked, label: strings.profileLikedPosts),
       ],
       onChanged: selectPostFilter,
     );
   }
+
+  void openLikedPosts() => Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => ProfileLikedPostsPage(
+            uid: widget.uid, getJson: sessionJson, detailApi: detailApi),
+      ));
 
   void openProfileSearch() =>
       Navigator.of(context).push<void>(MaterialPageRoute(

@@ -77,6 +77,19 @@ Future<void> waitReadingReady(WidgetTester tester) async {
 }
 
 void main() {
+  test('legacy liked snapshots cannot resume in the main profile feed', () {
+    final snapshot = ProfileReadingEntry(
+        scope: 'feed',
+        section: 'feed',
+        originalOnly: false,
+        position: const ReadingPosition(id: 'post:1', leading: 0, pixels: 200),
+        page: const ProfileSectionPage(
+            posts: [WeiboPost(id: '1', author: '作者', text: '正文')])).toJson();
+    expect(ProfileReadingEntry.fromJson(snapshot), isNotNull);
+    expect(ProfileReadingEntry.fromJson({...snapshot, 'postFilter': 'liked'}),
+        isNull);
+  });
+
   // Each fixture uses the same viewer and author with different server data.
   tearDown(ProfileMemoryCache.clear);
 
