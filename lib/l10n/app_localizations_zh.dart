@@ -139,6 +139,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get profileOriginalPosts => '原创微博';
 
   @override
+  String get profileLikedPosts => '赞过的微博';
+
+  @override
   String get profileSearchReposts => '转发';
 
   @override

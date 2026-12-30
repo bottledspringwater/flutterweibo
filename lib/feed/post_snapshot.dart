@@ -398,7 +398,9 @@ WeiboPost reconcilePostMedia(WeiboPost post, WeiboPost? fallback) {
     if (post.retweet case final quote?)
       'retweet': postToSnapshot(reconcilePostMedia(quote, fallback.retweet)),
   };
-  final maxTotal = math.max(post.totalMediaCount, fallback.totalMediaCount);
+  final maxTotal = media.items.length >= 9
+      ? math.max(post.totalMediaCount, fallback.totalMediaCount)
+      : (post.picNum ?? 0);
   if (maxTotal > media.items.length) {
     snapshot['picNum'] = maxTotal;
   } else {
@@ -443,8 +445,10 @@ Map<String, dynamic> reconcilePostMediaSnapshots(
   final incoming = _mediaFromSnapshot(current);
   final media = _reconcileMedia(incoming, _mediaFromSnapshot(previous),
       truncated: (integer(current['picNum']) ?? 0) > incoming.items.length);
-  final total = math.max(
-      integer(current['picNum']) ?? 0, integer(previous['picNum']) ?? 0);
+  final currentTotal = integer(current['picNum']) ?? 0;
+  final total = media.items.length >= 9
+      ? math.max(currentTotal, integer(previous['picNum']) ?? 0)
+      : currentTotal;
   return {
     ..._mediaToSnapshot(media),
     if (total > media.items.length) 'picNum': total,

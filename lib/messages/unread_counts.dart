@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
+
 import 'chat_api.dart' show ChatUnreadSummary;
 import 'notifications/notification_types.dart';
 import '../l10n/copy.dart';
@@ -68,8 +70,12 @@ class UnreadCounts {
         NotificationKind.groups: groups
       };
 
+  // A reused inbox result can have two missing raw counts and no new fetch.
   bool get _supplemented =>
-      inboxFetched || rawDirect != null || rawGroups != null;
+      inboxFetched ||
+      mutedSignature != null ||
+      rawDirect != null ||
+      rawGroups != null;
 
   // Reusing a foreground result must not subtract muted conversations twice.
   UnreadCounts beforeInboxSupplement() => !_supplemented
@@ -80,7 +86,8 @@ class UnreadCounts {
           chatPreviews: const [],
           inboxFetched: false,
           rawDirect: (null,),
-          rawGroups: (null,));
+          rawGroups: (null,),
+          mutedSignature: (null,));
 
   NotificationInboxBaseline? nextInboxBaseline(
       NotificationInboxBaseline? previous) {
@@ -93,8 +100,9 @@ class UnreadCounts {
       mutedSignature:
           mutedSignature ?? (inboxFetched ? '' : previous?.mutedSignature),
       lastInboxReadAtMs: inboxFetched
-          ? DateTime.now().millisecondsSinceEpoch
+          ? (previous?.clock?.call() ?? clock.now()).millisecondsSinceEpoch
           : previous?.lastInboxReadAtMs ?? 0,
+      clock: previous?.clock,
     );
   }
 

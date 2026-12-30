@@ -369,7 +369,10 @@ mixin UnreadNotificationCoordinator
                     }
                   }),
               current: mask);
-        } catch (_) {}
+        } catch (error) {
+          if (error is FeedException && error.rateLimited) return;
+        }
+        if (desktopTransport.isRateLimited) return;
       }
       await Future<void>.delayed(const Duration(milliseconds: 300));
       if (!current() ||

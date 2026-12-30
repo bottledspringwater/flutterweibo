@@ -12,6 +12,7 @@ import 'package:flutterweibo/session/login_diagnostics.dart';
 import 'package:flutterweibo/session/page/login_diagnostics_sheet.dart';
 import 'package:flutterweibo/session/page/session_status_widgets.dart';
 import 'package:flutterweibo/session/page/session_web_view.dart';
+import 'package:flutterweibo/session/request_scheduler.dart';
 import 'package:flutterweibo/session/web_session.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
 import 'package:flutterweibo/ui/app_ui.dart';
@@ -40,6 +41,8 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
   InAppWebViewController? _web;
   double _progress = 0;
   Timer? _checkTimer;
+  late final RequestScheduler _loginRequests;
+  RequestScheduler? _ownerRequests;
   bool _checkingLogin = false;
   bool _recheckLogin = false;
   bool _foreground = true;
@@ -94,6 +97,29 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
   }
 
   Future<void> _prepare() async {
+    // beginWebFlow temporarily hides the active cookie fingerprint.
+    final uid = widget.expectedUid;
+    final owner = uid == null || uid.isEmpty
+        ? null
+        : widget.session.requestScope?.forRenewal(uid);
+    _ownerRequests = owner;
+    _loginRequests = owner != null && widget.session.loginFingerprint == null
+        ? owner
+        : widget.session.requests;
+    final paused = await _loginRequests.hasServerPause() ||
+        (owner != null &&
+            owner != _loginRequests &&
+            await owner.hasServerPause());
+    if (paused && owner != null && owner != _loginRequests) {
+      if (owner.remainingServerPause != null) _loginRequests.inherit(owner);
+      owner.inherit(_loginRequests);
+    }
+    if (!mounted) return;
+    if (paused) {
+      setState(
+          () => _navigationError.value = Copy.weiboRateLimitedTryAgainLater);
+      return;
+    }
     _ownsFlow = true;
     await widget.session.beginWebFlow();
     if (!mounted || !_ownsFlow) return;
@@ -208,18 +234,42 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
   bool get _canCheck =>
       _shouldCheck && ModalRoute.of(context)?.isCurrent == true;
 
+  Future<void> _persistLoginPause() async {
+    final owner = _ownerRequests;
+    if (owner != null && owner != _loginRequests) owner.inherit(_loginRequests);
+    await _loginRequests.persisted;
+    if (owner != null && owner != _loginRequests) await owner.persisted;
+  }
+
   Future<bool> _verifyLogin() async {
     if (!_canCheck) return false;
+    if (await _loginRequests.hasServerPause()) {
+      await _persistLoginPause();
+      if (_canCheck)
+        setState(() => _pageError = Copy.weiboRateLimitedTryAgainLater);
+      return false;
+    }
+    if (!_canCheck) return false;
+    if (_pageError == Copy.weiboRateLimitedTryAgainLater) {
+      setState(() => _pageError = null);
+    }
     final landing = _isWebImLandingOnDesktop;
     final webIm = _verifyWebIm && !landing;
     final verified = await verifyWebSessionLogin(
       web: _web!,
       loginScript: _loginScript!,
+      requests: _loginRequests,
       site: landing ? WeiboSite.desktop : widget.session.site,
       verifyWebIm: _verifyWebIm,
       webIm: webIm,
       expectedUid: widget.expectedUid,
     );
+    if (_loginRequests.remainingServerPause != null) {
+      await _persistLoginPause();
+      if (_canCheck)
+        setState(() => _pageError = Copy.weiboRateLimitedTryAgainLater);
+      return false;
+    }
     if (landing) {
       if (verified && _canCheck) {
         _returnedToWebIm = true;
@@ -263,7 +313,9 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     // A covered Flutter route may return without a WebView navigation or app
     // lifecycle event. Keep a cheap timer, but send no requests while covered.
     if (_shouldCheck && !_desktopLoginComplete) {
-      _checkTimer = Timer(const Duration(seconds: 5), _checkLogin);
+      _checkTimer = Timer(
+          _loginRequests.remainingServerPause ?? const Duration(seconds: 5),
+          _checkLogin);
     }
   }
 
@@ -316,7 +368,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
 
   void _retryNavigation() {
     final web = _web;
-    if (web == null) return;
+    if (web == null || _loginRequests.remainingServerPause != null) return;
     if (_navigationError.value == null) {
       unawaited(web.reload());
     } else {
@@ -333,8 +385,11 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     }
   }
 
-  void _navigationFailed({int? status}) {
+  void _navigationFailed({int? status, Map<String, String>? headers}) {
     if (!mounted || !_ownsFlow) return;
+    final limited = _loginRequests.observeWebViewLimit(status, headers) ||
+        _loginRequests.remainingServerPause != null;
+    if (limited) unawaited(_persistLoginPause());
     _cancelCheckTimer();
     _login.invalidate();
     DiagnosticLog.app.record(
@@ -344,8 +399,14 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     );
     setState(() {
       _pageLoaded = false;
-      if (status == 403) _navigationForbidden = true;
-      if (status != null || _navigationError.value == null) {
+      if (limited) {
+        _web = null;
+        _navigationForbidden = false;
+        _navigationError.value = Copy.weiboRateLimitedTryAgainLater;
+      } else if (status == 403) {
+        _navigationForbidden = true;
+      }
+      if (!limited && (status != null || _navigationError.value == null)) {
         _navigationError.value = Copy.unableToLoadTheLoginPageReturn;
       }
     });
@@ -369,7 +430,18 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     );
   }
 
+  bool get _loginBlocked =>
+      _navigationError.value == Copy.weiboRateLimitedTryAgainLater;
+
   Widget _buildLoginContent(BuildContext context) {
+    if (_loginBlocked) {
+      return LoginResultCard(
+        icon: Icons.schedule_rounded,
+        message: Copy.weiboRateLimitedTryAgainLater,
+        actionLabel: Copy.back,
+        onAction: () => Navigator.of(context).maybePop(),
+      );
+    }
     if (!_webReady) return const SizedBox.expand();
     if (_desktopLoginComplete) {
       return LoginResultCard(
@@ -473,7 +545,9 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
                 ),
               IconButton(
                 tooltip: ui(context, Copy.reloadPage),
-                onPressed: _web == null || _desktopLoginComplete
+                onPressed: _web == null ||
+                        _desktopLoginComplete ||
+                        _pageError == Copy.weiboRateLimitedTryAgainLater
                     ? null
                     : _retryNavigation,
                 icon: const Icon(Icons.refresh_rounded),
@@ -485,7 +559,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (!_desktopLoginComplete)
+                if (!_desktopLoginComplete && !_loginBlocked)
                   SessionLoginStatusBanner(
                     login: _login,
                     expectsSameAccount: widget.expectedUid != null,

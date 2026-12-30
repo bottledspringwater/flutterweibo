@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
+
 import 'package:flutter_inappwebview/flutter_inappwebview.dart'
     show InAppWebViewController;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart' as web
@@ -16,6 +18,8 @@ import 'package:flutterweibo/feed/latest_timeline.dart';
 import 'package:flutterweibo/feed/post_snapshot.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
 import 'package:flutterweibo/messages/chat_api.dart';
+import 'package:flutterweibo/messages/messages_api.dart';
+import 'package:flutterweibo/messages/unread_counts.dart';
 import 'package:flutterweibo/messages/chat_remote_api.dart';
 import 'package:flutterweibo/messages/chat/chat_outbox_store.dart';
 import 'package:flutterweibo/profile/subscription_feed.dart';
@@ -84,6 +88,10 @@ class _MockHttpClient implements HttpClient {
       _MockHttpRequest(url, respond(url));
 
   @override
+  Future<HttpClientRequest> postUrl(Uri url) async =>
+      _MockHttpRequest(url, respond(url));
+
+  @override
   void close({bool force = false}) {}
 
   @override
@@ -94,6 +102,9 @@ class _MockHttpRequest implements HttpClientRequest {
   _MockHttpRequest(this.url, this.response);
   final Uri url;
   final Object? response;
+
+  @override
+  void write(Object? value) {}
 
   @override
   bool followRedirects = false;
@@ -176,7 +187,7 @@ class _MemoryTimelineStore extends ReadingStore {
   @override
   Future<Map<String, dynamic>> loadSharedSnapshot(
           String uid, String key) async =>
-      {};
+      key.startsWith('message:') ? {'rows': []} : {};
 
   @override
   Future<void> saveSharedSnapshot(
@@ -210,7 +221,17 @@ class _LaggingChromiumStore extends RestorableStore {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  for (final mode in ['same', 'other', 'limit', 'recover']) {
+  for (final mode in [
+    'same',
+    'other',
+    'limit',
+    'recover',
+    'parallelLimit',
+    'boardLimit',
+    'readLimit',
+    'allReadLimit',
+    'mobileReadLimit'
+  ]) {
     testWidgets('home feeds isolate accounts and cursors ($mode)',
         (tester) async {
       FlutterSecureStorage.setMockInitialValues({});
@@ -241,11 +262,26 @@ void main() {
 
       final uid = mode == 'other' ? '456' : '123';
       final calls = <String>[];
+      var simulatePause = false;
       Object? respond(Uri uri) {
         final path = uri.path;
         calls.add(
             '$path/${uri.queryParameters['list_id'] ?? uri.queryParameters['max_id'] ?? ''}');
         if (path == '/ajax/statuses/config') return {'ok': 1, 'data': uid};
+        if (path == '/ajax/message/remind') {
+          if (mode == 'mobileReadLimit') {
+            // Only the mobile scheduler is throttled; desktop stays usable.
+            mobile.requests.noteRateLimit(null, true);
+            return {'ok': 1};
+          }
+          return {'ok': 0, 'msg': '请求频繁'};
+        }
+        if (simulatePause && path.startsWith('/ajax/feed/')) {
+          // A concurrent desktop request has signalled a pause while this
+          // request returns an ordinary error.
+          desktop.requests.noteRateLimit(null, true);
+          return {'ok': 0};
+        }
         if ([
           '/ajax/feed/unreadfriendstimeline',
           '/ajax/feed/friendstimeline',
@@ -289,6 +325,49 @@ void main() {
         }
 
         calls.clear();
+        if (mode == 'parallelLimit' || mode == 'boardLimit') {
+          simulatePause = true;
+          await state.boardFeed(mode == 'boardLimit' ? 7 : 2).refresh();
+          await tester.pumpAndSettle();
+          expect(desktop.requests.isRateLimited, isTrue);
+          expect(
+              calls.where((s) =>
+                  s.startsWith('/feed/') || s.startsWith('/api/config/list')),
+              isEmpty);
+          await tester.pumpWidget(const SizedBox());
+          return;
+        }
+        if (mode == 'readLimit' ||
+            mode == 'allReadLimit' ||
+            mode == 'mobileReadLimit') {
+          state.unread = const UnreadCounts(
+              comments: 1, likes: 0, mentions: 0, direct: 0, groups: 0);
+          if (mode == 'readLimit') {
+            state.onNotificationCategorySynced(
+                MessageKind.comments, CommentCategory.received);
+            await tester.pump(const Duration(milliseconds: 2500));
+          } else {
+            bool? result;
+            unawaited(state.markNotificationsRead().then((value) {
+              result = value;
+            }));
+            for (var i = 0; i < 10 && result == null; i++) {
+              await tester.pump(const Duration(milliseconds: 200));
+            }
+            expect(result, isFalse);
+            if (mode == 'mobileReadLimit') {
+              expect(desktop.requests.isRateLimited, isFalse);
+              expect(mobile.requests.isRateLimited, isTrue);
+            }
+          }
+          await tester.pump(const Duration(milliseconds: 350));
+          expect(calls.where((s) => s.startsWith('/ajax/message/remind')),
+              hasLength(mode == 'mobileReadLimit' ? 2 : 1));
+          expect(
+              calls.where((s) => s.startsWith('/api/remind/unread')), isEmpty);
+          await tester.pumpWidget(const SizedBox());
+          return;
+        }
         await state.feeds[2].refresh();
         await tester.pumpAndSettle();
         final following = state.feeds[2].posts.map((e) => e.text).toList();
@@ -299,13 +378,17 @@ void main() {
         final latestVisible = state.feeds[3].posts.map((e) => e.text).toList();
 
         if (mode == 'recover') {
-          await desktop.requests.clearRateLimit();
           calls.clear();
-          if (state.feeds[3].canFillGap('88')) {
-            await state.feeds[3].fillGap('88');
-          } else {
-            await state.feeds[3].loadMore();
-          }
+          await withClock(
+              Clock.fixed(clock.now().add(const Duration(minutes: 11))),
+              () async {
+            expect(desktop.requests.isRateLimited, isFalse);
+            if (state.feeds[3].canFillGap('88')) {
+              await state.feeds[3].fillGap('88');
+            } else {
+              await state.feeds[3].loadMore();
+            }
+          });
           await tester.pumpAndSettle();
           expect(
             calls.any((p) => p.startsWith('/ajax/feed/friendstimeline/499')),
@@ -317,6 +400,80 @@ void main() {
         if (mode == 'limit') expect(latestVisible, isNot(contains('mobile')));
         await tester.pumpWidget(const SizedBox());
       }, createHttpClient: (_) => _MockHttpClient(respond));
+    });
+  }
+
+  test('restoring without cookies checks only the expected account pause',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('sso-cold-');
+    addTearDown(() => dir.delete(recursive: true));
+    RequestScope scope(String? key) => RequestScope(() => key,
+        scopePrefix: 'desktop', directory: () async => dir);
+    final previous = scope('first')..verified('11');
+    previous.current.noteRateLimit(null, true);
+    await previous.current.persisted;
+    final mobile = WebSession();
+    final desktop =
+        WebSession(requestScope: scope(null), site: WeiboSite.desktop);
+    final attempts = <String>[];
+    final renew = SilentSsoRenewer(
+      mobileSession: mobile,
+      desktopSession: desktop,
+      ssoVault: SsoCookieVault(),
+      runAttempt: (_, uid) async {
+        attempts.add(uid);
+        return true;
+      },
+    );
+    addTearDown(() {
+      renew.dispose();
+      mobile.dispose();
+      desktop.dispose();
+    });
+    expect(await renew.renewDesktop('11'), isFalse);
+    expect(await renew.renewDesktop('22'), isTrue);
+    expect(attempts, ['22']);
+    await withClock(Clock.fixed(clock.now().add(const Duration(minutes: 2))),
+        () async {
+      expect(await renew.renewDesktop('11'), isTrue);
+    });
+    expect(attempts, ['22', '11']);
+  });
+
+  for (final restart in [false, true]) {
+    test('SSO skips a server pause (restart=$restart)', () async {
+      final dir = await Directory.systemTemp.createTemp('sso-pause-');
+      addTearDown(() => dir.delete(recursive: true));
+      RequestScope makeScope(String cookie) => RequestScope(
+            () => cookie,
+            scopePrefix: 'desktop',
+            directory: () async => dir,
+          )..verified('11');
+      final scope = makeScope('first');
+      scope.current.noteRateLimit(null, true);
+      await scope.current.persisted;
+      final mobile = WebSession();
+      final desktop = WebSession(
+          requestScope: restart ? makeScope('second') : scope,
+          site: WeiboSite.desktop);
+      var attempts = 0;
+      final renew = SilentSsoRenewer(
+        mobileSession: mobile,
+        desktopSession: desktop,
+        ssoVault: SsoCookieVault(),
+        runAttempt: (_, __) async {
+          attempts++;
+          return true;
+        },
+      );
+      addTearDown(() {
+        renew.dispose();
+        mobile.dispose();
+        desktop.dispose();
+      });
+      expect(await renew.renewDesktop('11'), isFalse);
+      expect(attempts, 0);
+      expect(desktop.requests.isRateLimited, isTrue);
     });
   }
 
@@ -432,7 +589,8 @@ void main() {
       final fresh = makeScope().current;
       await expectLater(
         fresh.acquire(checkCurrent: () {}),
-        throwsA(isA<FeedException>().having((e) => e.rateLimited, 'limit', true)),
+        throwsA(
+            isA<FeedException>().having((e) => e.rateLimited, 'limit', true)),
       );
     });
   }
@@ -480,7 +638,8 @@ void main() {
       final timeline = LatestTimeline()
         ..refresh(FeedPage(posts: [post(10), post(9)]))
         ..refresh(FeedPage(
-            posts: [post(30), post(29)], next: const FeedCursor({'max_id': '28'})));
+            posts: [post(30), post(29)],
+            next: const FeedCursor({'max_id': '28'})));
       expect(timeline.remove(id), isTrue);
       final restored = LatestTimeline()..restore(timeline.snapshot());
       expect(
@@ -489,7 +648,8 @@ void main() {
   }
 
   for (final count in [1, 7]) {
-    test('SpecialFollowCache reuses /ajax/profile/info across rebuild (n=$count)',
+    test(
+        'SpecialFollowCache reuses /ajax/profile/info across rebuild (n=$count)',
         () async {
       SpecialFollowCache.clear();
       addTearDown(SpecialFollowCache.clear);
@@ -554,7 +714,8 @@ void main() {
     });
   }
 
-  test('SsoCookieVault captureFromNative preserves stored SSO backup when native jar is evicted',
+  test(
+      'SsoCookieVault captureFromNative preserves stored SSO backup when native jar is evicted',
       () async {
     final port = _FakePort();
     final backup = MemoryBackup();
@@ -582,7 +743,8 @@ void main() {
     expect(await vault.readStored(), isEmpty);
   });
 
-  test('WebSession cold start prefers encrypted SUB backup over visitor native SUB and keeps unexpired expiry',
+  test(
+      'WebSession cold start prefers encrypted SUB backup over visitor native SUB and keeps unexpired expiry',
       () async {
     final futureMs =
         DateTime.now().add(const Duration(days: 14)).millisecondsSinceEpoch;
@@ -614,7 +776,8 @@ void main() {
     expect(backup.cookies.single.expiresDate, futureMs);
   });
 
-  test('transient SSO renewal failure keeps AccountSession unavailable without 10-min lockout and recovers via SavedAccountsStore',
+  test(
+      'transient SSO renewal failure keeps AccountSession unavailable without 10-min lockout and recovers via SavedAccountsStore',
       () async {
     final port = _FakePort();
     final ssoBackup = MemoryBackup();
@@ -633,7 +796,10 @@ void main() {
     final expiry =
         DateTime.now().add(const Duration(days: 7)).millisecondsSinceEpoch;
     final oldSub = web.Cookie(
-        name: 'SUB', value: 'old-sub', domain: '.weibo.cn', expiresDate: expiry);
+        name: 'SUB',
+        value: 'old-sub',
+        domain: '.weibo.cn',
+        expiresDate: expiry);
     final ssoTicket = web.Cookie(
         name: 'LT',
         value: 'saved-lt',
@@ -658,7 +824,8 @@ void main() {
       ssoVault: vault,
       allowInTests: true,
       restoreSavedSso: (uid) async {
-        final match = (await savedStore.load()).where((a) => a.uid == uid).first;
+        final match =
+            (await savedStore.load()).where((a) => a.uid == uid).first;
         await vault.restoreToNative(match.ssoCookies);
         restoredFromSaved = true;
       },
@@ -768,7 +935,9 @@ void main() {
         contains('LT=saved-lt'),
       );
       await tester.pumpWidget(const SizedBox());
-    }, createHttpClient: (_) => _MockHttpClient((_) => throw const SocketException('offline')));
+    },
+        createHttpClient: (_) =>
+            _MockHttpClient((_) => throw const SocketException('offline')));
   });
 }
 

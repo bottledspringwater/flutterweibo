@@ -5,6 +5,8 @@ import '../reading/reading_store.dart';
 import 'profile_cache.dart';
 import 'profile_sections.dart';
 
+enum ProfilePostFilter { all, original, liked }
+
 class ProfileReadingEntry {
   const ProfileReadingEntry(
       {required this.scope,
@@ -12,7 +14,11 @@ class ProfileReadingEntry {
       required this.originalOnly,
       required this.position,
       required this.page,
-      this.filter});
+      this.filter,
+      ProfilePostFilter? postFilter})
+      : postFilter = postFilter ??
+            (originalOnly ? ProfilePostFilter.original : ProfilePostFilter.all);
+  final ProfilePostFilter postFilter;
   final String scope, section;
   final String? filter;
   final bool originalOnly;
@@ -23,6 +29,7 @@ class ProfileReadingEntry {
         'section': section,
         'filter': filter,
         'original': originalOnly,
+        if (postFilter == ProfilePostFilter.liked) 'postFilter': 'liked',
         'position': position.toJson(),
         'page': ProfileCache.encodePage(page),
       };
@@ -39,6 +46,8 @@ class ProfileReadingEntry {
           section: p['section'] as String,
           filter: p['filter'] as String?,
           originalOnly: p['original'] == true,
+          postFilter:
+              p['postFilter'] == 'liked' ? ProfilePostFilter.liked : null,
           position: position,
           page: page);
     } catch (_) {

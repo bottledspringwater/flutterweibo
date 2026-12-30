@@ -14,7 +14,6 @@ import 'webim_transport.dart';
 import 'webim_models.dart';
 
 const _maxResponseBytes = 8 * 1024 * 1024;
-const _throttleStatuses = {418, 429, 432};
 
 /// Wraps one transport operation in a diagnostic span.
 Future<T> webImOperation<T>(DiagnosticLog diagnostics, DiagnosticEvent event,
@@ -135,10 +134,19 @@ class WebImRequestExecutor {
       final authRejected = httpStatus == 401 ||
           (!write && httpStatus == 403) ||
           (httpStatus >= 300 && httpStatus < 400);
-      if (_throttleStatuses.contains(httpStatus)) {
-        gate.noteRateLimit(serverDelay(response));
+      final noted = gate.observeHttpLimit(response);
+      if (noted && httpStatus != 200) {
         authority.cachedIdentity = null;
-      } else if (authRejected) {
+        response.listen(null).cancel().ignore();
+        await authority.guard(context, uri);
+        throw FeedException(Copy.weiboRateLimitedTryAgainLater,
+            rateLimited: true,
+            kind: FeedErrorKind.rateLimited,
+            httpStatus: httpStatus,
+            endpoint: safePath,
+            source: 'webim');
+      }
+      if (authRejected) {
         authority.cachedIdentity = null;
         session.reportAuthenticationRejection(context.generation);
       }
@@ -161,7 +169,7 @@ class WebImRequestExecutor {
         throw const FormatException();
       }
       if (restrictedResponse(decoded, webIm: true)) {
-        gate.noteRateLimit(serverDelay(response));
+        if (!noted) gate.noteRateLimit(null, true);
         authority.cachedIdentity = null;
         throw FeedException(Copy.weiboRateLimitedTryAgainLater,
             rateLimited: true,
@@ -336,17 +344,7 @@ class WebImRequestExecutor {
             endpoint: safePath,
             source: 'webim');
       }
-      gate.noteRateLimit(serverDelay(response));
-    }
-    if (_throttleStatuses.contains(status)) {
-      throw FeedException(
-        Copy.weiboRateLimitedTryAgainLater,
-        rateLimited: true,
-        kind: FeedErrorKind.rateLimited,
-        httpStatus: status,
-        endpoint: safePath,
-        source: 'webim',
-      );
+      gate.noteRateLimit(null, true);
     }
     if (status >= 500) {
       throw FeedException(

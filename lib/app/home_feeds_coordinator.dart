@@ -171,6 +171,7 @@ mixin HomeFeedsCoordinator
       if (latest ||
           cursor != null ||
           changed(error) ||
+          desktopTransport.isRateLimited ||
           (error is FeedException && error.rateLimited) ||
           !_mobileOwnerCurrent(uid, mobile) ||
           !mobileSession.hasCookies ||
@@ -180,7 +181,8 @@ mixin HomeFeedsCoordinator
       try {
         return await fetchMobileFollowing();
       } catch (mobileError) {
-        if (changed(mobileError)) rethrow;
+        if (changed(mobileError) ||
+            (mobileError is FeedException && mobileError.rateLimited)) rethrow;
         // Preserve the desktop error if both sources fail.
       }
       rethrow;
@@ -263,9 +265,8 @@ mixin HomeFeedsCoordinator
                   board.key != 'super-topic' &&
                   cursor == null &&
                   !changed &&
-                  !(error is FeedException &&
-                      error.rateLimited &&
-                      persistent) &&
+                  !desktopTransport.isRateLimited &&
+                  !(error is FeedException && error.rateLimited) &&
                   mounted &&
                   !changingSession &&
                   accountSession.isLoggedIn &&
@@ -280,6 +281,8 @@ mixin HomeFeedsCoordinator
                       await api.fetchMobileFallback(board, null, uid: uid);
                   checkOwner();
                   return page;
+                } on FeedException catch (mobileError) {
+                  if (mobileError.rateLimited) rethrow;
                 } catch (_) {
                   // Preserve the desktop error if mobile fallback also fails.
                 }

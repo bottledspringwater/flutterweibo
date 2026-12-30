@@ -48,6 +48,7 @@
   "notificationsMarkReadFailed": "未能全部标为已读，请重试。",
   "profileAllPosts": "全部微博",
   "profileOriginalPosts": "原创微博",
+  "profileLikedPosts": "赞过的微博",
   "profileSearchReposts": "转发",
   "profileSearchTextOnly": "纯文字",
   "profileSearchImages": "含图片",

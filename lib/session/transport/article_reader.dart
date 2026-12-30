@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:html/dom.dart' as dom;
@@ -11,7 +12,6 @@ import 'package:html/parser.dart' as html;
 
 import '../../feed/feed_data.dart';
 import '../../performance/fast_patterns.dart';
-import '../request_scheduler.dart';
 import '../weibo_site.dart';
 import 'transport_connection.dart';
 import 'transport_policy.dart';
@@ -64,7 +64,8 @@ extension TransportArticleReads on TransportConnection {
       var shouldTryDetailJson = false;
       String? fallbackHtml;
       for (var redirects = 0; redirects <= 2; redirects++) {
-        if (session.generation != generation) return null;
+        if (session.generation != generation || coordinator.isRateLimited)
+          return null;
         final request = await openRequest(client.getUrl(target), generation);
         request.headers.set(HttpHeaders.userAgentHeader, userAgent);
         request.headers.set(HttpHeaders.acceptHeader,
@@ -79,11 +80,14 @@ extension TransportArticleReads on TransportConnection {
         if (sentCookies) {
           request.headers.set(HttpHeaders.cookieHeader, cookieHeader);
         }
-        final response = await closeRequest(request);
-        if (hardRateStatuses.contains(response.statusCode)) {
-          coordinator.noteRateLimit(serverDelay(response));
+        if (coordinator.isRateLimited) {
+          request.abort();
+          return null;
         }
-        if (session.generation != generation) {
+        final response = await closeRequest(request);
+        final limited = coordinator.scheduler.observeHttpLimit(response);
+        if (session.generation != generation ||
+            (limited && response.statusCode != 200)) {
           discardResponse(response);
           return null;
         }
@@ -105,7 +109,7 @@ extension TransportArticleReads on TransportConnection {
         if (response.statusCode != 200 ||
             response.headers.contentType?.mimeType != 'text/html') {
           discardResponse(response);
-          shouldTryDetailJson = !hardRateStatuses.contains(response.statusCode);
+          shouldTryDetailJson = true;
           break;
         }
         final body = await readBody(response, limit: _articleBodyLimit);
@@ -185,22 +189,52 @@ extension TransportArticleReads on TransportConnection {
         if (cookie.isNotEmpty) {
           request.headers.set(HttpHeaders.cookieHeader, cookie);
         }
+        if (coordinator.isRateLimited) {
+          request.abort();
+          return null;
+        }
         final response = await closeRequest(request);
+        final limited = coordinator.scheduler.observeHttpLimit(response);
+        if (limited && response.statusCode != 200) {
+          discardResponse(response);
+          return null;
+        }
         if (cookie.isNotEmpty && session.generation == generation) {
           _checkArticleAuth(response, target, generation);
-        }
-        if (hardRateStatuses.contains(response.statusCode)) {
-          discardResponse(response);
-          coordinator.noteRateLimit(serverDelay(response));
-          return null;
         }
         if (session.generation != generation || response.statusCode != 200) {
           discardResponse(response);
         } else {
           final body = await readBody(response, limit: _articleBodyLimit);
           if (session.generation != generation) return null;
-          final data = body != null && body.trimLeft().startsWith('{')
-              ? articleDetailData(body)
+          Object? decoded;
+          if (body != null && body.trimLeft().startsWith('{')) {
+            try {
+              decoded = jsonDecode(body);
+            } on FormatException {
+              decoded = null;
+            }
+          }
+          if (decoded is Map<String, dynamic>) {
+            final code = decoded['code'];
+            final restricted = restrictedResponse(decoded) ||
+                (decoded['errno'] == null &&
+                    decoded['error_code'] == null &&
+                    decoded['ok'] == null &&
+                    code != null &&
+                    code != 100000 &&
+                    code != '100000' &&
+                    restrictedResponse(
+                        <String, dynamic>{...decoded, 'error_code': code}));
+            if (restricted) {
+              if (!limited) coordinator.noteRateLimit(null, true);
+              return null;
+            }
+          }
+          final data = decoded is Map<String, dynamic> &&
+                  (decoded['code'] == '100000' || decoded['code'] == 100000) &&
+                  decoded['data'] is Map
+              ? asMap(decoded['data'])
               : null;
           final content = data?['content'];
           if (data != null &&
@@ -211,6 +245,7 @@ extension TransportArticleReads on TransportConnection {
             coordinator.noteSuccess();
             return body;
           }
+          if (limited) return null;
         }
       } on FormatException {
         // A gate can return HTML even for a JSON request.

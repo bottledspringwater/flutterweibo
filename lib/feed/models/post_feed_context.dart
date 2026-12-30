@@ -3,6 +3,7 @@ import 'weibo_primitives_and_text.dart';
 
 final _archiveDateTitle = RegExp(r'^\d{4}年(?:\d{1,2}月)?$|^\d{1,2}月$');
 final _userinfoUidPattern = RegExp(r'(?:^|[?&/])uid=(\d+)(?:$|[&#])');
+final _likedContextTitle = RegExp(r'赞过的微博|赞了这条微博');
 const _adLabels = {'广告', '推广', '热推', '品牌推广', '商业推广'};
 const _otherTitles = {
   '置顶',
@@ -131,12 +132,13 @@ PostFeedContext? parsePostFeedContext(Map<String, dynamic> json,
   final user = asMap(json['user']);
   final authorUid = (user['idstr'] ?? user['id'])?.toString();
   final visible = asMap(json['visible']);
-  if (isWeiboCommercialAd(json) ||
-      weiboFlag(json['can_edit']) == true ||
-      (viewerUid != null && authorUid == viewerUid) ||
-      (integer(visible['type']) ?? 0) != 0) return null;
   final title = asMap(json['title']);
   final label = _text(title['text'] ?? json['mblogtypename']);
+  final isLikedContext = _likedContextTitle.hasMatch(label);
+  if (isWeiboCommercialAd(json) ||
+      (weiboFlag(json['can_edit']) == true && !isLikedContext) ||
+      (viewerUid != null && authorUid == viewerUid && !isLikedContext) ||
+      (integer(visible['type']) ?? 0) != 0) return null;
   final second = weiboFlag(json['is_second_attention']) == true;
   if (label.isNotEmpty &&
       !_otherTitles.contains(label) &&
@@ -146,7 +148,7 @@ PostFeedContext? parsePostFeedContext(Map<String, dynamic> json,
       !_adLabels.contains(label)) {
     final (uid, name) = _target(title);
     return PostFeedContext(
-        kind: second || uid != null
+        kind: second || uid != null || isLikedContext
             ? PostFeedContextKind.socialContext
             : PostFeedContextKind.recommended,
         label: label,

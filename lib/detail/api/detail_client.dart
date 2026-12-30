@@ -176,10 +176,19 @@ class PostDetailApi {
         favorited = desktop.favorited ?? favorited;
       }
     }
+    final dropPhantomPicNum =
+        (!mobile.hasTruncatedMedia && post.hasTruncatedMedia) ||
+            (!stopExtras &&
+                !skipDesktop &&
+                post.mediaItems.length < 9 &&
+                post.hasTruncatedMedia);
     favorited ??= initial?.favorited;
-    if (post.favorited != favorited || post.favoritedObservedAt != null) {
+    if (dropPhantomPicNum ||
+        post.favorited != favorited ||
+        post.favoritedObservedAt != null) {
       post = postFromSnapshot({
         ...postToSnapshot(post),
+        if (dropPhantomPicNum) 'picNum': null,
         'favorited': favorited,
         'favoritedObservedAt': null,
       }, createdAt: post.createdAt);

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io' as io;
+import 'package:clock/clock.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../feed/feed_data.dart';
@@ -187,7 +188,7 @@ class NotificationUnreadReader {
     final currentSig =
         NotificationInboxBaseline.signatureForMutedKeys(mutedConversationKeys);
     if (!forceInbox && baseline != null && baseline.lastInboxReadAtMs > 0) {
-      final ageMs = (now ?? baseline.clock?.call() ?? DateTime.now())
+      final ageMs = (now ?? baseline.clock?.call() ?? clock.now())
               .millisecondsSinceEpoch -
           baseline.lastInboxReadAtMs;
       final expired = ageMs >= groupPollInterval.inMilliseconds;
@@ -196,12 +197,22 @@ class NotificationUnreadReader {
       final hasMutedDm = mutedConversationKeys.any((k) => k.startsWith('dm:'));
       final hasMutedGroup =
           mutedConversationKeys.any((k) => k.startsWith('group:'));
+      // Missing counters can trigger several inbox reads on resume. Reuse
+      // only a recent successful read for the same mute settings.
+      final reuseMissingDirect = rawDirect == null &&
+          baseline.lastRawDirect == null &&
+          baseline.directCounter != null &&
+          baseline.mutedSignature == currentSig &&
+          ageMs >= 0 &&
+          ageMs < const Duration(minutes: 1).inMilliseconds &&
+          !expired;
       final needsDirect = wantDirect &&
-          (rawDirect == null ||
-              mutedChanged ||
-              (rawDirect > 0 &&
-                  (rawDirect != baseline.lastRawDirect ||
-                      (hasMutedDm && expired))));
+          (mutedChanged ||
+              (rawDirect == null
+                  ? !reuseMissingDirect
+                  : rawDirect > 0 &&
+                      (rawDirect != baseline.lastRawDirect ||
+                          (hasMutedDm && expired))));
       final needsGroups = wantGroups &&
           (mutedChanged ||
               (rawGroups != null
@@ -212,9 +223,10 @@ class NotificationUnreadReader {
       if (!needsDirect && !needsGroups) {
         // The saved counters already exclude muted conversations.
         if (wantDirect &&
-            rawDirect != null &&
-            rawDirect > 0 &&
-            rawDirect == baseline.lastRawDirect &&
+            (reuseMissingDirect ||
+                (rawDirect != null &&
+                    rawDirect > 0 &&
+                    rawDirect == baseline.lastRawDirect)) &&
             baseline.directCounter != null) {
           counts = counts.withDirect(baseline.directCounter);
         }

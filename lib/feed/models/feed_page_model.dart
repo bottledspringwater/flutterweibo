@@ -37,7 +37,9 @@ class FeedPage {
         }
         final mblog = asMap(item['mblog']);
         if (mblog.isNotEmpty) {
-          collect(mblog);
+          collect(item['title'] != null && mblog['title'] == null
+              ? <String, dynamic>{'title': item['title'], ...mblog}
+              : mblog);
         } else if ((item['id'] != null || item['idstr'] != null) &&
             (item['text'] != null || item['text_raw'] != null)) {
           try {

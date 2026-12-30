@@ -12,7 +12,7 @@ class ProfileSectionsApi {
   ProfileSectionsApi({required this.getJson});
   final Future<Map<String, dynamic>> Function(Uri) getJson;
 
-  static bool _isAccountChanged(Object error) =>
+  static bool isAccountChanged(Object error) =>
       error is FeedException &&
       (error.effectiveKind == FeedErrorKind.accountChanged ||
           error.displayMessage == Copy.yourAccountHasChanged ||
@@ -95,7 +95,7 @@ class ProfileSectionsApi {
               fallback != null &&
               fallback.isNotEmpty)) rethrow;
       if (cursor == null &&
-          !_isAccountChanged(desktopError) &&
+          !isAccountChanged(desktopError) &&
           fallback != null &&
           fallback.isNotEmpty) {
         try {
@@ -106,8 +106,7 @@ class ProfileSectionsApi {
             tagFallbackContainer: true,
           );
         } catch (mobileError) {
-          if (stopsFetch(mobileError) || _isAccountChanged(mobileError))
-            rethrow;
+          if (stopsFetch(mobileError) || isAccountChanged(mobileError)) rethrow;
           if (content.posts.isNotEmpty ||
               content.images.isNotEmpty ||
               content.links.isNotEmpty) {
@@ -132,8 +131,7 @@ class ProfileSectionsApi {
           tagFallbackContainer: true,
         );
       } catch (mobileError) {
-        if (stopsFetch(mobileError) || _isAccountChanged(mobileError))
-          rethrow;
+        if (stopsFetch(mobileError) || isAccountChanged(mobileError)) rethrow;
       }
     }
     return desktopPage;
@@ -169,7 +167,7 @@ class ProfileSectionsApi {
               }
             }
           } catch (error) {
-            if (stopsFetch(error) || _isAccountChanged(error)) rethrow;
+            if (stopsFetch(error) || isAccountChanged(error)) rethrow;
           }
         }
         try {
@@ -178,7 +176,7 @@ class ProfileSectionsApi {
           content.collect(data['list']);
           return content.page(_pageNext(data['list'], page, cursor));
         } catch (error) {
-          if (stopsFetch(error) || _isAccountChanged(error)) rethrow;
+          if (stopsFetch(error) || isAccountChanged(error)) rethrow;
           if (cursor == null &&
               (section.fallbackContainer?.isEmpty ?? true) &&
               (content.posts.isNotEmpty ||
@@ -198,12 +196,18 @@ class ProfileSectionsApi {
             'since_id': cursor!.parameters['since_id']!,
         });
         content.collect(data['list']);
+        final rows = data['list'];
+        if (rows is! List ||
+            (rows.isNotEmpty &&
+                content.posts.isEmpty &&
+                rows.any((r) =>
+                    integer(asMap(r)['deleted']) != 1 &&
+                    !isWeiboCommercialAd(asMap(r))))) {
+          throw const FeedException(Copy.noUsableContentReturnedTryAgainLater);
+        }
         if (weiboFlag(data['bottom_tips_visible']) == true)
           return content.page(null);
         final since = _continuation(data['since_id'], zeroEnds: true);
-        final rows = data['list'];
-        if (rows is! List)
-          throw const FeedException(Copy.noUsableContentReturnedTryAgainLater);
         if (rows.isEmpty && since == null) return content.page(null);
         // Filtered pages may be empty while the server still has older matches.
         if (rows.isEmpty && since == cursor?.parameters['since_id'])

@@ -201,6 +201,13 @@ class WeiboPost {
     final visibilityLabel =
         plainText('${visible['text'] ?? visible['label'] ?? ''}').trim();
     final pinLabel = asMap(json['title'])['text'] ?? json['mblogtypename'];
+    final hasExplicitMediaList = json['pics'] is List ||
+        json['pic_ids'] is List ||
+        json['pic_urls'] is List ||
+        asMap(json['pic_infos']).isNotEmpty ||
+        asMap(json['mix_media_info'])['items'] is List;
+    final canHaveTruncatedAlbum = media.items.length >= 9 ||
+        (!hasExplicitMediaList && media.items.isNotEmpty);
     return WeiboPost(
       id: '${json['idstr'] ?? json['id'] ?? ''}',
       author: '${user['screen_name'] ?? '微博用户'}',
@@ -223,8 +230,10 @@ class WeiboPost {
       source: plainText('${json['source'] ?? ''}'),
       region: normalizeRegion(
           json['region_name'] ?? json['ip_location'] ?? json['region']),
-      picNum: rawPicNum != null && rawPicNum > 0
-          ? math.max(rawPicNum, media.items.length)
+      picNum: canHaveTruncatedAlbum &&
+              rawPicNum != null &&
+              rawPicNum > media.items.length
+          ? rawPicNum
           : null,
       mediaItems: media.items,
       hasStructuredMedia: media.structured,

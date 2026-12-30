@@ -474,6 +474,7 @@ WeiboPost? _supplementNotificationPost(WeiboPost? post, WeiboPost? other) {
     rawTime: post.rawTime.isEmpty ? other.rawTime : post.rawTime,
     source: post.source.isEmpty ? other.source : post.source,
     region: post.region.isEmpty ? other.region : post.region,
+    picNum: media.picNum,
     mediaItems: media.mediaItems,
     hasStructuredMedia: media.hasStructuredMedia,
     article: post.article ?? other.article,

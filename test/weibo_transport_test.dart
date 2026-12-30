@@ -176,6 +176,7 @@ void main() {
                 .having((e) => e.rateLimited, 'limited', !auth)
                 .having((e) => e.kind, 'kind', kind)));
         expect(rejected, auth ? 1 : 0);
+        await session.requests.clearAuthRateLimit();
         expect(transport.isRateLimited, !auth);
         expect(client.calls, hasLength(1));
       }, createHttpClient: (_) => client);

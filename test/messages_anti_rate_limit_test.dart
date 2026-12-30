@@ -95,8 +95,7 @@ void main() {
     });
   });
 
-  test('batch DM clear stops after first failing batch when offline',
-      () async {
+  test('DM clear stops on the first offline error', () async {
     final paths = <String>[];
     final api = ChatRemoteApi(
       uid: '1',
@@ -120,7 +119,7 @@ void main() {
         )
     ]);
     expect(outcome.attempted, 8);
-    expect(paths, hasLength(2));
+    expect(paths, hasLength(1));
     expect(outcome.cleared, 0);
   });
 

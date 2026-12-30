@@ -135,7 +135,7 @@ class ProfileTabStrip extends StatelessWidget {
               ),
               if (trailing != null || showPinnedControl)
                 Padding(
-                  padding: const EdgeInsetsDirectional.only(start: 6, end: 12),
+                  padding: const EdgeInsetsDirectional.only(start: 4, end: 12),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [

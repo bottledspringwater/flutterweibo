@@ -10,6 +10,7 @@ import '../../search/search_api.dart';
 import '../../session/app_mutation_bus.dart';
 import '../../session/request_scheduler.dart';
 import '../profile_api.dart';
+import '../profile_reading.dart';
 import 'profile_page_controller.dart';
 import 'profile_reading_controller.dart';
 import 'profile_relationship_actions.dart';
@@ -18,7 +19,9 @@ import 'profile_section_coordinator.dart';
 /// Cohesive paging, caching, enrichment, and mutation-sync helpers for
 /// [ProfilePageController].
 extension ProfileControllerHelpers on ProfilePageController {
-  String get _feedCacheKey => 'feed:$originalOnly';
+  String get _feedCacheKey => postFilterMode == ProfilePostFilter.liked
+      ? 'feed:liked'
+      : 'feed:$originalOnly';
 
   void persistFeedSnapshot() {
     if (!feed.loading &&
@@ -73,6 +76,19 @@ extension ProfileControllerHelpers on ProfilePageController {
   }
 
   Future<Map<String, dynamic>> readHeaderJson(Uri uri) {
+    final query = uri.queryParameters;
+    if (uri.path == '/ajax/statuses/mymblog' &&
+        query['uid'] == widget.uid &&
+        (query['page'] ?? '1') == '1' &&
+        (query['feature'] ?? '0') == '0' &&
+        !query.containsKey('since_id')) {
+      final generation = loadGeneration;
+      return headerReads.putIfAbsent(
+          uri,
+          () => ReadDemand.whileCurrent(
+              () => isSessionCurrent && generation == loadGeneration,
+              () => sessionJson(uri)));
+    }
     if (uri.path == '/ajax/profile/info' ||
         (uri.path == '/api/container/getIndex' &&
             uri.queryParameters['type'] == 'uid' &&
@@ -109,6 +125,8 @@ extension ProfileControllerHelpers on ProfilePageController {
   }
 
   Future<FeedPage> loadProfileFeedPage(FeedCursor? cursor) async {
+    if (postFilterMode == ProfilePostFilter.liked)
+      return _loadLikedPosts(cursor);
     if (originalOnly) {
       final result =
           await SearchApi(getJson: sessionJson, profileUid: widget.uid)
@@ -120,13 +138,61 @@ extension ProfileControllerHelpers on ProfilePageController {
     }
     if (cursor != null) return loadPosts(cursor);
     final first = await profileApi.cached(widget.uid, 'firstFeed', () async {
-      feedUsesDesktopFallback = false;
+      feedUsesMobileFallback = false;
       unawaited(refreshOwnPins());
       final page = await loadPosts(null);
-      return (page, feedUsesDesktopFallback);
+      return (page, feedUsesMobileFallback);
     });
-    feedUsesDesktopFallback = first.$2;
+    feedUsesMobileFallback = first.$2;
     return first.$1;
+  }
+
+  Future<FeedPage> _loadLikedPosts(FeedCursor? cursor) async {
+    var page = integer(cursor?.parameters['page']) ?? 1;
+    for (var attempt = 0; attempt < 3; attempt++, page++) {
+      final Map<String, dynamic> json;
+      try {
+        json = await sessionJson(
+            Uri.https('weibo.com', '/ajax/statuses/likelist', {
+          'uid': widget.uid,
+          'page': '$page',
+          'with_total': 'true',
+        }));
+        requireSuccess(json);
+      } on FeedException catch (error) {
+        if (error.httpStatus == 403 &&
+            !error.rateLimited &&
+            !error.needsSession) {
+          return const FeedPage(posts: []);
+        }
+        rethrow;
+      }
+      final data = asMap(json['data']);
+      final rows = data['list'];
+      if (rows is! List) {
+        throw const FeedException(Copy.noUsableContentReturnedTryAgainLater);
+      }
+      final activeRows =
+          rows.where((row) => integer(asMap(row)['deleted']) != 1).toList();
+      final count = integer(json['count'] ?? data['count']) ?? 0;
+      final total =
+          integer(data['total_number'] ?? data['total'] ?? json['total']) ?? 0;
+      final last = integer(json['total_page'] ?? data['total_page']) ??
+          (count > 0 && total > 0 ? (total / count).ceil() : null);
+      final hasNext = last != null
+          ? page < last
+          : rows.length >= 10 && weiboFlag(data['bottom_tips_visible']) != true;
+      if (hasNext && rows.isNotEmpty && activeRows.isEmpty) continue;
+      final parsed = FeedPage.fromJson({
+        'ok': 1,
+        'data': {'statuses': activeRows},
+      });
+      return FeedPage(
+          posts: parsed.posts,
+          filteredAds: parsed.filteredAds,
+          next: hasNext ? FeedCursor({'page': '${page + 1}'}) : null);
+    }
+    throw const FeedException(Copy.noUsableContentReturnedTryAgainLater);
   }
 
   void syncProfileOnVisible() {

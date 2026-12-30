@@ -15,7 +15,7 @@ import 'package:flutterweibo/profile/profile_chrome.dart';
 import 'package:flutterweibo/search/search_api.dart';
 import 'package:flutterweibo/search/search_page.dart';
 import 'package:flutterweibo/settings/app_preferences_store.dart';
-import 'package:flutterweibo/ui/app_refresh_indicator.dart';
+import 'package:flutterweibo/ui/app_ui.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -30,6 +30,65 @@ void main() {
     AppPreferencesStore.instance.resetForTest();
     FlutterSecureStorage.setMockInitialValues({});
     TopTabDoubleTapSettings.resetForTest();
+  });
+
+  testWidgets('profile tabs fade on overflow and reveal selection',
+      (tester) async {
+    Future<void> show(String selected, {bool short = false}) async {
+      await tester.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+            body: SizedBox(
+                width: 420,
+                child: ProfileTabStrip(
+                  labels: short
+                      ? const {'posts': 'Posts', 'album': 'Album'}
+                      : const {
+                          'posts': 'Posts',
+                          'comments': 'Comments',
+                          'likes': 'Likes',
+                          'bookmarks': 'Bookmarks',
+                          'album': 'Album',
+                          'history': 'History',
+                        },
+                  selected: selected,
+                  onSelected: (_) {},
+                  trailing: AppChoiceMenuButton<String>(
+                    compact: true,
+                    maxWidth: 164,
+                    displayLabel: 'All posts (10)',
+                    value: 'all',
+                    options: const [
+                      AppChoiceOption(value: 'all', label: 'All posts')
+                    ],
+                    onChanged: (_) {},
+                  ),
+                ))),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    final fade = find.byKey(const ValueKey('profile-tabs-edge-fade'));
+    final history = find.text('History');
+    await show('posts');
+    expect(tester.widget<ShaderMask>(fade).blendMode, BlendMode.dstIn);
+    expect(history.hitTestable(), findsNothing);
+    await tester.drag(fade, const Offset(-800, 0));
+    await tester.pumpAndSettle();
+    expect(history.hitTestable(), findsOneWidget);
+    expect(fade, findsOneWidget);
+    await tester.drag(fade, const Offset(800, 0));
+    await tester.pumpAndSettle();
+    expect(history.hitTestable(), findsNothing);
+    await show('history');
+    expect(history.hitTestable(), findsOneWidget);
+    expect(tester.getRect(history).right,
+        lessThanOrEqualTo(tester.getRect(fade).right));
+    expect(tester.getRect(fade).right, lessThanOrEqualTo(420));
+    await show('posts', short: true);
+    expect(fade, findsNothing);
   });
 
   group('HomeStyleTabs double-tap detection', () {

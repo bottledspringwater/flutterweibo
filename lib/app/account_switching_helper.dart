@@ -33,8 +33,8 @@ mixin AccountSwitchingHelper
         SessionAccountCoordinator {
   Future<void> _clearLoginPauses() async {
     await Future.wait([
-      mobileSession.requests.clearRateLimit(),
-      desktopSession.requests.clearRateLimit()
+      mobileSession.requests.clearAuthRateLimit(),
+      desktopSession.requests.clearAuthRateLimit()
     ]);
   }
 

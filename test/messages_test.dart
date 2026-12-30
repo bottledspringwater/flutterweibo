@@ -5,6 +5,20 @@ import 'package:flutterweibo/messages/messages_controller.dart';
 import 'package:flutterweibo/messages/unread_counts.dart';
 
 void main() {
+  test('a throttled reminder cancels all subsequent reminder writes', () async {
+    final api = MessagesApi(
+        getJson: (_) async => throw StateError('unused'),
+        getDesktopJson: (_) async => throw StateError('unused'));
+    var writes = 0;
+    await expectLater(api.clearNotificationReminders((uri, fields) async {
+      writes++;
+      return {'ok': 0, 'msg': '请求频繁'};
+    }),
+        throwsA(
+            isA<FeedException>().having((e) => e.rateLimited, 'limit', true)));
+    expect(writes, 1);
+  });
+
   test('clears each interaction reminder even if one request fails', () async {
     final api = MessagesApi(
         getJson: (_) async => throw StateError('unused'),

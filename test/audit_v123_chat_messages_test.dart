@@ -293,6 +293,8 @@ void main() {
       expect(error.displayMessage, Copy.deliveryCouldNotBeConfirmedRefreshThe);
       expect(error.rateLimited, isTrue);
       expect(error.kind, FeedErrorKind.rateLimited);
+      await session.requests.clearAuthRateLimit();
+      expect(session.requests.isRateLimited, isTrue);
       expect(error.httpStatus, 429);
       expect(error.endpoint, send);
       expect(error.source, 'webim');
@@ -419,8 +421,7 @@ void main() {
       expect(outcome.rateLimited, isTrue);
       expect(outcome.cleared, 0);
       final writes = client.requests.where((r) => r.$2.path == unread);
-      expect(writes.length, lessThanOrEqualTo(2),
-          reason: 'only the first parallel batch may be submitted');
+      expect(writes, hasLength(1));
     }, timeout: const Timeout(Duration(seconds: 40)));
   });
 

@@ -105,9 +105,14 @@ mixin MarkReadCoordinator
           for (final chat in page2.items) {
             if (chat.unread > 0) merged[(chat.group, chat.id)] = chat;
           }
-        } catch (_) {}
+        } catch (error) {
+          if (error is FeedException && error.rateLimited) rethrow;
+        }
       }
-    } catch (_) {}
+    } catch (error) {
+      if (error is FeedException && error.rateLimited) rethrow;
+    }
+    mobileSession.requests.check();
 
     for (final chat in [...cachedInbox, ...cachedRequests]) {
       if (chat.unread > 0)
@@ -150,7 +155,14 @@ mixin MarkReadCoordinator
           clearGroupNotices: clearGroupNotices,
           maxConversations: 12,
         );
-      } catch (_) {}
+      } catch (error) {
+        if (error is FeedException && error.rateLimited) rethrow;
+      }
+      if (remoteResult?.rateLimited == true) {
+        throw const FeedException(Copy.weiboRateLimitedTryAgainLater,
+            rateLimited: true, kind: FeedErrorKind.rateLimited);
+      }
+      desktopSession.requests.check();
       if (!current()) {
         return (attempted: true, clearedDirect: false, clearedGroups: false);
       }
@@ -161,55 +173,48 @@ mixin MarkReadCoordinator
         (remoteResult.cleared == 0 &&
             unreadList.any((c) => !c.requiresExplicitHistoryRead));
     var mobileCleared = false;
-    var mobileRateLimited = false;
-    if (needMobileFallback && remoteResult?.rateLimited != true) {
-      final fallbackChats = unreadList
-          .where((c) => !c.requiresExplicitHistoryRead)
-          .take(6)
-          .toList();
-      for (var i = 0; i < fallbackChats.length; i += 2) {
-        final batch = fallbackChats.skip(i).take(2).toList();
-        await Future.wait([
-          for (final chat in batch)
-            () async {
-              try {
-                final uri = Uri.https(
-                  'm.weibo.cn',
-                  chat.group ? '/api/groupchat/list' : '/api/chat/list',
-                  {
-                    if (chat.group) 'gid': chat.id else 'uid': chat.id,
-                    if (!chat.group) 'unfollowing': chat.request ? '1' : '0',
-                    'count': '1',
-                  },
-                );
-                await getSessionJson(uri);
-                mobileCleared = true;
-              } on FeedException catch (error) {
-                if (error.rateLimited) mobileRateLimited = true;
-              } catch (_) {}
-            }(),
-        ]);
-        if (!current() || mobileRateLimited) break;
+    if (needMobileFallback) {
+      final fallbackChats =
+          unreadList.where((c) => !c.requiresExplicitHistoryRead).take(6);
+      for (final chat in fallbackChats) {
+        if (!current()) break;
+        try {
+          final uri = Uri.https(
+            'm.weibo.cn',
+            chat.group ? '/api/groupchat/list' : '/api/chat/list',
+            {
+              if (chat.group) 'gid': chat.id else 'uid': chat.id,
+              if (!chat.group) 'unfollowing': chat.request ? '1' : '0',
+              'count': '1',
+            },
+          );
+          final json = await getSessionJson(uri);
+          requireSuccess(json);
+          mobileCleared = true;
+        } catch (error) {
+          if (stopsFetch(error)) rethrow;
+        }
       }
-      if (current() && clearRequests && !mobileRateLimited) {
+      if (current() && clearRequests) {
         try {
           await chatApi.conversations(1, requests: true);
-        } catch (_) {}
+        } catch (error) {
+          if (error is FeedException && error.rateLimited) rethrow;
+        }
       }
     }
 
-    await _clearCachedChatUnread(uid);
+    if (current()) await _clearCachedChatUnread(uid);
     final remoteSucceeded = remoteResult != null &&
         !remoteResult.needsSession &&
         !remoteResult.rateLimited &&
         (remoteResult.cleared > 0 || remoteResult.attempted == 0);
-    final fallbackSucceeded = mobileCleared && !mobileRateLimited;
     final hadDirect = (previous.direct ?? 0) > 0 ||
         unreadList.any((c) => !c.group) ||
         cachedRequests.any((c) => c.unread > 0);
     final hadGroups = (previous.groups ?? 0) > 0 || hasUnreadGroups;
-    final clearedGroups = !hadGroups || remoteSucceeded || fallbackSucceeded;
-    final clearedDirect = !hadDirect || remoteSucceeded || fallbackSucceeded;
+    final clearedGroups = !hadGroups || remoteSucceeded || mobileCleared;
+    final clearedDirect = !hadDirect || remoteSucceeded || mobileCleared;
     return (
       attempted: true,
       clearedDirect: clearedDirect,
@@ -233,6 +238,7 @@ mixin MarkReadCoordinator
         mobileSession.generation == mobile &&
         mobileSession.loginFingerprint == fingerprint;
     if (!current()) return null;
+    if (transport.isRateLimited || desktopTransport.isRateLimited) return false;
 
     final previous = unread;
     currentUnreadRevision++;
@@ -257,7 +263,6 @@ mixin MarkReadCoordinator
         unread = previous.withAllMessagesRead();
         chatReadRevision++;
       });
-      unawaited(_clearCachedChatUnread(uid));
 
       final desktopReady =
           await verifyDesktopOwner(uid).catchError((Object _) => false);
@@ -268,49 +273,49 @@ mixin MarkReadCoordinator
         }
       }
 
-      late ({
-        bool attempted,
-        bool clearedDirect,
-        bool clearedGroups
-      }) chatOutcome;
-      await Future.wait([
-        () async {
-          if (!desktopReady) return;
-          try {
-            checkWriteOwner();
-            await messagesApi.clearNotificationReminders(
-              (uri, fields) => desktopTransport.postForm(
-                uri,
-                {
-                  for (final entry in fields.entries)
-                    entry.key: '${entry.value}'
-                },
-                beforeSend: checkWriteOwner,
-              ),
-              current: previous,
-            );
-          } catch (_) {
-            if (!current()) rethrow;
-          }
-        }(),
-        () async {
-          chatOutcome = await _clearChatUnread(
-            uid: uid,
-            previous: previous,
-            desktopReady: desktopReady,
-            current: current,
-            desktopGeneration: desktop,
-            cachedInbox: cachedInbox,
-            cachedRequests: cachedRequests,
+      void checkRateLimits() {
+        mobileSession.requests.check();
+        desktopSession.requests.check();
+      }
+
+      // This is one operation across sites. Stop before starting the next
+      // phase if the previous one was throttled, including a failed UID check.
+      checkRateLimits();
+      if (desktopReady) {
+        try {
+          checkWriteOwner();
+          await messagesApi.clearNotificationReminders(
+            (uri, fields) => desktopTransport.postForm(
+              uri,
+              {for (final entry in fields.entries) entry.key: '${entry.value}'},
+              beforeSend: checkWriteOwner,
+            ),
+            current: previous,
           );
-        }(),
-      ]);
+        } catch (error) {
+          if (!current() || (error is FeedException && error.rateLimited))
+            rethrow;
+        }
+      }
       if (!current()) return null;
+      checkRateLimits();
+      final chatOutcome = await _clearChatUnread(
+        uid: uid,
+        previous: previous,
+        desktopReady: desktopReady,
+        current: current,
+        desktopGeneration: desktop,
+        cachedInbox: cachedInbox,
+        cachedRequests: cachedRequests,
+      );
+      if (!current()) return null;
+      checkRateLimits();
       var confirmed = await UnreadCounts.fetch(getSessionJson, uid);
       if (!current()) return null;
       if (!confirmed.notificationsRead) {
         // Verify the mobile clears before visiting any remaining desktop
         // inbox. A successful page read alone does not prove the badge cleared.
+        checkRateLimits();
         await messagesApi.clearUnreadCategories(confirmed,
             getMobile: getSessionJson);
         if (!current()) return null;
@@ -319,8 +324,10 @@ mixin MarkReadCoordinator
         confirmed = await UnreadCounts.fetch(getSessionJson, uid);
         if (!current()) return null;
         if (!confirmed.notificationsRead && desktopReady) {
+          checkRateLimits();
           await messagesApi.clearUnreadCategories(confirmed,
               getDesktop: desktopTransport.getJson);
+          checkRateLimits();
           await Future<void>.delayed(const Duration(milliseconds: 300));
           if (!current()) return null;
           confirmed = await UnreadCounts.fetch(getSessionJson, uid);

@@ -225,8 +225,16 @@ extension TransportWrites on TransportConnection {
                   minimum: transportRequestTimeout)
               : null);
       http = response.statusCode;
-      if (hardRateStatuses.contains(http)) {
-        coordinator.noteRateLimit(serverDelay(response));
+      final noted = coordinator.scheduler.observeHttpLimit(response);
+      if (noted && (http < 200 || http >= 300)) {
+        discardResponse(response);
+        if (generation != session.generation) {
+          throw const FeedException(Copy.yourLoginHasChangedRefreshToCheck2);
+        }
+        throw FeedException(Copy.unableToConfirmTheResultRefreshBefore,
+            rateLimited: true,
+            kind: FeedErrorKind.rateLimited,
+            httpStatus: http);
       }
       if (generation != session.generation || isRedirectStatus(http)) {
         discardResponse(response);
@@ -264,7 +272,7 @@ extension TransportWrites on TransportConnection {
               endpoint: safePath,
               source: diagSource.name);
         }
-        coordinator.noteRateLimit(serverDelay(response));
+        coordinator.noteRateLimit(null, true);
       }
       final json = decodeWeiboWriteJson(http, body,
           endpoint: safePath, source: diagSource.name);
@@ -278,7 +286,7 @@ extension TransportWrites on TransportConnection {
           DiagnosticLog.numericCode(json['error_code']) ??
           DiagnosticLog.numericCode(json['ok']);
       final rateLimited = restrictedResponse(json);
-      if (rateLimited) coordinator.noteRateLimit(serverDelay(response));
+      if (rateLimited && !noted) coordinator.noteRateLimit(null, true);
       span?.finish(
         switch (json['ok']) {
           -100 || '-100' => DiagnosticOutcome.needsSession,
@@ -296,7 +304,7 @@ extension TransportWrites on TransportConnection {
           error.rateLimited &&
           !coordinator.isRateLimited &&
           !rateLimitStatuses.contains(http)) {
-        coordinator.noteRateLimit();
+        coordinator.noteRateLimit(null, true);
       }
       final enriched =
           error.withContext(endpoint: safePath, source: diagSource.name);

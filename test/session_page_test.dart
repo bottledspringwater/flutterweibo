@@ -6,6 +6,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutterweibo/l10n/app_localizations.dart';
+import 'package:flutterweibo/session/request_scheduler.dart';
 import 'package:flutterweibo/session/session_page.dart';
 import 'package:flutterweibo/session/web_session.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
@@ -120,6 +121,7 @@ Future<_TestWebPlatform> _openSession(
   Brightness brightness = Brightness.light,
   bool pureBlack = false,
   bool missingLoginScript = false,
+  bool blocked = false,
 }) async {
   final platform = _TestWebPlatform();
   InAppWebViewPlatform.instance = platform;
@@ -163,6 +165,7 @@ Future<_TestWebPlatform> _openSession(
   }
   await tester.pump();
   await tester.pump();
+  if (blocked) return platform;
   expect(find.byType(InAppWebView), findsOneWidget);
   platform.view.params.onWebViewCreated!(platform.web);
   await tester.pump();
@@ -170,6 +173,107 @@ Future<_TestWebPlatform> _openSession(
 }
 
 void main() {
+  for (final uid in [null, '123']) {
+    testWidgets(
+        'login for ${uid ?? "current session"} respects an existing pause',
+        (tester) async {
+      final scope = RequestScope(() => null);
+      final session = WebSession(store: _TestCookies(), requestScope: scope);
+      addTearDown(session.dispose);
+      final gate = uid == null ? session.requests : scope.forRenewal(uid);
+      gate.noteRateLimit(const Duration(minutes: 5));
+      final generation = session.generation;
+      await _openSession(tester, session, expectedUid: uid, blocked: true);
+      expect(find.byType(InAppWebView), findsNothing);
+      expect(find.textContaining('请求过于频繁'), findsOneWidget);
+      expect(session.generation, generation);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets(
+      'a limited identity check suspends the timer and navigation checks',
+      (tester) async {
+    final session = WebSession(store: _TestCookies());
+    addTearDown(session.dispose);
+    final platform = await _openSession(tester, session);
+    final params = platform.view.params;
+    final url = WebUri(WeiboSite.mobile.origin);
+    params.onLoadStop!(platform.web, url);
+    await tester.pump();
+    platform.controller.verification.complete(CallAsyncJavaScriptResult(
+        value: {'rateLimited': true, 'retryAfterSeconds': 300}));
+    await tester.pump();
+    params.onLoadStop!(platform.web, url);
+    await tester.pump(const Duration(seconds: 6));
+    expect(platform.controller.verificationArguments, hasLength(1));
+    expect(session.requests.isRateLimited, isTrue);
+    await session.requests.clearAuthRateLimit();
+    expect(session.requests.isRateLimited, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('missing cookies persist login 429 for the expected account',
+      (tester) async {
+    final root = io.Directory.systemTemp.createTempSync();
+    addTearDown(() => root.deleteSync(recursive: true));
+    RequestScope scope() =>
+        RequestScope(() => null, directory: () async => root);
+    final requests = scope();
+    final owner = requests.forRenewal('123');
+    final session = WebSession(store: _TestCookies(), requestScope: requests);
+    addTearDown(session.dispose);
+    expect(session.loginFingerprint, isNull);
+    final platform =
+        await _openSession(tester, session, expectedUid: '123', blocked: true);
+
+    // Let real filesystem operations complete between fake widget frames.
+    Future<void> flushStorage() async {
+      var done = false;
+      owner.persisted.then((_) => done = true);
+      final elapsed = Stopwatch()..start();
+      while (!done && elapsed.elapsed < const Duration(seconds: 5)) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+      }
+      expect(done, isTrue, reason: 'Account pause storage timed out');
+      await tester.pump();
+    }
+
+    await flushStorage();
+    platform.view.params.onWebViewCreated!(platform.web);
+    platform.view.params.onReceivedHttpError!(
+        platform.web,
+        WebResourceRequest(
+            url: WebUri(WeiboSite.mobile.origin), isForMainFrame: true),
+        WebResourceResponse(statusCode: 429, headers: {'Retry-After': '300'}));
+    expect(owner.isRateLimited, isTrue);
+    expect(requests.current.isRateLimited, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await flushStorage();
+    expect(
+        await tester.runAsync(() => scope().forRenewal('123').hasServerPause()),
+        isTrue);
+  });
+
+  testWidgets('a throttled login page cannot be reloaded during the pause',
+      (tester) async {
+    final session = WebSession(store: _TestCookies());
+    addTearDown(session.dispose);
+    final platform = await _openSession(tester, session);
+    platform.view.params.onReceivedHttpError!(
+        platform.web,
+        WebResourceRequest(
+            url: WebUri(WeiboSite.mobile.origin), isForMainFrame: true),
+        WebResourceResponse(statusCode: 429, headers: {'Retry-After': '300'}));
+    await tester.pump();
+    expect(session.requests.isRateLimited, isTrue);
+    expect(find.textContaining('请求过于频繁'), findsOneWidget);
+    expect(find.byType(InAppWebView), findsNothing);
+    expect(find.widgetWithText(FilledButton, '返回'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final (name, brightness, pureBlack) in [
     ('light', Brightness.light, false),
     ('dark', Brightness.dark, false),

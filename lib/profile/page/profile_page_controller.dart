@@ -177,7 +177,7 @@ class ProfilePageController extends ChangeNotifier {
     }
   }
 
-  // Only share the two immutable header responses for this load. Action
+  // Share header and first-page reads only within this load. Action
   // preflight and post-write verification deliberately bypass this map.
   final headerReads = <Uri, Future<Map<String, dynamic>>>{};
   Future<Map<String, dynamic>> headerJson(Uri uri) => readHeaderJson(uri);
@@ -185,14 +185,17 @@ class ProfilePageController extends ChangeNotifier {
   late final profileApi =
       ProfileApi(getJson: headerJson, viewerUid: profileOwner);
   late final detailApi = PostDetailApi(getJson: sessionJson);
-  bool originalOnly = false;
+  ProfilePostFilter postFilterMode = ProfilePostFilter.all;
+  bool get originalOnly => postFilterMode == ProfilePostFilter.original;
+  set originalOnly(bool value) => postFilterMode =
+      value ? ProfilePostFilter.original : ProfilePostFilter.all;
   List<ProfileSection> sections = const [], desktopSections = const [];
   String sectionId = 'feed';
   int? videoFiltersLoadedGeneration;
   final sectionFilters = <String, String>{};
   final sectionStates = <String, ProfileSectionController>{};
   final sectionOffsets = <String, double>{};
-  bool feedUsesDesktopFallback = false;
+  bool feedUsesMobileFallback = false;
   bool get isKnownSelf =>
       widget.embedded || (profileOwner != null && widget.uid == profileOwner);
 

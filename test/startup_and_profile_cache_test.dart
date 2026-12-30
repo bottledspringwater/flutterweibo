@@ -133,6 +133,33 @@ void main() {
     });
   });
 
+  test('concurrent special checks share one read per account and retry errors',
+      () async {
+    var calls = 0;
+    final uri = Uri.https('weibo.com', '/ajax/profile/detail', {'uid': '8'});
+    Future<Map<String, dynamic>> get(Uri uri) async {
+      calls++;
+      await Future<void>.delayed(Duration.zero);
+      if (calls == 1) throw StateError('failed');
+      return {
+        'ok': 1,
+        'data': {'special_follow': true}
+      };
+    }
+
+    Future<Map<String, dynamic>> read(String owner) =>
+        SpecialFollowCache.read(owner, uri, get);
+    await Future.wait([
+      expectLater(read('11'), throwsStateError),
+      expectLater(read('11'), throwsStateError),
+    ]);
+    expect(calls, 1);
+    await Future.wait([read('11'), read('11'), read('12')]);
+    expect(calls, 3);
+    await read('11');
+    expect(calls, 3);
+  });
+
   test('special membership resolves once per account and expires after 24h',
       () async {
     var now = DateTime.utc(2026);

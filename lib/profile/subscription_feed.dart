@@ -421,7 +421,9 @@ class SpecialFollowCache {
   static SpecialFollowCache _for(String uid) =>
       _accounts.putIfAbsent(uid, SpecialFollowCache.new);
 
+  final _pendingProfiles = <Uri, Future<Map<String, dynamic>>>{};
   final _verified = <String, (DateTime, Map<String, dynamic>)>{};
+  int _directoryRevision = 0;
   String? _listId;
   (DateTime, Set<String>)? _members;
   Future<Set<String>?>? _pending;
@@ -447,7 +449,21 @@ class SpecialFollowCache {
         !isPositiveNumericId(uid)) return get(uri);
     final hit = cache._verified[uid];
     if (hit != null && _fresh(hit.$1)) return hit.$2;
-    final members = await cache._resolve(get);
+    return cache._pendingProfiles.putIfAbsent(uri, () {
+      late final Future<Map<String, dynamic>> pending;
+      pending = cache._readProfile(uid, uri, get).whenComplete(() {
+        if (cache._pendingProfiles[uri] == pending) {
+          cache._pendingProfiles.remove(uri);
+        }
+      });
+      return pending;
+    });
+  }
+
+  Future<Map<String, dynamic>> _readProfile(
+      String uid, Uri uri, _ReadJson get) async {
+    final revision = _directoryRevision;
+    final members = await _resolve(get);
     Map<String, dynamic> answer(bool special) => {
           'ok': 1,
           'data': {
@@ -463,11 +479,12 @@ class SpecialFollowCache {
     final user = asMap(data['user']);
     final ids = [data['uid'], user['idstr'], user['id']];
     final special = weiboFlag(data['special_follow'] ?? user['special_follow']);
-    if (weiboFlag(result['ok']) == true &&
+    if (revision == _directoryRevision &&
+        weiboFlag(result['ok']) == true &&
         ids.every((id) => id == null || '$id' == uid) &&
         special != null) {
-      cache._verified.removeWhere((_, entry) => !_fresh(entry.$1));
-      cache._verified[uid] = (clock.now(), answer(special));
+      _verified.removeWhere((_, entry) => !_fresh(entry.$1));
+      _verified[uid] = (clock.now(), answer(special));
     }
     return result;
   }
@@ -489,6 +506,8 @@ class SpecialFollowCache {
     }
     if (id != _listId) {
       _listId = id;
+      _directoryRevision++;
+      _pendingProfiles.clear();
       _members = null;
       _pending = null;
       _verified.clear();

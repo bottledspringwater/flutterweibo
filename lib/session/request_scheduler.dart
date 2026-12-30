@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import '../feed/feed_data.dart';
 import '../l10n/copy.dart';
 import '../performance/background_work.dart';
+import 'transport/transport_policy.dart' show hardRateStatuses;
 
 /// Counters only. Never retain addresses, account identifiers or message data.
 class RequestStats {
@@ -84,6 +85,11 @@ class RequestScope {
             owner: key == null ? null : _sessionOwner(key)));
   }
 
+  // An expected account may have lost its cookies. Check its own deadline
+  // without treating any new cookies as verified or sharing an anonymous gate.
+  RequestScheduler forRenewal(String uid) => _users.putIfAbsent(uid,
+      () => RequestScheduler(directory: directory, owner: _accountOwner(uid)));
+
   void verified(String uid) {
     final key = fingerprint();
     if (key == null || uid.isEmpty) return;
@@ -156,14 +162,12 @@ class RequestScheduler {
   ];
   int _active = 0, _strikes = 0, _revision = 0;
   DateTime? _until, _serverUntil, _last;
-  bool _serverLimited = false;
   int get pauseRevision => _revision;
 
   bool _extendServer(DateTime? until) {
     if (until == null ||
         !until.isAfter(clock.now()) ||
         (_serverUntil != null && !until.isAfter(_serverUntil!))) return false;
-    _serverLimited = true;
     _serverUntil = until;
     return true;
   }
@@ -202,8 +206,7 @@ class RequestScheduler {
   void _save() {
     final names = [
       if (_until != _serverUntil) '${_until!.millisecondsSinceEpoch}',
-      if (_serverLimited && _serverUntil!.isAfter(clock.now()))
-        's_${_serverUntil!.millisecondsSinceEpoch}',
+      if (_hasServerPause) 's_${_serverUntil!.millisecondsSinceEpoch}',
     ];
     final owners = _owners.toList();
     _persisted = _persisted.then((_) async {
@@ -245,6 +248,38 @@ class RequestScheduler {
     }
   }
 
+  /// Record each HTTP directive once, even when the body also signals a limit.
+  /// A successful response still belongs to the caller, including on writes.
+  bool observeHttpLimit(HttpClientResponse response) =>
+      _observeLimit(response.statusCode, serverDelay(response));
+
+  bool observeWebViewLimit(int? status, Map<String, String>? headers) {
+    final retry = headers?.entries
+        .where((e) => e.key.toLowerCase() == HttpHeaders.retryAfterHeader)
+        .firstOrNull
+        ?.value;
+    return _observeLimit(status, retryDelay(retry));
+  }
+
+  bool observeLoginResult(Object? value) {
+    if (value is! Map || value['rateLimited'] != true) return false;
+    final seconds = value['retryAfterSeconds'];
+    noteRateLimit(
+        seconds is num && seconds.isFinite && seconds > 0
+            ? retryDelay('${seconds.ceil()}')
+            : null,
+        true);
+    return true;
+  }
+
+  bool _observeLimit(int? status, Duration? delay) {
+    if (delay == null && !hardRateStatuses.contains(status)) {
+      return false;
+    }
+    noteRateLimit(delay, true);
+    return true;
+  }
+
   void noteRateLimit([Duration? retryAfter, bool serverConfirmed = false]) {
     RequestStats.app.limits++;
     _revision++;
@@ -274,51 +309,46 @@ class RequestScheduler {
     _save();
   }
 
-  Future<void> clearRateLimit() {
-    _resetPause();
-    return _deletePauses(authOnly: false, revision: _revision);
+  Duration? get remainingServerPause {
+    final remaining = _serverUntil?.difference(clock.now());
+    return remaining != null && remaining > Duration.zero ? remaining : null;
   }
 
-  void _resetPause() {
-    _until = _serverUntil = null;
-    _serverLimited = false;
-    _strikes = 0;
+  bool get _hasServerPause => remainingServerPause != null;
+
+  /// Silent web sign-in runs outside the HTTP queue. Check the same persisted
+  /// deadlines before opening a WebView, including after a cold start.
+  Future<bool> hasServerPause() async {
+    if (!_hasServerPause && _owners.isNotEmpty) {
+      await (_persisted = _persisted.then((_) => _restore()));
+    }
+    return _hasServerPause;
   }
 
+  /// A successful login can resolve an ambiguous authentication failure.
+  /// Only natural expiry can remove a server deadline.
   Future<void> clearAuthRateLimit({int? upToRevision}) {
     final revision = upToRevision ?? _revision;
     if (_revision != revision) return _persisted;
-    return _deletePauses(authOnly: true, revision: revision);
-  }
-
-  Future<void> _deletePauses({required bool authOnly, int? revision}) {
     final owners = _owners.toList();
-    final dirFn = directory;
     _persisted = _persisted.then((_) async {
-      if (authOnly) {
-        if (_revision != revision) return;
-        await _restore();
-        if (_revision != revision) return;
-        if (_serverLimited && _serverUntil!.isAfter(clock.now())) {
-          _until = _serverUntil;
-        } else {
-          _resetPause();
-        }
-      } else if (_revision == revision) {
-        _resetPause();
+      if (_revision != revision) return;
+      await _restore();
+      if (_revision != revision) return;
+      if (_hasServerPause) {
+        _until = _serverUntil;
+      } else {
+        _until = _serverUntil = null;
+        _strikes = 0;
       }
-      if (dirFn == null) return;
       for (final hash in owners) {
         try {
           final dir = await _folder(hash);
           if (!await dir.exists()) continue;
           await for (final entry in dir.list(followLinks: false)) {
-            if (authOnly && _revision != revision) return;
+            if (_revision != revision) return;
             final name = entry.uri.pathSegments.last;
-            final server = name.startsWith('s_');
-            if (server && authOnly) continue;
-            if (entry is File &&
-                int.tryParse(server ? name.substring(2) : name) != null) {
+            if (entry is File && int.tryParse(name) != null) {
               await entry.delete();
             }
           }

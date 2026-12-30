@@ -8,7 +8,6 @@ import '../../diagnostics/diagnostic_log.dart';
 import '../../feed/feed_data.dart';
 import '../../l10n/copy.dart';
 import '../../performance/background_work.dart';
-import '../request_scheduler.dart';
 import '../weibo_site.dart';
 import 'transport_connection.dart';
 import 'transport_policy.dart';
@@ -67,15 +66,24 @@ extension TransportSearchHtml on TransportConnection {
           applyBrowserHeaders(
               request.headers, searchUserAgent, target, _searchOrigin,
               navigation: true);
+          coordinator.scheduler.check();
           configuringSearch = null;
           final response = await closeRequest(request);
           status = http = response.statusCode;
-          if (hardRateStatuses.contains(status)) {
-            coordinator.noteRateLimit(serverDelay(response));
-          }
+          final limited = coordinator.scheduler.observeHttpLimit(response);
           if (session.generation != generation || status != 200) {
             discardResponse(response);
             checkGeneration(generation);
+            if (limited) {
+              throw FeedException(
+                Copy.weiboRateLimitedTryAgainLater,
+                rateLimited: true,
+                kind: FeedErrorKind.rateLimited,
+                httpStatus: status,
+                endpoint: safePath,
+                source: 'search',
+              );
+            }
             final rawLocation = isRedirectStatus(status)
                 ? response.headers.value(HttpHeaders.locationHeader)
                 : null;
@@ -98,16 +106,6 @@ extension TransportSearchHtml on TransportConnection {
                 Copy.logInToContinue,
                 needsSession: true,
                 kind: FeedErrorKind.sessionExpired,
-                httpStatus: status,
-                endpoint: safePath,
-                source: 'search',
-              );
-            }
-            if (hardRateStatuses.contains(status)) {
-              throw FeedException(
-                Copy.weiboRateLimitedTryAgainLater,
-                rateLimited: true,
-                kind: FeedErrorKind.rateLimited,
                 httpStatus: status,
                 endpoint: safePath,
                 source: 'search',

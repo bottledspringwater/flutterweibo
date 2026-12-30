@@ -351,6 +351,12 @@ abstract class AppLocalizations {
   /// **'Original posts'**
   String get profileOriginalPosts;
 
+  /// No description provided for @profileLikedPosts.
+  ///
+  /// In en, this message translates to:
+  /// **'Liked posts'**
+  String get profileLikedPosts;
+
   /// No description provided for @profileSearchReposts.
   ///
   /// In en, this message translates to:

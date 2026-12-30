@@ -29,6 +29,49 @@ Widget host(List<PostImage> images,
 }
 
 void main() {
+  for (final explicit in [true, false]) {
+    testWidgets(
+        'single photo has no overflow and detail shows 1 / 1 explicit=$explicit',
+        (tester) async {
+      final post = WeiboPost.fromJson({
+        'idstr': '101',
+        'pic_num': 2,
+        if (explicit) ...{
+          'pics': [
+            {'pid': 'photo1', 'url': photo(1).thumbnailUrl}
+          ],
+          'pic_ids': ['photo1'],
+        } else
+          'thumbnail_pic': photo(1).thumbnailUrl,
+      });
+      var loads = 0;
+      for (final detail in [false, true]) {
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: PostImages(
+              images: post.images,
+              totalCount: post.totalMediaCount,
+              detailLayout: detail,
+              loadFullMedia: () async {
+                loads++;
+                return null;
+              },
+            ),
+          ),
+        ));
+        expect(find.byType(CachedImage), findsOneWidget);
+        expect(find.byKey(const ValueKey('post-media-overflow-badge')),
+            findsNothing);
+        expect(find.text('+1'), findsNothing);
+      }
+      await tester.tap(find.byType(CachedImage));
+      await tester.pumpAndSettle();
+      expect(find.byType(ImageViewer), findsOneWidget);
+      expect(find.text('1 / 1'), findsOneWidget);
+      expect(loads, 0);
+    });
+  }
+
   for (final height in [200, 300, 3000]) {
     testWidgets('a 100 by $height single image shows its top square',
         (tester) async {

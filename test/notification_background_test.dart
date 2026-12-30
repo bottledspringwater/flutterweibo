@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:clock/clock.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -60,6 +61,93 @@ void main() {
         onlyMissingDirect: true,
         forceInbox: true,
         baseline: const NotificationInboxBaseline(lastInboxReadAtMs: 1));
+    expect(calls, 2);
+  });
+
+  test('group-only baseline cannot substitute for a missing DM count',
+      () async {
+    final start = DateTime.utc(2026);
+    final result = await NotificationUnreadReader.supplementInbox(
+        const UnreadCounts(), {NotificationKind.direct}, (_) async {
+      return {
+        'ok': 1,
+        'data': [
+          {'scheme': '/message/chat?uid=2', 'unread': 4}
+        ]
+      };
+    },
+        baseline: NotificationInboxBaseline(
+            mutedSignature: NotificationInboxBaseline.signatureForMutedKeys({}),
+            groupsCounter: 1,
+            lastInboxReadAtMs: start.millisecondsSinceEpoch),
+        now: start.add(const Duration(seconds: 5)));
+    expect(result.inboxFetched, isTrue);
+    expect(result.direct, 4);
+  });
+
+  test('missing DM count reuses only a recent successful inbox read', () async {
+    final start = DateTime.utc(2026);
+    var calls = 0;
+    Future<UnreadCounts> tick(int seconds,
+            {bool force = false, int? previous, bool muted = false}) =>
+        NotificationUnreadReader.supplementInbox(
+            const UnreadCounts(), {NotificationKind.direct}, (_) async {
+          calls++;
+          return {'ok': 1, 'data': []};
+        },
+            forceInbox: force,
+            mutedConversationKeys: {if (muted) 'dm:99'},
+            baseline: NotificationInboxBaseline(
+                mutedSignature:
+                    NotificationInboxBaseline.signatureForMutedKeys({}),
+                lastRawDirect: previous,
+                directCounter: 3,
+                lastInboxReadAtMs: start.millisecondsSinceEpoch),
+            now: start.add(Duration(seconds: seconds)));
+    final recent = await tick(59);
+    expect((recent.inboxFetched, recent.direct, recent.rawDirect),
+        (false, 3, null));
+    expect(calls, 0);
+    // A forced refresh must not mistake a cached count for a raw server count.
+    expect(recent.beforeInboxSupplement().direct, isNull);
+    await tick(60);
+    await tick(5, force: true);
+    await tick(5, previous: 1);
+    await tick(5, muted: true);
+    await tick(-1);
+    expect(calls, 5);
+  });
+
+  test('baseline and missing-DM reuse honor the injected clock', () async {
+    final start = DateTime.utc(2026);
+    var calls = 0;
+    Future<Map<String, dynamic>> inbox(Uri _) async {
+      calls++;
+      return {
+        'ok': 1,
+        'data': [
+          {'scheme': '/message/chat?uid=2', 'unread': 3}
+        ]
+      };
+    }
+
+    Future<UnreadCounts> supplement(NotificationInboxBaseline? baseline) =>
+        NotificationUnreadReader.supplementInbox(
+            const UnreadCounts(), {NotificationKind.direct}, inbox,
+            baseline: baseline);
+    final first = await withClock(Clock.fixed(start), () async {
+      final counts = await supplement(null);
+      return counts.nextInboxBaseline(null)!;
+    });
+    expect(calls, 1);
+    expect(first.lastInboxReadAtMs, start.millisecondsSinceEpoch);
+    final recent = await withClock(
+        Clock.fixed(start.add(const Duration(seconds: 59))),
+        () => supplement(first));
+    expect(recent.inboxFetched, isFalse);
+    expect(calls, 1);
+    await withClock(Clock.fixed(start.add(const Duration(seconds: 60))),
+        () => supplement(first));
     expect(calls, 2);
   });
 

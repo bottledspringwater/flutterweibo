@@ -372,7 +372,8 @@ void main() {
     final avatar = find.descendant(
         of: find.byType(PostCard), matching: find.byType(CachedAvatar));
     expect(tester.getSize(avatar), const Size.square(42));
-    expect(find.descendant(of: avatar, matching: find.text('作')), findsOneWidget);
+    expect(
+        find.descendant(of: avatar, matching: find.text('作')), findsOneWidget);
     await tester.tap(avatar);
     await tester.pumpAndSettle();
     expect(openedPost, false);
@@ -1415,21 +1416,22 @@ void _selfProfileTests() {
       expect(likesPosition.pixels, greaterThan(likesPosition.minScrollExtent));
 
       // Cross the inner top while keeping the same pointer down.
-      final returnDrag = await tester.startGesture(
-          tester.getTopLeft(likesList) + const Offset(100, 24));
+      final returnDrag = await tester
+          .startGesture(tester.getTopLeft(likesList) + const Offset(100, 24));
       await returnDrag.moveBy(const Offset(0, 40));
       await tester.pump();
       expect(likesPosition.pixels, greaterThan(likesPosition.minScrollExtent));
-      await returnDrag.moveBy(Offset(
-          0, likesPosition.pixels - likesPosition.minScrollExtent + 72));
+      await returnDrag.moveBy(
+          Offset(0, likesPosition.pixels - likesPosition.minScrollExtent + 72));
       await tester.pump();
-      expect(
-          likesPosition.pixels, lessThanOrEqualTo(likesPosition.minScrollExtent));
+      expect(likesPosition.pixels,
+          lessThanOrEqualTo(likesPosition.minScrollExtent));
       expect(outer.offset, pinnedOffset);
       expectPinned();
       await returnDrag.up();
       await tester.pumpAndSettle();
-      expect(likesPosition.pixels, closeTo(likesPosition.minScrollExtent, 0.01));
+      expect(
+          likesPosition.pixels, closeTo(likesPosition.minScrollExtent, 0.01));
       expect(outer.offset, pinnedOffset);
       expectPinned();
 
@@ -1456,8 +1458,9 @@ void _selfProfileTests() {
       await tester.pumpAndSettle();
       expectPinned();
       final albumPosition = tester
-          .state<ScrollableState>(find.descendant(
-              of: albumList, matching: find.byType(Scrollable)).first)
+          .state<ScrollableState>(find
+              .descendant(of: albumList, matching: find.byType(Scrollable))
+              .first)
           .position;
       expect(albumPosition.maxScrollExtent, albumPosition.minScrollExtent);
       await expectPullExpandsHeader(tester.getCenter(albumList), albumPosition);
@@ -1834,8 +1837,7 @@ void _selfProfileTests() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets(
-      'profile posts fall back to desktop mymblog when mobile container fails and paginate on desktop',
+  testWidgets('profile posts prefer desktop mymblog and paginate on desktop',
       (tester) async {
     final paths = <String>[];
     await tester.pumpWidget(_localized(ProfilePage(
@@ -1916,69 +1918,189 @@ void _selfProfileTests() {
     );
   });
 
-  testWidgets(
-      'profile rate limit retains diagnostic tag without a desktop retry',
-      (tester) async {
-    var fallbackCalls = 0;
-    await tester.pumpWidget(_localized(ProfilePage(
-      uid: '12',
-      getJson: (uri) async {
-        if (uri.path == '/ajax/profile/info') {
-          return {
-            'ok': 1,
-            'data': {
-              'user': {'id': 12},
-              'tabList': [
-                {'name': 'feed', 'tabName': '微博'},
-              ],
-            },
-          };
-        }
-        if (uri.path == '/api/container/getIndex') {
-          if (uri.queryParameters['containerid'] == 'posts') {
-            throw const FeedException(
-              Copy.weiboRateLimitedTryAgainLater,
-              rateLimited: true,
-              kind: FeedErrorKind.rateLimited,
-              httpStatus: 418,
-              endpoint: '/api/container/getIndex',
-              source: 'mobile',
-            );
-          }
-          return {
-            'ok': 1,
-            'data': {
-              'userInfo': {'id': 12, 'screen_name': '失败主页'},
-              'tabsInfo': {
-                'tabs': [
-                  {'tab_type': 'weibo', 'containerid': 'posts'},
-                ],
-              },
-            },
-          };
-        }
-        if (uri.path == '/ajax/statuses/mymblog') {
-          fallbackCalls++;
-          throw const FeedException(
-            Copy.weiboServerErrorTryAgainLater,
-            kind: FeedErrorKind.serverError,
-            httpStatus: 500,
-            endpoint: '/ajax/statuses/mymblog',
-            source: 'desktop',
-          );
-        }
-        return {'ok': 0};
-      },
-    )));
-    await tester.pumpAndSettle();
-    expect(fallbackCalls, 0);
+  for (final desktopLimited in [true, false]) {
+    testWidgets(
+        'profile rate limit retains diagnostic tag on ${desktopLimited ? "desktop" : "mobile fallback"}',
+        (tester) async {
+      var mobileCalls = 0;
+      await tester.pumpWidget(_localized(ProfilePage(
+          uid: '12',
+          getJson: (uri) async {
+            if (uri.path == '/ajax/statuses/mymblog' && !desktopLimited) {
+              throw const FeedException(Copy.weiboServerErrorTryAgainLater,
+                  kind: FeedErrorKind.serverError,
+                  httpStatus: 500,
+                  endpoint: '/ajax/statuses/mymblog',
+                  source: 'desktop');
+            }
+            final mobile = uri.queryParameters['containerid'] == 'posts';
+            if (mobile) mobileCalls++;
+            if (mobile || uri.path == '/ajax/statuses/mymblog') {
+              throw FeedException(Copy.weiboRateLimitedTryAgainLater,
+                  rateLimited: true,
+                  kind: FeedErrorKind.rateLimited,
+                  httpStatus: 418,
+                  endpoint: uri.path,
+                  source: mobile ? 'mobile' : 'desktop');
+            }
+            return _selfJson(uri);
+          })));
+      await tester.pumpAndSettle();
+      expect(mobileCalls, desktopLimited ? 0 : 1);
+      expect(find.text('请求过于频繁或触发微博验证，请稍后再试'), findsOneWidget);
+      expect(
+          find.text(desktopLimited
+              ? '[desktop] HTTP 418 · rateLimited · /ajax/statuses/mymblog'
+              : '[mobile] HTTP 418 · rateLimited · /api/container/getIndex'),
+          findsOneWidget);
+    });
+  }
 
-    expect(find.text('请求过于频繁或触发微博验证，请稍后再试'), findsOneWidget);
-    expect(
-      find.text('[mobile] HTTP 418 · rateLimited · /api/container/getIndex'),
-      findsOneWidget,
-    );
+  testWidgets(
+      'pin-only desktop rows fall back to mobile and stay there for pagination',
+      (tester) async {
+    var desktopCalls = 0;
+    await tester.pumpWidget(_localized(ProfilePage(
+        uid: '12',
+        getJson: (uri) async {
+          if (uri.path == '/ajax/statuses/mymblog') {
+            desktopCalls++;
+            return {
+              'ok': 1,
+              'data': {
+                'bottom_tips_visible': true,
+                'list': [
+                  {
+                    'id': 42,
+                    'isTop': 1,
+                    'user': {'id': 12}
+                  }
+                ]
+              }
+            };
+          }
+          if (uri.queryParameters['containerid'] == 'posts') {
+            if (uri.queryParameters['since_id'] == 'mobile-next')
+              return _selfJson(uri);
+            return {
+              'ok': 1,
+              'data': {
+                'cardlistInfo': {'since_id': 'mobile-next'},
+                'statuses': [
+                  {'id': 72, 'text': '移动首屏'}
+                ],
+              }
+            };
+          }
+          return _selfJson(uri);
+        })));
+    await tester.pumpAndSettle();
+    expect(find.text('移动首屏'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('我的微博'), 200);
+    expect(desktopCalls, 1);
+    expect(find.text('我的微博'), findsOneWidget);
   });
+
+  testWidgets(
+      'private liked posts show the empty state and allow switching back',
+      (tester) async {
+    await tester.pumpWidget(_localized(ProfilePage(
+        uid: '12',
+        getJson: (uri) async {
+          if (uri.path == '/ajax/statuses/likelist') {
+            throw const FeedException(Copy.noUsableContentReturnedTryAgainLater,
+                httpStatus: 403);
+          }
+          return _selfJson(uri);
+        })));
+    await tester.pumpAndSettle();
+    final filter = find.byKey(const ValueKey('profile-post-filter'));
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('赞过的微博'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无点赞'), findsOneWidget);
+    await tester.tap(filter);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部微博'));
+    await tester.pumpAndSettle();
+    expect(find.text('我的微博'), findsOneWidget);
+  });
+
+  for (final viaMenu in [true, false]) {
+    testWidgets(
+        'profile liked posts via ${viaMenu ? "menu" : "activity"} skip deleted rows and paginate',
+        (tester) async {
+      const title = '她昨天 14:41 赞过的微博 (19)';
+      final requests = <Uri>[];
+      await tester.pumpWidget(_localized(ProfilePage(
+          uid: '12',
+          getJson: (uri) async {
+            if (uri.path == '/ajax/statuses/mymblog') {
+              return {
+                'ok': 1,
+                'data': {
+                  'bottom_tips_visible': true,
+                  'list': [
+                    {
+                      'title': {'text': title},
+                      'mblog': {
+                        'id': 100,
+                        'text': '塞纳河畔的第一缕阳光',
+                        'user': {'id': 34, 'screen_name': '夜色特调_弱弱 yowa'}
+                      }
+                    }
+                  ]
+                }
+              };
+            }
+            if (uri.path == '/ajax/statuses/likelist') {
+              requests.add(uri);
+              final page = uri.queryParameters['page'];
+              return {
+                'ok': 1,
+                'total_page': 3,
+                'data': {
+                  'list': [
+                    {'id': 99, 'text': '已删除内容', 'deleted': 1},
+                    if (page == '2')
+                      for (var i = 0; i < 8; i++)
+                        {'id': 200 + i, 'text': '喜欢的内容 $i'},
+                    if (page == '3') {'id': 300, 'text': '最后一条喜欢的内容'}
+                  ]
+                }
+              };
+            }
+            return _selfJson(uri);
+          })));
+      await tester.pumpAndSettle();
+      expect(find.text('全部微博'), findsOneWidget);
+      expect(find.text('塞纳河畔的第一缕阳光'), findsOneWidget);
+      expect(find.textContaining('夜色特调_弱弱 yowa', findRichText: true),
+          findsWidgets);
+      final activity = find.text(title, findRichText: true);
+      expect(activity, findsOneWidget);
+      final filter = find.byKey(const ValueKey('profile-post-filter'));
+      if (viaMenu) {
+        await tester.tap(filter);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('赞过的微博'));
+      } else {
+        await tester.tap(activity);
+      }
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: filter, matching: find.text('赞过的微博')),
+          findsOneWidget);
+      expect(find.text('喜欢的内容 0'), findsOneWidget);
+      expect(find.text('已删除内容'), findsNothing);
+      await tester.scrollUntilVisible(find.text('最后一条喜欢的内容'), 200);
+      await tester.pumpAndSettle();
+      expect(requests.map((uri) => uri.queryParameters), [
+        for (var page = 1; page <= 3; page++)
+          {'uid': '12', 'page': '$page', 'with_total': 'true'}
+      ]);
+    });
+  }
 
   testWidgets(
       'embedded self profile skips redundant follow and block state network calls',

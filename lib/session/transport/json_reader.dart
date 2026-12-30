@@ -149,11 +149,10 @@ extension TransportJsonReads on TransportConnection {
         uri.path == '/ajax/statuses/config';
     var notedRateLimit = false;
     DateTime? provisionalDeadline;
-    Duration? retryAfter;
-    void recordRateLimit([Duration? delay, bool serverConfirmed = false]) {
+    void recordRateLimit({required bool serverConfirmed}) {
       if (!notedRateLimit) {
         notedRateLimit = true;
-        coordinator.noteRateLimit(delay ?? retryAfter, serverConfirmed);
+        coordinator.noteRateLimit(null, serverConfirmed);
         if (!serverConfirmed)
           provisionalDeadline = coordinator.rateLimitedUntil;
       } else if (serverConfirmed && provisionalDeadline != null) {
@@ -220,12 +219,17 @@ extension TransportJsonReads on TransportConnection {
           final response = await closeRequest(request);
           statusCode = http = response.statusCode;
           lastStatusCode = statusCode;
-          retryAfter = serverDelay(response);
-          if (retryAfter != null ||
-              hardRateStatuses.contains(statusCode) ||
-              (statusCode == 403 && !desktopConfig)) {
-            recordRateLimit(
-                retryAfter, retryAfter != null || statusCode != 403);
+          notedRateLimit = coordinator.scheduler.observeHttpLimit(response);
+          if (notedRateLimit && statusCode != 200) {
+            discardResponse(response);
+            checkGeneration(generation);
+            throw FeedException(Copy.weiboRateLimitedTryAgainLater,
+                rateLimited: true,
+                kind: FeedErrorKind.rateLimited,
+                httpStatus: statusCode);
+          }
+          if (statusCode == 403 && !desktopConfig) {
+            recordRateLimit(serverConfirmed: false);
           }
           if (session.generation == generation &&
               (statusCode == 401 ||
@@ -257,7 +261,7 @@ extension TransportJsonReads on TransportConnection {
                   e is SocketException ||
                   e is HandshakeException)) {
             checkGeneration(generation);
-            if (background && coordinator.isRateLimited) rethrow;
+            if (coordinator.isRateLimited) rethrow;
             coordinator.release();
             acquired = false;
             recycleHttpClient();
@@ -309,7 +313,7 @@ extension TransportJsonReads on TransportConnection {
           DiagnosticLog.numericCode(ok);
       final isRateCode = restrictedResponse(json);
       if (isRateCode) {
-        recordRateLimit(null, true);
+        recordRateLimit(serverConfirmed: true);
       }
       final outcome = switch (ok) {
         -100 || '-100' => DiagnosticOutcome.needsSession,
@@ -337,7 +341,7 @@ extension TransportJsonReads on TransportConnection {
       if (acquired &&
           (decoding && error.effectiveKind == FeedErrorKind.wafChallenge ||
               error.rateLimited && !coordinator.isRateLimited)) {
-        recordRateLimit(null, true);
+        recordRateLimit(serverConfirmed: true);
       }
       final enriched =
           error.withContext(endpoint: safePath, source: diagSource.name);

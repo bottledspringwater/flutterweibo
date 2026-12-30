@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutterweibo/diagnostics/diagnostic_log.dart';
 import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/session/account_session.dart';
+import 'package:flutterweibo/session/request_scheduler.dart';
 import 'package:flutterweibo/session/saved_accounts_store.dart';
 import 'package:flutterweibo/session/sso_session_renewer.dart';
 import 'package:flutterweibo/session/web_session.dart';
@@ -60,6 +61,7 @@ class _View extends Fake implements HeadlessInAppWebView {
 class _Controller extends Fake implements InAppWebViewController {
   _Controller(this.store, this.uid, {this.desktop = false});
   final bool desktop;
+  Object? loginResult;
   final checks = <Map<String, dynamic>>[];
   final RestorableStore store;
   final String uid;
@@ -85,7 +87,8 @@ class _Controller extends Fake implements InAppWebViewController {
       Map<String, dynamic> arguments = const {},
       ContentWorld? contentWorld}) async {
     checks.add(arguments);
-    return CallAsyncJavaScriptResult(value: arguments['expectedUid'] == uid);
+    return CallAsyncJavaScriptResult(
+        value: loginResult ?? (arguments['expectedUid'] == uid));
   }
 }
 
@@ -249,6 +252,64 @@ void main() {
     await account.restore();
     expect(calls, 2);
   });
+  for (final existing in [false, true]) {
+    test(
+        'unverified cookies inherit ${existing ? "existing" : "new"} SSO limits',
+        () async {
+      mobile.dispose();
+      final scope = RequestScope(() => mobile.loginFingerprint);
+      mobile = WebSession(store: store, requestScope: scope);
+      store.cookies = [
+        Cookie(name: 'SUB', value: 'unverified'),
+        Cookie(name: 'SUBP', value: 'persistent'),
+      ];
+      await mobile.restore();
+      expect(mobile.loginFingerprint, isNotNull);
+      final owner = scope.forRenewal('123');
+      expect(mobile.requests, isNot(same(owner)));
+      if (existing) owner.noteRateLimit(const Duration(minutes: 5));
+      final controller = _Controller(store, '123')
+        ..loginResult = {'rateLimited': true, 'retryAfterSeconds': 300.0};
+      final r = renewer(create: () => _View(controller));
+      expect(await r.renewMobile('123'), isFalse);
+      expect(controller.urls, hasLength(existing ? 0 : 1));
+      expect(owner.remainingServerPause, isNotNull);
+      expect(mobile.requests.isRateLimited, isTrue);
+    });
+  }
+
+  test('a throttled SSO identity response never tries another login URL',
+      () async {
+    store.cookies = [Cookie(name: 'SUBP', value: 'persistent')];
+    final controller = _Controller(store, '123')
+      ..loginResult = {'rateLimited': true, 'retryAfterSeconds': 300};
+    final view = _View(controller);
+    final r = renewer(create: () => view);
+    expect(await r.renewMobile('123'), isFalse);
+    expect(controller.urls, hasLength(1));
+    expect(r.lastMobileTransient, isTrue);
+    expect(mobile.requests.isRateLimited, isTrue);
+    expect(await r.renewMobile('123'), isFalse);
+    expect(controller.urls, hasLength(1));
+    expect(view.closed, isTrue);
+  });
+
+  test('a deferred renewal keeps the account recoverable', () async {
+    store.cookies = [];
+    mobile.requests.noteRateLimit(null, true);
+    final r = renewer(attempt: (_, __) async => fail('paused'));
+    final account = AccountSession(
+      session: mobile,
+      knownUid: () => '123',
+      getJson: (_) async => fail('not logged in'),
+      silentRenew: r.renewMobile,
+      wasRenewTransient: () => r.lastMobileTransient,
+    );
+    addTearDown(account.dispose);
+    await account.restore();
+    expect(account.status, AccountStatus.unavailable);
+  });
+
   test('same requests coalesce and different sites serialize', () async {
     final gate = Completer<bool>();
     final sites = <WeiboSite>[];

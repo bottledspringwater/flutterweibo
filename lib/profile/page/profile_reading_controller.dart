@@ -23,6 +23,7 @@ extension ProfileReadingController on ProfilePageController {
         'filter': sectionFilters[sectionId],
         'source': selectedSection == null ? null : sectionKey(selectedSection!),
         'original': originalOnly,
+        if (postFilterMode == ProfilePostFilter.liked) 'postFilter': 'liked',
       });
   ProfileSectionPage get _readingPage => showPosts
       ? ProfileSectionPage(posts: feed.posts, next: feed.nextCursor)
@@ -59,8 +60,8 @@ extension ProfileReadingController on ProfilePageController {
     return entry;
   }
 
-  (String, String?, bool) get _readingSelection =>
-      (sectionId, sectionFilters[sectionId], originalOnly);
+  (String, String?, ProfilePostFilter) get _readingSelection =>
+      (sectionId, sectionFilters[sectionId], postFilterMode);
 
   bool get routeGestureInProgress =>
       ModalRoute.of(context)?.navigator?.userGestureInProgress == true;
@@ -98,7 +99,8 @@ extension ProfileReadingController on ProfilePageController {
     scheduleRecordSeen();
   }
 
-  bool get _chronologicalFeed => showPosts && !originalOnly;
+  bool get _chronologicalFeed =>
+      showPosts && postFilterMode == ProfilePostFilter.all;
 
   LatestSeenPost? get lastSeenPrompt {
     final saved = lastSeenOnEntry;
@@ -226,6 +228,7 @@ extension ProfileReadingController on ProfilePageController {
         section: sectionId,
         filter: sectionFilters[sectionId],
         originalOnly: originalOnly,
+        postFilter: postFilterMode,
         position: position,
         page: page);
   }
@@ -319,7 +322,7 @@ extension ProfileReadingController on ProfilePageController {
         !_routeAllowsScrollRestore) return;
     commitReading();
     final revision = ++readingRevision;
-    final oldOriginalOnly = originalOnly;
+    final oldFilterMode = postFilterMode;
     update(() {
       restoringReading = true;
       sectionId = canonicalProfileSection(entry.section);
@@ -329,11 +332,11 @@ extension ProfileReadingController on ProfilePageController {
         sectionFilters[sectionId] =
             canonicalProfileFilter(sectionId, entry.filter)!;
       }
-      originalOnly = entry.originalOnly;
+      postFilterMode = entry.postFilter;
     });
     try {
       if (showPosts) {
-        if (originalOnly != oldOriginalOnly) feed.reset();
+        if (postFilterMode != oldFilterMode) feed.reset();
         feed.resumeReadingPage(
             FeedPage(posts: entry.page.posts, next: entry.page.next));
       } else {

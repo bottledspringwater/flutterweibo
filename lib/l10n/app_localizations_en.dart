@@ -146,6 +146,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get profileOriginalPosts => 'Original posts';
 
   @override
+  String get profileLikedPosts => 'Liked posts';
+
+  @override
   String get profileSearchReposts => 'Reposts';
 
   @override

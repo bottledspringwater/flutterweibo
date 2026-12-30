@@ -28,10 +28,11 @@ class _PinSnapshot {
 extension PostPinActions on PostActionsApi {
   /// Only the unfiltered first profile page is a complete pin-set observation.
   /// Feed/detail flags can describe placement rather than profile pin state.
-  Future<Set<String>> readProfilePins(String owner) async {
+  Future<Set<String>> readProfilePins(String owner,
+      {Future<Map<String, dynamic>> Function(Uri)? readProfile}) async {
     if (!isPositiveNumericId(owner))
       throw const FeedException(Copy.invalidUserId);
-    final read = desktopGetJson;
+    final read = readProfile ?? desktopGetJson;
     if (read == null) throw const FeedException(Copy.postPinNeedsDesktop);
     final mobile = generation?.call(), desktop = desktopGeneration?.call();
     final profile = await read(Uri.https('weibo.com', '/ajax/statuses/mymblog',
@@ -46,8 +47,12 @@ extension PostPinActions on PostActionsApi {
     for (final row in rows) {
       final raw = asMap(row), user = asMap(asMap(row)['user']);
       final id = '${raw['idstr'] ?? raw['id'] ?? ''}';
-      if (!isPositiveNumericId(id) ||
-          '${user['idstr'] ?? user['id']}' != owner)
+      if ('${user['idstr'] ?? user['id']}' != owner) {
+        if (plainText('${asMap(raw['title'])['text'] ?? ''}').contains('赞过'))
+          continue;
+        throw const FeedException(Copy.postPinUnavailable);
+      }
+      if (!isPositiveNumericId(id))
         throw const FeedException(Copy.postPinUnavailable);
       for (final key in ['isTop', 'is_top']) {
         if (raw.containsKey(key) && weiboFlag(raw[key]) == null)
@@ -117,8 +122,7 @@ extension PostPinActions on PostActionsApi {
 
   Future<PostPinResult> setPinned(String id, bool pinned,
       {required String expectedUid}) async {
-    if (!isPositiveNumericId(id))
-      throw const FeedException(Copy.invalidPostId);
+    if (!isPositiveNumericId(id)) throw const FeedException(Copy.invalidPostId);
     final mobile = generation?.call(), desktop = desktopGeneration?.call();
     final span = DiagnosticLog.app.begin(DiagnosticEvent.postPin,
         source: DiagnosticSource.desktop,

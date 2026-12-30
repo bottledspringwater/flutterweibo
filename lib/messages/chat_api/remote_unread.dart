@@ -94,38 +94,28 @@ class ChatRemoteUnread {
     var cleared = 0;
     var rateLimited = false;
     var needsSession = false;
-    var offline = false;
-    for (var i = 0; i < tasks.length; i += 2) {
-      final batch = tasks.skip(i).take(2).toList();
-      await Future.wait([
-        for (final task in batch)
-          () async {
-            try {
-              await task();
-              cleared++;
-            } on FeedException catch (error) {
-              if (error.rateLimited) rateLimited = true;
-              if (error.needsSession) needsSession = true;
-              if (error.rateLimited ||
-                  const {
-                    FeedErrorKind.network,
-                    FeedErrorKind.timeout,
-                    FeedErrorKind.rateLimited
-                  }.contains(error.effectiveKind)) {
-                offline = true;
-              }
-            } on SocketException {
-              offline = true;
-            } on TimeoutException {
-              offline = true;
-            } catch (_) {
-              // Individual chat failures leave remaining unread conversations to proceed.
-            }
-          }(),
-      ]);
+    for (final task in tasks) {
+      try {
+        await task();
+        cleared++;
+      } on FeedException catch (error) {
+        rateLimited = error.rateLimited ||
+            error.effectiveKind == FeedErrorKind.rateLimited ||
+            error.effectiveKind == FeedErrorKind.wafChallenge;
+        needsSession = error.needsSession;
+        if (stopsFetch(error) ||
+            error.effectiveKind == FeedErrorKind.network ||
+            error.effectiveKind == FeedErrorKind.timeout) break;
+      } on SocketException {
+        break;
+      } on TimeoutException {
+        break;
+      } catch (_) {
+        // A single unavailable conversation need not block the others.
+      }
       t.checkCurrent();
-      if (rateLimited || needsSession || offline) break;
     }
+    t.checkCurrent();
     return (
       attempted: tasks.length,
       cleared: cleared,

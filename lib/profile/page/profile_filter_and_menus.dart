@@ -16,6 +16,7 @@ import '../../sharing/share_menu.dart';
 import '../../ui/app_ui.dart';
 import '../follow_group_editor.dart';
 import '../follow_groups.dart';
+import '../profile_reading.dart';
 import 'profile_page_controller.dart';
 import 'profile_reading_controller.dart';
 import 'profile_relationship_actions.dart';
@@ -213,23 +214,31 @@ extension ProfileFilterAndMenus on ProfilePageController {
     final strings = AppLocalizations.of(context) ??
         lookupAppLocalizations(const Locale('zh'));
     final count = userProfile?.postsCount;
-    final label = originalOnly
-        ? strings.profileOriginalPosts
-        : count == null
-            ? strings.profileAllPosts
-            : '${strings.profileAllPosts} (${uiCount(context, count)})';
-    return AppChoiceMenuButton<bool>(
+    final label = switch (postFilterMode) {
+      ProfilePostFilter.all => count == null
+          ? strings.profileAllPosts
+          : '${strings.profileAllPosts} (${uiCount(context, count)})',
+      ProfilePostFilter.original => strings.profileOriginalPosts,
+      ProfilePostFilter.liked => strings.profileLikedPosts,
+    };
+    return AppChoiceMenuButton<ProfilePostFilter>(
       key: const ValueKey('profile-post-filter'),
-      value: originalOnly,
+      value: postFilterMode,
       displayLabel: label,
-      highlighted: originalOnly,
+      highlighted: postFilterMode != ProfilePostFilter.all,
       compact: compact,
       maxWidth: compact ? 164 : null,
       options: [
-        AppChoiceOption(value: false, label: strings.profileAllPosts),
-        AppChoiceOption(value: true, label: strings.profileOriginalPosts),
+        AppChoiceOption(
+            value: ProfilePostFilter.all, label: strings.profileAllPosts),
+        AppChoiceOption(
+            value: ProfilePostFilter.original,
+            label: strings.profileOriginalPosts),
+        if (!widget.embedded)
+          AppChoiceOption(
+              value: ProfilePostFilter.liked, label: strings.profileLikedPosts),
       ],
-      onChanged: applyPostFilter,
+      onChanged: selectPostFilter,
     );
   }
 

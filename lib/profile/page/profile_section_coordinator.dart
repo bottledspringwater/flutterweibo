@@ -5,11 +5,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../detail/post_actions.dart';
 import '../../feed/feed_data.dart';
-import '../../l10n/ui_text.dart';
 import '../../ui/app_ui.dart';
 import '../profile_api.dart';
 import '../profile_section_controller.dart';
 import '../profile_sections.dart';
+import '../profile_reading.dart';
 import 'profile_page_controller.dart';
 import 'profile_reading_controller.dart';
 import 'profile_scroll_controller.dart';
@@ -173,7 +173,8 @@ extension ProfileSectionCoordinator on ProfilePageController {
     // Timestamp the start so a slower refresh cannot undo a newer mutation.
     final observedAt = DateTime.now().microsecondsSinceEpoch;
     try {
-      final pins = await actions.readProfilePins(widget.uid);
+      final pins =
+          await actions.readProfilePins(widget.uid, readProfile: headerJson);
       if (!mounted ||
           !identical(actions, followActions) ||
           mobileGeneration != actions.generation?.call() ||
@@ -192,49 +193,46 @@ extension ProfileSectionCoordinator on ProfilePageController {
         label: section.label,
         desktopName: section.desktopName ?? 'feed',
       );
-      final page = await ProfileSectionsApi(getJson: sessionJson)
+      final page = await ProfileSectionsApi(
+              getJson: cursor == null ? headerJson : sessionJson)
           .fetch(widget.uid, desktopSection, cursor: cursor);
       return FeedPage(posts: page.posts, next: page.next);
     }
 
     final container = userProfile?.containerId;
-    if (container == null) {
-      final section =
-          sections.where((s) => s.isPosts && s.desktopName != null).firstOrNull;
-      if (section == null)
-        throw const FeedException(Copy.postsAreUnavailableForThisUser);
-      return loadDesktopPosts(section);
+    if (cursor != null && feedUsesMobileFallback && container != null) {
+      return profileApi.posts(widget.uid, container, cursor);
     }
-    if (cursor != null && feedUsesDesktopFallback) {
-      final section = sections
-              .where((s) => s.isPosts && s.desktopName != null)
-              .firstOrNull ??
-          const ProfileSection(id: 'feed', label: '', desktopName: 'feed');
-      return loadDesktopPosts(section);
-    }
-    try {
-      return await profileApi.posts(widget.uid, container, cursor);
-    } catch (mobileError) {
-      final isAccountChanged = mobileError is FeedException &&
-          (mobileError.effectiveKind == FeedErrorKind.accountChanged ||
-              mobileError.displayMessage == Copy.yourAccountHasChanged);
-      if (cursor == null &&
-          isSessionCurrent &&
-          !isAccountChanged &&
-          !stopsFetch(mobileError)) {
-        final section = sections
-                .where((s) => s.isPosts && s.desktopName != null)
-                .firstOrNull ??
+    final section =
+        sections.where((s) => s.isPosts && s.desktopName != null).firstOrNull ??
             const ProfileSection(id: 'feed', label: '', desktopName: 'feed');
-        try {
-          final fallback = await loadDesktopPosts(section);
-          feedUsesDesktopFallback = true;
-          return fallback;
-        } catch (_) {
-          // Keep the primary mobile error when desktop fallback also fails.
-        }
+    final generation = loadGeneration;
+    try {
+      return await loadDesktopPosts(section);
+    } catch (desktopError) {
+      // A manual retry must make a fresh read after a failed shared page.
+      if (cursor == null && generation == loadGeneration) {
+        headerReads
+            .removeWhere((uri, _) => uri.path == '/ajax/statuses/mymblog');
       }
-      throw mobileError;
+      final expired = desktopError is FeedException &&
+          desktopError.needsSession &&
+          !desktopError.rateLimited &&
+          desktopError.effectiveKind == FeedErrorKind.sessionExpired;
+      if (cursor != null ||
+          container == null ||
+          !isSessionCurrent ||
+          ProfileSectionsApi.isAccountChanged(desktopError) ||
+          (stopsFetch(desktopError) && !expired)) rethrow;
+      try {
+        final fallback = await profileApi.posts(widget.uid, container, null);
+        feedUsesMobileFallback = true;
+        return fallback;
+      } catch (mobileError) {
+        if (stopsFetch(mobileError) ||
+            ProfileSectionsApi.isAccountChanged(mobileError)) rethrow;
+      }
+      rethrow;
     }
   }
 
@@ -282,8 +280,11 @@ extension ProfileSectionCoordinator on ProfilePageController {
               sectionState!.error == null &&
               sectionState!.hasMore);
 
-  void applyPostFilter(bool original) {
-    if (!mounted || original == originalOnly) return;
+  void applyPostFilter(bool original) => selectPostFilter(
+      original ? ProfilePostFilter.original : ProfilePostFilter.all);
+
+  void selectPostFilter(ProfilePostFilter mode) {
+    if (!mounted || mode == postFilterMode) return;
     if (hasBrowsed) {
       captureReading();
       commitReading();
@@ -291,7 +292,7 @@ extension ProfileSectionCoordinator on ProfilePageController {
     readingRevision++;
     readingGesture = false;
     feed.reset();
-    update(() => originalOnly = original);
+    update(() => postFilterMode = mode);
     unawaited(refreshFeed());
   }
 }

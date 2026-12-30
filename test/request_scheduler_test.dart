@@ -12,6 +12,17 @@ import 'package:flutterweibo/feed/feed_data.dart';
 import 'package:flutterweibo/session/request_scheduler.dart';
 
 void main() {
+  test('WKWebView numeric delays preserve the full server pause', () {
+    withClock(Clock.fixed(DateTime.utc(2026)), () {
+      final gate = RequestScheduler();
+      expect(
+          gate.observeLoginResult(
+              {'rateLimited': true, 'retryAfterSeconds': 300.0}),
+          isTrue);
+      expect(gate.remainingServerPause, const Duration(seconds: 300));
+    });
+  });
+
   final stopped = throwsA(
       isA<FeedException>().having((e) => e.rateLimited, 'limited', true));
   test('mobile and desktop pauses are independent across restarts', () async {
@@ -31,7 +42,7 @@ void main() {
     mobile.noteRateLimit();
     await mobile.persisted;
     desktop.noteRateLimit();
-    await desktop.clearRateLimit();
+    await desktop.clearAuthRateLimit();
     expect(desktop.isRateLimited, isFalse);
     final fresh = gate('desktop');
     await fresh.acquire(checkCurrent: () {});
@@ -66,7 +77,7 @@ void main() {
             getMobile: read,
             getDesktop: read),
         stopped);
-    expect(calls, 7);
+    expect(calls, 6);
   });
   test(
       'automatic unread checks back off while quiet and invalidate on read or login change',
@@ -160,7 +171,12 @@ void main() {
           'data': {'url': 'verify'}
         }),
         isTrue);
+    expect(restrictedResponse({'ok': false, 'msg': '操作太频繁'}), isTrue);
+    expect(restrictedResponse({'ok': 0, 'msg': '操作频繁'}), isTrue);
+    expect(restrictedResponse({'error_code': 10001, 'error': '请求频繁'}), isTrue);
     expect(restrictedResponse({'ok': 1, 'msg': '操作频繁'}), isFalse);
+    expect(restrictedResponse({'msg': '操作频繁'}), isFalse);
+    expect(restrictedResponse({'error_code': 0, 'msg': '操作频繁'}), isFalse);
     expect(restrictedResponse({'error_code': 20003}, webIm: true), isFalse);
   });
 

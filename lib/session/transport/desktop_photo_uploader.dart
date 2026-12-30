@@ -172,6 +172,7 @@ extension TransportDesktopPhotoUpload on TransportConnection {
       applyBrowserHeaders(request.headers, snapshot.userAgent, uri,
           siteOriginUri(WeiboSite.desktop));
       request.contentLength = prefix.length + bytes.length + suffix.length;
+      coordinator.scheduler.check();
       if (prefix.isNotEmpty) request.add(prefix);
       request.add(bytes);
       if (suffix.isNotEmpty) request.add(suffix);
@@ -185,9 +186,10 @@ extension TransportDesktopPhotoUpload on TransportConnection {
         discardResponse(response);
       }
       checkGeneration(generation);
-      final authStatus = status == 401 || isRedirectStatus(status);
-      final hardRateStatus = hardRateStatuses.contains(status);
-      if (hardRateStatus) coordinator.noteRateLimit(serverDelay(response));
+      final noted = coordinator.scheduler.observeHttpLimit(response);
+      final hardRateStatus = noted && (status < 200 || status >= 300);
+      final authStatus =
+          !hardRateStatus && (status == 401 || isRedirectStatus(status));
       final String body;
       if (authStatus || hardRateStatus) {
         discardResponse(response);
@@ -223,8 +225,8 @@ extension TransportDesktopPhotoUpload on TransportConnection {
         coordinator.invalidateIdentityCache();
         session.reportAuthenticationRejection(generation);
       }
-      if (rateLimited && !hardRateStatus) {
-        coordinator.noteRateLimit(serverDelay(response));
+      if (rateLimited && !noted) {
+        coordinator.noteRateLimit(null, true);
       }
       if (needsSession || rateLimited) {
         throw FeedException(

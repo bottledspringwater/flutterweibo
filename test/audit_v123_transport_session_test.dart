@@ -127,6 +127,51 @@ void main() {
   // These transport tests exercise production pacing under a controlled clock.
   WidgetsFlutterBinding.ensureInitialized();
 
+  for (final (route, status, delay) in [
+    ('read', 503, true),
+    ('read', 302, true),
+    ('search', 429, false),
+    ('search', 503, true),
+    ('write', 429, false),
+    ('write', 503, true),
+    ('write', 200, false),
+    ('article', 429, false),
+    ('article', 503, true),
+  ]) {
+    test('$route $status preserves a server pause across login', () async {
+      var calls = 0, auth = 0;
+      await _withTransport((_, __) {
+        calls++;
+        final response = _Response('{"ok":0,"msg":"请求频繁"}', status);
+        if (delay) response.headers.set('retry-after', '600');
+        return response;
+      }, (transport, session) async {
+        await session.restore();
+        session.onAuthenticationRejected = () => auth++;
+        final limited = throwsA(
+            isA<FeedException>().having((e) => e.rateLimited, 'limit', true));
+        if (route == 'article') {
+          expect(await transport.getArticleHtml(_article), isNull);
+        } else if (status == 200) {
+          expect((await transport.postForm(_write, {}))['ok'], 0);
+        } else {
+          await expectLater(
+              switch (route) {
+                'search' => transport.getSearchHtml(_search),
+                'write' => transport.postForm(_write, {}),
+                _ => transport.getJson(_read),
+              },
+              limited);
+        }
+        await session.requests.clearAuthRateLimit();
+        expect(transport.isRateLimited, isTrue);
+        await expectLater(transport.getJson(_read), limited);
+        expect(auth, 0);
+        expect(calls, 1);
+      });
+    });
+  }
+
   for (final location in [
     null,
     'https://passport.weibo.com/',
@@ -169,6 +214,28 @@ void main() {
       expect(rejected, 2);
       expect(transport.isRateLimited, isFalse);
     });
+  });
+
+  test(
+      'article detail JSON rate limit stops fallbacks and preserves paywall preview',
+      () async {
+    for (final html in [null, '<div class="paywall">Preview</div>']) {
+      final paths = <String>[];
+      await _withTransport((uri, headers) {
+        paths.add(uri.path);
+        if (uri.path == '/ttarticle/x/m/aj/detail') {
+          return _Response('{"ok":0,"msg":"请求过于频繁"}');
+        }
+        return html == null ? _Response('', 404) : _Response(html);
+      }, (transport, session) async {
+        await session.restore();
+        expect(await transport.getArticleHtml(_article), html);
+        expect(paths.where((p) => p == '/ttarticle/x/m/aj/detail'),
+            hasLength(1));
+        expect(paths.where((p) => p == '/article/m/aj/detail'), isEmpty);
+        expect(transport.isRateLimited, isTrue);
+      });
+    }
   });
 
   test('two concurrent callers reserve distinct start times after a request',

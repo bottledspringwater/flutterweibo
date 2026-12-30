@@ -48,6 +48,7 @@
   "notificationsMarkReadFailed": "Couldn't mark all as read. Try again.",
   "profileAllPosts": "All posts",
   "profileOriginalPosts": "Original posts",
+  "profileLikedPosts": "Liked posts",
   "profileSearchReposts": "Reposts",
   "profileSearchTextOnly": "Text only",
   "profileSearchImages": "With images",

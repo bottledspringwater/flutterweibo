@@ -10,7 +10,7 @@ import '../../session/weibo_site.dart';
 
 import 'weibo_primitives_and_text.dart';
 
-final _frequentRequestMessage = RegExp(r'请求(过于|太)?频繁|操作(过于|太)频繁');
+final _frequentRequestMessage = RegExp(r'(?:请求|操作)(?:过于|太)?频繁');
 
 enum FeedKind { following, recommended, hot }
 
@@ -44,14 +44,19 @@ bool restrictedResponse(Map<String, dynamic> json, {bool webIm = false}) {
       DiagnosticLog.numericCode(json['error_code']) ??
       DiagnosticLog.numericCode(json['ok']);
   final data = json['data'];
-  final message = json['msg'] ?? json['message'] ?? json['errmsg'];
+  final message =
+      json['msg'] ?? json['message'] ?? json['errmsg'] ?? json['error'];
+  final failed = json['ok'] == 0 || json['ok'] == '0' || json['ok'] == false;
+  final serviceError = json['ok'] == null && code != null && code != 0;
   // WebIM also uses 20003 as a business error without a restriction signal.
   return (restrictionCodes.contains(code) && !(webIm && code == 20003)) ||
-      (json['ok'] == 0 || json['ok'] == '0') &&
-          ((data is Map &&
-                  data['url'] is String &&
-                  (data['url'] as String).isNotEmpty) ||
-              message is String && _frequentRequestMessage.hasMatch(message));
+      (failed &&
+          data is Map &&
+          data['url'] is String &&
+          (data['url'] as String).isNotEmpty) ||
+      ((failed || serviceError) &&
+          message is String &&
+          _frequentRequestMessage.hasMatch(message));
 }
 
 class FeedException implements Exception {

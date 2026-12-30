@@ -109,6 +109,76 @@ Map<String, dynamic> _album({int count = 9, bool desktop = false}) {
 }
 
 void main() {
+  final single = {..._album(count: 1), 'pic_num': 2};
+  final summary = {...single, 'thumbnail_pic': _cover('photo1')}
+    ..remove('pics')
+    ..remove('pic_ids');
+
+  test('explicit single photo ignores stale counts in JSON and snapshots', () {
+    final post = WeiboPost.fromJson(single);
+    final initial = WeiboPost.fromJson(summary);
+    expect(post.images, hasLength(1));
+    expect(post.picNum, isNull);
+    expect(reconcilePostMedia(post, initial).picNum, isNull);
+    expect(
+        reconcilePostMediaSnapshots(
+            postToSnapshot(post), postToSnapshot(initial)),
+        isNot(contains('picNum')));
+  });
+
+  for (final count in [1, 9]) {
+    test('fresh truncated summary fetches and clears ${count + 1} -> $count',
+        () async {
+      final initial = WeiboPost.fromJson(count == 1 ? summary : _album());
+      expect(initial.images, hasLength(count));
+      expect(initial.hasTruncatedMedia, isTrue);
+      final requests = <Uri>[];
+      final api = PostDetailApi(getJson: (uri) async {
+        requests.add(uri);
+        return {
+          'ok': 1,
+          'data': {..._album(count: count), 'pic_num': count}
+        };
+      });
+      final detail =
+          await api.fetchPost(_albumId, initial: initial, reuseFresh: true);
+      expect(requests.single.path, '/statuses/show');
+      expect(detail.post.images, hasLength(count));
+      expect(detail.post.picNum, isNull);
+    });
+  }
+
+  testWidgets('detail resolves a scalar summary to one photo without overflow',
+      (tester) async {
+    final api = PostDetailApi(getJson: (uri) async {
+      if (uri.path == '/statuses/show') return {'ok': 1, 'data': single};
+      return {
+        'ok': 1,
+        'data': {'data': [], 'max_id': 0}
+      };
+    });
+    await tester.pumpWidget(
+        _app(PostDetailPage(initial: WeiboPost.fromJson(summary), api: api)));
+    await tester.pumpAndSettle();
+    final card = tester.widget<PostCard>(find.byType(PostCard).first);
+    expect(card.post.images, hasLength(1));
+    expect(card.post.picNum, isNull);
+    expect(tester.widget<PostImages>(find.byType(PostImages)).images,
+        hasLength(1));
+    expect(
+        find.byKey(const ValueKey('post-media-overflow-badge')), findsNothing);
+  });
+
+  test('unresolved scalar count survives only while detail extras are deferred',
+      () async {
+    final api = PostDetailApi(getJson: (_) async => {'ok': 1, 'data': summary});
+    final deferred = await api.fetchPost(_albumId, skipDesktop: true);
+    expect(deferred.post.hasTruncatedMedia, isTrue);
+    final resolved = await api.fetchPost(_albumId, initial: deferred.post);
+    expect(resolved.post.images, hasLength(1));
+    expect(resolved.post.picNum, isNull);
+  });
+
   test('album appends missing IDs without repeating mobile pictures', () {
     final post =
         WeiboPost.fromJson({..._album(), ..._album(count: 10, desktop: true)});

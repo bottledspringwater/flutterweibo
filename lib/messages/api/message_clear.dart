@@ -45,9 +45,9 @@ Future<void> clearMessageNotificationReminders(
     ctx.ensureCurrent(identity);
     return;
   }
-  final entries = reminders.entries.toList(growable: false);
-  FeedException? stopped;
-  Future<void> runReminder(MapEntry<String, DiagnosticTarget> reminder) async {
+  // The first restriction must stop the batch before another write is sent.
+  for (final reminder in reminders.entries) {
+    ctx.ensureCurrent(identity);
     final span = ctx.diagnostics
         ?.begin(DiagnosticEvent.messages, target: reminder.value);
     try {
@@ -61,7 +61,7 @@ Future<void> clearMessageNotificationReminders(
           source: DiagnosticSource.desktop);
     } on FeedException catch (error) {
       finishMessageFailure(span, error);
-      if (stopsFetch(error)) stopped = error;
+      if (stopsFetch(error)) rethrow;
     } catch (error) {
       // Try every category and let the caller reconcile even if a response
       // was lost or only some of the resets succeeded.
@@ -69,14 +69,6 @@ Future<void> clearMessageNotificationReminders(
     }
   }
 
-  for (var i = 0; i < entries.length; i += 2) {
-    final hasSecond = i + 1 < entries.length;
-    await Future.wait([
-      runReminder(entries[i]),
-      if (hasSecond) runReminder(entries[i + 1]),
-    ]);
-    if (stopped != null) throw stopped!;
-  }
   ctx.ensureCurrent(identity);
 }
 
@@ -181,18 +173,9 @@ Future<void> clearMessageUnreadCategories(
     );
   }
 
-  Future<void> runHost(List<Future<void> Function()> hostTasks) async {
-    for (var i = 0; i < hostTasks.length; i += 2) {
-      ctx.ensureCurrent(identity);
-      final hasSecond = i + 1 < hostTasks.length;
-      await Future.wait([
-        hostTasks[i](),
-        if (hasSecond) hostTasks[i + 1](),
-      ]);
-    }
+  for (final task in [...mobileTasks, ...desktopTasks]) {
+    ctx.ensureCurrent(identity);
+    await task();
   }
-
-  await runHost(mobileTasks);
-  await runHost(desktopTasks);
   ctx.ensureCurrent(identity);
 }

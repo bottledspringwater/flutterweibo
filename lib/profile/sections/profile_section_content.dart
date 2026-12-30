@@ -46,6 +46,7 @@ class ProfileSectionContent {
     }
     final row = asMap(value);
     if (row.isEmpty) return;
+    if (isWeiboCommercialAd(row) || integer(row['deleted']) == 1) return;
     final mblog = asMap(row['mblog']);
     final postId = _origin(row, mblog) ?? inheritedPostId;
     // Photo-wall card47 has an associated mblog but represents one photo.
@@ -75,7 +76,11 @@ class ProfileSectionContent {
       return;
     }
     if (mblog.isNotEmpty) {
-      collect(mblog, inheritedPostId: postId);
+      collect(
+          row['title'] != null && mblog['title'] == null
+              ? <String, dynamic>{...mblog, 'title': row['title']}
+              : mblog,
+          inheritedPostId: postId);
       return;
     }
     if ((row['id'] != null || row['idstr'] != null) &&
@@ -167,7 +172,8 @@ class ProfileSectionContent {
   static String? _mblogIdOrigin(Object? value) {
     if (_decimalId(value) case final id?) return id;
     if (value is String && _base62SlugPattern.hasMatch(value)) {
-      if (sharedWeiboPostId('https://m.weibo.cn/detail/$value') case final id?) {
+      if (sharedWeiboPostId('https://m.weibo.cn/detail/$value')
+          case final id?) {
         return id;
       }
     }
@@ -226,8 +232,7 @@ class ProfileSectionContent {
       bool isGif = false,
       String? fallback}) {
     final rowType = normalizePostMediaType(row['type']);
-    final infoType =
-        info != null ? normalizePostMediaType(info['type']) : null;
+    final infoType = info != null ? normalizePostMediaType(info['type']) : null;
     final fallbackType = normalizePostMediaType(fallback);
     if (rowType == 'livephoto' ||
         infoType == 'livephoto' ||

@@ -15,6 +15,7 @@ import '../diagnostics/diagnostic_log.dart';
 import '../performance/background_work.dart';
 import 'cookie_backup.dart';
 import 'native_cookie_access.dart';
+import 'request_scheduler.dart';
 import 'saved_accounts_store.dart';
 import 'session_credential_vault.dart';
 import 'web_session.dart';
@@ -272,11 +273,25 @@ class SilentSsoRenewer {
       _transient.remove(key);
       final result = _tail.then((_) async {
         if (!current()) return false;
+        final gate = target.requests;
+        final ownerGate = target.requestScope?.forRenewal(uid) ?? gate;
+        if (await gate.hasServerPause() ||
+            (ownerGate != gate && await ownerGate.hasServerPause())) {
+          if (ownerGate != gate &&
+              target.loginFingerprint != null &&
+              ownerGate.remainingServerPause != null &&
+              gate.remainingServerPause == null) {
+            gate.inherit(ownerGate);
+          }
+          if (current()) _transient.add(key);
+          return false;
+        }
+        if (!current() || gate != target.requests) return false;
         var success = false;
         var transient = false;
         try {
-          success =
-              await (_attempt?.call(site, uid) ?? _visit(target, uid, current));
+          success = await (_attempt?.call(site, uid) ??
+              _visit(target, uid, current, ownerGate));
         } catch (error) {
           transient = error is TimeoutException ||
               error is IOException ||
@@ -285,6 +300,17 @@ class SilentSsoRenewer {
                       error.effectiveKind == FeedErrorKind.timeout));
         }
         if (!current()) return false;
+        if (!success && ownerGate.remainingServerPause != null) {
+          final mirrorGate =
+              ownerGate != gate && target.loginFingerprint != null;
+          if (mirrorGate) gate.inherit(ownerGate);
+          await Future.wait([
+            ownerGate.persisted,
+            if (mirrorGate) gate.persisted,
+          ]);
+          if (!current()) return false;
+          transient = true;
+        }
         if (success) {
           await target.requests.clearAuthRateLimit(upToRevision: pauseRevision);
           if (!current()) return false;
@@ -372,8 +398,8 @@ class SilentSsoRenewer {
         'passport.weibo.com/sso/signin',
       }.contains('${url.host}${url.path}'.replaceFirst(_trailingSlashes, ''));
 
-  Future<bool> _visit(
-      WebSession target, String uid, bool Function() current) async {
+  Future<bool> _visit(WebSession target, String uid, bool Function() current,
+      RequestScheduler ownerGate) async {
     final done = _active = Completer<bool>();
     bool live() => !done.isCompleted && current();
     void finish(bool success) {
@@ -416,8 +442,13 @@ class SilentSsoRenewer {
     late String script;
     late Future<void> Function(InAppWebViewController) advance;
 
+    bool paused() =>
+        ownerGate.remainingServerPause != null ||
+        target.requests.remainingServerPause != null;
+
     Future<void> loaded(InAppWebViewController controller, WebUri? url) async {
       if (!live() || verifying || url == null || !_allowed(url)) return;
+      if (paused()) return finish(false);
       redirect?.cancel();
       if (_interactive(url)) {
         sawConfirmedReject = true;
@@ -436,6 +467,7 @@ class SilentSsoRenewer {
           'expectedUid': uid,
         });
         if (!live()) return;
+        if (ownerGate.observeLoginResult(result?.value)) return finish(false);
         if (result?.error == null && result?.value == true) {
           unverified = false;
           final ready = await target.restore(controller: controller);
@@ -459,7 +491,7 @@ class SilentSsoRenewer {
     }
 
     advance = (controller) async {
-      if (!live() || index >= urls.length) return finish(false);
+      if (!live() || index >= urls.length || paused()) return finish(false);
       try {
         unverified = true;
         await controller.loadUrl(
@@ -496,7 +528,11 @@ class SilentSsoRenewer {
               if (request.isForMainFrame == true) transportFailure();
             },
             onReceivedHttpError: (_, request, response) {
-              if (request.isForMainFrame == true) transportFailure();
+              if (live() && request.isForMainFrame == true) {
+                ownerGate.observeWebViewLimit(
+                    response.statusCode, response.headers);
+                transportFailure();
+              }
             },
           );
       // The native dispose call is a no-op until run completes. A view

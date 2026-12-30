@@ -49,13 +49,15 @@ TransformationController _transform(WidgetTester tester) =>
     tester.widget<InteractiveViewer>(_canvas).transformationController!;
 
 Future<void> _open(WidgetTester tester,
-    {bool reduceMotion = false,
+    {ThemeData? theme,
+    bool reduceMotion = false,
     ReadingStore? store,
     CoverImageClient? client,
     LivePhotoHintStore? hints,
     bool settle = true}) async {
   debugNetworkImageHttpClientProvider = () => client ?? CoverImageClient();
   await tester.pumpWidget(MaterialApp(
+    theme: theme,
     locale: const Locale('en'),
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
@@ -129,6 +131,16 @@ void main() {
       }
     });
   }
+
+  networkImageTest('light theme keeps the image counter white', (tester) async {
+    await _open(tester, theme: buildAppTheme(Brightness.light));
+    final counter = find.text('1 / 2');
+    expect(counter, findsOneWidget);
+    expect(tester.widget<AppBar>(find.byType(AppBar)).titleTextStyle?.color,
+        Colors.white);
+    expect(
+        DefaultTextStyle.of(tester.element(counter)).style.color, Colors.white);
+  });
 
   networkImageTest(
       'double tap anchors zoom and preserves tap, paging and dismissal',

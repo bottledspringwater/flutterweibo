@@ -1,8 +1,11 @@
+import 'dart:async' show unawaited;
+import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:flutterweibo/emoji/safe_emoji_text.dart';
@@ -83,12 +86,15 @@ class HomeStyleTabs<T> extends StatefulWidget {
 
 class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
   static const _compactConstraints =
-      BoxConstraints(minWidth: 60, maxWidth: 168);
+      BoxConstraints(minWidth: 46, maxWidth: 168);
   static const _regularConstraints =
       BoxConstraints(minWidth: 64, maxWidth: 168);
-  static const _compactPadding = EdgeInsets.symmetric(horizontal: 9);
+  static const _compactPadding = EdgeInsets.symmetric(horizontal: 8);
   static const _regularPadding = EdgeInsets.symmetric(horizontal: 13);
 
+  final _scrollController = ScrollController();
+  bool _fadeStart = false;
+  bool _fadeEnd = false;
   final _rowKey = GlobalKey();
   final _tabKeys = <T, GlobalKey>{};
   late List<MapEntry<T, String>> _entries;
@@ -139,15 +145,93 @@ class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
   void initState() {
     super.initState();
     _syncLabels();
+    _scrollController.addListener(_syncEdgeFade);
+    _scheduleEdgeFade();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scheduleEdgeFade() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncEdgeFade());
+  }
+
+  void _syncEdgeFade() {
+    if (!mounted) return;
+    var nextStart = false;
+    var nextEnd = false;
+    if (_scrollController.hasClients) {
+      final position = _scrollController.position;
+      if (position.hasContentDimensions &&
+          position.hasViewportDimension &&
+          position.maxScrollExtent > 0) {
+        final pixels = position.pixels;
+        nextStart = pixels > 0.5;
+        nextEnd = position.maxScrollExtent - pixels > 0.5;
+      }
+    }
+    if (nextStart == _fadeStart && nextEnd == _fadeEnd) return;
+    setState(() {
+      _fadeStart = nextStart;
+      _fadeEnd = nextEnd;
+    });
   }
 
   @override
   void didUpdateWidget(covariant HomeStyleTabs<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     _syncLabels();
+    if (widget.labels != oldWidget.labels ||
+        widget.compact != oldWidget.compact) {
+      _scheduleEdgeFade();
+    }
     _tabKeys.removeWhere((tab, _) => !widget.labels.containsKey(tab));
     if (widget.selected != oldWidget.selected) {
       _clearLastTap();
+      if (widget.selectedTabKey == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              widget.selectedTabKey != null ||
+              !_scrollController.hasClients) {
+            return;
+          }
+          final position = _scrollController.position;
+          if (!position.hasContentDimensions ||
+              !position.hasViewportDimension ||
+              position.maxScrollExtent <= 0) {
+            return;
+          }
+          final tabContext = _tabKeyFor(widget.selected).currentContext;
+          final tabObject = tabContext?.findRenderObject();
+          if (tabContext == null ||
+              tabObject is! RenderBox ||
+              !tabObject.hasSize) {
+            return;
+          }
+          final viewport = RenderAbstractViewport.maybeOf(tabObject);
+          if (viewport == null) return;
+          final target = viewport
+              .getOffsetToReveal(tabObject, 0.5)
+              .offset
+              .clamp(position.minScrollExtent, position.maxScrollExtent);
+          if ((target - position.pixels).abs() < 1.0) return;
+          final duration = appReduceMotion(tabContext)
+              ? Duration.zero
+              : const Duration(milliseconds: 160);
+          if (duration == Duration.zero) {
+            _scrollController.jumpTo(target);
+          } else {
+            unawaited(_scrollController.animateTo(
+              target,
+              duration: duration,
+              curve: Curves.easeOutCubic,
+            ));
+          }
+        });
+      }
     }
   }
 
@@ -183,46 +267,86 @@ class _HomeStyleTabsState<T> extends State<HomeStyleTabs<T>> {
         height: constraints.maxHeight.isFinite
             ? constraints.maxHeight
             : TopBarMetrics.of(context).innerToolbarHeight,
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Stack(
-            children: [
-              Row(
-                key: _rowKey,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (var i = 0; i < entries.length; i++)
-                    _buildTab(
-                      theme: theme,
-                      colors: colors,
-                      tab: entries[i].key,
-                      label: entries[i].value,
-                      activation: currentPage == null
-                          ? 0.0
-                          : (1.0 - (currentPage - i).abs()).clamp(0.0, 1.0),
-                      showStaticIndicator: slidingCenterX == null &&
-                          currentPage != null &&
-                          (livePage != null
-                              ? i == currentPage.round()
-                              : entries[i].key == widget.selected),
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: (_) {
+            _syncEdgeFade();
+            return false;
+          },
+          child: _withEdgeFade(
+              context,
+              SingleChildScrollView(
+                controller: _scrollController,
+                padding: widget.compact
+                    ? const EdgeInsetsDirectional.only(start: 4, end: 8)
+                    : null,
+                scrollDirection: Axis.horizontal,
+                child: Stack(
+                  children: [
+                    Row(
+                      key: _rowKey,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < entries.length; i++)
+                          _buildTab(
+                            theme: theme,
+                            colors: colors,
+                            tab: entries[i].key,
+                            label: entries[i].value,
+                            activation: currentPage == null
+                                ? 0.0
+                                : (1.0 - (currentPage - i).abs())
+                                    .clamp(0.0, 1.0),
+                            showStaticIndicator: slidingCenterX == null &&
+                                currentPage != null &&
+                                (livePage != null
+                                    ? i == currentPage.round()
+                                    : entries[i].key == widget.selected),
+                          ),
+                      ],
                     ),
-                ],
-              ),
-              if (slidingCenterX != null)
-                Positioned(
-                  left: slidingCenterX - 12,
-                  bottom: 1,
-                  child: IgnorePointer(
-                    child: _ActiveTabIndicator(
-                      indicatorKey: ValueKey('${widget.id}-active-sliding'),
-                      color: colors.primary,
-                    ),
-                  ),
+                    if (slidingCenterX != null)
+                      Positioned(
+                        left: slidingCenterX - 12,
+                        bottom: 1,
+                        child: IgnorePointer(
+                          child: _ActiveTabIndicator(
+                            indicatorKey:
+                                ValueKey('${widget.id}-active-sliding'),
+                            color: colors.primary,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
+              )),
         ),
       ),
+    );
+  }
+
+  Widget _withEdgeFade(BuildContext context, Widget child) {
+    if (!_fadeStart && !_fadeEnd) return child;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    final left = rtl ? _fadeEnd : _fadeStart;
+    final right = rtl ? _fadeStart : _fadeEnd;
+    return ShaderMask(
+      key: ValueKey('${widget.id}-tabs-edge-fade'),
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) {
+        final width = bounds.width;
+        final fadePx = math.min(22.0, width * 0.25);
+        final startStop = width <= 0 ? 0.0 : (fadePx / width).clamp(0.0, 0.25);
+        return LinearGradient(
+          colors: [
+            left ? Colors.transparent : Colors.white,
+            Colors.white,
+            Colors.white,
+            right ? Colors.transparent : Colors.white,
+          ],
+          stops: [0, startStop, 1.0 - startStop, 1],
+        ).createShader(bounds);
+      },
+      child: child,
     );
   }
 

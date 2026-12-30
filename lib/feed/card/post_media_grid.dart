@@ -189,8 +189,9 @@ class _PostMediaGridState extends State<PostMediaGrid> {
           !detailLayout && media.length > 9 ? media.sublist(0, 9) : media;
       final count = visibleMedia.length;
       final total = math.max(widget.totalCount ?? 0, media.length);
-      final extraCount = total - count;
-      final loader = total > media.length ? widget.loadFullMedia : null;
+      final extraCount = !detailLayout && count >= 9 ? total - count : 0;
+      final loader =
+          !detailLayout && total > media.length ? widget.loadFullMedia : null;
       const spacing = 4.0;
       final squareSingle = count == 1 &&
           !detailLayout &&
@@ -264,14 +265,14 @@ class _PostMediaGridState extends State<PostMediaGrid> {
                       builder: (_) => images == null
                           ? ImageViewer.mixed(
                               media: media,
-                              totalCount: total,
+                              totalCount: detailLayout ? media.length : total,
                               loadFullMedia: loader,
                               initialIndex: index,
                               refresh: refresh)
                           : ImageViewer(
                               images: images,
                               initialIndex: index,
-                              totalCount: total,
+                              totalCount: detailLayout ? media.length : total,
                               loadFullMedia: loader),
                     ))
                         .whenComplete(() {

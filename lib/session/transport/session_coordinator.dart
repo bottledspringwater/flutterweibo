@@ -2,6 +2,8 @@
 /// and the short-lived identity/directory response cache.
 library;
 
+import 'package:clock/clock.dart';
+
 import '../../feed/feed_data.dart';
 import '../../performance/fast_patterns.dart';
 import '../request_scheduler.dart';
@@ -79,7 +81,7 @@ class SessionTransportCoordinator {
     final entry = _identityCache[key];
     if (entry == null) return null;
     if (entry.generation != generation ||
-        !DateTime.now().isBefore(entry.expiresAt)) {
+        !clock.now().isBefore(entry.expiresAt)) {
       _identityCache.remove(key);
       return null;
     }
@@ -107,7 +109,7 @@ class SessionTransportCoordinator {
     if (!valid) return;
     _identityCache[key] = (
       generation: generation,
-      expiresAt: DateTime.now().add(identityCacheTtl),
+      expiresAt: clock.now().add(identityCacheTtl),
       payload: cloneJsonMap(json),
     );
   }

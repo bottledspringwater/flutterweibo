@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../detail/post_detail_page.dart';
+import '../../feed/card/post_card_parts.dart' show ProfileLikedPostsTapScope;
 import '../../feed/feed_data.dart';
 import '../../feed/post_card.dart';
 import '../../l10n/app_localizations.dart';
@@ -15,6 +16,7 @@ import '../profile_section_view.dart';
 import '../profile_sections.dart';
 import 'profile_filter_and_menus.dart';
 import 'profile_header_view.dart';
+import '../profile_reading.dart';
 import 'profile_page_controller.dart';
 import 'profile_pinned_sliver.dart';
 import 'profile_reading_controller.dart';
@@ -47,7 +49,9 @@ extension ProfileTabBody on ProfilePageController {
   }
 
   bool get _hidePostFilterForProfileError =>
-      !originalOnly && profileError != null && feed.posts.isEmpty;
+      postFilterMode == ProfilePostFilter.all &&
+      profileError != null &&
+      feed.posts.isEmpty;
 
   String _localizedSectionTabLabel(
     BuildContext context,
@@ -193,14 +197,20 @@ extension ProfileTabBody on ProfilePageController {
                 itemCount: feed.posts.length,
                 itemBuilder: (context, index) {
                   final post = feed.posts[index];
+                  final card = PostCard(
+                      key: ValueKey(post.id),
+                      post: post,
+                      getJson: sessionJson,
+                      onOpen: () => _openPost(post),
+                      onOpenRetweet: _openPost);
                   return readingViewport.item(
                       'post:${post.id}',
-                      PostCard(
-                          key: ValueKey(post.id),
-                          post: post,
-                          getJson: sessionJson,
-                          onOpen: () => _openPost(post),
-                          onOpenRetweet: _openPost));
+                      widget.embedded
+                          ? card
+                          : ProfileLikedPostsTapScope(
+                              onTap: () =>
+                                  selectPostFilter(ProfilePostFilter.liked),
+                              child: card));
                 }),
             SliverToBoxAdapter(
                 child: PaginationFooter(
@@ -211,12 +221,15 @@ extension ProfileTabBody on ProfilePageController {
               onLoadMore: feed.loadMore,
               onRetry: feed.retry,
               showEnd: userProfile != null,
-              endLabel: userProfile?.containerId == null &&
-                      !sections.any((s) => s.isPosts)
-                  ? Copy.postsAreUnavailableForThisUser2
-                  : feed.posts.isEmpty
-                      ? Copy.noPostsAvailable
-                      : Copy.youReAllCaughtUp,
+              endLabel: postFilterMode == ProfilePostFilter.liked &&
+                      feed.posts.isEmpty
+                  ? Copy.noLikedPostsYet
+                  : userProfile?.containerId == null &&
+                          !sections.any((s) => s.isPosts)
+                      ? Copy.postsAreUnavailableForThisUser2
+                      : feed.posts.isEmpty
+                          ? Copy.noPostsAvailable
+                          : Copy.youReAllCaughtUp,
             )),
           ],
       ];
@@ -271,9 +284,8 @@ extension ProfileTabBody on ProfilePageController {
                 widget.uid,
                 ProfileSectionLink(
                     title: _localizedSectionTabLabel(context, section),
-                    url: Uri.https('weibo.com', '/u/${widget.uid}', {
-                      'tabtype': section.desktopName ?? 'feed'
-                    }).toString()),
+                    url: Uri.https('weibo.com', '/u/${widget.uid}',
+                        {'tabtype': section.desktopName ?? 'feed'}).toString()),
                 sessionJson),
           ),
         ),

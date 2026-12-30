@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:flutterweibo/session/login_diagnostics.dart';
 import 'package:flutterweibo/session/page/login_diagnostics_sheet.dart';
+import 'package:flutterweibo/session/request_scheduler.dart';
 import 'package:flutterweibo/session/weibo_site.dart';
 
 const _allowedLoginSchemes = {'http', 'https', 'about'};
@@ -26,6 +27,7 @@ bool isWebImAuthUrl(WebUri? url) {
 Future<bool> verifyWebSessionLogin({
   required InAppWebViewController web,
   required String loginScript,
+  required RequestScheduler requests,
   required WeiboSite site,
   required bool verifyWebIm,
   required bool webIm,
@@ -50,6 +52,7 @@ Future<bool> verifyWebSessionLogin({
   if (result == null || result.error != null) {
     throw StateError('Identity unavailable');
   }
+  if (requests.observeLoginResult(result.value)) return false;
   return result.value == true;
 }
 
@@ -84,7 +87,8 @@ class SessionLoginWebView extends StatelessWidget {
   final void Function(
           InAppWebViewController web, WebUri? url, bool? isReload)
       onUpdateVisitedHistory;
-  final void Function({int? status}) onMainFrameError;
+  final void Function({int? status, Map<String, String>? headers})
+      onMainFrameError;
 
   @override
   Widget build(BuildContext context) {
@@ -119,7 +123,8 @@ class SessionLoginWebView extends StatelessWidget {
       },
       onReceivedHttpError: (web, request, response) {
         if (request.isForMainFrame == true) {
-          onMainFrameError(status: response.statusCode);
+          onMainFrameError(
+              status: response.statusCode, headers: response.headers);
         }
       },
       shouldOverrideUrlLoading: defaultTargetPlatform == TargetPlatform.android

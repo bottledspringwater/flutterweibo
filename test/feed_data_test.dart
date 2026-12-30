@@ -347,4 +347,42 @@ void main() {
       throwsFormatException,
     );
   });
+
+  group('liked-posts context', () {
+    const label = '她昨天 14:41 赞过的微博 (19)';
+    Map<String, dynamic> mblog({String uid = '1'}) => {
+          'id': '9',
+          'text': 'hi',
+          'user': {'id': int.parse(uid)},
+          'title': {'text': label},
+        };
+    test('parses as social context directly', () {
+      final ctx = parsePostFeedContext(mblog());
+      expect(ctx?.kind, PostFeedContextKind.socialContext);
+      expect(ctx?.label, label);
+    });
+    test('survives outer card title wrapping', () {
+      final page = FeedPage.fromJson({
+        'ok': 1,
+        'data': {
+          'cards': [
+            {
+              'title': {'text': label},
+              'mblog': {
+                'id': '9',
+                'text': 'hi',
+                'user': {'id': 1}
+              }
+            }
+          ]
+        }
+      });
+      expect(page.posts.single.feedContext?.kind,
+          PostFeedContextKind.socialContext);
+    });
+    test('kept when author is viewer', () {
+      final ctx = parsePostFeedContext(mblog(), viewerUid: '1');
+      expect(ctx?.kind, PostFeedContextKind.socialContext);
+    });
+  });
 }

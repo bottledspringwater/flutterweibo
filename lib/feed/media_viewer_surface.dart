@@ -147,7 +147,8 @@ class MediaViewerControlRegion extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Listener(
       behavior: HitTestBehavior.opaque,
-      onPointerDown: (event) => controller.recordControlPointerDown(event.pointer),
+      onPointerDown: (event) =>
+          controller.recordControlPointerDown(event.pointer),
       onPointerUp: (event) => controller.recordControlPointerEnd(event.pointer),
       onPointerCancel: (event) =>
           controller.recordControlPointerEnd(event.pointer),
@@ -361,6 +362,11 @@ class _MediaViewerScaffoldState extends State<MediaViewerScaffold>
           child: AnimatedBuilder(
               animation: widget.controller,
               builder: (context, _) {
+                final baseTitleStyle = Theme.of(context)
+                        .appBarTheme
+                        .titleTextStyle ??
+                    Theme.of(context).textTheme.titleLarge ??
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w600);
                 final c = widget.controller, offset = c.dragOffset;
                 final progress = (offset / MediaQuery.sizeOf(context).height)
                     .clamp(0.0, 1.0);
@@ -393,6 +399,18 @@ class _MediaViewerScaffoldState extends State<MediaViewerScaffold>
                                 child: AppBar(
                                   backgroundColor: Colors.transparent,
                                   foregroundColor: Colors.white,
+                                  titleTextStyle: baseTitleStyle.copyWith(
+                                    color: Colors.white,
+                                    shadows: const [
+                                      Shadow(
+                                          color: Color(0x88000000),
+                                          blurRadius: 6),
+                                    ],
+                                  ),
+                                  iconTheme:
+                                      const IconThemeData(color: Colors.white),
+                                  actionsIconTheme:
+                                      const IconThemeData(color: Colors.white),
                                   systemOverlayStyle: SystemUiOverlayStyle.light
                                       .copyWith(
                                           statusBarColor: Colors.transparent),

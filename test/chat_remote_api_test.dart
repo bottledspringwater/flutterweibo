@@ -802,6 +802,6 @@ void main() {
       conversations: [conv('11'), conv('12'), conv('13')],
     );
     expect(rlOutcome.rateLimited, isTrue);
-    expect(rateLimitedWrites, hasLength(2)); // stopped after first batch of 2
+    expect(rateLimitedWrites, hasLength(1));
   });
 }
