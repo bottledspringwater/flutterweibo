@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:sqflite/sqflite.dart';
 
+import '../../feed/models/post_image_media.dart';
+import '../../feed/models/post_video_model.dart';
 import '../../feed/post_snapshot.dart';
 import 'document_codec.dart';
 
@@ -182,30 +184,45 @@ Future<bool> mergeAndStagePosts(
 }
 
 List<Object?> _mergeMedia(List previous, List incoming, bool images) {
-  final result = previous
-      .whereType<Map<String, dynamic>>()
-      .map(Map<String, dynamic>.of)
-      .toList();
-  for (final raw in incoming) {
-    final item = Map<String, dynamic>.from(raw as Map);
-    final fields = images
-        ? const ['full', 'thumbnail', 'viewer']
-        : const ['object', 'page', 'stream'];
-    var match = result.indexWhere((old) => fields.any((field) =>
-        item[field] != null && item[field] != '' && item[field] == old[field]));
-    if (!images && match < 0 && item['title'] != null) {
-      final same =
-          result.where((old) => old['title'] == item['title']).toList();
-      if (same.length == 1) match = result.indexOf(same.single);
-    }
-    if (match < 0) {
-      result.add(item);
-    } else {
-      final old = result[match];
-      for (final e in item.entries) {
-        if (e.value != null && e.value != '') old[e.key] = e.value;
+  // A partial update can enrich a gallery without listing every saved item.
+  if (images) {
+    final gallery = deduplicatePostMedia([
+      for (final rows in [previous, incoming])
+        for (final row in rows.whereType<Map<String, dynamic>>())
+          PostMediaImage(imageFromSnapshot(row)),
+    ]);
+    return [
+      for (final item in gallery.whereType<PostMediaImage>())
+        imageToSnapshot(item.image),
+    ];
+  }
+
+  final result = _uniqueVideos(previous);
+  final videos = _uniqueVideos(incoming);
+  for (final video in videos) {
+    var index = result.indexWhere(video.matches);
+    if (index < 0 &&
+        video.title.isNotEmpty &&
+        videos.where((v) => v.title == video.title).length == 1) {
+      final same = result.where((v) => v.title == video.title);
+      if (same.length == 1 &&
+          (video.objectId == null || same.single.objectId == null)) {
+        index = result.indexOf(same.single);
       }
     }
+    if (index < 0) {
+      result.add(video);
+    } else {
+      result[index] = video.withFallback(result[index]);
+    }
   }
-  return result;
+  return result.map(videoToSnapshot).toList();
+}
+
+List<PostVideo> _uniqueVideos(List rows) {
+  final items = deduplicatePostMedia([
+    for (final row in rows.whereType<Map<String, dynamic>>())
+      PostMediaVideo(videoFromSnapshot(row)),
+  ]);
+  return [for (final item in items.whereType<PostMediaVideo>()) item.video];
 }

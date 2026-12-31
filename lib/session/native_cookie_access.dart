@@ -180,14 +180,18 @@ Future<List<web.Cookie>> readNativeCookiesWithWarmup(web.WebUri url,
   Future<List<web.Cookie>> read() => web.CookieManager.instance()
       .getCookies(url: url, webViewController: controller);
   if (controller != null || !_needsIosWarmup) return read();
-  final wasWarm = _iosCookieKeepAlive != null;
+  bool? wasWarm;
   final first = await readCookiesWithRetry(read,
       attemptTimeout: attemptTimeout,
       maxAttempts: 2,
-      beforeAttempt: _acquireIosCookieKeepAlive,
+      beforeAttempt: () {
+        // A preceding queued read may have warmed WebKit while we waited.
+        wasWarm ??= _iosCookieKeepAlive != null;
+        return _acquireIosCookieKeepAlive();
+      },
       onTimeout: () => _acquireIosCookieKeepAlive(forceRestart: true));
   // An empty answer from an already-warm store is a genuinely empty jar.
-  if (first.isNotEmpty || wasWarm) return first;
+  if (first.isNotEmpty || wasWarm != false) return first;
   try {
     return await readCookiesWithRetry(read,
         attemptTimeout: attemptTimeout,

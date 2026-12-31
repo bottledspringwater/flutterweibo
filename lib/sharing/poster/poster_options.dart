@@ -1,3 +1,6 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart' hide TargetPlatform;
 
 import '../../feed/feed_data.dart';
@@ -112,3 +115,40 @@ const defaultPosterOptions = (
   showQr: false,
   includeHotComments: false,
 );
+
+PosterBackground resolvePosterBackground(
+        PosterOptions options, Brightness brightness) =>
+    options.background ??
+    (brightness == Brightness.dark
+        ? PosterBackground.dark
+        : PosterBackground.white);
+
+/// Fill the fractional edge pixels left by rounding the capture size up.
+Future<ui.Image> renderOpaquePosterImage(
+  RenderRepaintBoundary boundary, {
+  required double pixelRatio,
+  required Color backgroundColor,
+}) async {
+  final raw = await boundary.toImage(pixelRatio: pixelRatio);
+  try {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, raw.width.toDouble(), raw.height.toDouble()),
+      Paint()
+        ..color = backgroundColor
+        ..blendMode = ui.BlendMode.src
+        ..isAntiAlias = false,
+    );
+    canvas.drawImage(
+        raw, Offset.zero, Paint()..filterQuality = ui.FilterQuality.none);
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(raw.width, raw.height);
+    } finally {
+      picture.dispose();
+    }
+  } finally {
+    raw.dispose();
+  }
+}

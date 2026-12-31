@@ -5,6 +5,9 @@ class SceneDelegate: FlutterSceneDelegate {
   override func scene(_ scene: UIScene, willConnectTo session: UISceneSession,
                       options connectionOptions: UIScene.ConnectionOptions) {
     super.scene(scene, willConnectTo: session, options: connectionOptions)
+    if let response = connectionOptions.notificationResponse {
+      NotificationTapBridge.shared.record(response)
+    }
     let entries = SystemEntryBridge.shared
     if let item = connectionOptions.shortcutItem { entries.shortcut(item) }
     for context in connectionOptions.urlContexts { entries.open(context.url) }

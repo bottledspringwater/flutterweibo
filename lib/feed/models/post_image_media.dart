@@ -67,9 +67,30 @@ class PostImage {
   final String? picId;
   final String? originPostId;
 
-  bool matches(PostImage other) =>
-      (picId != null && picId!.isNotEmpty && picId == other.picId) ||
-      sameMediaAsset(thumbnailUrl, other.thumbnailUrl);
+  // Galleries compare each immutable image against multiple siblings.
+  static final _keys = Expando<Set<String>>();
+  Set<String> get _assetKeys => _keys[this] ??= {
+        if (picId?.isNotEmpty == true) 'sinaimg:$picId',
+        for (final url in {thumbnailUrl, viewerUrl, fullUrl})
+          if (mediaAssetKey(url) case final key?) key,
+      };
+
+  bool matches(PostImage other) {
+    final hasId = picId?.isNotEmpty == true;
+    final otherHasId = other.picId?.isNotEmpty == true;
+    if (hasId && otherHasId) return picId == other.picId;
+    final fullKey = mediaAssetKey(fullUrl);
+    final otherFullKey = mediaAssetKey(other.fullUrl);
+    if (!hasId &&
+        !otherHasId &&
+        fullKey != null &&
+        otherFullKey != null &&
+        fullKey != otherFullKey) {
+      return false;
+    }
+    final keys = _assetKeys;
+    return keys.isNotEmpty && other._assetKeys.any(keys.contains);
+  }
 
   /// Opens known Weibo CDN thumbnails at the large size.
   PostImage withLargeFallback() {
@@ -196,9 +217,7 @@ List<PostImage> _topLevelImages(Map<String, dynamic> json) {
       }
       final image = parsePostImageInfo(asMap(infos['$id']), picId: pid) ??
           (pid == null ? null : weiboImageFromPicId(pid));
-      if (image != null && (!hasPics || !images.any(image.matches))) {
-        images.add(image);
-      }
+      if (image != null) images.add(image);
     }
   }
   if (images.isEmpty && json['pic_urls'] is List) {
@@ -256,7 +275,10 @@ List<PostImage> _topLevelImages(Map<String, dynamic> json) {
     })?.withLargeFallback();
     if (image != null) images.add(image);
   }
-  return List.unmodifiable(images);
+  return deduplicatePostMedia(images.map(PostMediaImage.new))
+      .whereType<PostMediaImage>()
+      .map((item) => item.image)
+      .toList(growable: false);
 }
 
 String? parseMediaPicId(Object? value) => switch (value) {
@@ -265,7 +287,7 @@ String? parseMediaPicId(Object? value) => switch (value) {
       _ => null,
     };
 
-String? _mediaAsset(String? url) {
+String? mediaAssetKey(String? url) {
   final uri = url == null ? null : Uri.tryParse(url);
   if (uri == null) return null;
   final List<String> segments;
@@ -276,20 +298,21 @@ String? _mediaAsset(String? url) {
   } on ArgumentError {
     return null;
   }
-  if (segments.isEmpty) return null;
+  if (segments.isEmpty || segments.last.isEmpty) return null;
   if (uri.host.endsWith('.sinaimg.cn') || uri.host.endsWith('.sinaimg.com')) {
     final last = segments.last;
     if (uri.hasQuery && !last.contains('.') && last.length < 16) {
       return 'sinaimg:${uri.path}?${uri.query}';
     }
-    return 'sinaimg:${last.split('.').first}';
+    final id = last.split('.').first.split('&').first;
+    return id.isEmpty ? null : 'sinaimg:$id';
   }
   return '${uri.host}${uri.path}${uri.hasQuery ? '?${uri.query}' : ''}';
 }
 
 bool sameMediaAsset(String? a, String? b) {
-  final asset = _mediaAsset(a);
-  return asset != null && asset == _mediaAsset(b);
+  final asset = mediaAssetKey(a);
+  return asset != null && asset == mediaAssetKey(b);
 }
 
 sealed class PostMedia {
@@ -312,9 +335,32 @@ List<PostImage> parsePostImages(Map<String, dynamic> json) =>
         .whereType<PostMediaImage>()
         .map((item) => item.image));
 
+List<PostMedia> deduplicatePostMedia(Iterable<PostMedia> items) {
+  final result = <PostMedia>[];
+  for (final item in items) {
+    final index = result.indexWhere((existing) => switch ((existing, item)) {
+          (PostMediaImage a, PostMediaImage b) => a.image.matches(b.image),
+          (PostMediaVideo a, PostMediaVideo b) => a.video.matches(b.video),
+          _ => false,
+        });
+    if (index < 0) {
+      result.add(item);
+    } else {
+      final old = result[index];
+      result[index] = switch (item) {
+        PostMediaImage(:final image) =>
+          PostMediaImage((old as PostMediaImage).image.withFallback(image)),
+        PostMediaVideo(:final video) =>
+          PostMediaVideo((old as PostMediaVideo).video.withFallback(video)),
+      };
+    }
+  }
+  return List.unmodifiable(result);
+}
+
 List<PostMedia> orderPostMedia(List<PostImage> images, List<PostVideo> videos) {
   final remaining = [...videos];
-  return List.unmodifiable([
+  return deduplicatePostMedia([
     for (final image in images)
       if (remaining.indexWhere((video) => video.matchesCover(image))
           case final index when index >= 0)
@@ -361,7 +407,7 @@ List<PostMedia> orderPostMedia(List<PostImage> images, List<PostVideo> videos) {
       }
     }
     if (mixed.isNotEmpty) {
-      return (items: List.unmodifiable(mixed), structured: true);
+      return (items: deduplicatePostMedia(mixed), structured: true);
     }
   }
   return (items: orderPostMedia(pictures, videos), structured: false);

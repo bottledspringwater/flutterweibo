@@ -23,6 +23,135 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  Map<String, dynamic> gallery(bool mobile, {int count = 2}) =>
+      postToSnapshot(WeiboPost(id: '77', author: 'A', text: 'post', images: [
+        for (var i = 1; i <= count; i++)
+          PostImage(
+            thumbnailUrl: mobile
+                ? 'https://wx3.sinaimg.cn/orj360/p$i.jpg'
+                : 'https://wx1.sinaimg.cn/bmiddle/p$i.jpg',
+            fullUrl: mobile
+                ? 'https://wx3.sinaimg.cn/large/p$i.jpg'
+                : 'https://wx1.sinaimg.cn/mw2000/p$i.jpg',
+            picId: mobile ? null : 'p$i',
+            width: mobile ? null : 2000,
+            height: mobile ? 1600 : null,
+          ),
+      ]));
+
+  for (final history in [true, false]) {
+    test('CDN gallery merge retains trailing photos (history=$history)',
+        () async {
+      await database.write(
+          '1',
+          'history',
+          {
+            'posts': [gallery(false)]
+          },
+          protect: true);
+      for (final count in [2, 1]) {
+        final update = gallery(true, count: count);
+        if (history) {
+          expect(await database.recordHistoryPost('1', update), isTrue);
+        } else {
+          await database.write('1', 'feed', {
+            'posts': [update]
+          });
+        }
+        final row = (await database.read('1', 'history'))!['posts'][0];
+        expect(row['images'], hasLength(2));
+        final images = postFromSnapshot(asMap(row)).images;
+        expect(images.map((v) => v.picId), ['p1', 'p2']);
+        expect(images.last.width, 2000);
+        expect(images.last.height, 1600);
+      }
+    });
+  }
+
+  test('cached duplicated CDN gallery heals with and without mediaOrder', () {
+    final desktop = gallery(false);
+    final images = [
+      ...desktop['images'] as List,
+      ...gallery(true)['images'] as List
+    ];
+    for (final ordered in [false, true]) {
+      final post = postFromSnapshot({
+        ...desktop,
+        'images': images,
+        if (ordered) ...{
+          'mediaOrder': 'iviii',
+          'structuredMedia': true,
+          'videos': [
+            {'title': 'clip', 'pid': 'p1'}
+          ]
+        },
+      });
+      expect(post.images.map((image) => image.picId), ['p1', 'p2']);
+      expect(post.images.last.height, 1600);
+      if (ordered) expect(post.mediaItems[1], isA<PostMediaVideo>());
+    }
+  });
+
+  test('partial write repairs duplicate rows and matches a pid to a viewer URL',
+      () async {
+    final saved = gallery(false);
+    // Only the stored pid links the new viewer to the original photo.
+    saved['images'][0] = {
+      'pid': 'p1',
+      'thumbnail': 'https://example.com/a',
+      'full': 'https://example.com/b',
+    };
+    saved['images'].add(gallery(true)['images'][1]);
+    await database.write('1', 'saved', {
+      'posts': [saved]
+    });
+    final update = gallery(true, count: 1);
+    update['images'][0] = {
+      'thumbnail': 'https://example.com/preview',
+      'full': 'https://example.com/full',
+      'viewer': 'https://wx4.sinaimg.cn/large/p1.jpg',
+      'liveVideo': 'https://example.com/motion.mp4',
+      'mediaType': 'livephoto',
+    };
+    await database.write('1', 'feed', {
+      'posts': [update]
+    });
+    final row = (await database.read('1', 'saved'))!['posts'][0];
+    expect(row['images'], hasLength(2));
+    expect(postFromSnapshot(asMap(row)).images.first.isLivePhoto, isTrue);
+  });
+
+  test('video merge keeps distinct object IDs and enriches matching covers',
+      () async {
+    Map<String, dynamic> clip(PostVideo video) => postToSnapshot(
+        WeiboPost(id: '78', author: 'A', text: 'video', videos: [video]));
+    await database.write('1', 'saved', {
+      'posts': [
+        clip(const PostVideo(
+            title: 'old',
+            coverUrl: 'https://wx1.sinaimg.cn/bmiddle/cover.jpg',
+            duration: Duration(seconds: 7))),
+      ]
+    });
+    await database.write('1', 'feed', {
+      'posts': [
+        clip(const PostVideo(
+            title: 'new',
+            coverUrl: 'https://wx3.sinaimg.cn/large/cover.jpg',
+            objectId: '1034:1')),
+      ]
+    });
+    await database.write('1', 'feed', {
+      'posts': [
+        clip(const PostVideo(title: 'new', objectId: '1034:2')),
+      ]
+    });
+    final row = (await database.read('1', 'saved'))!['posts'][0];
+    final videos = postFromSnapshot(asMap(row)).videos;
+    expect(videos.map((v) => v.objectId), ['1034:1', '1034:2']);
+    expect(videos.first.duration, const Duration(seconds: 7));
+  });
+
   test('local search treats percent, underscore and backslash literally', () {
     for (final token in ['%', '_', r'\']) {
       final query = ReadingQuery('pre${token}post');

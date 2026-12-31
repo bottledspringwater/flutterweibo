@@ -105,6 +105,7 @@ Future<void> runWeiboApp() async {
   runApp(WeiboProbeApp(
       notifications: notifications, shellPreferences: await shellPreferences));
   WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(notifications.captureLaunchTap().catchError((Object _) {}));
     scheduleStartupTask(
       startupPostFrameDelay(defaultTargetPlatform),
       () {

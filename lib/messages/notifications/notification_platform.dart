@@ -61,6 +61,15 @@ class NotificationPlatform
         throw error;
       });
   Future<void> _initialize() async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      _settingsChannel.setMethodCallHandler((call) async {
+        if (call.method != 'onNotificationTap') return;
+        if (call.arguments case final String raw) {
+          final tap = NotificationTap.parse(raw);
+          if (tap != null) onTap?.call(tap);
+        }
+      });
+    }
     await _plugin.initialize(
         settings: const InitializationSettings(
             android: AndroidInitializationSettings('ic_notification'),
@@ -93,10 +102,22 @@ class NotificationPlatform
 
   Future<NotificationTap?> launchTap() async {
     await initialize();
+    String? nativePayload;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      try {
+        nativePayload = await _settingsChannel
+            .invokeMethod<String>('consumeLaunchTapPayload');
+      } on MissingPluginException {
+        // Older hosts only expose the plugin launch details.
+      } on PlatformException {
+        // Keep the plugin path available when the scene bridge fails.
+      }
+    }
     final launch = await _plugin.getNotificationAppLaunchDetails();
-    return launch?.didNotificationLaunchApp == true
+    final pluginTap = launch?.didNotificationLaunchApp == true
         ? NotificationTap.parse(launch?.notificationResponse?.payload)
         : null;
+    return pluginTap ?? NotificationTap.parse(nativePayload);
   }
 
   @override

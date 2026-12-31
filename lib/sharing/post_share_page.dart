@@ -330,7 +330,14 @@ class _PostSharePageState extends State<PostSharePage> {
       }
       final ui.Image image;
       try {
-        image = await boundary.toImage(pixelRatio: ratio);
+        if (!mounted) return;
+        image = await renderOpaquePosterImage(
+          boundary,
+          pixelRatio: ratio,
+          backgroundColor: resolvePosterBackground(
+                  _options.value, Theme.of(context).brightness)
+              .color,
+        );
       } on FeedException {
         rethrow;
       } catch (_) {

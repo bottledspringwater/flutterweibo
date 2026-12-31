@@ -79,10 +79,8 @@ class PostSharePoster extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final background = options.background ??
-        (Theme.of(context).brightness == Brightness.dark
-            ? PosterBackground.dark
-            : PosterBackground.white);
+    final background =
+        resolvePosterBackground(options, Theme.of(context).brightness);
     final dark = background == PosterBackground.dark;
     final outerPlatform = Theme.of(context).platform;
     final scheme = ColorScheme.fromSeed(

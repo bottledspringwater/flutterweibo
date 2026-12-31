@@ -112,8 +112,48 @@ import UniformTypeIdentifiers
     completionHandler(SystemEntryBridge.shared.shortcut(shortcutItem))
   }
 
+  private var pluginsRegistered = false
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    let finish = once(completionHandler)
+    if pluginsRegistered {
+      super.userNotificationCenter(center, willPresent: notification, withCompletionHandler: finish)
+    }
+    finish([])
+  }
+
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    NotificationTapBridge.shared.record(response)
+    let complete = once { (_: Void) in completionHandler() }
+    let finish = { complete(()) }
+    if pluginsRegistered {
+      super.userNotificationCenter(center, didReceive: response, withCompletionHandler: finish)
+    }
+    finish()
+  }
+
+  // A plugin may finish synchronously, after our fallback, or never.
+  private func once<T>(_ handler: @escaping (T) -> Void) -> (T) -> Void {
+    let lock = NSLock()
+    var pending: ((T) -> Void)? = handler
+    return { value in
+      lock.lock()
+      let callback = pending
+      pending = nil
+      lock.unlock()
+      callback?(value)
+    }
+  }
+
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    pluginsRegistered = true
     SystemEntryBridge.shared.register(engineBridge.applicationRegistrar.messenger())
     NativeDiagnostics.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
     chatFiles.register(messenger: engineBridge.applicationRegistrar.messenger())
@@ -149,6 +189,7 @@ import UniformTypeIdentifiers
     let notificationSettings = FlutterMethodChannel(
       name: "weibo/notification_settings",
       binaryMessenger: engineBridge.applicationRegistrar.messenger())
+    NotificationTapBridge.shared.attach(notificationSettings)
     notificationSettings.setMethodCallHandler { [weak self] call, result in
       if call.method == "setBackgroundRefreshEnabled" {
         let enabled = call.arguments as? Bool ?? false
@@ -165,6 +206,10 @@ import UniformTypeIdentifiers
             result(requests.contains { $0.identifier == AppDelegate.messageRefreshIdentifier })
           }
         }
+        return
+      }
+      if call.method == "consumeLaunchTapPayload" {
+        result(NotificationTapBridge.shared.consumeInitialPayload())
         return
       }
       guard call.method == "open" else { result(FlutterMethodNotImplemented); return }

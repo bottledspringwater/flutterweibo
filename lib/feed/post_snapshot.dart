@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'feed_data.dart';
+import 'models/post_image_media.dart' show parseMediaPicId;
 import '../identity/user_identity.dart';
 import '../text/text_offsets.dart';
 
@@ -185,88 +186,95 @@ Map<String, dynamic> _mediaToSnapshot(_Media media) => {
       'videos': [
         for (final PostMediaVideo(:video)
             in media.items.whereType<PostMediaVideo>())
-          {
-            'title': video.title,
-            'page': video.pageUrl,
-            'stream': video.streamUrl,
-            if (video.streamCandidates.length > 1)
-              'streams': video.streamCandidates,
-            'cover': video.coverUrl,
-            'duration': video.duration?.inMilliseconds,
-            'object': video.objectId,
-            if (video.coverPicId != null) 'pid': video.coverPicId,
-            if (video.qualities.isNotEmpty)
-              'qualities': [
-                for (final quality in video.qualities) quality.toSnapshot(),
-              ],
-            if (video.subtitles.isNotEmpty)
-              'subtitles': [
-                for (final track in video.subtitles) track.toSnapshot(),
-              ],
-          },
+          videoToSnapshot(video),
       ],
       'images': [
         for (final PostMediaImage(:image)
             in media.items.whereType<PostMediaImage>())
-          {
-            'thumbnail': image.thumbnailUrl,
-            'full': image.fullUrl,
-            'viewer': image.viewerUrl,
-            'liveVideo': image.liveVideoUrl,
-            'mediaType': image.mediaType,
-            'width': image.width,
-            'height': image.height,
-            if (image.picId != null) 'pid': image.picId,
-          },
+          imageToSnapshot(image),
       ],
     };
+
+Map<String, dynamic> videoToSnapshot(PostVideo video) => {
+      'title': video.title,
+      'page': video.pageUrl,
+      'stream': video.streamUrl,
+      if (video.streamCandidates.length > 1) 'streams': video.streamCandidates,
+      'cover': video.coverUrl,
+      'duration': video.duration?.inMilliseconds,
+      'object': video.objectId,
+      if (video.coverPicId != null) 'pid': video.coverPicId,
+      if (video.qualities.isNotEmpty)
+        'qualities': [
+          for (final quality in video.qualities) quality.toSnapshot(),
+        ],
+      if (video.subtitles.isNotEmpty)
+        'subtitles': [
+          for (final track in video.subtitles) track.toSnapshot(),
+        ],
+    };
+
+PostVideo videoFromSnapshot(Map<String, dynamic> video) => PostVideo(
+      title: video['title'] as String,
+      pageUrl: video['page'] as String?,
+      streamUrl: mediaUrl(video['stream']) ?? (video['stream'] as String?),
+      streamCandidates: List.unmodifiable(
+        (video['streams'] as List?)
+                ?.map(mediaUrl)
+                .whereType<String>()
+                .toList() ??
+            const [],
+      ),
+      coverUrl: video['cover'] as String?,
+      duration: video['duration'] is int
+          ? Duration(milliseconds: video['duration'] as int)
+          : null,
+      objectId: video['object'] as String?,
+      coverPicId: parseMediaPicId(video['pid']),
+      qualities: List.unmodifiable(
+        ((video['qualities'] as List?) ?? const [])
+            .map(asMap)
+            .map(PostVideoQualityOption.fromSnapshot)
+            .whereType<PostVideoQualityOption>(),
+      ),
+      subtitles: List.unmodifiable(
+        ((video['subtitles'] as List?) ?? const [])
+            .map(asMap)
+            .map(PostVideoSubtitleTrack.fromSnapshot)
+            .whereType<PostVideoSubtitleTrack>(),
+      ),
+    );
+
+Map<String, dynamic> imageToSnapshot(PostImage image) => {
+      'thumbnail': image.thumbnailUrl,
+      'full': image.fullUrl,
+      'viewer': image.viewerUrl,
+      'liveVideo': image.liveVideoUrl,
+      'mediaType': image.mediaType,
+      'width': image.width,
+      'height': image.height,
+      if (image.picId != null) 'pid': image.picId,
+    };
+
+PostImage imageFromSnapshot(Map<String, dynamic> image) => PostImage(
+      thumbnailUrl: image['thumbnail'] as String,
+      fullUrl: image['full'] as String,
+      viewerUrl: image['viewer'] as String?,
+      liveVideoUrl: mediaUrl(image['liveVideo']),
+      mediaType: normalizePostMediaType(image['mediaType']),
+      width: image['width'] as int?,
+      height: image['height'] as int?,
+      picId: parseMediaPicId(image['pid']),
+    );
 
 _Media _mediaFromSnapshot(Map<String, dynamic> row) {
   final images = [
     for (final image in ((row['images'] as List?) ?? []).map(asMap))
-      PostImage(
-        thumbnailUrl: image['thumbnail'] as String,
-        fullUrl: image['full'] as String,
-        viewerUrl: image['viewer'] as String?,
-        liveVideoUrl: mediaUrl(image['liveVideo']),
-        mediaType: normalizePostMediaType(image['mediaType']),
-        width: image['width'] as int?,
-        height: image['height'] as int?,
-        picId: image['pid'] as String?,
-      ),
+      imageFromSnapshot(image),
   ];
   final videos = [
     for (final video in ((row['videos'] as List?) ?? []).map(asMap))
-      PostVideo(
-        title: video['title'] as String,
-        pageUrl: video['page'] as String?,
-        streamUrl: mediaUrl(video['stream']) ?? (video['stream'] as String?),
-        streamCandidates: List.unmodifiable(
-          (video['streams'] as List?)
-                  ?.map(mediaUrl)
-                  .whereType<String>()
-                  .toList() ??
-              const [],
-        ),
-        coverUrl: video['cover'] as String?,
-        duration: video['duration'] is int
-            ? Duration(milliseconds: video['duration'] as int)
-            : null,
-        objectId: video['object'] as String?,
-        coverPicId: video['pid'] as String?,
-        qualities: List.unmodifiable(
-          ((video['qualities'] as List?) ?? const [])
-              .map(asMap)
-              .map(PostVideoQualityOption.fromSnapshot)
-              .whereType<PostVideoQualityOption>(),
-        ),
-        subtitles: List.unmodifiable(
-          ((video['subtitles'] as List?) ?? const [])
-              .map(asMap)
-              .map(PostVideoSubtitleTrack.fromSnapshot)
-              .whereType<PostVideoSubtitleTrack>(),
-        ),
-      ),
+      videoFromSnapshot(video),
   ];
   final order = row['mediaOrder'];
   final structured = row['structuredMedia'] == true;
@@ -276,7 +284,7 @@ _Media _mediaFromSnapshot(Map<String, dynamic> row) {
       'v'.allMatches(order).length == videos.length) {
     var image = 0, video = 0;
     return (
-      items: List.unmodifiable([
+      items: deduplicatePostMedia([
         for (final kind in order.split(''))
           if (kind == 'v')
             PostMediaVideo(videos[video++])
@@ -293,8 +301,13 @@ _Media _mediaFromSnapshot(Map<String, dynamic> row) {
 /// response. Mobile detail often supplies video covers as ordinary pictures.
 _Media _reconcileMedia(_Media current, _Media previous,
     {required bool truncated}) {
-  if (previous.items.isEmpty) return current;
-  if (current.items.isEmpty) return previous;
+  if (previous.items.isEmpty || current.items.isEmpty) {
+    final source = current.items.isEmpty ? previous : current;
+    return (
+      items: deduplicatePostMedia(source.items),
+      structured: source.structured
+    );
+  }
   final currentVideos = current.items.whereType<PostMediaVideo>().length;
   final previousVideos = previous.items.whereType<PostMediaVideo>().length;
   final usePrevious = current.structured != previous.structured
@@ -307,7 +320,7 @@ _Media _reconcileMedia(_Media current, _Media previous,
   final images = other.items.whereType<PostMediaImage>();
   final videos = other.items.whereType<PostMediaVideo>();
   return (
-    items: List.unmodifiable([
+    items: deduplicatePostMedia([
       for (final item in layout.items)
         switch (item) {
           PostMediaImage(:final image) => PostMediaImage(switch (

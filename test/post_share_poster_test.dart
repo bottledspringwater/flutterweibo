@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' as ui;
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutterweibo/detail/post_detail_api.dart';
 import 'package:flutterweibo/emoji/emoji_catalog_store.dart';
@@ -679,6 +681,97 @@ void main() {
     expect(find.text('Network excerpt'), findsNothing);
     expect(find.text(post.text, findRichText: true), findsNothing);
   });
+
+  for (final tall in [false, true]) {
+    testWidgets('dark PNG has solid bottom and right edges (tall=$tall)',
+        (tester) async {
+      PosterOptionsSettings.resetForTest((
+        background: PosterBackground.dark,
+        stackImages: false,
+        showImages: true,
+        showCounts: true,
+        showQr: false,
+        includeHotComments: false,
+      ));
+      final temp = Directory.systemTemp.createTempSync('poster-edge-');
+      addTearDown(() => temp.deleteSync(recursive: true));
+      Uint8List? png;
+      await tester.pumpWidget(app(PostSharePage(
+        initial: WeiboPost(
+            id: '123',
+            author: 'A',
+            text: List.filled(tall ? 155 : 1, 'Line').join('\n'),
+            images: const [
+              PostImage(thumbnailUrl: '', fullUrl: '', width: 101, height: 73)
+            ]),
+        directory: () async => temp,
+        systemShare: (params) async {
+          png = File(params.files!.single.path).readAsBytesSync();
+          return const ShareResult('', ShareResultStatus.dismissed);
+        },
+      )));
+      await tester.pumpAndSettle();
+      final poster = find.byType(PostSharePoster);
+      final height = tester.getSize(poster).height;
+      final ratio = posterPixelRatioFor(height);
+      expect(height % 1, isNot(0));
+      expect(ratio, tall ? lessThan(3.0) : equals(3.0));
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.ancestor(of: poster, matching: find.byType(RepaintBoundary)).first);
+      await tester.runAsync(() async {
+        final raw = await boundary.toImage(pixelRatio: ratio);
+        try {
+          final rawRgba =
+              (await raw.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+          var minAlpha = 0xff;
+          for (var x = 0; x < raw.width; x++) {
+            final a = rawRgba.getUint32(4 * ((raw.height - 1) * raw.width + x)) & 0xff;
+            if (a < minAlpha) minAlpha = a;
+          }
+          for (var y = 0; y < raw.height; y++) {
+            final a = rawRgba.getUint32(4 * (y * raw.width + raw.width - 1)) & 0xff;
+            if (a < minAlpha) minAlpha = a;
+          }
+          expect(minAlpha, lessThan(0xff));
+        } finally {
+          raw.dispose();
+        }
+      });
+      await tester.tap(find.text('Share'));
+      await pumpUntil(tester, () => png != null && temp.listSync().isEmpty);
+      await tester.runAsync(() async {
+        final codec = await ui.instantiateImageCodec(png!);
+        try {
+          final image = (await codec.getNextFrame()).image;
+          try {
+            final rgba =
+                (await image.toByteData(format: ui.ImageByteFormat.rawRgba))!;
+            void check(int x, int y) {
+              final pixel = rgba.getUint32(4 * (y * image.width + x));
+              expect(pixel & 0xff, 0xff, reason: 'alpha at ($x, $y)');
+              expect((pixel >> 24) & 0xff, closeTo(0x16, 1),
+                  reason: 'red at ($x, $y)');
+              expect((pixel >> 16) & 0xff, closeTo(0x18, 1),
+                  reason: 'green at ($x, $y)');
+              expect((pixel >> 8) & 0xff, closeTo(0x1d, 1),
+                  reason: 'blue at ($x, $y)');
+            }
+
+            for (var x = 0; x < image.width; x++) {
+              check(x, image.height - 1);
+            }
+            for (var y = 0; y < image.height; y++) {
+              check(image.width - 1, y);
+            }
+          } finally {
+            image.dispose();
+          }
+        } finally {
+          codec.dispose();
+        }
+      });
+    });
+  }
 
   testWidgets('a scrolled long poster exports the whole canvas within 10000px',
       (tester) async {

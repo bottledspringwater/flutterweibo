@@ -79,13 +79,23 @@ class NotificationRuntime {
         _starting = null;
         throw error;
       });
-  Future<void> _initialize() async {
-    if (delivery case final NotificationPlatform platform)
-      await platform.initialize();
+  Future<void>? _capturingLaunchTap;
+  Future<void> captureLaunchTap() =>
+      _capturingLaunchTap ??= _captureLaunchTap().catchError((Object error) {
+        _capturingLaunchTap = null;
+        throw error;
+      });
+
+  Future<void> _captureLaunchTap() async {
     if (delivery case final NotificationPlatform platform) {
+      await platform.initialize();
       final tap = await platform.launchTap();
-      if (tap != null) queueTap(tap);
+      if (!_disposed && tap != null && pendingTap.value == null) queueTap(tap);
     }
+  }
+
+  Future<void> _initialize() async {
+    await captureLaunchTap();
     await settings.refresh();
     await _writeForeground(_foreground);
     await reconcile();
@@ -129,7 +139,7 @@ class NotificationRuntime {
   }
 
   Future<void> _bind(NotificationIdentity? identity,
-      {bool waitForPlatform = true}) {
+      {bool waitForPlatform = true, void Function()? onOwnerBound}) {
     // Only durable state transitions are serialized; a stalled plugin cannot
     // hold revocation behind an earlier native call.
     _reconcileRevision++;
@@ -166,6 +176,14 @@ class NotificationRuntime {
     }
 
     return core.then((_) async {
+      if (identity != null && onOwnerBound != null && !_disposed) {
+        unawaited(() async {
+          await captureLaunchTap()
+              .timeout(const Duration(seconds: 2))
+              .catchError((Object _) {});
+          if (!_disposed) onOwnerBound();
+        }());
+      }
       if (waitForPlatform) {
         await updatePlatform();
       } else {
@@ -174,8 +192,9 @@ class NotificationRuntime {
     });
   }
 
-  Future<void> bindVerifiedOwner(NotificationIdentity identity) =>
-      _bind(identity);
+  Future<void> bindVerifiedOwner(NotificationIdentity identity,
+          {void Function()? onOwnerBound}) =>
+      _bind(identity, onOwnerBound: onOwnerBound);
   Future<void> suspend({bool waitForPlatform = true}) =>
       _bind(null, waitForPlatform: waitForPlatform);
   Future<void> reconcile() async {

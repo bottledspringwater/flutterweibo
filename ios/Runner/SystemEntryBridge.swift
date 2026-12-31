@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 
 final class SystemEntryBridge {
   static let shared = SystemEntryBridge()
@@ -60,5 +61,49 @@ final class SystemEntryBridge {
     guard ["compose", "search", "messages", "saved"].contains(id) else { return false }
     send(["type": "shortcut", "id": id])
     return true
+  }
+}
+
+final class NotificationTapBridge {
+  static let shared = NotificationTapBridge()
+  private var channel: FlutterMethodChannel?
+  private var pendingPayload: String?
+  private var lastResponseKey: String?
+  private var dartReady = false
+
+  func attach(_ channel: FlutterMethodChannel) {
+    dartReady = false
+    self.channel = channel
+  }
+
+  func consumeInitialPayload() -> String? {
+    dartReady = true
+    defer { pendingPayload = nil }
+    return pendingPayload
+  }
+
+  @discardableResult
+  func record(_ response: UNNotificationResponse) -> Bool {
+    guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+          let payload = response.notification.request.content.userInfo["payload"] as? String,
+          !payload.isEmpty else { return false }
+    let key = "\(response.notification.request.identifier)|\(response.notification.date.timeIntervalSince1970)|\(payload)"
+    if !Thread.isMainThread {
+      DispatchQueue.main.async { self.deliver(payload, key: key) }
+    } else {
+      deliver(payload, key: key)
+    }
+    return true
+  }
+
+  private func deliver(_ payload: String, key: String) {
+    guard lastResponseKey != key else { return }
+    lastResponseKey = key
+    if dartReady {
+      pendingPayload = nil
+      channel?.invokeMethod("onNotificationTap", arguments: payload)
+    } else {
+      pendingPayload = payload
+    }
   }
 }

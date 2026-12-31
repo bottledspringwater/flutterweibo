@@ -13,8 +13,7 @@ import 'app_updater.dart';
 Future<void> showAppUpdateSheet(
     BuildContext context, AppUpdateController updater) async {
   if (!updater.isSupported) return;
-  if (updater.status == AppUpdateStatus.idle ||
-      updater.status == AppUpdateStatus.upToDate) {
+  if (updater.shouldAutoRefreshOnOpen) {
     unawaited(updater.checkForUpdate());
   }
   await showAppBottomSheet<void>(context,
@@ -85,6 +84,14 @@ class _UpdateSheetState extends State<_UpdateSheet> {
           final release = updater.release;
           final apk = updater.asset;
           final ipa = updater.ipaDownloadUri;
+          final file = apk ?? updater.ipaAsset;
+          final sizeText =
+              file != null && file.size > 0 ? _mb(file.size) : file?.sizeLabel;
+          final canRefresh = !busy &&
+              !downloading &&
+              !_saving &&
+              status != AppUpdateStatus.awaitingPermission;
+          final checkFailed = updater.errorKind == AppUpdateErrorKind.check;
           final error = switch (updater.errorKind) {
             AppUpdateErrorKind.check => s.appUpdateCheckFailed,
             AppUpdateErrorKind.download => s.appUpdateDownloadFailed,
@@ -114,7 +121,7 @@ class _UpdateSheetState extends State<_UpdateSheet> {
               ),
             AppUpdateStatus.error => (
                 s.retry,
-                updater.hasUpdate
+                updater.hasUpdate && !checkFailed
                     ? updater.downloadAndInstall
                     : () => updater.checkForUpdate()
               ),
@@ -124,19 +131,43 @@ class _UpdateSheetState extends State<_UpdateSheet> {
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                if (updater.currentVersion.isNotEmpty)
-                  Text(
-                      '${s.appUpdateCurrent}: v${formatDisplayAppVersion(updater.currentVersion)}',
-                      style: theme.textTheme.bodyMedium
-                          ?.copyWith(color: colors.onSurfaceVariant)),
+                if (updater.currentVersion.isNotEmpty || release != null)
+                  Row(children: [
+                    Expanded(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                          if (updater.currentVersion.isNotEmpty)
+                            Text(
+                                '${s.appUpdateCurrent}: v${formatDisplayAppVersion(updater.currentVersion)}',
+                                style: theme.textTheme.bodyMedium
+                                    ?.copyWith(color: colors.onSurfaceVariant)),
+                          if (release != null) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                                '${s.appUpdateLatest}: v${formatDisplayAppVersion(release.version)}',
+                                style: theme.textTheme.titleMedium),
+                          ],
+                        ])),
+                    IconButton(
+                      key: const ValueKey('app-update-refresh'),
+                      icon: const Icon(Icons.refresh_rounded, size: 20),
+                      tooltip: s.refresh,
+                      visualDensity: VisualDensity.compact,
+                      onPressed:
+                          canRefresh ? () => updater.checkForUpdate() : null,
+                    ),
+                  ]),
                 if (release != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                      '${s.appUpdateLatest}: v${formatDisplayAppVersion(release.version)}',
-                      style: theme.textTheme.titleMedium),
                   if (apk != null)
-                    Text(
-                        [apk.abi, if (apk.size > 0) _mb(apk.size)].join(' / ')),
+                    Text([
+                      apk.abi,
+                      if (sizeText != null && sizeText.isNotEmpty) sizeText
+                    ].join(' / '))
+                  else if (ipa != null &&
+                      sizeText != null &&
+                      sizeText.isNotEmpty)
+                    Text('IPA / $sizeText'),
                   if (release.notes.isNotEmpty)
                     AppCardSurface(
                         margin: const EdgeInsets.symmetric(vertical: 12),
@@ -202,21 +233,25 @@ class _UpdateSheetState extends State<_UpdateSheet> {
                   ],
                 ],
                 const SizedBox(height: 12),
-                if (updater.isIos && updater.hasUpdate && ipa != null) ...[
+                if (updater.isIos &&
+                    updater.hasUpdate &&
+                    ipa != null &&
+                    !checkFailed) ...[
                   FilledButton(
-                      onPressed: _saving
+                      onPressed: busy || _saving
                           ? null
                           : () => _open(sideStoreInstallUri(ipa)),
                       child: Text(s.iosUpdateInstallSideStore)),
                   FilledButton.tonal(
-                      onPressed:
-                          _saving ? null : () => _open(altStoreInstallUri(ipa)),
+                      onPressed: busy || _saving
+                          ? null
+                          : () => _open(altStoreInstallUri(ipa)),
                       child: Text(s.iosUpdateInstallAltStore)),
                   TextButton(
-                      onPressed: _saving ? null : () => _open(ipa),
+                      onPressed: busy || _saving ? null : () => _open(ipa),
                       child: Text(s.iosUpdateDownloadIpa)),
                   TextButton(
-                      onPressed: _saving
+                      onPressed: busy || _saving
                           ? null
                           : () async {
                               try {

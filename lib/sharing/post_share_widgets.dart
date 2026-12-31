@@ -157,9 +157,8 @@ class PostShareOptionsSheet extends StatelessWidget {
   static const _darkSwatchForeground = Color(0xff25262b);
 
   static PosterBackground _defaultBackground(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark
-          ? PosterBackground.dark
-          : PosterBackground.white;
+      resolvePosterBackground(
+          defaultPosterOptions, Theme.of(context).brightness);
 
   @override
   Widget build(BuildContext context) => AppSheetBody(

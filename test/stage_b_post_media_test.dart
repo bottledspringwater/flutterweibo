@@ -114,6 +114,61 @@ void main() {
     ..remove('pics')
     ..remove('pic_ids');
 
+  test('media identity survives CDN shards, sizes, suffixes and missing IDs',
+      () {
+    const id = '0123456789abcdef0123456789abcdef';
+    const pics = [
+      {'url': 'https://wx1.sinaimg.cn/bmiddle/$id.jpg'},
+      {'url': 'https://wx3.sinaimg.cn/orj360/$id.jpg', 'pid': id},
+      {'url': 'https://wx2.sinaimg.com/large/$id&690'},
+      {'url': 'https://example.org/another.jpg', 'pic_id': id},
+    ];
+    for (final source in [
+      {
+        'pics': pics,
+        'pic_ids': [id, id]
+      },
+      {'pic_urls': pics},
+      {
+        'mix_media_info': {
+          'items': [
+            for (final pic in pics) {'type': 'pic', 'data': pic},
+          ]
+        }
+      },
+    ]) {
+      final post =
+          WeiboPost.fromJson({'idstr': '123', 'text': 'body', ...source});
+      expect(post.images.single.picId, id);
+    }
+    const empty = PostImage(thumbnailUrl: '', fullUrl: '');
+    const keyed = PostImage(thumbnailUrl: '', fullUrl: '', picId: id);
+    const viewer = PostImage(
+        thumbnailUrl: '',
+        fullUrl: '',
+        viewerUrl: 'https://wx4.sinaimg.cn/large/$id.jpg');
+    expect(keyed.matches(viewer), isTrue);
+    expect(viewer.matches(keyed), isTrue);
+    expect(orderPostMedia([empty, empty], []), hasLength(2));
+  });
+
+  test('structured duplicates enrich videos without removing explicit photos',
+      () {
+    const cover = 'https://wx1.sinaimg.cn/large/cover.jpg';
+    final items = deduplicatePostMedia(const [
+      PostMediaImage(PostImage(thumbnailUrl: cover, fullUrl: cover)),
+      PostMediaVideo(PostVideo(title: 'clip', coverUrl: cover)),
+      PostMediaVideo(PostVideo(
+          title: 'clip',
+          coverUrl: 'https://wx4.sinaimg.cn/orj360/cover.jpg',
+          streamUrl: 'https://example.com/clip.mp4')),
+    ]);
+    expect(items, hasLength(2));
+    expect(items.first, isA<PostMediaImage>());
+    expect((items.last as PostMediaVideo).video.streamUrl,
+        'https://example.com/clip.mp4');
+  });
+
   test('explicit single photo ignores stale counts in JSON and snapshots', () {
     final post = WeiboPost.fromJson(single);
     final initial = WeiboPost.fromJson(summary);

@@ -137,6 +137,9 @@ mixin SessionAccountCoordinator
       _startLandingServices(restoreAttempt);
     }
     bindNotificationIdentity();
+    if (mounted && landingReady && !restoring && !welcomeOpen) {
+      notificationTapChanged();
+    }
     if (notifications != null &&
         !accountSession.isLoggedIn &&
         !changingSession) {
@@ -224,6 +227,9 @@ mixin SessionAccountCoordinator
     officialNotificationSettings.accountChanged();
     officialAccountChanged();
     bindNotificationIdentity();
+    if (mounted && landingReady && !restoring && !welcomeOpen) {
+      notificationTapChanged();
+    }
     refreshSavedAccount();
     syncEmojiDesktopLoader();
     if (!welcomeOpen && !pendingWelcomeOnStartup) {

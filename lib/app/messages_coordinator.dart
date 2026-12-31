@@ -17,6 +17,7 @@ import '../messages/chat_remote_api.dart';
 import '../messages/messages_api.dart';
 import '../messages/messages_page.dart';
 import '../messages/notifications/notification_types.dart';
+import '../messages/notifications/notification_unread_reader.dart';
 import '../messages/unread_counts.dart';
 import '../navigation/client_shell.dart';
 import '../performance/fast_patterns.dart';
@@ -465,6 +466,11 @@ mixin MessagesCoordinator
             ext: null,
           ));
         }
+        if (id == null && badgePreferences?.hideDetails != true) {
+          unawaited(refreshUnread());
+          return _openSingleUnreadChatIfUnambiguous(context,
+              group: tap.kind == NotificationKind.groups);
+        }
       case NotificationKind.followers:
         setState(() {
           shellNavigationRequest =
@@ -473,5 +479,40 @@ mixin MessagesCoordinator
         await openMyPeople(ProfilePeopleKind.newFollowers);
     }
     unawaited(refreshUnread());
+  }
+
+  Future<void> _openSingleUnreadChatIfUnambiguous(BuildContext context,
+      {required bool group}) async {
+    if (!mounted || !context.mounted) return;
+    final uid = messageUid, generation = mobileSession.generation;
+    final request = shellNavigationId;
+    final services = _chatServices(context);
+    if (uid == null || services == null) return;
+    final List<ChatConversation> matches;
+    try {
+      final result = await services.api
+          .conversations(1)
+          .timeout(const Duration(seconds: 6));
+      final muted = await NotificationUnreadReader.mutedKeys(uid);
+      if (!mounted ||
+          !context.mounted ||
+          changingSession ||
+          !accountSession.isLoggedIn ||
+          messageUid != uid ||
+          mobileSession.generation != generation ||
+          request != shellNavigationId ||
+          badgePreferences?.hideDetails == true ||
+          ModalRoute.of(context)?.isCurrent != true) return;
+      matches = result.items
+          .where((c) =>
+              c.group == group &&
+              c.unread > 0 &&
+              !muted.contains("${c.group ? 'group' : 'dm'}:${c.id}"))
+          .toList();
+    } catch (_) {
+      // Leave the inbox open if we cannot identify one conversation.
+      return;
+    }
+    if (matches.length == 1) return _openChat(context, matches.single);
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/scheduler.dart' show SchedulerPhase;
 import 'package:material_ui/material_ui.dart';
 
 import '../diagnostics/diagnostic_log.dart';
@@ -31,46 +32,44 @@ mixin UnreadNotificationCoordinator
   Future<void> openNotificationTarget(NotificationTap tap);
 
   bool _openingNotification = false;
-  void notificationTapChanged() {
-    unawaited(_openQueuedNotification().catchError((Object _) {
-      DiagnosticLog.app.record(
-          DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
-          target: DiagnosticTarget.foreground);
-    }));
-  }
+  void _tapFailed(Object error) => DiagnosticLog.app.record(
+      DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
+      target: DiagnosticTarget.foreground);
+  void notificationTapChanged() =>
+      unawaited(_openQueuedNotification().catchError(_tapFailed));
 
   Future<void> _openQueuedNotification() async {
     final runtime = widget.notifications,
         uid = accountSession.uid,
         fingerprint = mobileSession.loginFingerprint;
+    bool current() =>
+        mounted &&
+        landingReady &&
+        !restoring &&
+        !changingSession &&
+        !welcomeOpen &&
+        !pendingWelcomeOnStartup &&
+        accountSession.isLoggedIn &&
+        accountSession.uid == uid &&
+        mobileSession.loginFingerprint == fingerprint;
     if (runtime == null ||
         _openingNotification ||
-        !mounted ||
-        !landingReady ||
-        restoring ||
-        changingSession ||
-        welcomeOpen ||
-        !accountSession.isLoggedIn ||
         uid == null ||
-        fingerprint == null) return;
+        fingerprint == null ||
+        !current() ||
+        runtime.pendingTap.value == null) return;
     _openingNotification = true;
     try {
+      if (WidgetsBinding.instance.schedulerPhase != SchedulerPhase.idle) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!current()) return;
+      }
       await runtime.dispatchNotificationTap(
           verifiedUid: uid,
           verifiedFingerprint: fingerprint,
-          current: () =>
-              mounted &&
-              accountSession.isLoggedIn &&
-              accountSession.uid == uid &&
-              mobileSession.loginFingerprint == fingerprint,
-          open: (tap) {
-            final route = openNotificationTarget(tap);
-            unawaited(route.catchError((Object _) {
-              DiagnosticLog.app.record(
-                  DiagnosticEvent.notificationCheck, DiagnosticOutcome.failed,
-                  target: DiagnosticTarget.foreground);
-            }));
-          });
+          current: current,
+          open: (tap) =>
+              unawaited(openNotificationTarget(tap).catchError(_tapFailed)));
     } finally {
       _openingNotification = false;
       if (mounted && runtime.pendingTap.value != null) notificationTapChanged();
@@ -87,7 +86,7 @@ mixin UnreadNotificationCoordinator
           uid: uid,
           fingerprint: fingerprint,
           userAgent: mobileSession.snapshot.userAgent);
-      unawaited(runtime.bindVerifiedOwner(identity).then((_) {
+      unawaited(runtime.bindVerifiedOwner(identity, onOwnerBound: () {
         if (mounted) notificationTapChanged();
       }).catchError((Object _) {
         DiagnosticLog.app.record(
@@ -122,8 +121,7 @@ mixin UnreadNotificationCoordinator
     _pendingReminderMask = null;
   }
 
-  int chatReadRevision = 0;
-  int chatSyncRevision = 0;
+  int chatReadRevision = 0, chatSyncRevision = 0;
   int unreadFailures = 0;
   DateTime? unreadRetryAfter;
   bool markingNotificationsRead = false;
